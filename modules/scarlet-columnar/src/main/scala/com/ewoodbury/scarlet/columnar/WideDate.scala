@@ -6,10 +6,14 @@ import com.ewoodbury.scarlet.core.DateRule
  * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear of an
  * int32 day count or an int64 epoch in seconds.
  *
- * A null cell stays null. An int32 day uses [[DateRule.yearOfDay]], [[DateRule.monthOfDay]], or
- * [[DateRule.dayOfMonth]]. An int64 epoch uses [[DateRule.yearOfEpoch]],
- * [[DateRule.monthOfEpoch]], [[DateRule.dayOfEpoch]], [[DateRule.hourOfEpoch]], or
- * [[DateRule.secondOfEpoch]]. An int32 hour or second is 0.
+ * A null cell stays null. An int32 day uses [[com.ewoodbury.scarlet.core.DateRule.yearOfDay]],
+ * [[com.ewoodbury.scarlet.core.DateRule.monthOfDay]], or
+ * [[com.ewoodbury.scarlet.core.DateRule.dayOfMonth]]. An int64 epoch uses
+ * [[com.ewoodbury.scarlet.core.DateRule.yearOfEpoch]],
+ * [[com.ewoodbury.scarlet.core.DateRule.monthOfEpoch]],
+ * [[com.ewoodbury.scarlet.core.DateRule.dayOfEpoch]],
+ * [[com.ewoodbury.scarlet.core.DateRule.hourOfEpoch]], or
+ * [[com.ewoodbury.scarlet.core.DateRule.secondOfEpoch]]. An int32 hour or second is 0.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideDate:

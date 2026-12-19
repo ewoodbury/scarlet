@@ -139,7 +139,8 @@ enum PhysicalOp:
   def kind: PhysicalOp.Kind = KindTable.kindOf(this)
 
   /**
-   * Output columns. [[kind]] stays the admission enum. A [[Project]] whose child kind is
+   * Output columns. [[kind]] stays the admission enum. A
+   * [[com.ewoodbury.scarlet.execution.PhysicalOp.Project]] whose child kind is
    * [[PhysicalOp.Kind.Triples]] reports `[Int32, Int64]`.
    */
   def schema: IndexedSeq[LogicalType] = KindTable.schemaOf(this)

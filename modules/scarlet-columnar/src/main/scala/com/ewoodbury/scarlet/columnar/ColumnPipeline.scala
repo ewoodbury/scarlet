@@ -160,12 +160,13 @@ object ColumnPipeline:
    * call, so the kernel is not asked to build partials.
    *
    * Each bucket is summed with [[HashAggregate.sumInt64]]. Spill is off unless
-   * [[ScarletConf.spillEnabled]] is set. A bucket whose [[SumSpill.retainedBytes]] estimate is
-   * above [[ScarletConf.spillBudgetBytes]] is sub-partitioned, written morsel by morsel, and
-   * folded with [[HashAggregate.mergeSumPartials]]. That path runs one bucket at a time, so the
-   * bucket's files are deleted before the next bucket opens a store. A run whose buckets all fit
-   * stays on [[MorselScheduler]], including when spill is enabled and none of them exceed the
-   * budget. `reduceByKey` and min/max do not reach this method.
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A bucket whose
+   * [[SumSpill.retainedBytes]] estimate is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is sub-partitioned, written morsel
+   * by morsel, and folded with [[HashAggregate.mergeSumPartials]]. That path runs one bucket at a
+   * time, so the bucket's files are deleted before the next bucket opens a store. A run whose
+   * buckets all fit stays on [[MorselScheduler]], including when spill is enabled and none of them
+   * exceed the budget. `reduceByKey` and min/max do not reach this method.
    */
   private def runSum(
       batches: Vector[ColumnBatch],
@@ -228,9 +229,10 @@ object ColumnPipeline:
    * probe is joined with bucket `i` of the build. A null key is dropped. Output columns are
    * `(key, left, right)`.
    *
-   * Spill is off unless [[ScarletConf.spillEnabled]] is set. A build bucket whose
-   * [[HashJoin.retainedBuildBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is finished
-   * by [[HashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]].
+   * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A build
+   * bucket whose [[HashJoin.retainedBuildBytes]] estimate is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is finished by [[HashJoinSpill]].
+   * A run whose buckets all fit stays on [[MorselScheduler]].
    */
   def innerJoin(
       build: JoinInput,
@@ -337,10 +339,11 @@ object ColumnPipeline:
    * `(key, left, right)`. A clear validity bit is a null value and is copied with the matched row.
    * It is not an absence bit.
    *
-   * Spill is off unless [[ScarletConf.spillEnabled]] is set. A build bucket whose
-   * [[LongHashJoin.retainedBuildBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is
-   * finished by [[LongHashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]].
-   * The probe is not spilled. Broadcast, sort-merge, and outer long joins do not use this method.
+   * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A build
+   * bucket whose [[LongHashJoin.retainedBuildBytes]] estimate is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is finished by
+   * [[LongHashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]]. The probe is
+   * not spilled. Broadcast, sort-merge, and outer long joins do not use this method.
    */
   def longInnerJoin(
       build: Vector[ColumnBatch],
@@ -381,13 +384,14 @@ object ColumnPipeline:
    * partition. Keys inside a batch follow the sort. The cartesian product of one equal-key group
    * is written before either cursor moves on.
    *
-   * Spill is per partition pair. When [[ScarletConf.spillEnabled]] is set and the retained-byte
-   * estimate of both sorted sides is above [[ScarletConf.spillBudgetBytes]], [[SortMergeRuns]]
-   * writes each side as sorted runs and merges at most [[ScarletConf.spillFanIn]] runs at a time
-   * until one run remains per side. The join then merges those two streams. Peak live memory is
-   * `fanIn` batches per side during a merge pass, and two batches during the join. The store for
-   * that pair is closed before the next pair. A pair at or under the budget, and every pair while
-   * spill is off, calls [[SortMerge.join]] and writes nothing.
+   * Spill is per partition pair. When [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is
+   * set and the retained-byte estimate of both sorted sides is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]], [[SortMergeRuns]] writes each
+   * side as sorted runs and merges at most [[com.ewoodbury.scarlet.core.ScarletConf.spillFanIn]]
+   * runs at a time until one run remains per side. The join then merges those two streams. Peak
+   * live memory is `fanIn` batches per side during a merge pass, and two batches during the join.
+   * The store for that pair is closed before the next pair. A pair at or under the budget, and
+   * every pair while spill is off, calls [[SortMerge.join]] and writes nothing.
    */
   def sortMergeJoin(
       build: Vector[ColumnBatch],
@@ -529,12 +533,13 @@ object ColumnPipeline:
    * returns one empty batch per probe batch. `buildBudgetBytes` bounds the build table only. An
    * estimate above that bound throws `IllegalStateException` before the table is allocated.
    *
-   * Spill is a separate budget. When [[ScarletConf.spillEnabled]] is set and
-   * [[HashJoin.retainedBuildBytes]] is above [[ScarletConf.spillBudgetBytes]], [[JoinSpill]]
-   * partitions both sides, writes one file per build partition, and probes each partition under
-   * that spill budget. The concatenated batches are returned only after every partition is probed.
-   * A partition that is still over the budget throws. An empty probe still returns no batches and
-   * writes nothing. Outer joins do not call this method.
+   * Spill is a separate budget. When [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is
+   * set and [[HashJoin.retainedBuildBytes]] is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]], [[JoinSpill]] partitions both
+   * sides, writes one file per build partition, and probes each partition under that spill budget.
+   * The concatenated batches are returned only after every partition is probed. A partition that
+   * is still over the budget throws. An empty probe still returns no batches and writes nothing.
+   * Outer joins do not call this method.
    */
   def broadcastJoin(
       probe: Vector[ColumnBatch],

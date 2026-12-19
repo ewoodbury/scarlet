@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Sc
  * original output; inner-join keys are equal, so the surviving key stands in for the dropped left
  * key. The swap stays off when those keys differ in kind, including decimal scale. A left join is
  * not reordered. [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or [[PhysicalOp.WideGroupList]]
- * from the same [[GroupShape]] rules. Nothing here replaces the default planner.
+ * from the same [[com.ewoodbury.scarlet.core.GroupShape]] rules. Nothing here replaces the default
+ * planner.
  */
 object ColumnLower:
 

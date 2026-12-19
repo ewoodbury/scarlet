@@ -23,19 +23,20 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * [[HashExchange.partitionAllUtf8]]. The exchange does not see the source rows. The partial
  * combine before the exchange stays in memory.
  *
- * Spill is off unless [[ScarletConf.spillEnabled]] is set, and that flag defaults off. While it is
- * off, the input-row estimate is compared with [[ScarletConf.spillBudgetBytes]] before any table,
- * partial combine, or store. [[refuse]] throws [[ClosedKernelRefusal]] when the estimate is over
- * the budget, and the action fails instead of rerunning on rows. While spill is on, that
- * whole-input check is skipped when a one-row table with one dictionary entry and no UTF-8 bytes
- * fits. A budget that cannot hold that one-row table still refuses the input row count: every
- * morsel would refuse, and the reported count is the input rather than whichever morsel failed.
- * [[utf8]] and [[utf8Selected]] still refuse a morsel whose estimate is over the budget. After the
- * exchange, a bucket at or under the budget is added in memory. A bucket over the budget is
- * finished by [[StringHashCountSpill]]. A table that still does not fit throws
- * [[ClosedKernelRefusal]] before it is allocated. The running partial is `O(distinct keys)`.
- * [[inputRowBytes]] charges every row about to be inserted as its own key, which overestimates
- * when partials share a key. That overestimate is intentional. It charges dictionary bytes.
+ * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set, and that
+ * flag defaults off. While it is off, the input-row estimate is compared with
+ * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] before any table, partial combine,
+ * or store. [[refuse]] throws [[ClosedKernelRefusal]] when the estimate is over the budget, and
+ * the action fails instead of rerunning on rows. While spill is on, that whole-input check is
+ * skipped when a one-row table with one dictionary entry and no UTF-8 bytes fits. A budget that
+ * cannot hold that one-row table still refuses the input row count: every morsel would refuse, and
+ * the reported count is the input rather than whichever morsel failed. [[utf8]] and
+ * [[utf8Selected]] still refuse a morsel whose estimate is over the budget. After the exchange, a
+ * bucket at or under the budget is added in memory. A bucket over the budget is finished by
+ * [[StringHashCountSpill]]. A table that still does not fit throws [[ClosedKernelRefusal]] before
+ * it is allocated. The running partial is `O(distinct keys)`. [[inputRowBytes]] charges every row
+ * about to be inserted as its own key, which overestimates when partials share a key. That
+ * overestimate is intentional. It charges dictionary bytes.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object StringHashCount:
@@ -273,8 +274,9 @@ object StringHashCount:
     refuse(rows, keys.dictionary.length.toLong, utf8Payload(keys.dictionary))
 
   /**
-   * Refuse before a table exists. This does not read [[ScarletConf.spillEnabled]]. The throw is
-   * not a [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
+   * Refuse before a table exists. This does not read
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]]. The throw is not a
+   * [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
    * whole-input call when spill is on and a one-row table fits. A morsel, a partial combine, and a
    * spill fold still call this. `rows` is the count the refusal reports.
    */

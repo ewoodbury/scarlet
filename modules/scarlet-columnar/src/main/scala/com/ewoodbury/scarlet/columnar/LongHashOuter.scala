@@ -9,8 +9,8 @@ import java.util.Arrays
  * stored `0` does not match key `0`. `probe` with `preserveProbe` writes `(key, probe value, build
  * value)` and keeps a probe row with no partner, including a null probe key. The build value's
  * absence bit is set on that row and its validity bit stays clear. A null value is not absence.
- * [[probeFull]] records each matched build row in a caller-owned bitmap. Null build keys are
- * removed by [[separateNullBuildKeys]] before insert and emitted once by [[emitNullBuildKeys]].
+ * `probeFull` records each matched build row in a caller-owned bitmap. Null build keys are removed
+ * by [[separateNullBuildKeys]] before insert and emitted once by [[emitNullBuildKeys]].
  *
  * The chain walk is newest-first. That walk is a kernel detail, not a public contract. The table
  * is not mutated by a probe, so probes may run together. A non-empty build is estimated with

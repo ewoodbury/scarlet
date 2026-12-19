@@ -8,7 +8,7 @@ import scala.annotation.tailrec
 import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolClosed, WorkerLocals}
 
 /**
- * Runs morsels on an owned [[ForkJoinPool]]. Each parallel dispatch queues one index per morsel,
+ * Runs morsels on an owned `ForkJoinPool`. Each parallel dispatch queues one index per morsel,
  * striped across `min(parallelism, morsels.length)` deques, and submits one pool task per deque. A
  * task takes indexes from its own deque and steals from the tails of the others, so one long
  * morsel does not keep the rest of that deque behind it. The dispatch waits on its own latch.
@@ -29,7 +29,7 @@ import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolCl
  * Re-entrancy: a dispatch whose caller is already a worker of *this* pool runs inline on that
  * worker, in morsel order. It does not submit, and it does not wait for a free worker. Work sent
  * to a different pool is submitted there and may block the caller; that is why the row
- * [[com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler]] pool stays separate from this one.
+ * `com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler` pool stays separate from this one.
  * [[mapByThread]] reports id 0 for every morsel of a nested inline dispatch. Those morsels share
  * the outer morsel's thread locals.
  *

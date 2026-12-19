@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.runtime.api.{
 }
 
 /**
- * Live view of the spill fields on a [[ScarletConf]]. Spill routing is unchanged; leftover files
- * from stores opened under this context are released with the job.
+ * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.ScarletConf]]. Spill routing is
+ * unchanged; leftover files from stores opened under this context are released with the job.
  */
 final case class SpillSettings(
     enabled: Boolean,
@@ -52,12 +52,12 @@ object JobId:
  * Per-query execution wiring: conf, task scheduler, shuffle, partitioner, broadcast, spill,
  * metrics, and a job id.
  *
- * [[QueryContext.compatibility]] reads process-global [[ScarletConf]] live, so DistCollection,
- * Sql.run, and the public [[DefaultExecutionService]] methods keep their signatures and the same
- * mid-action `ScarletConf.set` behavior. The runtime components (scheduler, shuffle, partitioner,
- * broadcast) are resolved once when the context is created, so a later `ScarletRuntime.set` or
- * thread-local override is not visible to that action. [[QueryContext.of]] holds the conf and
- * runtime it was given.
+ * [[QueryContext.compatibility]] reads process-global [[com.ewoodbury.scarlet.core.ScarletConf]]
+ * live, so DistCollection, Sql.run, and the public [[DefaultExecutionService]] methods keep their
+ * signatures and the same mid-action `ScarletConf.set` behavior. The runtime components
+ * (scheduler, shuffle, partitioner, broadcast) are resolved once when the context is created, so a
+ * later `ScarletRuntime.set` or thread-local override is not visible to that action.
+ * [[QueryContext.of]] holds the conf and runtime it was given.
  *
  * The runtime reached through this context owns both the row [[scheduler]] pool and the
  * [[morsels]] pool. They stay two pools: a row task may wait on morsel work, and one shared fixed
@@ -65,17 +65,18 @@ object JobId:
  * During `lower` / `try*`, kernel sites that still call
  * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
  * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
- * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
- * including when the action fails with an [[Exception]] or an [[Error]]. Writes on row or morsel
- * workers inherit the same job id through [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged
- * write (no active job) still lives until an explicit `clear()`. Row-scheduler submissions made
- * through this context use [[retryPolicy]], which retries only transient failures. Permanent
- * failures (cancellation, a closed morsel pool, a columnar decline or closed-kernel refusal, and a
- * user [[ClassCastException]]) are never retried.
+ * [[com.ewoodbury.scarlet.core.JobScope]] to [[jobId]] and then releases that job's shuffle,
+ * broadcast, and leftover spill, including when the action fails with an [[Exception]] or an
+ * [[Error]]. Writes on row or morsel workers inherit the same job id through
+ * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
+ * an explicit `clear()`. Row-scheduler submissions made through this context use [[retryPolicy]],
+ * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
+ * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
  *
- * Memory budget fields live on [[ScarletConf]] (`broadcastBuildBudgetBytes`, `spillBudgetBytes`).
- * [[memory]] is the one query-scoped account for group, sort, and live column-batch working sets.
- * Spill stays off unless [[ScarletConf.spillEnabled]] is set.
+ * Memory budget fields live on [[com.ewoodbury.scarlet.core.ScarletConf]]
+ * (`broadcastBuildBudgetBytes`, `spillBudgetBytes`). [[memory]] is the one query-scoped account
+ * for group, sort, and live column-batch working sets. Spill stays off unless
+ * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set.
  */
 final class QueryContext private (
     confOf: () => ScarletConf,
@@ -111,9 +112,10 @@ final class QueryContext private (
 
   /**
    * Metrics for this query. An explicit [[QueryContext.of]] context holds its own
-   * [[CountingSink]], isolated from every other job. A [[QueryContext.compatibility]] context
-   * reads the process-wide installed sink live: a later [[ColumnMetrics.install]] is visible, and
-   * two concurrent compatibility jobs that do not bind a dedicated sink still share that slot.
+   * [[com.ewoodbury.scarlet.columnar.CountingSink]], isolated from every other job. A
+   * [[QueryContext.compatibility]] context reads the process-wide installed sink live: a later
+   * [[com.ewoodbury.scarlet.columnar.ColumnMetrics.install]] is visible, and two concurrent
+   * compatibility jobs that do not bind a dedicated sink still share that slot.
    */
   def metrics: MetricsSink = dedicated.getOrElse(ColumnMetrics.sink)
 
@@ -157,7 +159,8 @@ object QueryContext:
 
   /**
    * A new job id. Conf is read live from the process global. Runtime components are the
-   * [[ScarletRuntime]] in effect at this call, held for the life of the context.
+   * [[com.ewoodbury.scarlet.runtime.ScarletRuntime]] in effect at this call, held for the life of
+   * the context.
    */
   def compatibility: QueryContext =
     of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()), None)
@@ -187,9 +190,9 @@ object QueryContext:
 
   /**
    * A context whose scheduler, shuffle, and partitioner are the instances given here. Broadcast is
-   * taken from the current [[ScarletRuntime]]. Conf stays live. Used by the three-argument
-   * [[DAGScheduler]], [[JoinExecutor]], and [[ShuffleHandler]] helpers so those components and the
-   * context cannot disagree.
+   * taken from the current [[com.ewoodbury.scarlet.runtime.ScarletRuntime]]. Conf stays live. Used
+   * by the three-argument [[DAGScheduler]], [[JoinExecutor]], and [[ShuffleHandler]] helpers so
+   * those components and the context cannot disagree.
    */
   private[execution] def fromComponents(
       shuffle: ShuffleService,
@@ -210,10 +213,10 @@ object QueryContext:
     )
 
   /**
-   * Binds [[JobScope]] to `query.jobId` for `body`, then [[QueryContext.release]]s that job.
-   * Release runs on success, on failure (including a thrown [[Error]]), and when the body is
-   * cancelled. A release error is added as a suppressed throwable when `body` already failed, and
-   * is rethrown only when `body` succeeded.
+   * Binds [[com.ewoodbury.scarlet.core.JobScope]] to `query.jobId` for `body`, then
+   * [[QueryContext.release]]s that job. Release runs on success, on failure (including a thrown
+   * [[Error]]), and when the body is cancelled. A release error is added as a suppressed throwable
+   * when `body` already failed, and is rethrown only when `body` succeeded.
    */
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     JobScope.using(query.jobId.toLong) {
@@ -237,8 +240,9 @@ object QueryContext:
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job
-   * id through [[JobScope]], so notes on morsel or row threads go to the same sink. A
-   * compatibility context has no dedicated sink and leaves the process-wide slot in place.
+   * id through [[com.ewoodbury.scarlet.core.JobScope]], so notes on morsel or row threads go to
+   * the same sink. A compatibility context has no dedicated sink and leaves the process-wide slot
+   * in place.
    */
   private[execution] def withMetrics[A](query: QueryContext)(body: => A): A =
     query.dedicatedMetrics match

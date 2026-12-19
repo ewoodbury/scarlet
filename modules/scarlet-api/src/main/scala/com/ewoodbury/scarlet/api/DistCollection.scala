@@ -426,9 +426,10 @@ final case class DistCollection[A](plan: Plan[A]):
 
   /**
    * Maps the key of an `(Int, Int)` pair. A null key stays null and `f` is not called. The value
-   * is unchanged. Generic [[map]] of an `(Int, Int)` pair is a [[Plan.MapOp]] and lowers when the
-   * function declares `Tuple2 => Tuple2`. This drops a hash partitioner, because the key changed:
-   * `partitionBy`, then this map, then `countByKey` shuffles on the new key.
+   * is unchanged. Generic [[map]] of an `(Int, Int)` pair is a
+   * [[com.ewoodbury.scarlet.core.Plan.MapOp]] and lowers when the function declares
+   * `Tuple2 => Tuple2`. This drops a hash partitioner, because the key changed: `partitionBy`,
+   * then this map, then `countByKey` shuffles on the new key.
    */
   def mapIntKey(f: Int => Int)(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
     DistCollection(TypedKeyValue.mapIntKey(kvPlan, f))
@@ -601,94 +602,101 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection(Plan.SortByOp(this.plan, keyFunc, ordering))
 
   /**
-   * Sorts `(Int, Int)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
-   * [[SortKind.IntKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row
-   * path. A scan of int pairs lowers to a columnar rank split. An int-pair filter, including a
-   * stack of one, sorts the survivor index and does not gather first. One int-pair project, one
-   * `mapIntKey`, or one `filterKeys` or `filterValues` immediately above that map, on that scan or
-   * filter stack lowers too. Neither function is read. A null input key stays null, is not passed
-   * to `mapIntKey` or a key predicate, and orders as zero. A second slot, a whole-row filter above
-   * that map, a second map, `mapValues`, and any other child stay on the row path. A null `Int`
-   * key orders as zero and the row is retained. This matches `sortBy(_._1)` and is not a null-safe
-   * ordering. A key or value filter drops a null in that column before the sort, while the row
-   * path unboxes the null to `0`. Over the budget, with spill on, the survivor index is spilled
-   * and dropped rows are not written. At or under the budget, and whenever spill is off, the
-   * in-memory split runs and writes nothing.
+   * Sorts `(Int, Int)` pairs ascending by column 0. Stores [[com.ewoodbury.scarlet.core.Rel.Sort]]
+   * of kind [[com.ewoodbury.scarlet.core.SortKind.IntKey]]. Generic [[sortBy]] stays an opaque
+   * [[com.ewoodbury.scarlet.core.Plan.SortByOp]] and runs on the row path. A scan of int pairs
+   * lowers to a columnar rank split. An int-pair filter, including a stack of one, sorts the
+   * survivor index and does not gather first. One int-pair project, one `mapIntKey`, or one
+   * `filterKeys` or `filterValues` immediately above that map, on that scan or filter stack lowers
+   * too. Neither function is read. A null input key stays null, is not passed to `mapIntKey` or a
+   * key predicate, and orders as zero. A second slot, a whole-row filter above that map, a second
+   * map, `mapValues`, and any other child stay on the row path. A null `Int` key orders as zero
+   * and the row is retained. This matches `sortBy(_._1)` and is not a null-safe ordering. A key or
+   * value filter drops a null in that column before the sort, while the row path unboxes the null
+   * to `0`. Over the budget, with spill on, the survivor index is spilled and dropped rows are not
+   * written. At or under the budget, and whenever spill is off, the in-memory split runs and
+   * writes nothing.
    */
   def sortByIntKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.IntKey))
 
   /**
-   * Sorts `(Int, Int)` pairs by column 1 descending, then column 0 ascending. Stores [[Rel.Sort]]
-   * of kind [[SortKind.IntValueDesc]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and
-   * runs on the row path. A scan of int pairs, or a filter chain over one, lowers. One
-   * `mapIntKey`, and one `filterKeys` or `filterValues` immediately above it, lower too. One
-   * int-pair project on that scan or filter stack lowers. One int `mapValues` on that scan or
-   * filter stack lowers. Neither function is read. A null value stays null and is not passed to
-   * `mapValues`. `take(n)` is a bounded heap of `n` rows when `n` is below the live row count, and
-   * the full sort when `n` covers every live row. Collect is that same full order. A second map, a
-   * slot above that project or above `mapValues`, a second slot, a whole-row filter, an aggregate,
-   * or a join under the sort stays on the row path. A null value or key orders as zero and stays
-   * null. Ties keep input order.
+   * Sorts `(Int, Int)` pairs by column 1 descending, then column 0 ascending. Stores
+   * [[com.ewoodbury.scarlet.core.Rel.Sort]] of kind
+   * [[com.ewoodbury.scarlet.core.SortKind.IntValueDesc]]. Generic [[sortBy]] stays an opaque
+   * [[com.ewoodbury.scarlet.core.Plan.SortByOp]] and runs on the row path. A scan of int pairs, or
+   * a filter chain over one, lowers. One `mapIntKey`, and one `filterKeys` or `filterValues`
+   * immediately above it, lower too. One int-pair project on that scan or filter stack lowers. One
+   * int `mapValues` on that scan or filter stack lowers. Neither function is read. A null value
+   * stays null and is not passed to `mapValues`. `take(n)` is a bounded heap of `n` rows when `n`
+   * is below the live row count, and the full sort when `n` covers every live row. Collect is that
+   * same full order. A second map, a slot above that project or above `mapValues`, a second slot,
+   * a whole-row filter, an aggregate, or a join under the sort stays on the row path. A null value
+   * or key orders as zero and stays null. Ties keep input order.
    */
   def sortByIntValueDesc(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.IntValueDesc))
 
   /**
-   * Sorts `(Long, Long)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
-   * [[SortKind.LongKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row
-   * path. A scan of long pairs, or key and value filters over that scan, lowers to a columnar rank
-   * split. Those filters sort the survivor index. A long-pair row filter does the same, including
-   * a stack of one. One long-pair project on that scan or filter stack lowers too. One key or
-   * value filter immediately above that project lowers too. Neither function is read. `mapValues`,
-   * a second map, a second slot, a whole-row filter above that project, and any other map,
-   * aggregate, or join under the sort stay on the row path, as does a filter, join, aggregate, or
-   * projection above the sort. A null `Long` key orders as zero and the row is retained. This
-   * matches `sortBy(_._1)` and is not a null-safe ordering. Over the budget, with spill on, a
-   * survivor index is spilled and dropped rows are not written. A dense input still writes one
-   * sorted run per partition and merges `spillFanIn` at a time. One input partition is still
-   * sorted in memory. At or under the budget, and whenever spill is off, the in-memory split runs
-   * and writes nothing.
+   * Sorts `(Long, Long)` pairs ascending by column 0. Stores
+   * [[com.ewoodbury.scarlet.core.Rel.Sort]] of kind
+   * [[com.ewoodbury.scarlet.core.SortKind.LongKey]]. Generic [[sortBy]] stays an opaque
+   * [[com.ewoodbury.scarlet.core.Plan.SortByOp]] and runs on the row path. A scan of long pairs,
+   * or key and value filters over that scan, lowers to a columnar rank split. Those filters sort
+   * the survivor index. A long-pair row filter does the same, including a stack of one. One
+   * long-pair project on that scan or filter stack lowers too. One key or value filter immediately
+   * above that project lowers too. Neither function is read. `mapValues`, a second map, a second
+   * slot, a whole-row filter above that project, and any other map, aggregate, or join under the
+   * sort stay on the row path, as does a filter, join, aggregate, or projection above the sort. A
+   * null `Long` key orders as zero and the row is retained. This matches `sortBy(_._1)` and is not
+   * a null-safe ordering. Over the budget, with spill on, a survivor index is spilled and dropped
+   * rows are not written. A dense input still writes one sorted run per partition and merges
+   * `spillFanIn` at a time. One input partition is still sorted in memory. At or under the budget,
+   * and whenever spill is off, the in-memory split runs and writes nothing.
    */
   def sortByLongKey(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.LongKey))
 
   /**
-   * Sorts `(String, Int)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
-   * [[SortKind.StringKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the
-   * row path. A scan of string pairs, or key and value filters over that scan, lowers to a
-   * columnar rank split. Those filters sort the survivor index. A whole-row string filter does the
-   * same, including a stack of one. A map, aggregate, or join under the sort stays on the row
-   * path, as does a filter, join, aggregate, or projection above it. A present key orders by
-   * `String.compareTo` (UTF-16 code units). A null key orders as `""` and stays null. Ties keep
-   * input order. This matches `sortBy(pair => if (pair._1 == null) "" else pair._1)`. Over the
-   * budget, with spill on, a survivor index is spilled and dropped rows are not written. A dense
-   * input still writes one sorted run per partition and merges `spillFanIn` at a time. One input
-   * partition is still sorted in memory. At or under the budget, and whenever spill is off, the
-   * in-memory split runs and writes nothing.
+   * Sorts `(String, Int)` pairs ascending by column 0. Stores
+   * [[com.ewoodbury.scarlet.core.Rel.Sort]] of kind
+   * [[com.ewoodbury.scarlet.core.SortKind.StringKey]]. Generic [[sortBy]] stays an opaque
+   * [[com.ewoodbury.scarlet.core.Plan.SortByOp]] and runs on the row path. A scan of string pairs,
+   * or key and value filters over that scan, lowers to a columnar rank split. Those filters sort
+   * the survivor index. A whole-row string filter does the same, including a stack of one. A map,
+   * aggregate, or join under the sort stays on the row path, as does a filter, join, aggregate, or
+   * projection above it. A present key orders by `String.compareTo` (UTF-16 code units). A null
+   * key orders as `""` and stays null. Ties keep input order. This matches
+   * `sortBy(pair => if (pair._1 == null) "" else pair._1)`. Over the budget, with spill on, a
+   * survivor index is spilled and dropped rows are not written. A dense input still writes one
+   * sorted run per partition and merges `spillFanIn` at a time. One input partition is still
+   * sorted in memory. At or under the budget, and whenever spill is off, the in-memory split runs
+   * and writes nothing.
    */
   def sortByStringKey(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.StringKey))
 
   /**
    * Sorts `(Long, Long)` pairs by column 1 descending, then column 0 ascending. Stores
-   * [[Rel.Sort]] of kind [[SortKind.LongValueDesc]]. Generic [[sortBy]] stays on the row path. A
-   * scan, filters over that scan, one long-pair project, one key or value filter above that
-   * project, or one `mapValues` on that scan or filter stack lowers. Neither function is read. A
-   * second map, a slot above `mapValues`, a second slot, and a whole-row filter above the project
-   * stay on the row path. A null orders as zero and stays null. Ties keep input order.
+   * [[com.ewoodbury.scarlet.core.Rel.Sort]] of kind
+   * [[com.ewoodbury.scarlet.core.SortKind.LongValueDesc]]. Generic [[sortBy]] stays on the row
+   * path. A scan, filters over that scan, one long-pair project, one key or value filter above
+   * that project, or one `mapValues` on that scan or filter stack lowers. Neither function is
+   * read. A second map, a slot above `mapValues`, a second slot, and a whole-row filter above the
+   * project stay on the row path. A null orders as zero and stays null. Ties keep input order.
    */
   def sortByLongValueDesc(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.LongValueDesc))
 
   /**
    * Sorts `(String, Int)` pairs by the int value descending, then the string key ascending. Stores
-   * [[Rel.Sort]] of kind [[SortKind.StringValueDesc]]. Generic [[sortBy]] stays on the row path. A
-   * scan, filters over that scan, one string-pair project, one key or value filter above that
-   * project, or one `mapValues` on that scan or filter stack lowers. Neither function is read. A
-   * second map, a slot above `mapValues`, a second slot, and a whole-row filter above the project
-   * stay on the row path. A present key orders by `String.compareTo`. A null key orders as `""`
-   * and stays null. A null value orders as zero and stays null. Ties keep input order.
+   * [[com.ewoodbury.scarlet.core.Rel.Sort]] of kind
+   * [[com.ewoodbury.scarlet.core.SortKind.StringValueDesc]]. Generic [[sortBy]] stays on the row
+   * path. A scan, filters over that scan, one string-pair project, one key or value filter above
+   * that project, or one `mapValues` on that scan or filter stack lowers. Neither function is
+   * read. A second map, a slot above `mapValues`, a second slot, and a whole-row filter above the
+   * project stay on the row path. A present key orders by `String.compareTo`. A null key orders as
+   * `""` and stays null. A null value orders as zero and stays null. Ties keep input order.
    */
   def sortByStringValueDesc(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
     DistCollection(TypedSort.plan(kvPlan, SortKind.StringValueDesc))
@@ -818,13 +826,14 @@ final case class DistCollection[A](plan: Plan[A]):
   /**
    * Sums the left value of an int inner join once per match, grouped by the join key.
    *
-   * The plan stores the sum as a [[Rel.Aggregate]] over the wide [[Rel.Join]] of the two pair
-   * scans, so the column path lowers it onto the wide join and grouped sums SQL runs, and the
-   * per-side aggregates run on the int-key group kernel. An explicit broadcast hint keeps the
-   * broadcast join; every other hint joins by shuffle hash. A null key was already dropped by the
-   * join and never matches. A null left value that matches adds as zero, and a group whose matched
-   * values were all null publishes the zero a hand-written `toLong` unboxes to. A plan that is not
-   * an int inner join, and any kernel that declines, stays on the row path.
+   * The plan stores the sum as a [[com.ewoodbury.scarlet.core.Rel.Aggregate]] over the wide
+   * [[com.ewoodbury.scarlet.core.Rel.Join]] of the two pair scans, so the column path lowers it
+   * onto the wide join and grouped sums SQL runs, and the per-side aggregates run on the int-key
+   * group kernel. An explicit broadcast hint keeps the broadcast join; every other hint joins by
+   * shuffle hash. A null key was already dropped by the join and never matches. A null left value
+   * that matches adds as zero, and a group whose matched values were all null publishes the zero a
+   * hand-written `toLong` unboxes to. A plan that is not an int inner join, and any kernel that
+   * declines, stays on the row path.
    */
   def sumJoinLeft(using ev: A =:= (Int, (Int, Int))): DistCollection[(Int, Long)] =
     sumJoinColumn(JoinSumColumn.Left)
@@ -1131,7 +1140,8 @@ object DistCollection:
   /**
    * Partitions owned wide-row columns. Each partition is a
    * [[com.ewoodbury.scarlet.core.WideColumns]] slice of the same schema, including an empty slice.
-   * The caller's arrays are copied by [[WideInput]] and are not retained.
+   * The caller's arrays are copied by [[com.ewoodbury.scarlet.core.WideInput]] and are not
+   * retained.
    */
   def ofColumns(inputs: Vector[WideInput], numPartitions: Int): DistCollection[WideRow] =
     DistCollectionSource.ofColumns(inputs, numPartitions)

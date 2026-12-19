@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.core.*
  * Filter uses the existing per-column kernels. A null in the predicate column is dropped and the
  * predicate is not called, except the absence compare, which keeps that null. A null in another
  * column stays null. Project drops or reorders columns and does not compute. Float32 compares are
- * not in the closed set: [[ColumnCompare.allows]] is false for them, and this object refuses the
- * call. String equality compares dictionary codes. String order and `LIKE` read the dictionary
- * string.
+ * not in the closed set: [[com.ewoodbury.scarlet.core.ColumnCompare.allows]] is false for them,
+ * and this object refuses the call. String equality compares dictionary codes. String order and
+ * `LIKE` read the dictionary string.
  */
 object WideBatch:
 
