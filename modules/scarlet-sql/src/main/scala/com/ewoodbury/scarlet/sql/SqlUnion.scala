@@ -113,8 +113,8 @@ private[sql] object SqlUnion:
       left: DistCollection[WideRow],
       right: DistCollection[WideRow],
   ): DistCollection[WideRow] =
-    val leftFields = fieldsOf(left)
-    val rightFields = fieldsOf(right)
+    val leftFields = SqlConvert.fieldsOf(left)
+    val rightFields = SqlConvert.fieldsOf(right)
     if leftFields.size != rightFields.size then
       throw new IllegalArgumentException("union columns disagree")
     if !leftFields.zip(rightFields).forall((a, b) => Schema.sameKind(a.kind, b.kind)) then
@@ -132,7 +132,7 @@ private[sql] object SqlUnion:
     val elements = set.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
-      val output = fieldsOf(rows)
+      val output = SqlConvert.fieldsOf(rows)
       val (ready, keys) =
         elements.asScala.toVector.foldLeft((rows, Vector.empty[(Int, Boolean)])) {
           case ((current, keys), element) =>
@@ -141,7 +141,7 @@ private[sql] object SqlUnion:
         }
       val sorted =
         ready.copy(plan = WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
-      if fieldsOf(ready).size == output.size then sorted
+      if SqlConvert.fieldsOf(ready).size == output.size then sorted
       else
         sorted.projectColumns(output.zipWithIndex.map((field, ordinal) => (ordinal, field.name)))
 
@@ -154,7 +154,7 @@ private[sql] object SqlUnion:
       SqlConvert.unsupported(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
-    val fields = fieldsOf(rows)
+    val fields = SqlConvert.fieldsOf(rows)
     val (next, ordinal) = SqlConvert.unwrap(expr) match
       case column: Column =>
         val name = column.getColumnName
@@ -167,20 +167,15 @@ private[sql] object SqlUnion:
         if position >= 1L && position <= width then (rows, position.toInt - 1)
         else SqlConvert.unsupported(element)
       case _ =>
-        val (bound, computed) = SqlExpr.side(expr, frameOf(rows))
+        val (bound, computed) = SqlExpr.side(expr, SqlConvert.frameOf(rows))
         (bound.rows, computed)
-    fieldsOf(next).lift(ordinal).map(_.kind) match
+    SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
       case Some(
             ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
             ColumnKind.Decimal(_, _),
           ) =>
         (next, (ordinal, !element.isAsc))
       case _ => SqlConvert.unsupported(element)
-
-  private def frameOf(rows: DistCollection[WideRow]): SqlConvert.Frame =
-    val fields = fieldsOf(rows)
-    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
-    SqlConvert.Frame(rows, start, Set.empty, Map.empty)
 
   private def limit(
       set: SetOperationList,
@@ -232,10 +227,3 @@ private[sql] object SqlUnion:
     if value < 0L then throw new IllegalArgumentException(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
-
-  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(
-        throw new IllegalArgumentException("the table has no wide schema"),
-      )

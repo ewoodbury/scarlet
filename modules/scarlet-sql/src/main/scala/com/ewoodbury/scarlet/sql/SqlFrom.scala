@@ -52,7 +52,7 @@ private object SqlFrom:
     val (leftName, left, leftAliased) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
-      Vector(Side(leftName, fieldsOf(left).indices.toVector, leftAliased)),
+      Vector(Side(leftName, SqlConvert.fieldsOf(left).indices.toVector, leftAliased)),
     )
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
@@ -122,7 +122,7 @@ private object SqlFrom:
         case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) => true
         case _ =>
           val (rightName, right, _) = opened(rightItem, tables)
-          rest.exists(part => linksTables(part, chain, rightName, fieldsOf(right)))
+          rest.exists(part => linksTables(part, chain, rightName, SqlConvert.fieldsOf(right)))
 
   private def step(
       chain: Chain,
@@ -154,7 +154,7 @@ private object SqlFrom:
     val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
-    val rightFields = fieldsOf(right)
+    val rightFields = SqlConvert.fieldsOf(right)
     val (equation, filters) = splitOn(join)
     linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, filters)
 
@@ -193,7 +193,7 @@ private object SqlFrom:
     val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
-    val rightFields = fieldsOf(right)
+    val rightFields = SqlConvert.fieldsOf(right)
     val found = rest.indexWhere(part => linksTables(part, chain, rightName, rightFields))
     val shared =
       if found >= 0 then None else sharedEquality(rest, chain, rightName, rightFields)
@@ -219,7 +219,7 @@ private object SqlFrom:
       filters: List[Expression],
   ): Chain =
     val (leftKey, rightKey) = equiKeys(equation, chain, rightName, rightFields)
-    val leftFields = fieldsOf(chain.frame.rows)
+    val leftFields = SqlConvert.fieldsOf(chain.frame.rows)
     val leftKind = leftFields(leftKey).kind
     val rightKind = rightFields(rightKey).kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
@@ -310,7 +310,8 @@ private object SqlFrom:
   ): SqlConvert.Frame =
     filters.foldLeft(frame) { (current, part) =>
       val next = SqlPred.predicate(part, current)
-      if fieldsOf(next.rows).size != fieldsOf(current.rows).size then SqlConvert.unsupported(part)
+      if SqlConvert.fieldsOf(next.rows).size != SqlConvert.fieldsOf(current.rows).size then
+        SqlConvert.unsupported(part)
       else next
     }
 
@@ -392,7 +393,7 @@ private object SqlFrom:
       )
 
   private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
-    val fields = fieldsOf(chain.frame.rows)
+    val fields = SqlConvert.fieldsOf(chain.frame.rows)
     side.ordinals.find { ordinal =>
       fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
     }
@@ -403,12 +404,9 @@ private object SqlFrom:
     if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
     else found
 
-  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(
-        throw new IllegalArgumentException("the table has no wide schema"),
-      )
+  private[sql] def hasJoins(plain: PlainSelect): Boolean =
+    val joins = plain.getJoins
+    joins != null && !joins.isEmpty
 
   private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) => true

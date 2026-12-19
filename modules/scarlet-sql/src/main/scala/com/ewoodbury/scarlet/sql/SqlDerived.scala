@@ -45,11 +45,7 @@ private object SqlDerived:
     val columns = if listed == null then Vector.empty else listed.asScala.toVector
     if columns.isEmpty then rows
     else
-      val fields = WideFields
-        .known(rows.plan)
-        .getOrElse(
-          throw new IllegalArgumentException("the table has no wide schema"),
-        )
+      val fields = SqlConvert.fieldsOf(rows)
       if columns.size != fields.size then
         throw new IllegalArgumentException("the derived table names a different width")
       val spec = columns.zipWithIndex.map { (column, index) =>

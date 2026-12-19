@@ -122,13 +122,9 @@ private[sql] object SqlFinish:
         if position >= 1L && position <= spec.size then (rows, spec(position.toInt - 1)._1)
         else SqlConvert.unsupported(element)
       case _ =>
-        val (bound, ordinal) = SqlExpr.side(expr, frameOf(rows, element))
+        val (bound, ordinal) =
+          SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
         (bound.rows, ordinal)
-
-  private def frameOf(rows: DistCollection[WideRow], node: AnyRef): SqlConvert.Frame =
-    val fields = fieldsOf(rows, node)
-    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
-    SqlConvert.Frame(rows, start, Set.empty, Map.empty)
 
   private def sortable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |

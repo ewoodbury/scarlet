@@ -285,7 +285,7 @@ private object MinMatch:
   private def averaged(grouped: DistCollection[WideRow]): (DistCollection[WideRow], Int) =
     val sumAt = ordinalNamed(grouped, "sum")
     val presentAt = ordinalNamed(grouped, "present")
-    val sumKind = schemaOf(grouped).lift(sumAt).map(_.kind)
+    val sumKind = SqlConvert.fieldsOf(grouped).lift(sumAt).map(_.kind)
     sumKind match
       case Some(ColumnKind.Decimal(_, _)) =>
         val divided = grouped.compute(ColumnExpr.Div(sumAt, presentAt), "quot")
@@ -310,18 +310,11 @@ private object MinMatch:
     (scaled, widthOf(scaled) - 1)
 
   private def ordinalNamed(rows: DistCollection[WideRow], name: String): Int =
-    val found = schemaOf(rows).indexWhere(field => field.name == name)
+    val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
     if found < 0 then throw new IllegalArgumentException(s"a group did not emit $name")
     else found
 
-  private def widthOf(rows: DistCollection[WideRow]): Int = schemaOf(rows).size
-
-  private def schemaOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(
-        throw new IllegalArgumentException("the table has no wide schema"),
-      )
+  private def widthOf(rows: DistCollection[WideRow]): Int = SqlConvert.fieldsOf(rows).size
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)

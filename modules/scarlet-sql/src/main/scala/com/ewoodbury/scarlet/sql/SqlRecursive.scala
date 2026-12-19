@@ -45,7 +45,7 @@ private[sql] object SqlRecursive:
         throw new IllegalArgumentException("a recursive term must reference the name once")
     val produced = read(seedSelect, tables)
     val seed = align(produced, namesOf(item, produced))
-    val names = schemaOf(seed).map(_.name)
+    val names = SqlConvert.fieldsOf(seed).map(_.name)
     iterate(seed, seed, name, names, stepSelect, tables)
 
   @tailrec
@@ -89,7 +89,7 @@ private[sql] object SqlRecursive:
     val listed = Option(item.getWithItemList)
       .map(_.asScala.toVector)
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SelectItem[?]])
-    val fields = schemaOf(seed)
+    val fields = SqlConvert.fieldsOf(seed)
     if listed.isEmpty then fields.map(_.name)
     else if listed.size != fields.size then
       throw new IllegalArgumentException("CTE columns disagree")
@@ -112,7 +112,7 @@ private[sql] object SqlRecursive:
       rows: DistCollection[WideRow],
       names: Vector[String],
   ): DistCollection[WideRow] =
-    val fields = schemaOf(rows)
+    val fields = SqlConvert.fieldsOf(rows)
     if fields.size != names.size then throw new IllegalArgumentException("CTE columns disagree")
     else if fields.zip(names).forall((field, name) => field.name.equalsIgnoreCase(name)) then rows
     else rows.projectColumns(names.zipWithIndex.map((name, ordinal) => (ordinal, name)))
@@ -157,8 +157,3 @@ private[sql] object SqlRecursive:
     val raw =
       Option(item.getUnquotedAliasName).filter(_.nonEmpty).orElse(Option(item.getAliasName))
     raw.filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(item))
-
-  private def schemaOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))

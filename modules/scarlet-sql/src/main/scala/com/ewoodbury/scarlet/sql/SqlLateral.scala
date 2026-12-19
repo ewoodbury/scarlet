@@ -39,7 +39,7 @@ private[sql] object SqlLateral:
     val name = aliasOf(lateral)
     val width = SqlConvert.schema(outer).size
     val joined = outer.rows.joinColumns(rows, outerKey, keyAt)
-    val ordinals = rightOrdinals(width, fieldsOf(rows).size, keyAt)
+    val ordinals = rightOrdinals(width, SqlConvert.fieldsOf(rows).size, keyAt)
     val kept = if selectedKey then Some((name, keyName, outerKey)) else None
     Joined(joined, name, ordinals, kept)
 
@@ -48,7 +48,7 @@ private[sql] object SqlLateral:
       lateral: LateralSubSelect,
   ): Option[(PlainSelect, SqlConvert.Frame)] =
     val plain = lateral.getPlainSelect
-    if plain == null || plain.getFromItem == null || joined(plain) then None
+    if plain == null || plain.getFromItem == null || SqlFrom.hasJoins(plain) then None
     else
       plain.getFromItem match
         case _: Table =>
@@ -99,15 +99,6 @@ private[sql] object SqlLateral:
         if index == keyAt then (cursor, found) else (cursor + 1, found :+ cursor)
       }
       ._2
-
-  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))
-
-  private def joined(plain: PlainSelect): Boolean =
-    val joins = plain.getJoins
-    joins != null && !joins.isEmpty
 
   private def refuse(): Nothing =
     throw new IllegalArgumentException(SqlFrom.correlationRefused)
