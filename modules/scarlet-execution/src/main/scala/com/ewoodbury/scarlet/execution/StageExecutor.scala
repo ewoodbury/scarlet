@@ -215,7 +215,7 @@ final class StageExecutor(
         joinExecutor.selectJoinStrategy(leftShuffleId, rightShuffleId),
       )
 
-    logger.info(s"Using join strategy: $strategy for stage ${stageInfo.id.toInt}")
+    logger.debug(s"Using join strategy: $strategy for stage ${stageInfo.id.toInt}")
 
     strategy match {
       case Plan.JoinStrategy.Broadcast =>
@@ -240,7 +240,7 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val (leftShuffleId, rightShuffleId, numPartitions) =
       resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, operationName)
-    logger.info(s"Using $operationName for stage ${stageInfo.id.toInt}")
+    logger.debug(s"Using $operationName for stage ${stageInfo.id.toInt}")
     run(leftShuffleId, rightShuffleId, numPartitions)
   }
 

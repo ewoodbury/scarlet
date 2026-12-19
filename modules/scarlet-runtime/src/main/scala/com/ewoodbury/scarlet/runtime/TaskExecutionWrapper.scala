@@ -48,7 +48,7 @@ class TaskExecutionWrapper private (
           logger.warn(s"Task $taskId failed on attempt $attempt", exception)
           if (retryPolicy.shouldRetry(attempt, exception)) {
             val delay = retryPolicy.delayBeforeRetry(attempt)
-            logger.info(
+            logger.debug(
               s"Retrying task $taskId in ${delay.toMillis}ms " +
                 s"(attempt ${attempt + 1}/${retryPolicy.maxRetries + 1})",
             )

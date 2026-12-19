@@ -41,7 +41,7 @@ final class JoinExecutor(query: QueryContext):
       Plan.JoinStrategy.ShuffleHash
     }
 
-    logger.info(
+    logger.debug(
       s"Auto-selected join strategy: $selectedStrategy (leftSize=$leftSize, rightSize=$rightSize, threshold=$broadcastThreshold)",
     )
     selectedStrategy

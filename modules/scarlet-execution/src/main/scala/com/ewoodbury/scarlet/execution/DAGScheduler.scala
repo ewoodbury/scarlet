@@ -51,7 +51,7 @@ final class DAGScheduler(query: QueryContext) {
   private def runStages[A](
       plan: Plan[A],
   ): (StageBuilder.StageGraph, Map[StageId, Seq[Partition[_]]]) = {
-    logger.info("DAGScheduler: starting multi-stage execution")
+    logger.debug("DAGScheduler: starting multi-stage execution")
     val stageGraph = StageBuilder.buildStageGraph(plan, query)
     logger.debug(s"DAGScheduler: built stage graph with ${stageGraph.stages.size} stages")
     val executionOrder = TopologicalSort.sort(stageGraph.stages.keySet, stageGraph.dependencies)
@@ -59,7 +59,7 @@ final class DAGScheduler(query: QueryContext) {
       s"DAGScheduler: execution order: ${executionOrder.map(_.toInt).mkString(" -> ")}",
     )
     val stageResults = executionPlanner.runStages(stageGraph, executionOrder)
-    logger.info("DAGScheduler: multi-stage execution completed")
+    logger.debug("DAGScheduler: multi-stage execution completed")
     (stageGraph, stageResults)
   }
 }
