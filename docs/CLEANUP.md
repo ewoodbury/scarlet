@@ -31,7 +31,7 @@ list once named no longer exist.
   and the contract table (`docs/ARCHITECTURE.md`). The arithmetic changelog that still opened
   with "205 accepted, for 240" is gone. Shuffle-write priority is documented once, in
   `docs/DAGScheduler.md`.
-- `ColumnHash.denseRange` is the mask walk that lived in `Selection` and `FoldedCount`.
+- `ColumnHash.denseRange` is the mask walk that lived in `Selection`.
 - `OrderedRunHeapString` is the string run heap. `StringRankSplit` and `StringRankSplitRuns`
   no longer carry a local copy.
 - `AllocProbe` is one test-helper class. Query, join, sort, count-by-key, and cross-engine
@@ -56,8 +56,6 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
 
 - **Public surface with no product caller.** `ScarletRuntime.setForCurrentThread` and
   `clearThreadLocal` (`ScarletRuntime.scala:41`, `:45`): `get` still prefers the thread local.
-  `Task.createStageTask`, `createShuffleHashJoinTask`, `createBroadcastHashJoinTask`, and
-  `createSortMergeJoinTask` (`Task.scala:20`–`:58`): live code constructs the case classes.
   Public surface / no product caller.
 
 - **The element pipeline still matches the same 28 filter/project shapes three times.**
@@ -70,7 +68,6 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
 - **Int open-addressed `add` / `locate` are not one table.** The probe
   (`ColumnHash.mix`, then linear) is the same in `HashCount.scala:383`,
   `StringHashCount.scala:379`, `HashReduce.scala:243`, and `StringHashReduce.scala:252`.
-  `FoldedCount.scala:898` adds, `:912` locates for insert, and `:925` grows and rehashes.
   HashCount throws when full. HashReduce carries a payload and `op`. Finding: the inventory
   missed the grow policy. Long key tables stay specialized. Hot path.
 
@@ -97,7 +94,6 @@ JoinBuildBench) split in `c13`.
 
 | Lines | File | Kind | Why it stays |
 | ---: | --- | --- | --- |
-| 1163 | `FoldedCount.scala` | Structural | Folded int count table and grow |
 | 1162 | `DistCollection.scala` | Accretion | Public API methods |
 | 1156 | `PhysicalOp.scala` | Structural | One ADT of physical operators |
 | 1154 | `Selection.scala` | Accretion | Survivor index plus count and `sumInt32` |
@@ -156,9 +152,10 @@ Do not merge these. The bodies differ by primitive type, and each type has its o
 - `Wart.AsInstanceOf` and `Wart.Any` are errors (`build.sbt:27`). `wartremoverWarnings` is
   `Warts.allBut` of the list at `build.sbt:28`, so those names are neither errors nor warnings.
   There is no `-Werror`. A warning does not fail lint (`AGENTS.md:22`).
-- CI runs one sbt process for `checkFileLength`, `scalafixAll --check`, `scalafmtCheck`,
-  `test`, and PerfCheck, then `make test-spill`, on Temurin 21
-  (`.github/workflows/test-sbt.yaml`).
+- CI (`.github/workflows/test-sbt.yaml`) lints on Temurin 25 (`checkFileLength`,
+  `scalafixAll --check`, `scalafmtCheck`, plus the bench checks), runs `sbt test` and
+  `make test-spill` on Temurin 25, and reruns `sbt test` plus the umbrella `publishLocal`
+  consumer smoke on Temurin 17.
 - `CrossEngineBench` defaults are warmup 80 and rounds 30.
 - The row scheduler and execution path are direct style. There is no effect type on that path.
 - A tight columnar `while` is allowed (`AGENTS.md`, `build.sbt` excludes `Wart.While`).

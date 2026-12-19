@@ -19,7 +19,7 @@ private[scarlet] object TypedKeyValue:
   /**
    * A `mapValues`: an opaque value project. The non-empty spec holds the closure, which tells it
    * apart from `values`, whose spec is empty. The stored [[ColumnKind]] is a placeholder nothing
-   * reads: lowering asks [[FunctionWitness]] on the closure, as it did on the old plan node.
+   * reads: lowering asks [[FunctionWitness]] on the closure.
    */
   def mapValues[K, V, B](source: Plan[(K, V)], f: V => B): Plan[(K, B)] =
     Plan.RelOp(
@@ -34,7 +34,7 @@ private[scarlet] object TypedKeyValue:
   /**
    * A `mapIntKey`: an opaque key project. The non-empty spec holds the closure, which tells it
    * apart from `keys`, whose spec is empty. The stored [[ColumnKind]] is a placeholder nothing
-   * reads: the function is the `Int => Int` witness, as it was on the old plan node.
+   * reads: the function is the `Int => Int` witness.
    */
   def mapIntKey(source: Plan[(Int, Int)], f: Int => Int): Plan[(Int, Int)] =
     Plan.RelOp(

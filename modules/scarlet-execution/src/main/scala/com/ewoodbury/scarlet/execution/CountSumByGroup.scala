@@ -17,7 +17,7 @@ import Executor.Columns
  * [[Executor.Piece.Pair]] steps over the two columns, and [[RunColumns.foldPairGroup]] folds every
  * stripe of every partition into the group kernel's own key table ([[WideGroup.Keys]]) on the
  * query's pool: the input is wrapped, never copied, the tables merge, the merged groups emit once,
- * and the emitted groups hash-split by the key column with [[Column Group.splitByKey]], the same
+ * and the emitted groups hash-split by the key column with [[ColumnGroup.splitByKey]], the same
  * bucket rule the SQL group uses. A widened `(Int, Long)` stack has no compiled pair arm — the
  * int-long map is not a pair scan — and a `(String, Int)` stack has none either — the fused fold
  * covers owned int and long pair arrays only — so both run the staged path below, the same route
@@ -29,7 +29,7 @@ import Executor.Columns
  * become the zero the `countSumByKey`, `countSumByLongKey`, `countSumByIntLongKey`, and
  * `countSumByStringKey` contracts document — and publishes the [[Executor.Columns.CountSums]],
  * [[Executor.Columns.LongCountSums]], or [[Executor.Columns.StringCountSums]] the typed kernels
- * published, so every decode path keeps working.
+ * publish, so every decode path keeps working.
  *
  * The staged path runs when the compiled route declines: an uncovered stack (a whole-row filter, a
  * second map, a pipeline, an int-long map, a string stack), fewer rows than the fused fold's
@@ -98,7 +98,7 @@ private[execution] object CountSumByGroup:
    * one batch per shuffle bucket, `(Int32 key, Int64 count, Int64 sum)` for an int or int-long
    * pair, `(Int64 key, Int64 count, Int64 sum)` for a long pair, and `(Utf8Dict key, Int64 count,
    * Int64 sum)` for a string pair. An empty input publishes `width` empty batches, the shape the
-   * typed kernels published.
+   * typed kernels publish.
    */
   def columns(
       group: PhysicalOp.WideGroup,
@@ -189,7 +189,7 @@ private[execution] object CountSumByGroup:
    * sums; both passes read the same key column, so their first-seen orders align row for row. The
    * exchange carries partials, not rows: a repeated-key input shuffles one partial per batch per
    * key, not one row per input row. An empty input publishes `width` empty batches, the shape the
-   * typed kernel published.
+   * typed kernel publishes.
    */
   private def foldStrings(
       parts: Vector[ColumnBatch],

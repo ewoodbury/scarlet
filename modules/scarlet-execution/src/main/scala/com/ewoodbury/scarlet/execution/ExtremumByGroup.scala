@@ -18,8 +18,8 @@ import Executor.Columns
  * measure is null are dropped here. The kernel's output is `[key, count, measure]`; the route
  * keeps the key and the measure, and the emitted groups — not the input — hash-split by the key
  * column with [[ColumnGroup.splitByKey]], the same bucket rule the SQL group uses. The published
- * [[Executor.Columns.Pairs] are the `(Int32 key, Int32 measure)` shapes the typed kernels
- * published and every decode path keeps working.
+ * [[Executor.Columns.Pairs]] are the `(Int32 key, Int32 measure)` shapes the typed kernels publish
+ * and every decode path keeps working.
  */
 private[execution] object ExtremumByGroup:
 

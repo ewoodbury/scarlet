@@ -375,8 +375,7 @@ private[columnar] object DenseSum:
 
     /**
      * Rows that are not fully present. A fully present window uses [[addPresentZero]] or
-     * [[addTrusted]]. This scan still accepts present rows. The fully-present loop used to live
-     * here and duplicated [[addTrusted]].
+     * [[addTrusted]]. This scan still accepts present rows.
      */
     def scanPlain(keys: Int32Column, values: Int32Column, start: Int, end: Int): Unit =
       scanPlainSparse(keys, values, start, end)
@@ -436,7 +435,7 @@ private[columnar] object DenseSum:
 
     /**
      * The slot arrays match the prepared range, and `[start, end)` lies inside both columns.
-     * Sparse and filtered scans use the same check a fully present scan used to.
+     * Sparse and filtered scans run this check.
      */
     private def requireReady(start: Int, end: Int, keyRows: Int, valueRows: Int): Unit =
       if (

@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.execution.schema.*
 
 /**
  * The planner for scans and narrow ops: source classification, element chains, pair slot filters
- * and value maps. Each narrow node asks [[PlanInfo]] for its kernel here; the binders that used to
- * ask (project, filter, map value, int-to-long map value) are folded in.
+ * and value maps. Each narrow node asks [[PlanInfo]] for its kernel here; the project, filter, map
+ * value, and int-to-long map value binders are folded in.
  */
 @SuppressWarnings(
   Array(
@@ -359,9 +359,9 @@ private[execution] object PlanNarrow:
     FunctionWitness.declaredElement(PhysicalOp.Kind.Pairs, function)
 
   /**
-   * The plan-level entry for a `mapIntKey` key map: the same construction the old plan-node case
-   * built. A second key map above a slot filter would publish the filtered key. Two maps with no
-   * filter between them still lower. An int-to-long value is not an int pair.
+   * The plan-level entry for a `mapIntKey` key map. A second key map above a slot filter would
+   * publish the filtered key. Two maps with no filter between them still lower. An int-to-long
+   * value is not an int pair.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private[execution] def mapIntKeyPlan(
@@ -381,9 +381,8 @@ private[execution] object PlanNarrow:
     }
 
   /**
-   * The plan-level entry for a `mapValues` slot map. The witness guard runs before the lower, as
-   * the old plan-node case guard did, so a refused function leaves [[PlanInfo.chooseCallsForTest]]
-   * at zero.
+   * The plan-level entry for a `mapValues` slot map. The witness guard runs before the lower, so a
+   * refused function leaves [[PlanInfo.chooseCallsForTest]] at zero.
    */
   private[execution] def mapValuesPlan(
       source: Plan[?],
