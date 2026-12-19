@@ -3,8 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Numbered-row sort helpers used by [[WideOrderSpill]]. These are the former Option B comparators
- * and packers, kept so spill does not depend on the deleted stage DAG.
+ * Numbered-row sort helpers used by [[WideOrderSpill]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 private[execution] object WideOrderSupport:

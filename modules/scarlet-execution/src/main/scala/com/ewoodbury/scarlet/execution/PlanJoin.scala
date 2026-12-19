@@ -393,7 +393,7 @@ private[execution] object PlanJoin:
     case present: PhysicalOp.Exchange => present
     case other => PhysicalOp.Exchange(other)
 
-  // Count through a probe (formerly JoinAggregateBinding).
+  // Count through a probe.
 
   /**
    * Count through the probe when the binder tags `child` [[KernelChoice.CountThroughProbe]].

@@ -27,9 +27,6 @@ project/plugins/project/
 .lib/
 .bloop/
 
-# SBT Patch
-.bsp/
-
 # Mac
 .DS_Store
 

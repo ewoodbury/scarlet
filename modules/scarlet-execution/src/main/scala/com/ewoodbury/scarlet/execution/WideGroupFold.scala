@@ -4,8 +4,7 @@ import com.ewoodbury.scarlet.columnar.{WideBatch, WideGroup}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * In-memory numbered-row group fold used by [[WideGroupSpill]]. This is the former Option B fold
- * helper, kept so spill does not depend on the deleted stage DAG.
+ * In-memory numbered-row group fold used by [[WideGroupSpill]].
  */
 @SuppressWarnings(
   Array(

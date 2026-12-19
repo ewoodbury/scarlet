@@ -8,8 +8,7 @@ import com.ewoodbury.scarlet.core.*
  *
  * Those helpers are still built on numbered [[WideRow]]s. This adapter decodes a bucket, calls the
  * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
- * budget, is not used; the caller keeps the in-memory kernel. Option B stages are not required for
- * this path.
+ * budget, is not used; the caller keeps the in-memory kernel.
  */
 @SuppressWarnings(
   Array(

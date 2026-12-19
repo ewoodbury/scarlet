@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * `[key, count, sum, min, max]`; the route keeps the key and the count and narrows the `Int64`
  * count to `Int32`, the two's-complement wrap the `countByKey` contract documents, so the
  * published [[Executor.Columns.Pairs]] and [[Executor.Columns.LongCounts]] are the shapes the
- * typed kernels published and every decode path keeps working.
+ * typed kernels publish and every decode path keeps working.
  *
  * The staged path — [[RunColumns.interpretAt]] writes the stack, then each chunk of batches fills
  * a key table through [[WideGroup.Keys.absorb]] — runs when the compiled route declines: an

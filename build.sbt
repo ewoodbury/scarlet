@@ -31,7 +31,6 @@ val warnedWarts = Warts.allBut(
   Wart.Throw,
   Wart.While,
   Wart.Return,
-  Wart.AsInstanceOf,
   Wart.IsInstanceOf,
   Wart.OptionPartial,
   Wart.TryPartial,

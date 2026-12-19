@@ -31,8 +31,8 @@ final case class PartitioningInfo(
   }
 
   /**
-   * Same width, and not hash-partitioned. This is the old `byKey = false` check: repartition may
-   * skip a shuffle for unknown, range, round-robin, or singleton outputs.
+   * Same width, and not hash-partitioned. Repartition may skip a shuffle for unknown, range,
+   * round-robin, or singleton outputs.
    */
   def matchesNonHashWidth(width: Int): Boolean = distribution match {
     case Distribution.Hash(_, _) => false
