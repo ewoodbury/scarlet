@@ -40,6 +40,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    */
   private def runPublic[A](body: QueryContext => A): A =
     val query = QueryContext.compatibility
+    QueryMetricsListeners.notifyStart(query.queryId)
     try
       // A compatibility context reads the process-wide sink, which is a no-op unless a host
       // installed a counting sink. Bind a counting sink to this job for the run so the spill
@@ -87,11 +88,36 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         s"DefaultExecutionService: query job=${query.jobId.toLong} published $files " +
           s"spill file(s), ${counting.spillByteCount} byte(s)",
       )
+      QueryMetricsListeners.notifySpill(query.queryId, counting.spillByteCount)
 
   /** The plan node name for the fallback line; the Rel node when the plan is a RelOp. */
   private def planNode(plan: Plan[?]): String = plan match
     case Plan.RelOp(rel, _) => rel.productPrefix
     case product: Product => product.productPrefix
+
+  /** Notes one runtime fallback to the row path, then runs the row body. */
+  private def fallback[A](query: QueryContext, plan: Plan[?])(row: => A): A =
+    query.noteFallback(planNode(plan))
+    row
+
+  /**
+   * The input rows of one run: every row present in the plan's leaf source partitions when the run
+   * starts, summed across every source, so a join counts both sides. Reading a non-materialized
+   * partition iterates it, as the spill estimates do.
+   */
+  private def sourceRows(plan: Plan[?]): Long = plan match
+    case s: Plan.Source[?] => s.partitions.iterator.map(_.data.size.toLong).sum
+    case Plan.MapPartitionsOp(source, _) => sourceRows(source)
+    case Plan.RepartitionOp(source, _) => sourceRows(source)
+    case Plan.CoalesceOp(source, _) => sourceRows(source)
+    case Plan.PartitionByOp(source, _) => sourceRows(source)
+    case Plan.MapOp(source, _) => sourceRows(source)
+    case Plan.FilterOp(source, _) => sourceRows(source)
+    case Plan.FlatMapOp(source, _) => sourceRows(source)
+    case Plan.FlatMapValuesOp(source, _) => sourceRows(source)
+    case Plan.SortByOp(source, _, _) => sourceRows(source)
+    case Plan.CoGroupOp(left, right) => sourceRows(left) + sourceRows(right)
+    case Plan.RelOp(_, sources) => sources.iterator.map(sourceRows).sum
 
   def execute[A](plan: Plan[A]): Seq[A] =
     executePartitions(plan).flatMap(_.data)
@@ -111,21 +137,32 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       RowBoundary.tail(source, f, query)
 
     case Plan.FlatMapOp(source, f) =>
-      RowBoundary.flatMap(source, f, query).getOrElse(runRow(plan, query))
+      RowBoundary
+        .flatMap(source, f, query)
+        .getOrElse(fallback(query, plan)(runRow(plan, query)))
 
     case Plan.FlatMapValuesOp(source, f) =>
-      RowBoundary.flatMapValues(source, f, query).getOrElse(runRow(plan, query))
+      RowBoundary
+        .flatMapValues(source, f, query)
+        .getOrElse(fallback(query, plan)(runRow(plan, query)))
 
     case Plan.SortByOp(source, keyFunc, ordering) =>
-      RowBoundary.sortBy(source, keyFunc, ordering, query).getOrElse(runRow(plan, query))
+      RowBoundary
+        .sortBy(source, keyFunc, ordering, query)
+        .getOrElse(fallback(query, plan)(runRow(plan, query)))
 
     case Plan.CoGroupOp(left, right) =>
-      RowBoundary.cogroup(left, right, query).getOrElse(runRow(plan, query))
+      RowBoundary
+        .cogroup(left, right, query)
+        .getOrElse(fallback(query, plan)(runRow(plan, query)))
 
     case Plan.MapOp(source, f) =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .getOrElse(RowBoundary.map(source, f, query).getOrElse(runRow(plan, query)))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          RowBoundary.map(source, f, query).getOrElse(runRow(plan, query))
+        }
 
     case Plan.RelOp(
           Rel.Project(_, Vector((Expr.Opaque(mapFunction, _, _, _), _)), Some(ColumnPick.Value)),
@@ -135,9 +172,10 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       // path, then the row plan.
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .getOrElse(
-          mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(plan, query)),
-        )
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(plan, query))
+        }
 
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
@@ -146,32 +184,48 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
     // element scans; a SQL union keeps wide rel inputs and stays on [[PhysicalPlanner]].
     case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
-      Executor.act(plan, query, Executor.TypedAction.Collect()).getOrElse(runRow(plan, query))
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          runRow(plan, query)
+        }
 
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .orElse(RowBoundary.joinOneSide(plan, query))
-        .getOrElse(runRow(plan, query))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          RowBoundary.joinOneSide(plan, query).getOrElse(runRow(plan, query))
+        }
 
     // A typed set op stores the kindless node over two element scans; the wide branch keeps wide
     // rel inputs and stays on [[PhysicalPlanner]].
     case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .getOrElse(rowSet(left, right, query, present = true, all))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          rowSet(left, right, query, present = true, all)
+        }
 
     case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .getOrElse(rowSet(left, right, query, present = false, all))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          rowSet(left, right, query, present = false, all)
+        }
 
     case plan if JoinedSum.matches(plan) =>
       // The join sum stores the wide join and group shape SQL runs. Executor acts on that tree;
       // a decline runs the witnessed row plan the move replaced.
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .getOrElse(joinedSumRows[A](plan, query))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          joinedSumRows[A](plan, query)
+        }
 
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
@@ -179,8 +233,10 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     case _ =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
-        .orElse(RowBoundary.joinOneSide(plan, query))
-        .getOrElse(runRow(plan, query))
+        .getOrElse {
+          query.noteFallback(planNode(plan))
+          RowBoundary.joinOneSide(plan, query).getOrElse(runRow(plan, query))
+        }
   }
 
   /**
@@ -281,26 +337,30 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       body: QueryContext => (A, Long, Option[Long]),
   ): Measured[A] =
     val context = QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)
+    QueryMetricsListeners.notifyStart(context.queryId)
     try
       QueryContext.run(context) { query =>
         val columnar = PhysicalPlanner.lower(plan, query).isDefined
+        val inputRows = sourceRows(plan)
         val ran = body(query)
         val sink = query.dedicatedMetrics match
           case Some(counting: CountingSink) => Some(counting)
           case _ => None
         noteSpillPublished(query)
-        Measured(
-          ran._1,
-          ExecutionMetrics(
-            wallTime = FiniteDuration(ran._2, NANOSECONDS),
-            outputRows = ran._3,
-            peakAccountedBytes = query.memory.highWaterBytes,
-            spillFileCount = sink.fold(0L)(_.spillFileCount),
-            spillByteCount = sink.fold(0L)(_.spillByteCount),
-            publishedBatches = sink.fold(0L)(_.batchCount),
-            columnarPath = columnar,
-          ),
+        val metrics = ExecutionMetrics(
+          wallTime = FiniteDuration(ran._2, NANOSECONDS),
+          outputRows = ran._3,
+          peakAccountedBytes = query.memory.highWaterBytes,
+          spillFileCount = sink.fold(0L)(_.spillFileCount),
+          spillByteCount = sink.fold(0L)(_.spillByteCount),
+          publishedBatches = sink.fold(0L)(_.batchCount),
+          columnarPath = columnar,
+          queryId = query.queryId,
+          inputRows = inputRows,
+          fallbackCount = query.fallbackCount,
         )
+        QueryMetricsListeners.notifyEnd(query.queryId, metrics)
+        Measured(ran._1, metrics)
       }
     catch
       case failed: Exception =>
@@ -354,21 +414,33 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             typedSet(rel) =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
-          .getOrElse(countAfterMiss(plan, query))
+          .getOrElse {
+            query.noteFallback(planNode(plan))
+            countAfterMiss(plan, query)
+          }
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
-          .getOrElse(countAfterMiss(plan, query))
+          .getOrElse {
+            query.noteFallback(planNode(plan))
+            countAfterMiss(plan, query)
+          }
       case plan if JoinedSum.matches(plan) =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
-          .getOrElse(count(JoinedSum.rowPlan(plan), query))
+          .getOrElse {
+            query.noteFallback(planNode(plan))
+            count(JoinedSum.rowPlan(plan), query)
+          }
       case Plan.RelOp(rel, sources) =>
         PhysicalPlanner.rowCount(rel, sources, query)
       case _ =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
-          .getOrElse(countAfterMiss(plan, query))
+          .getOrElse {
+            query.noteFallback(planNode(plan))
+            countAfterMiss(plan, query)
+          }
 
   /**
    * Count when no columnar count exists. `repartition`, `coalesce`, and `partitionBy` keep every
@@ -647,13 +719,15 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     if (n <= 0) Seq.empty
     else
       runPublic { query =>
-        Executor.act(plan, query, Executor.TypedAction.Take[A](n)).getOrElse {
-          // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
-          // root opaque, and the row scheduler then publishes no child batch.
-          if JoinedSum.matches(plan) then
-            joinedSumRows[A](plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-          else RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-        }
+        Executor.act(plan, query, Executor.TypedAction.Take[A](n)) match
+          case Some(result) => result
+          case None =>
+            query.noteFallback(planNode(plan))
+            // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
+            // the root opaque, and the row scheduler then publishes no child batch.
+            if JoinedSum.matches(plan) then
+              joinedSumRows[A](plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+            else RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
       }
 
   /**
