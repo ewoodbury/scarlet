@@ -5,6 +5,7 @@ final class WorkerSnapshot private[core] (
     private[core] val raw: Any,
     private[core] val job: Option[Long],
     private[core] val options: QueryOptions,
+    private[core] val conf: Option[ScarletConf],
 )
 
 /**
@@ -12,8 +13,9 @@ final class WorkerSnapshot private[core] (
  * hook that captures the thread-local `com.ewoodbury.scarlet.runtime.ScarletRuntime` override;
  * schedulers snapshot on the submitting thread and restore around the worker body. The snapshot
  * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
- * the submitting job, and the [[QueryOptions]] bound on the submitting thread so the worker's
- * checkpoints, spill stores, and nested actions see the same per-query options.
+ * the submitting job, the [[QueryOptions]] bound on the submitting thread so the worker's
+ * checkpoints, spill stores, and nested actions see the same per-query options, and the
+ * thread-scoped [[ScarletConf]] engine override so a ScarletEngine's conf reaches its workers.
  */
 @SuppressWarnings(
   Array(
@@ -32,11 +34,20 @@ object WorkerLocals:
     use = using
 
   def snapshot(): WorkerSnapshot =
-    new WorkerSnapshot(take(), JobScope.current, QueryOptions.current)
+    new WorkerSnapshot(
+      take(),
+      JobScope.current,
+      QueryOptions.current,
+      Option(ScarletConf.currentOverride),
+    )
 
   def using[A](captured: WorkerSnapshot)(body: => A): A =
-    JobScope.restore(captured.job) {
-      QueryOptions.using(captured.options) {
-        use(captured.raw, () => body).asInstanceOf[A]
+    def restore(): A =
+      JobScope.restore(captured.job) {
+        QueryOptions.using(captured.options) {
+          use(captured.raw, () => body).asInstanceOf[A]
+        }
       }
-    }
+    captured.conf match
+      case Some(conf) => ScarletConf.withOverride(conf)(restore())
+      case None => restore()

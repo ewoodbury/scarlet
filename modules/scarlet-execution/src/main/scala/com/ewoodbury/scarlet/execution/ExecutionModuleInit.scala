@@ -1,11 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.api.ScarletEngine
 import com.ewoodbury.scarlet.columnar.MorselScheduler
 
 /**
  * Initialization entry point for the execution module. [[initialize]] registers the default
- * execution service unless one is already installed, and forces the morsel-executor factory to
- * register so the compatibility pool is not the Inline fallback.
+ * execution service unless one is already installed, forces the morsel-executor factory to
+ * register so the compatibility pool is not the Inline fallback, and installs the factory that
+ * builds a [[com.ewoodbury.scarlet.api.ScarletEngine]]'s owned runtime.
  */
 object ExecutionModuleInit {
 
@@ -17,4 +19,5 @@ object ExecutionModuleInit {
   def initialize(): Unit =
     MorselScheduler.bindFactory()
     DefaultExecutionService.initialize()
+    ScarletEngine.registerEngineRuntime(ScarletEngineRuntime.create)
 }
