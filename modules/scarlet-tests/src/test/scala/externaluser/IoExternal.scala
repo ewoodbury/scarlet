@@ -1,0 +1,83 @@
+package externaluser
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path}
+
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput}
+import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
+
+/**
+ * The file I/O surface from a package outside `com.ewoodbury.scarlet`: read CSV and NDJSON from a
+ * path, write both back, infer a schema, and round-trip values and nulls.
+ */
+class TestExternalUserIo extends AnyFunSuite with Matchers:
+
+  ExecutionModuleSupport.initialize()
+
+  private val schema = Vector(
+    ColumnField("id", ColumnKind.Int32),
+    ColumnField("name", ColumnKind.Utf8),
+  )
+
+  test("CsvReader reads a path into a wide collection") {
+    withFile("id,name\n1,ada\n2,bob\n") { path =>
+      val rows = CsvReader.read(path, schema).collect().map(_.cells).toList
+      rows shouldBe List(
+        List(Cell.Int32(1), Cell.Utf8("ada")),
+        List(Cell.Int32(2), Cell.Utf8("bob")),
+      )
+    }
+  }
+
+  test("NdjsonReader reads a path into a wide collection") {
+    withFile("""{"id":1,"name":"ada"}
+               |{"id":2,"name":null}
+               |""".stripMargin) { path =>
+      val rows = NdjsonReader.read(path, schema).collect().map(_.cells).toList
+      rows shouldBe List(
+        List(Cell.Int32(1), Cell.Utf8("ada")),
+        List(
+          Cell.Int32(2),
+          Cell.Null,
+        ),
+      )
+    }
+  }
+
+  test("the writers round-trip values and nulls through a file") {
+    val original = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("id", Array(1, 2), Array(true, false)),
+        WideInput.nullableStrings("name", Array("ada", "bob, \"x\""), Array(true, true)),
+      ),
+      1,
+    )
+    withFile("") { path =>
+      CsvWriter.write(original, path)
+      CsvReader.read(path, schema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+      NdjsonWriter.write(original, path)
+      NdjsonReader.read(path, schema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+    }
+  }
+
+  test("CsvReader infers a schema from the header and a sample") {
+    withFile("id,name\n1,ada\n2,bob\n") { path =>
+      CsvReader.infer(path) shouldBe schema
+    }
+  }
+
+  private def withFile(content: String)(body: Path => Unit): Unit =
+    val dir = Files.createTempDirectory("scarlet-io-external")
+    val file = dir.resolve("data")
+    Files.write(file, content.getBytes(StandardCharsets.UTF_8))
+    try body(file)
+    finally
+      Files.deleteIfExists(file)
+      Files.deleteIfExists(dir)

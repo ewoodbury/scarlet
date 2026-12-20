@@ -123,6 +123,48 @@ object Totals:
       case SqlResult.Value(total, _) => println(total)
 ```
 
+## Loading and writing files
+
+The `scarlet-io` module (not part of the umbrella `scarlet` artifact) reads CSV and NDJSON files
+straight into wide `DistCollection[WideRow]` with bounded extra memory: a fixed-size parse buffer
+feeds typed column arrays directly, so no per-line strings or row objects are built for the file.
+Writes stream incrementally to a `Path` or an `OutputStream` with correct quoting and escaping,
+and every entry point closes its stream on success, parse failure, and `close`.
+
+```scala
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
+
+val schema = Vector(
+  ColumnField("id", ColumnKind.Int32),
+  ColumnField("name", ColumnKind.Utf8),
+)
+
+// Explicit schema, or infer one from the header and a sample (Int32 -> Int64 -> Bool ->
+// Float64 -> Utf8 per column). Empty fields and missing JSON keys are nulls.
+val rows: DistCollection[WideRow] = CsvReader.read("people.csv", schema)
+val inferred = CsvReader.infer("people.csv")
+val projected = CsvReader.read("people.csv", schema, projection = Some(Vector("name")))
+
+// Batch iterators process larger-than-heap files a chunk of rows at a time;
+// they are AutoCloseable and close the stream at end of input or on failure.
+CsvReader.batches("people.csv", schema, chunkRows = 10000).foreach { chunk =>
+  chunk.foreach(row => println(row.cells))
+}
+
+// Writers take a collection in partition order and write LF line endings; nulls are
+// empty CSV fields and JSON nulls. A Path overload opens and closes the file; an
+// OutputStream overload only flushes, leaving ownership with the caller.
+CsvWriter.write(rows, "people-out.csv")
+NdjsonWriter.write(rows, System.out)
+```
+
+CSV parsing is RFC 4180 (quoted commas, doubled quotes, quoted newlines, CRLF/LF/CR record
+ends, optional delimiter and header). NDJSON parsing is one strict JSON object per line; a
+nested value under a projected key, a malformed number, or trailing text throws naming the
+line. Round trips preserve every kind, including decimals and Unicode.
+
 ## Performance and memory
 
 Every number below is recorded in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) or

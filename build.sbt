@@ -179,6 +179,15 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
   )
   .dependsOn(`scarlet-api`, `scarlet-columnar`)
 
+// File I/O: streaming CSV and NDJSON readers and writers. JDK-only; no new dependency.
+// Not part of the umbrella `scarlet` artifact: callers add this module explicitly.
+lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
+  .settings(
+    name := "scarlet-io",
+    commonSettings,
+  )
+  .dependsOn(`scarlet-api`, `scarlet-core`)
+
 // Test module aggregating all tests
 lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
   .settings(
@@ -235,6 +244,7 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     `scarlet-runtime`,
     `scarlet-columnar`,
     `scarlet-sql`,
+    `scarlet-io`,
   )
 
 
@@ -271,6 +281,7 @@ lazy val root = (project in file("."))
     `scarlet-execution`,
     `scarlet-columnar`,
     `scarlet-sql`,
+    `scarlet-io`,
     `scarlet-tests`,
   )
   .settings(
