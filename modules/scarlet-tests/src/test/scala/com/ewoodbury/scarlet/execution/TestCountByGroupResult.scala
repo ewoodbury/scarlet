@@ -13,10 +13,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * `filterKeys`, and `filterValues` stacks between the source and the count. These tests assert no
  * route, so they hold on either side of the move to the SQL grouped count path.
  */
-class TestCountByGroupResult
-    extends CountByKeySupport
-    with BeforeAndAfterEach
-    with ConfLifecycle:
+class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()

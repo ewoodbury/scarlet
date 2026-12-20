@@ -102,7 +102,10 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
 
     val filtered = ColumnKernel.filterInt32(batch, 0, _ >= 2)
 
-    NullableCodec.decodeNullableIntPairs(filtered) shouldBe Seq((Some(2), None), (Some(3), Some(8)))
+    NullableCodec.decodeNullableIntPairs(filtered) shouldBe Seq(
+      (Some(2), None),
+      (Some(3), Some(8)),
+    )
     at(filtered, 1) match
       case column: Int32Column =>
         column.values(0) shouldBe 0

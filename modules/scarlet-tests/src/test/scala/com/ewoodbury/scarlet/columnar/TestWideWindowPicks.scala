@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.{ColumnLiteral, SortKey, WindowCall, WindowFn,
  * [[WideWindow.copyPicked]] materializes one LAG/LEAD result column from the picked row indexes.
  * The coverage-gap survey (2026-12-12) found the window tests exercise it only through Int32
  * sources. These drive [[WideWindow.rank]] directly and pin the long and double arms, the
- * out-of-range default literal, the null fill (a picked null source row stays null; a default
- * only replaces a row outside the partition), and Int/Long extremes.
+ * out-of-range default literal, the null fill (a picked null source row stays null; a default only
+ * replaces a row outside the partition), and Int/Long extremes.
  */
 final class TestWideWindowPicks extends AnyFlatSpec with Matchers:
 

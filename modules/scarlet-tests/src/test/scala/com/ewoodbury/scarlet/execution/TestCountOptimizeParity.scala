@@ -11,12 +11,12 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * Optimize parity pins for the two moved count families. A typed count stores the call as the
- * kindless shape SQL writes for it — the `count(*)` group for count-by-key (#938), the slot
- * filter for the value count (#939) — so [[Optimize]] runs its rules over the typed plan the way
- * it runs them over the SQL twin: the kind skip fires only for a kinded aggregate, and neither
- * moved family carries one. The typed count group comes out of simplify in the same shape as the
- * SQL `count(*)` group — same keys, same measures, kind unset — and both counts still equal the
- * SQL result.
+ * kindless shape SQL writes for it — the `count(*)` group for count-by-key (#938), the slot filter
+ * for the value count (#939) — so [[Optimize]] runs its rules over the typed plan the way it runs
+ * them over the SQL twin: the kind skip fires only for a kinded aggregate, and neither moved
+ * family carries one. The typed count group comes out of simplify in the same shape as the SQL
+ * `count(*)` group — same keys, same measures, kind unset — and both counts still equal the SQL
+ * result.
  */
 class TestCountOptimizeParity
     extends AnyFlatSpec

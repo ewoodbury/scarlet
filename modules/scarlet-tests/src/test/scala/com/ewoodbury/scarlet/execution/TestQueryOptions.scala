@@ -238,6 +238,49 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ran.get() shouldBe 1
   }
 
+  "a task that fails with a query timeout" should "not be retried" in {
+    val token = CancellationToken()
+    val _ = token.fireTimeout(FiniteDuration(10L, MILLISECONDS))
+    val wrapper = TaskExecutionWrapper.withRetryPolicy(
+      RetryPolicy.ExponentialBackoff(
+        maxRetries = 3,
+        baseDelay = FiniteDuration(500L, MILLISECONDS),
+        maxDelay = FiniteDuration(1000L, MILLISECONDS),
+      ),
+    )
+    val ran = AtomicInteger(0)
+    val task = new RunnableTask[Int, Int]:
+      def run(): Partition[Int] =
+        val _ = ran.incrementAndGet()
+        token.throwIfCancelled()
+        Partition(Seq(1))
+    val thrown = intercept[TimeoutException] {
+      wrapper.executeWithRetry(task, "timed-out-task")
+    }
+    thrown shouldBe a[NonRetryable]
+    RetryPolicy.isPermanent(thrown) shouldBe true
+    ran.get() shouldBe 1
+  }
+
+  "a timeout-only QueryOptions" should "bind an internal token for checkpoints" in {
+    val observed = AtomicReference[Option[CancellationToken]](None)
+    val planned = DistCollection(Seq(1, 2, 3, 4), 2).mapPartitions { rows =>
+      val active = QueryOptions.current.cancellation
+      val _ = observed.compareAndSet(None, active)
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+      while (!active.exists(_.isCancelled) && System.nanoTime() < deadline)
+        LockSupport.parkNanos(1_000_000L)
+      CancellationToken.checkCurrent()
+      rows
+    }
+    val thrown = intercept[TimeoutException] {
+      planned.collect(QueryOptions(timeout = Some(FiniteDuration(50L, MILLISECONDS))))
+    }
+    thrown shouldBe a[NonRetryable]
+    observed.get().isDefined shouldBe true
+    observed.get().exists(_.isCancelled) shouldBe true
+  }
+
   "a pool worker" should "see the options bound on the submitting thread" in {
     val token = CancellationToken()
     val observed = AtomicReference[Option[CancellationToken]](None)

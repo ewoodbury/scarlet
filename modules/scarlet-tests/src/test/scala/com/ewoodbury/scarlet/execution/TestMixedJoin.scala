@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * The lowered side publishes a batch and [[HashJoin]] does not run. A whole-plan row rerun matches
  * the rows and publishes nothing. A null key or null value on the lowered side has to collect the
- * same rows as the row join: [[TypedActs.tryRun]] returns `None` on a null `Int32` pair, and
- * a lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
+ * same rows as the row join: [[TypedActs.tryRun]] returns `None` on a null `Int32` pair, and a
+ * lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
  * returns `None` for that side. Outer joins keep unmatched keys that sit on the `flatMap` side,
  * including a `flatMap` that emits nothing and one that emits two rows.
  */

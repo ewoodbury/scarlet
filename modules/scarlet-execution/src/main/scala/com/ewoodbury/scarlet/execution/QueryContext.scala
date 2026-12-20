@@ -104,6 +104,16 @@ private[scarlet] final class QueryContext private (
       if options.timeout.isDefined then Some(new CancellationToken) else None
     }
 
+  /**
+   * Options effective inside [[QueryContext.run]]: attaches [[token]] when `options` set a timeout
+   * without an explicit token so task and morsel checkpoints see the watchdog fire.
+   */
+  private[execution] val effectiveOptions: QueryOptions =
+    token match
+      case Some(active) if options.cancellation.isEmpty =>
+        options.copy(cancellation = Some(active))
+      case _ => options
+
   def scheduler: TaskScheduler = runtime.scheduler
 
   def shuffle: ShuffleService = runtime.shuffle
@@ -282,25 +292,27 @@ private[scarlet] object QueryContext:
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     val watchdog = query.startWatchdog()
     try
-      JobScope.using(query.jobId.toLong) {
-        withMetrics(query) {
-          query.token.foreach(_.throwIfCancelled())
-          val outcome: Either[Throwable, A] =
-            try Right[Throwable, A](body(query))
-            catch case failed: Throwable => Left[Throwable, A](failed)
-          try query.release()
-          catch
-            case released: Throwable =>
-              outcome match
-                case Left(failed) =>
-                  failed.addSuppressed(released)
-                case Right(_) =>
-                  throw released
-          outcome match
-            case Right(value) =>
-              query.token.foreach(_.throwIfCancelled())
-              value
-            case Left(failed) => throw failed
+      QueryOptions.using(query.effectiveOptions) {
+        JobScope.using(query.jobId.toLong) {
+          withMetrics(query) {
+            query.token.foreach(_.throwIfCancelled())
+            val outcome: Either[Throwable, A] =
+              try Right[Throwable, A](body(query))
+              catch case failed: Throwable => Left[Throwable, A](failed)
+            try query.release()
+            catch
+              case released: Throwable =>
+                outcome match
+                  case Left(failed) =>
+                    failed.addSuppressed(released)
+                  case Right(_) =>
+                    throw released
+            outcome match
+              case Right(value) =>
+                query.token.foreach(_.throwIfCancelled())
+                value
+              case Left(failed) => throw failed
+          }
         }
       }
     finally watchdog.foreach(_.apply())

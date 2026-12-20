@@ -11,12 +11,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * Route pins for a typed `countByKey` over int pair columns: the count lowers to the same
- * physical operator and kernel the equivalent SQL grouped count uses. The typed plan stores the
- * call as the kindless group SQL writes for `count(*)` — the key column as the group key and the
- * classic `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the
- * pair stack. At the sizes below, both arms take the fused group fold: the typed stack compiles
- * into pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
+ * Route pins for a typed `countByKey` over int pair columns: the count lowers to the same physical
+ * operator and kernel the equivalent SQL grouped count uses. The typed plan stores the call as the
+ * kindless group SQL writes for `count(*)` — the key column as the group key and the classic
+ * `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the pair
+ * stack. At the sizes below, both arms take the fused group fold: the typed stack compiles into
+ * pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
  * kernel's own [[WideGroup.Keys]] table, and the SQL arm enters the same fold through the staged
  * aggregate's fused twin. The three shapes are the `EngineParityBench` count-by-key shapes.
  */

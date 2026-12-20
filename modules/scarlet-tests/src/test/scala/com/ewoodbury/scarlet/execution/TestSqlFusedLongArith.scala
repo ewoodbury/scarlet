@@ -9,15 +9,15 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * #765 fuses SQL long arithmetic into per-row function steps in NarrowPipeline: long add, sub, mul,
- * and literal divide (|divisor| >= 2) evaluate as one per-row function, and a compare with at least
- * one fused integral side becomes one selection test. These three queries close the coverage gaps
- * the advisory review named for the fused path: a cast of a fused value, a compare with per-row
- * values on both sides, and nested divide at the long edge. Each runs the SQL query and matches the
- * rows against the same query computed in plain Scala over the same input. Each run also pins that
- * the columnar path lowered and executed: the plan lowers to a columnar tree, and a CountingSink
- * saw published batches. Per-row function execution versus identical column kernels is not
- * distinguishable from SQL output, so fusion semantics stay pinned by TestNarrowPipeline.
+ * #765 fuses SQL long arithmetic into per-row function steps in NarrowPipeline: long add, sub,
+ * mul, and literal divide (|divisor| >= 2) evaluate as one per-row function, and a compare with at
+ * least one fused integral side becomes one selection test. These three queries close the coverage
+ * gaps the advisory review named for the fused path: a cast of a fused value, a compare with
+ * per-row values on both sides, and nested divide at the long edge. Each runs the SQL query and
+ * matches the rows against the same query computed in plain Scala over the same input. Each run
+ * also pins that the columnar path lowered and executed: the plan lowers to a columnar tree, and a
+ * CountingSink saw published batches. Per-row function execution versus identical column kernels
+ * is not distinguishable from SQL output, so fusion semantics stay pinned by TestNarrowPipeline.
  */
 class TestSqlFusedLongArith extends AnyFlatSpec with Matchers with SqlBatch:
 

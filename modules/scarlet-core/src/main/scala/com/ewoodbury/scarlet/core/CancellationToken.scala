@@ -34,7 +34,9 @@ final class CancellationToken:
   private[scarlet] def fireTimeout(after: FiniteDuration): Boolean =
     fired.compareAndSet(
       None,
-      Some(new TimeoutException(s"query timed out after ${after.toMillis}ms")),
+      Some(
+        new CancellationToken.QueryTimeoutException(s"query timed out after ${after.toMillis}ms"),
+      ),
     )
 
   /** True once this token has fired, by [[cancel]] or by a timeout. */
@@ -63,3 +65,8 @@ object CancellationToken:
   private[scarlet] def checkCurrent(): Unit =
     val options = QueryOptions.current
     if options ne QueryOptions.default then options.cancellation.foreach(_.throwIfCancelled())
+
+  /** Query timeout failure: a [[java.util.concurrent.TimeoutException]] that is never retried. */
+  private final class QueryTimeoutException(message: String)
+      extends TimeoutException(message)
+      with NonRetryable

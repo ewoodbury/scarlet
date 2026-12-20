@@ -248,8 +248,7 @@ class TestStringCountSumKindlessParity
     triples.map { (key, count, sum) => (key, count.toLong, sum) }.sorted
 
   private def stringTripleChecksum(rows: Iterable[(String, Int, Long)]): Long =
-    rows.iterator
-      .toSeq
+    rows.iterator.toSeq
       .sortBy { case (key, _, _) => key }
       .foldLeft(0L) { (total, row) =>
         val (key, count, sum) = row
@@ -273,8 +272,7 @@ class TestStringCountSumKindlessParity
       ScarletConf.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally ScarletConf.set(saved)
 
   private def shapeOrNone(collection: DistCollection[?]): Option[String] =
     PhysicalPlanner.lower(collection.plan).map(_.shape)

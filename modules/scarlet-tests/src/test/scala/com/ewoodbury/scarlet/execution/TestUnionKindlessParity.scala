@@ -11,12 +11,12 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * Parity pins for the typed union before it moves onto SQL's kindless node (67). A typed union
- * stores `Rel.Union` over two `ElemScan` placeholders; SQL `UNION ALL` stores the same node kindless
- * over its wide rels. The rules of [[Optimize]] must leave the typed plan unchanged the way they
- * leave the SQL plan unchanged, both must lower to the same `PhysicalOp.Union`, and the typed rows
- * must equal the SQL twin's rows — duplicates kept, empty inputs empty on both routes. These pins
- * hold before the kind field is removed and after: the execution path is the same operator, so the
- * results, order, and partitioning cannot move.
+ * stores `Rel.Union` over two `ElemScan` placeholders; SQL `UNION ALL` stores the same node
+ * kindless over its wide rels. The rules of [[Optimize]] must leave the typed plan unchanged the
+ * way they leave the SQL plan unchanged, both must lower to the same `PhysicalOp.Union`, and the
+ * typed rows must equal the SQL twin's rows — duplicates kept, empty inputs empty on both routes.
+ * These pins hold before the kind field is removed and after: the execution path is the same
+ * operator, so the results, order, and partitioning cannot move.
  */
 class TestUnionKindlessParity
     extends AnyFlatSpec
@@ -92,10 +92,12 @@ class TestUnionKindlessParity
     sqlPlan(sql)
       .collect()
       .toList
-      .map(row => row.cells.lift(0) match
-        case Some(Cell.Int32(value)) => value
-        case Some(Cell.Int64(value)) => value.toInt
-        case other => fail(s"expected a numeric cell, got $other"))
+      .map(row =>
+        row.cells.lift(0) match
+          case Some(Cell.Int32(value)) => value
+          case Some(Cell.Int64(value)) => value.toInt
+          case other => fail(s"expected a numeric cell, got $other"),
+      )
 
   private def onRows[A](body: => A): A =
     val saved = ScarletConf.get
@@ -103,5 +105,4 @@ class TestUnionKindlessParity
       ScarletConf.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally ScarletConf.set(saved)

@@ -18,8 +18,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * kernels [[NarrowPipeline.count]] runs over the pair batch, with the typed keeps as narrow
  * kernels and the last one tallying the survivors. The two shapes are the `EngineParityBench`
  * value-count and filter-count shapes. A whole-row filter is an arbitrary function the planner
- * cannot name as a column predicate; it counts on the same pass through [[NarrowPipeline.foldKept]]
- * with a tallying sink, and its results are pinned by the result tests.
+ * cannot name as a column predicate; it counts on the same pass through
+ * [[NarrowPipeline.foldKept]] with a tallying sink, and its results are pinned by the result
+ * tests.
  */
 class TestValueCountRoute
     extends AnyFlatSpec
@@ -64,7 +65,9 @@ class TestValueCountRoute
       .plan match
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
-            Vector(Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_))),
+            Vector(
+              Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_)),
+            ),
           ) =>
         ()
       case other => fail(s"expected key-then-value slot filters, got $other")
@@ -134,10 +137,14 @@ class TestValueCountRoute
       .flatMap(filterSlots)
 
   @annotation.tailrec
-  private def filterSlots(op: PhysicalOp, acc: Set[PhysicalOp.Slot]): Option[Set[PhysicalOp.Slot]] =
+  private def filterSlots(
+      op: PhysicalOp,
+      acc: Set[PhysicalOp.Slot],
+  ): Option[Set[PhysicalOp.Slot]] =
     op match
       case PhysicalOp.Filter(child, slot, _) => filterSlots(child, acc + slot)
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) => Some(acc)
       case _ => None
 
-  private def filterSlots(op: PhysicalOp): Option[Set[PhysicalOp.Slot]] = filterSlots(op, Set.empty)
+  private def filterSlots(op: PhysicalOp): Option[Set[PhysicalOp.Slot]] =
+    filterSlots(op, Set.empty)

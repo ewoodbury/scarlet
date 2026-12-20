@@ -15,7 +15,10 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
   private def filterTask[A](partition: Partition[A], p: A => Boolean): Task.StageTask[A, A] =
     Task.StageTask(partition, Stage.filter(p))
 
-  private def flatMapTask[A, B](partition: Partition[A], f: A => IterableOnce[B]): Task.StageTask[A, B] =
+  private def flatMapTask[A, B](
+      partition: Partition[A],
+      f: A => IterableOnce[B],
+  ): Task.StageTask[A, B] =
     Task.StageTask(partition, Stage.flatMap(f))
 
   "TaskScheduler" should "execute multiple tasks concurrently" in {
@@ -48,8 +51,9 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
 
   it should "execute flatMap tasks concurrently" in {
     val tasks = Seq(
-      flatMapTask(Partition(Seq("a", "b")), (s: String) =>
-        Seq(s, s.toUpperCase(java.util.Locale.ENGLISH)),
+      flatMapTask(
+        Partition(Seq("a", "b")),
+        (s: String) => Seq(s, s.toUpperCase(java.util.Locale.ENGLISH)),
       ),
       flatMapTask(Partition(Seq("c", "d")), (s: String) => Seq(s * 2)),
     )
@@ -63,7 +67,9 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
 
   it should "handle empty partitions" in {
     val results =
-      ScarletRuntime.get.scheduler.submit(Seq(mapTask(Partition(Seq.empty[Int]), (x: Int) => x * 2)))
+      ScarletRuntime.get.scheduler.submit(
+        Seq(mapTask(Partition(Seq.empty[Int]), (x: Int) => x * 2)),
+      )
 
     results should have length 1
     results(0).data shouldEqual Seq.empty[Int]
@@ -71,7 +77,9 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
 
   it should "handle single task submission" in {
     val results =
-      ScarletRuntime.get.scheduler.submit(Seq(mapTask(Partition(Seq(1, 2, 3)), (x: Int) => x.toString)))
+      ScarletRuntime.get.scheduler.submit(
+        Seq(mapTask(Partition(Seq(1, 2, 3)), (x: Int) => x.toString)),
+      )
 
     results should have length 1
     results(0).data shouldEqual Seq("1", "2", "3")
@@ -109,14 +117,20 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
     // is tested by the fact that multiple tasks are submitted and all complete.
 
     val fastTask = mapTask(partition, (x: Int) => x * 2)
-    val mediumTask = mapTask(partition, (x: Int) => {
-      (1 to 1000).foreach(_ => ()) // Small busy loop
-      x + 10
-    })
-    val complexTask = mapTask(partition, (x: Int) => {
-      (1 to 10000).foreach(_ => ()) // Larger busy loop
-      x + 100
-    })
+    val mediumTask = mapTask(
+      partition,
+      (x: Int) => {
+        (1 to 1000).foreach(_ => ()) // Small busy loop
+        x + 10
+      },
+    )
+    val complexTask = mapTask(
+      partition,
+      (x: Int) => {
+        (1 to 10000).foreach(_ => ()) // Larger busy loop
+        x + 100
+      },
+    )
 
     val startTime = System.currentTimeMillis()
     val results = ScarletRuntime.get.scheduler.submit(Seq(fastTask, mediumTask, complexTask))
@@ -136,11 +150,14 @@ class TestTaskScheduler extends AnyFlatSpec with Matchers {
     val partition = Partition(Seq(1, 2, 3, 4, 5))
 
     // Chain multiple transformations in a single task
-    val complexTask = mapTask(partition, (x: Int) => {
-      val doubled = x * 2
-      val filtered = if (doubled > 5) doubled else 0
-      s"result_$filtered"
-    })
+    val complexTask = mapTask(
+      partition,
+      (x: Int) => {
+        val doubled = x * 2
+        val filtered = if (doubled > 5) doubled else 0
+        s"result_$filtered"
+      },
+    )
 
     val results = ScarletRuntime.get.scheduler.submit(Seq(complexTask))
 

@@ -45,7 +45,8 @@ class TestLongCountSumKindlessParity
 
   private val rows = 400
   private val keys = Array.tabulate(rows)(row => (row % 200).toLong)
-  private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
+  private val values =
+    Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
 
   private def longs: DistCollection[(Long, Long)] =
     DistCollection.ofLongPairs(keys, values, 4)
@@ -67,7 +68,9 @@ class TestLongCountSumKindlessParity
   }
 
   "the lowered group" should "be the operator the SQL grouped count and sum run" in {
-    PhysicalPlanner.lower(longs.countSumByLongKey.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(longs.countSumByLongKey.plan).map(_.shape) shouldBe Some(
+      "WideGroup(Scan)",
+    )
   }
 
   "the typed long count-sum" should "reach Optimize like its SQL twin" in {
@@ -276,8 +279,7 @@ class TestLongCountSumKindlessParity
     triples.map { case (key, count, sum) => (key, count.toLong, sum) }.sorted
 
   private def longTripleChecksum(rows: Iterable[(Long, Int, Long)]): Long =
-    rows.iterator
-      .toSeq
+    rows.iterator.toSeq
       .sortBy { case (key, _, _) => key }
       .foldLeft(0L) { (total, row) =>
         val (key, count, sum) = row
