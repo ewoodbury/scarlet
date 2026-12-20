@@ -45,18 +45,18 @@ each source overload has its own bytecode name. Scala callers still write `run` 
 
 | Scala call | `@targetName` | Source |
 | --- | --- | --- |
-| `Sql.run(statement, Map[String, TableSource])` | `runSources` | `Sql.scala:107-109` |
-| `Sql.run(statement, sources, options)` | `runSourcesWithOptions` | `:115-121` |
-| `Sql.run(engine, statement, sources)` | `runSourcesOnEngine` | `:127-133` |
-| `Sql.run(engine, statement, sources, options)` | `runSourcesOnEngineWithOptions` | `:139-146` |
-| `Sql.explain(statement, sources)` | `explainSources` | `:152-154` |
-| `Sql.explain(engine, statement, sources)` | `explainSourcesOnEngine` | `:160-166` |
-| `Sql.run(statement, Map[String, SqlTable])` | `runMixed` | `:173-175` |
-| `Sql.run(statement, mixed, options)` | `runMixedWithOptions` | `:178-184` |
-| `Sql.explain(statement, mixed)` | `explainMixed` | `:187-189` |
+| `Sql.run(statement, Map[String, TableSource])` | `runSources` | `Sql.scala:110-112` |
+| `Sql.run(statement, sources, options)` | `runSourcesWithOptions` | `:118-124` |
+| `Sql.run(engine, statement, sources)` | `runSourcesOnEngine` | `:130-136` |
+| `Sql.run(engine, statement, sources, options)` | `runSourcesOnEngineWithOptions` | `:142-149` |
+| `Sql.explain(statement, sources)` | `explainSources` | `:155-157` |
+| `Sql.explain(engine, statement, sources)` | `explainSourcesOnEngine` | `:163-169` |
+| `Sql.run(statement, Map[String, SqlTable])` | `runMixed` | `:176-178` |
+| `Sql.run(statement, mixed, options)` | `runMixedWithOptions` | `:181-187` |
+| `Sql.explain(statement, mixed)` | `explainMixed` | `:190-192` |
 
 `SqlTable` (`Sql.scala:16-18`) is `Rows(DistCollection[WideRow])` or `Source(TableSource)`.
-`Source` becomes `DistCollection.fromSource` (`:196-201`). There is no engine overload for a
+`Source` becomes `DistCollection.fromSource` (`:199-205`). There is no engine overload for a
 mixed map.
 
 ## Built-in adapters
@@ -122,7 +122,7 @@ take limit 1
 take-close closed 1
 close-success 1
 close-failure 1 IllegalArgumentException
-close-cancel 1 CancellationException
+close-cancel 1 ScarletCancellationException
 close-timeout 1 QueryTimeoutException
 table-source-probe-ok
 ```
@@ -134,7 +134,7 @@ that limit. `order by amount desc limit 1` passed no limit. SQL `explain` of
 `select id from sales` also scanned zero times; the refusal names `RelOp`, because the
 statement is a relational plan over the scan. Collect scanned once. The cursor closed once
 on success, on a scan that threw `IllegalArgumentException`, on cancel
-(`CancellationException`), on a 50 ms timeout (the thrown class was `QueryTimeoutException`,
+(`ScarletCancellationException`, a `CancellationException`), on a 50 ms timeout (the thrown class was `QueryTimeoutException`,
 a `TimeoutException`), and on `take(1)`. Cancel and timeout also logged
 `DefaultExecutionService: query job=<id> failed by cancellation` and `failed by timeout`.
 
