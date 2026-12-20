@@ -31,7 +31,8 @@ enum SqlResult:
 object Sql:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
-    if statement.isEmpty then throw ScarletFailure.user("sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlBind(SqlConvert.run(statement, tables))
 
   /**
@@ -60,7 +61,8 @@ object Sql:
       tables: Map[String, DistCollection[WideRow]],
       options: QueryOptions,
   ): SqlResult =
-    if statement.isEmpty then throw ScarletFailure.user("sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
     result match
       case SqlResult.Rows(rows) =>
@@ -88,7 +90,8 @@ object Sql:
    * action on those rows, not a plan node.
    */
   def explain(statement: String, tables: Map[String, DistCollection[WideRow]]): String =
-    if statement.isEmpty then throw ScarletFailure.user("sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlConvert.explainable(statement, tables).explain()
 
   /** Like [[explain]], planned under `engine`'s conf. */

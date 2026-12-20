@@ -38,7 +38,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     thrown shouldBe a[ScarletUserException]
     thrown shouldBe a[ScarletUserFailure]
     thrown shouldBe a[NonRetryable]
-    thrown.getMessage shouldBe "sql must not be empty"
+    thrown.getMessage shouldBe "requirement failed: sql must not be empty"
     an[IllegalArgumentException] should be thrownBy
       Sql.run("", Map.empty[String, DistCollection[WideRow]])
   }
@@ -141,7 +141,10 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
       maxDelay = FiniteDuration(1L, MILLISECONDS),
       retryableExceptions = Set(classOf[IllegalArgumentException]),
     )
-    listed.shouldRetry(1, new ScarletUserFailure("sql must not be empty")) shouldBe false
+    listed.shouldRetry(
+      1,
+      new ScarletUserFailure("requirement failed: sql must not be empty"),
+    ) shouldBe false
     listed.shouldRetry(1, new IllegalArgumentException("plain")) shouldBe true
     listed.shouldRetry(1, new ScarletCancellationException("query cancelled")) shouldBe false
     val open = RetryPolicy.ExponentialBackoff(
