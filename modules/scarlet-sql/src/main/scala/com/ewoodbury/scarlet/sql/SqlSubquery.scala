@@ -55,7 +55,7 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     if keys.size != 2 then SqlConvert.unsupported(select)
     val plain = body(select)
-    val produced = SqlConvert.convert(plain, frame.tables) match
+    val produced = SqlConvert.convert(plain, frame.tables, explainOnly = false) match
       case SqlResult.Rows(rows) => rows
       case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
     if SqlConvert.fieldsOf(produced).size != 2 then throw new IllegalArgumentException(oneKey)

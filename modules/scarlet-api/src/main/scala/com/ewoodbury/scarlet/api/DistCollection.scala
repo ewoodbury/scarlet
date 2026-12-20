@@ -919,6 +919,30 @@ final case class DistCollection[A](plan: Plan[A]):
     QueryOptions.using(options)(DistCollection.service.count(this.plan))
 
   /**
+   * Introspection: Returns the stable, readable description of what this collection will run — the
+   * plan, and the path the planner chooses for it (columnar with its physical operator tree, or
+   * row fallback with the refusal reason). This executes nothing: no action runs and no user
+   * function is called.
+   */
+  def explain(): String =
+    DistCollection.service.explain(this.plan)
+
+  /**
+   * Action: like [[collect]], but returns the rows together with the metrics of the run that
+   * produced them. The run gets its own metrics sink, so concurrent measured actions never mix
+   * numbers.
+   */
+  def collectMeasured(): Measured[Iterable[A]] =
+    DistCollection.service.collectMeasured(this.plan)
+
+  /**
+   * Action: like [[count]], but returns the count together with the metrics of the run. The action
+   * returns a scalar, so `outputRows` is `None`.
+   */
+  def countMeasured(): Measured[Long] =
+    DistCollection.service.countMeasured(this.plan)
+
+  /**
    * Action: Sums an `Int` collection as a `Long`, a `Long` collection as a `Long`, or a `Double`
    * collection as a `Double`. Empty input returns zero. An `Int` sum does not wrap. A `Long` sum
    * wraps. A columnar plan adds the finished column and does not build a `Seq`.

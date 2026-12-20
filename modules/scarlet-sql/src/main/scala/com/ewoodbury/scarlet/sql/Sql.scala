@@ -33,3 +33,14 @@ object Sql:
   ): SqlResult =
     require(statement.nonEmpty, "sql must not be empty")
     QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
+
+  /**
+   * Introspection: Returns the stable, readable description of what `statement` will run — the
+   * plan, and the path the planner chooses for it (columnar with its physical operator tree, or
+   * row fallback with the refusal reason). This executes nothing: no action runs. A statement
+   * whose result is a scalar describes the plan of the rows its aggregate reads; the fold is an
+   * action on those rows, not a plan node.
+   */
+  def explain(statement: String, tables: Map[String, DistCollection[WideRow]]): String =
+    require(statement.nonEmpty, "sql must not be empty")
+    SqlConvert.explainable(statement, tables).explain()
