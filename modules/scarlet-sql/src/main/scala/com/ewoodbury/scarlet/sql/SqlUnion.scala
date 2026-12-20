@@ -27,6 +27,7 @@ private[sql] object SqlUnion:
   def apply(
       set: SetOperationList,
       tables: Map[String, DistCollection[WideRow]],
+      explainOnly: Boolean,
   ): SqlResult =
     val bound = SqlWith.bind(set, tables)
     val selects =
@@ -36,7 +37,7 @@ private[sql] object SqlUnion:
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SetOperation])
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
     if !ops.forall(setOp) then SqlConvert.unsupported(set)
-    val rows = selects.map(select => arm(select, bound, set))
+    val rows = selects.map(select => arm(select, bound, set, explainOnly))
     val combined = rows match
       case first +: rest =>
         ops.zip(rest).foldLeft(first) { (left, pair) =>
@@ -71,23 +72,25 @@ private[sql] object SqlUnion:
       select: Select,
       tables: Map[String, DistCollection[WideRow]],
       node: SetOperationList,
+      explainOnly: Boolean,
   ): DistCollection[WideRow] =
     select match
-      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), plain)
+      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
       case body: ParenthesedSelect =>
         val inner = body.getPlainSelect
         val nested = body.getSelect
-        if inner != null then rowsOf(SqlConvert.convert(inner, tables), inner)
+        if inner != null then rowsOf(SqlConvert.convert(inner, tables, explainOnly), inner)
         else
           nested match
             case set: SetOperationList =>
-              apply(set, tables) match
+              apply(set, tables, explainOnly) match
                 case SqlResult.Rows(rows) => rows
                 case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
-            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), plain)
+            case plain: PlainSelect =>
+              rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
             case other => SqlConvert.unsupported(other)
       case set: SetOperationList =>
-        apply(set, tables) match
+        apply(set, tables, explainOnly) match
           case SqlResult.Rows(rows) => rows
           case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
       case other => SqlConvert.unsupported(other)

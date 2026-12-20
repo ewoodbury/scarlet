@@ -4,6 +4,7 @@ package com.ewoodbury.scarlet.core
 final class WorkerSnapshot private[core] (
     private[core] val raw: Any,
     private[core] val job: Option[Long],
+    private[core] val options: QueryOptions,
 )
 
 /**
@@ -11,7 +12,8 @@ final class WorkerSnapshot private[core] (
  * hook that captures the thread-local `com.ewoodbury.scarlet.runtime.ScarletRuntime` override;
  * schedulers snapshot on the submitting thread and restore around the worker body. The snapshot
  * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
- * the submitting job.
+ * the submitting job, and the [[QueryOptions]] bound on the submitting thread so the worker's
+ * checkpoints, spill stores, and nested actions see the same per-query options.
  */
 @SuppressWarnings(
   Array(
@@ -29,9 +31,12 @@ object WorkerLocals:
     take = snapshot
     use = using
 
-  def snapshot(): WorkerSnapshot = new WorkerSnapshot(take(), JobScope.current)
+  def snapshot(): WorkerSnapshot =
+    new WorkerSnapshot(take(), JobScope.current, QueryOptions.current)
 
   def using[A](captured: WorkerSnapshot)(body: => A): A =
     JobScope.restore(captured.job) {
-      use(captured.raw, () => body).asInstanceOf[A]
+      QueryOptions.using(captured.options) {
+        use(captured.raw, () => body).asInstanceOf[A]
+      }
     }

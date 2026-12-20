@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core
 
+import scala.concurrent.duration.Duration
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -86,5 +88,13 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
     def groupedSum(plan: Plan[(Int, Int)]): Long = 0L
 
     def take[A](plan: Plan[A], n: Int): Seq[A] = Seq.empty[A]
+
+    def explain(plan: Plan[?]): String = ""
+
+    def collectMeasured[A](plan: Plan[A]): Measured[Seq[A]] =
+      Measured(Seq.empty[A], ExecutionMetrics(Duration.Zero, None, 0L, 0L, 0L, 0L, false))
+
+    def countMeasured[A](plan: Plan[A]): Measured[Long] =
+      Measured(0L, ExecutionMetrics(Duration.Zero, None, 0L, 0L, 0L, 0L, false))
   }
 }

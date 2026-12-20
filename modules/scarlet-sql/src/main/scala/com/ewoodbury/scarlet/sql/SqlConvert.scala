@@ -81,13 +81,32 @@ private object SqlConvert:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
     SqlSubstring.parse(statement) match
-      case plain: PlainSelect => convert(plain, tables)
-      case set: SetOperationList => SqlUnion(set, tables)
+      case plain: PlainSelect => convert(plain, tables, explainOnly = false)
+      case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
       case other => unsupported(other)
+
+  /**
+   * The rows `explain` describes for a statement: the same conversion with the scalar branches
+   * deferred to the rows they would fold, so no action runs. A statement whose result is a scalar
+   * describes the plan of the rows the aggregate reads.
+   */
+  private[sql] def explainable(
+      statement: String,
+      tables: Map[String, DistCollection[WideRow]],
+  ): DistCollection[WideRow] =
+    val result = SqlSubstring.parse(statement) match
+      case plain: PlainSelect => convert(plain, tables, explainOnly = true)
+      case set: SetOperationList => SqlUnion(set, tables, explainOnly = true)
+      case other => unsupported(other)
+    SqlBind(result) match
+      case SqlResult.Rows(rows) => rows
+      case SqlResult.Value(_, _) =>
+        throw new IllegalArgumentException("explain does not compute a scalar")
 
   private[sql] def convert(
       plain: PlainSelect,
       tables: Map[String, DistCollection[WideRow]],
+      explainOnly: Boolean,
   ): SqlResult =
     val bound = SqlWith.bind(plain, tables)
     val joins = plain.getJoins
@@ -102,27 +121,34 @@ private object SqlConvert:
     val prepared =
       if grouped == null then
         if plain.getHaving != null then unsupported(plain.getHaving)
-        select(plain, scoped)
+        select(plain, scoped, explainOnly)
       else
         val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
         if ordinals.isEmpty then throw new IllegalArgumentException("a group needs a column")
         SqlGroup.prepare(plain, ordinals, exprs, keyed)
     SqlFinish.finish(plain, prepared)
 
-  private def select(plain: PlainSelect, frame: Frame): Prepared =
+  private def select(
+      plain: PlainSelect,
+      frame: Frame,
+      explainOnly: Boolean,
+  ): Prepared =
     val items = itemsOf(plain)
     if items.isEmpty then unsupported(plain)
     else if bareStar(items) then Prepared.Rows(frame.rows, starSpec(frame))
     else
       columnCount(items) match
         case Some(expr) =>
-          Prepared.Value(countPresent(expr, frame.copy(rows = SqlBind.prepare(frame.rows))))
-        case None => aggregates(plain, items, frame)
+          // Explain describes the rows the count reads; the fold is an action on them, not a node.
+          if explainOnly then Prepared.Rows(frame.rows, starSpec(frame))
+          else Prepared.Value(countPresent(expr, frame.copy(rows = SqlBind.prepare(frame.rows))))
+        case None => aggregates(plain, items, frame, explainOnly)
 
   private def aggregates(
       plain: PlainSelect,
       items: List[SelectItem[?]],
       frame: Frame,
+      explainOnly: Boolean,
   ): Prepared =
     val singleAggregate = items match
       case List(only) => aggregate(only)
@@ -139,9 +165,12 @@ private object SqlConvert:
             global(plain, frame)
           case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
           case kind =>
-            scalar(kind, frame) match
-              case value: SqlResult.Value => Prepared.Value(value)
-              case SqlResult.Rows(_) => unsupported(plain)
+            // Explain describes the rows the scalar folds; the fold is an action on them.
+            if explainOnly then Prepared.Rows(frame.rows, starSpec(frame))
+            else
+              scalar(kind, frame) match
+                case value: SqlResult.Value => Prepared.Value(value)
+                case SqlResult.Rows(_) => unsupported(plain)
       case None if items.forall(item => aggregate(item).isDefined) => global(plain, frame)
       case None if items.exists(item => aggregate(item).isDefined) =>
         throw new IllegalArgumentException("several aggregates need a group")

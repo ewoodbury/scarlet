@@ -75,11 +75,11 @@ private[sql] object SqlWith:
     val inner = select.getPlainSelect
     val nested = select.getSelect
     val result =
-      if inner != null then SqlConvert.convert(inner, tables)
+      if inner != null then SqlConvert.convert(inner, tables, explainOnly = false)
       else
         nested match
-          case set: SetOperationList => SqlUnion(set, tables)
-          case plain: PlainSelect => SqlConvert.convert(plain, tables)
+          case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
+          case plain: PlainSelect => SqlConvert.convert(plain, tables, explainOnly = false)
           case other => SqlConvert.unsupported(other)
     result match
       case SqlResult.Rows(rows) => rows

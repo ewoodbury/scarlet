@@ -1,9 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
+import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
 
-import com.ewoodbury.scarlet.columnar.PairStep
+import com.ewoodbury.scarlet.columnar.{CountingSink, PairStep}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Bridges the API to the execution engine. A bare source returns its partitions. Plans that
@@ -194,6 +196,53 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
+
+  def explain(plan: Plan[?]): String =
+    QueryExplain.of(plan, QueryContext.compatibility)
+
+  def collectMeasured[A](plan: Plan[A]): Measured[Seq[A]] =
+    runMeasured(plan)(query =>
+      val started = System.nanoTime()
+      val rows = executePartitions(plan, query).flatMap(_.data)
+      (rows, System.nanoTime() - started, Some(rows.size.toLong)),
+    )
+
+  def countMeasured[A](plan: Plan[A]): Measured[Long] =
+    runMeasured(plan)(query =>
+      val started = System.nanoTime()
+      val total = count(plan, query)
+      (total, System.nanoTime() - started, None),
+    )
+
+  /**
+   * One measured action: its own query context with its own metrics sink, so concurrent measured
+   * actions never mix numbers. The path is the planner's choice for the plan, the same decision
+   * [[QueryExplain]] reports; the counters come from the action's own sink; the peak is read
+   * before the job releases.
+   */
+  private def runMeasured[A](plan: Plan[?])(
+      body: QueryContext => (A, Long, Option[Long]),
+  ): Measured[A] =
+    QueryContext.run(QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)) {
+      query =>
+        val columnar = PhysicalPlanner.lower(plan, query).isDefined
+        val ran = body(query)
+        val sink = query.dedicatedMetrics match
+          case Some(counting: CountingSink) => Some(counting)
+          case _ => None
+        Measured(
+          ran._1,
+          ExecutionMetrics(
+            wallTime = FiniteDuration(ran._2, NANOSECONDS),
+            outputRows = ran._3,
+            peakAccountedBytes = query.memory.highWaterBytes,
+            spillFileCount = sink.fold(0L)(_.spillFileCount),
+            spillByteCount = sink.fold(0L)(_.spillByteCount),
+            publishedBatches = sink.fold(0L)(_.batchCount),
+            columnarPath = columnar,
+          ),
+        )
+    }
 
   /** A typed aggregate, sort, distinct, union, picked project, or slot filter. */
   private def typedColumnar(rel: Rel): Boolean = rel match

@@ -80,6 +80,25 @@ trait ExecutionService {
    * Executes a plan and returns the first n results.
    */
   def take[A](plan: Plan[A], n: Int): Seq[A]
+
+  /**
+   * Returns the stable, readable description of what `plan` will run: the plan, the path the
+   * planner chooses for it (columnar with its physical operator tree, or row fallback with the
+   * refusal reason), without executing any action.
+   */
+  def explain(plan: Plan[?]): String
+
+  /**
+   * Executes a plan like [[execute]] and returns the rows together with the metrics of the run.
+   * The run gets its own metrics sink, so concurrent measured actions never mix numbers.
+   */
+  def collectMeasured[A](plan: Plan[A]): Measured[Seq[A]]
+
+  /**
+   * Counts a plan like [[count]] and returns the count together with the metrics of the run.
+   * `outputRows` is `None`: the action returns a scalar, not rows.
+   */
+  def countMeasured[A](plan: Plan[A]): Measured[Long]
 }
 
 /**
@@ -174,6 +193,24 @@ object ExecutionService {
     }
 
     def take[A](plan: Plan[A], n: Int): Seq[A] = {
+      throw new UnsupportedOperationException(
+        "No execution service registered. Please ensure the execution module is properly initialized.",
+      )
+    }
+
+    def explain(plan: Plan[?]): String = {
+      throw new UnsupportedOperationException(
+        "No execution service registered. Please ensure the execution module is properly initialized.",
+      )
+    }
+
+    def collectMeasured[A](plan: Plan[A]): Measured[Seq[A]] = {
+      throw new UnsupportedOperationException(
+        "No execution service registered. Please ensure the execution module is properly initialized.",
+      )
+    }
+
+    def countMeasured[A](plan: Plan[A]): Measured[Long] = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )

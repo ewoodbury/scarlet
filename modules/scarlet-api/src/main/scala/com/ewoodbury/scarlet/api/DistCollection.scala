@@ -900,11 +900,47 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection.service.execute(this.plan)
 
   /**
+   * Action: like [[collect]], but the action runs under per-query `options` — a memory limit,
+   * spill caps, a timeout, and a cooperative cancellation token. The options apply to this action
+   * only and never mutate the process conf; workers inherit them.
+   */
+  def collect(options: QueryOptions): Iterable[A] =
+    QueryOptions.using(options)(DistCollection.service.execute(this.plan))
+
+  /**
    * Action: Executes the plan and returns the count of elements. This triggers computation. A
    * columnar plan counts column lengths and does not build a `Seq`.
    */
   def count(): Long =
     DistCollection.service.count(this.plan)
+
+  /** Action: like [[count]], but the action runs under per-query `options`. */
+  def count(options: QueryOptions): Long =
+    QueryOptions.using(options)(DistCollection.service.count(this.plan))
+
+  /**
+   * Introspection: Returns the stable, readable description of what this collection will run — the
+   * plan, and the path the planner chooses for it (columnar with its physical operator tree, or
+   * row fallback with the refusal reason). This executes nothing: no action runs and no user
+   * function is called.
+   */
+  def explain(): String =
+    DistCollection.service.explain(this.plan)
+
+  /**
+   * Action: like [[collect]], but returns the rows together with the metrics of the run that
+   * produced them. The run gets its own metrics sink, so concurrent measured actions never mix
+   * numbers.
+   */
+  def collectMeasured(): Measured[Iterable[A]] =
+    DistCollection.service.collectMeasured(this.plan)
+
+  /**
+   * Action: like [[count]], but returns the count together with the metrics of the run. The action
+   * returns a scalar, so `outputRows` is `None`.
+   */
+  def countMeasured(): Measured[Long] =
+    DistCollection.service.countMeasured(this.plan)
 
   /**
    * Action: Sums an `Int` collection as a `Long`, a `Long` collection as a `Long`, or a `Double`
