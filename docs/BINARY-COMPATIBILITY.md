@@ -38,15 +38,20 @@ Three categories:
   receives: `ScarletConf`, `QueryOptions`, `ExecutionMetrics`, `Measured`, `WideRow`,
   `WideColumns`, `WideInput`, `Cell`, `ColumnField`, `ColumnKind`, `ElemKind`, the expression,
   join, sort, aggregate, text, and window types, the typed column builders, `CancellationToken`,
-  `RetryPolicy`, and the public exceptions.
+  `RetryPolicy`, and the public exceptions. Also `ColumnarBatch` and `ColumnarCursor`, the public
+  columnar result path since #984 — `collectColumns` returns `Vector[ColumnarBatch]` and
+  `openColumns` returns a `ColumnarCursor`
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:35`,
+  `:44`, `:51`) — and `ScarletRuntime`, the process-default runtime facade object
+  (`ScarletRuntime.get` and `.set`, `ScarletRuntime.scala:73`, `:78`), not an SPI trait.
 - **(b) SPI traits meant for outside implementation.** `ExecutionService` (core);
-  `TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`, `ScarletRuntime`, and
-  `RunnableTask` (runtime); `DistCollection.SumOf` (api); and the public IDs `ShuffleId`,
-  `PartitionId`, and `BroadcastId` that the SPI signatures name.
+  `TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`, and `RunnableTask`
+  (runtime); `DistCollection.SumOf` (api); and the public IDs `ShuffleId`, `PartitionId`, and
+  `BroadcastId` that the SPI signatures name.
 - **(c) Public but implementation-facing.** `Plan`, `Rel`, `Expr`, `Partition`, `JobScope`,
-  `WorkerLocals`, `ColumnarBatch`, `ColumnarCursor`, `MorselExecutor`, `MorselExecutors`,
-  `ExecutionModuleInit`, and the rest of the `scarlet-core` types: public because the plan model,
-  the columnar result path, and the module wiring are exposed, but not a stable embedder surface.
+  `WorkerLocals`, `MorselExecutor`, `MorselExecutors`, `ExecutionModuleInit`, and the rest of the
+  `scarlet-core` types: public because the plan model and the module wiring are exposed, but not a
+  stable embedder surface.
 
 The aim within 0.1.x: patch releases keep categories (a) and (b) source- and binary-compatible;
 category (c) types follow the minor-release rules. Whether (c) deserves any stronger guarantee is
