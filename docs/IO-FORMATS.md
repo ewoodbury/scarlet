@@ -168,7 +168,7 @@ it closes the file at the end of the file and on `close`, and a decode failure c
 ### Row-group filter pushdown
 
 `RowGroupFilter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:194-215`)
-is a public predicate for `read` and `batches`: `IntRange(column, low, high)` keeps a group only
+is a public predicate for `read` (`batches` takes no filter): `IntRange(column, low, high)` keeps a group only
 when its integer-like column can hold a value in `[low, high]`, and `NotNull(column)` keeps a group
 only when its column is not entirely null. The constructors are `RowGroupFilter.between(column,
 low, high)` and `RowGroupFilter.notNull(column)`
@@ -359,7 +359,7 @@ val schema = Vector(
   ColumnField("name", ColumnKind.Utf8),
 )
 // Explicit schema only: no header, no inference.
-val rows = NdjsonReader.read(path, schema).collect()
+val rows = NdjsonReader.read(path, schema)
 NdjsonWriter.write(rows, path)
 ```
 
