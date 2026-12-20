@@ -1,0 +1,129 @@
+package com.ewoodbury.scarlet.parquet
+
+import java.io.RandomAccessFile
+import java.nio.file.Path
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideRow}
+
+/**
+ * The Parquet file reader. `read` materializes the whole file into a `DistCollection[WideRow]`;
+ * `batches` yields one column batch per row group through an [[ParquetBatches]] iterator, so
+ * memory stays bounded by the largest row group.
+ *
+ * The reader maps a file's flat schema onto the declared
+ * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
+ * must agree, decimals down to precision and scale. It reads uncompressed files with PLAIN or
+ * RLE_DICTIONARY values and v1 data pages; compressed files, v2 pages, dictionary-encoded files
+ * with other encodings, nested schemas, and DATE, TIMESTAMP, or INT96 columns are refused by name.
+ * An optional [[RowGroupFilter]] skips row groups whose statistics prove they hold no matching
+ * rows, which never changes the result — a group is read whenever the file does not prove it
+ * empty.
+ */
+object ParquetReader:
+
+  def read(
+      path: Path,
+      schema: Vector[ColumnField],
+      numPartitions: Int = 1,
+      projection: Option[Vector[String]] = None,
+      filter: Option[RowGroupFilter] = None,
+  ): DistCollection[WideRow] =
+    require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
+    val file = open(path)
+    try
+      val meta = ParquetMeta.readFooter(file)
+      validate(meta.leaves, schema)
+      filter.foreach(RowGroupFilter.requireKnown(_, schema))
+      val indices = projected(schema, projection)
+      val schemaArray = schema.toArray
+      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index)))
+      val reader = new ParquetFileReader(path, file, meta)
+      (0 until reader.groupCount).foreach { group =>
+        if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
+      }
+      DistCollection.ofColumns(buffers.map(_.input), numPartitions)
+    finally file.close()
+
+  /** A row group is read unless the filter's statistics prove it holds no matching rows. */
+  private def groupKept(
+      filter: Option[RowGroupFilter],
+      reader: ParquetFileReader,
+      group: Int,
+  ): Boolean = filter match
+    case None => true
+    case Some(predicate) =>
+      reader.statisticsOf(group).find(_.name == predicate.columnName) match
+        case Some(stats) => predicate.mayMatch(stats)
+        case None => true
+
+  /** Opens `path` for chunked reads; one [[ParquetBatches]] per row group, in file order. */
+  def batches(
+      path: Path,
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]] = None,
+  ): ParquetBatches =
+    val file = open(path)
+    try
+      val meta = ParquetMeta.readFooter(file)
+      validate(meta.leaves, schema)
+      val indices = projected(schema, projection)
+      new ParquetBatches(new ParquetFileReader(path, file, meta), schema, indices)
+    catch
+      case error: RuntimeException =>
+        file.close()
+        throw error
+
+  private def open(path: Path): RandomAccessFile =
+    val file = new RandomAccessFile(path.toFile, "r")
+    file
+
+  /** The file's leaves must match the declared schema positionally, name and kind alike. */
+  private def validate(leaves: Vector[LeafSchema], schema: Vector[ColumnField]): Unit =
+    if leaves.length != schema.length then
+      throw new IllegalArgumentException(
+        s"the file has ${leaves.length} columns, the schema declares ${schema.length}",
+      )
+    leaves.zip(schema).zipWithIndex.foreach { case ((leaf, field), index) =>
+      if leaf.name != field.name then
+        throw new IllegalArgumentException(
+          s"column $index is '${leaf.name}' in the file, the schema expects '${field.name}'",
+        )
+      val fileKind = leaf.kind
+      if fileKind != field.kind then
+        throw new IllegalArgumentException(
+          s"column '${field.name}' is ${describe(fileKind)} in the file, the schema expects " +
+            s"${describe(field.kind)}",
+        )
+    }
+
+  /**
+   * Kinds name themselves the way the writer's refusals do, so a mismatch reads the same either
+   * way around: a decimal's precision and scale sit behind a comma and a space.
+   */
+  private def describe(kind: ColumnKind): String = kind match
+    case ColumnKind.Decimal(precision, scale) => s"Decimal($precision, $scale)"
+    case ColumnKind.Int32 => "Int32"
+    case ColumnKind.Int64 => "Int64"
+    case ColumnKind.Float64 => "Float64"
+    case ColumnKind.Bool => "Bool"
+    case ColumnKind.Utf8 => "Utf8"
+    case ColumnKind.Float32 => "Float32"
+
+  /** The leaf indices to read, in projection order; names must exist and not repeat. */
+  private def projected(
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
+  ): Vector[Int] =
+    projection match
+      case None => schema.indices.toVector
+      case Some(names) =>
+        names.foreach { name =>
+          if !schema.exists(_.name == name) then
+            throw new IllegalArgumentException(s"projection column '$name' is not in the schema")
+        }
+        if names.distinct.length != names.length then
+          throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
+        names.map(name => schema.indexWhere(_.name == name))
+
+end ParquetReader

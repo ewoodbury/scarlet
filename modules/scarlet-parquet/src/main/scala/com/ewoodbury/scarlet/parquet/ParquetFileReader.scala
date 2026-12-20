@@ -1,0 +1,392 @@
+package com.ewoodbury.scarlet.parquet
+
+import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
+
+/**
+ * The Parquet file behind [[ParquetReader]]: one random-access handle, the decoded footer, and the
+ * row-group decoder. A row group decodes column chunk by column chunk, one page at a time,
+ * straight into the caller's column buffers, so memory is bounded by the row group and the page,
+ * never by the file. Dictionary pages decode once per chunk; definition levels split nulls from
+ * values in one interleaved pass, so null slots land in row order; only uncompressed chunks read.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private[parquet] final class ParquetFileReader(
+    val path: java.nio.file.Path,
+    val file: RandomAccessFile,
+    val meta: ParquetMeta.FileMeta,
+):
+  private val groupArray: Array[ParquetMeta.RowGroupMeta] = meta.rowGroups.toArray
+  private val leafArray: Array[LeafSchema] = meta.leaves.toArray
+  private val chunkArrays: Array[Array[ParquetMeta.ColumnChunkMeta]] =
+    meta.rowGroups.map(_.chunks.toArray).toArray
+
+  def groupCount: Int = groupArray.length
+
+  def numRows(groupIndex: Int): Long = groupArray(groupIndex).numRows
+
+  /** Reads one row group's columns, by leaf index, into the caller's buffers. */
+  def readRowGroup(
+      groupIndex: Int,
+      leafIndices: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+  ): Unit =
+    leafIndices.zip(buffers).foreach { (leafIndex, buffer) =>
+      val chunk = chunkArrays(groupIndex)(leafIndex)
+      val leaf = leafArray(leafIndex)
+      if chunk.codec != ParquetFormat.Uncompressed then
+        throw new IllegalArgumentException(
+          s"row group $groupIndex, column '${leaf.name}': compression codec ${chunk.codec} " +
+            "is not supported; this reader reads uncompressed Parquet",
+        )
+      readChunk(groupIndex, chunk, leaf, buffer)
+    }
+
+  /**
+   * The statistics of one row group's columns, in leaf order, for filter pushdown. Integer-like
+   * columns (INT32, INT64, decimals) carry the min/max bound as a long; other kinds carry none, so
+   * a filter never skips a group on a bound the file does not really give.
+   */
+  def statisticsOf(groupIndex: Int): Vector[ColumnStatistics] =
+    groupArray(groupIndex).chunks.zip(leafArray.toVector).map { (chunk, leaf) =>
+      val stats = chunk.statistics
+      ColumnStatistics(
+        leaf.name,
+        groupArray(groupIndex).numRows,
+        stats.flatMap(_.nullCount),
+        stats.flatMap(_.minBytes).flatMap(bytes => boundOf(leaf, bytes)),
+        stats.flatMap(_.maxBytes).flatMap(bytes => boundOf(leaf, bytes)),
+      )
+    }
+
+  def close(): Unit = file.close()
+
+  /** The statistics bound of an integer-like column; other kinds and short byte runs give none. */
+  private def boundOf(leaf: LeafSchema, bytes: Array[Byte]): Option[Long] =
+    leaf.physical match
+      case ParquetFormat.TypeInt32 =>
+        if bytes.length < 4 then None
+        else
+          Some(
+            (bytes(0) & 0xff) | ((bytes(1) & 0xff) << 8) |
+              ((bytes(2) & 0xff) << 16) | ((bytes(3) & 0xff) << 24),
+          )
+      case ParquetFormat.TypeInt64 =>
+        if bytes.length == 0 then None
+        else
+          var value = 0L
+          var b = 0
+          while b < math.min(8, bytes.length) do
+            value |= (bytes(b) & 0xff).toLong << (8 * b)
+            b += 1
+          Some(value)
+      case ParquetFormat.TypeFixed =>
+        if bytes.isEmpty || bytes.length > 8 then None
+        else Some(PlainCodecs.readFixedLong(new Cursor(bytes, 0), bytes.length))
+      case _ => None
+
+  private val HeaderWindow = 1 << 16
+
+  private def readChunk(
+      groupIndex: Int,
+      chunk: ParquetMeta.ColumnChunkMeta,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+  ): Unit =
+    val where = s"row group $groupIndex, column '${leaf.name}'"
+    val before = buffer.rows
+    var offset = chunk.dictionaryPageOffset.getOrElse(chunk.dataPageOffset)
+    val advertised = chunk.totalCompressedSize
+    val chunkEnd = if advertised > 0 then offset + advertised else file.length()
+    var dictionary = Option.empty[Dictionary]
+    var remaining = chunk.numValues
+    while remaining > 0 do
+      if offset >= chunkEnd then
+        throw new IllegalArgumentException(
+          s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
+        )
+      file.seek(offset)
+      val window = new Array[Byte](math.min(HeaderWindow, (chunkEnd - offset).toInt))
+      val read = file.read(window)
+      if read < window.length then
+        throw new IllegalArgumentException(s"$where: the file ends inside a page header")
+      val header = ParquetMeta.parsePageHeader(ThriftReader(window))
+      if header.headerBytes > read then
+        throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
+      file.seek(offset + header.headerBytes)
+      val page = new Array[Byte](header.compressedSize)
+      val pageRead = file.read(page)
+      if pageRead != header.compressedSize then
+        throw new IllegalArgumentException(s"$where: the file ends inside a page")
+      header.pageType match
+        case ParquetFormat.DictionaryPage =>
+          dictionary = Some(readDictionary(where, leaf, page, header.numValues))
+        case ParquetFormat.DataPage =>
+          readDataPage(where, leaf, buffer, page, header, dictionary)
+          remaining -= header.numValues
+        case ParquetFormat.DataPageV2 =>
+          throw new IllegalArgumentException(s"$where: v2 data pages are not supported")
+        case ParquetFormat.IndexPage =>
+          throw new IllegalArgumentException(
+            s"$where: an index page appears before the data pages",
+          )
+        case other =>
+          throw new IllegalArgumentException(s"$where: page type $other is not supported")
+      offset = offset + header.headerBytes + header.compressedSize
+
+    if buffer.rows - before != chunk.numValues.toInt then
+      throw new IllegalArgumentException(
+        s"$where: the chunk decoded ${buffer.rows - before} values, its metadata advertises " +
+          s"${chunk.numValues}",
+      )
+
+  /** The dictionary page's values, PLAIN-encoded per the physical type. */
+  private def readDictionary(
+      where: String,
+      leaf: LeafSchema,
+      page: Array[Byte],
+      entries: Int,
+  ): Dictionary =
+    val cursor = Cursor(page, 0)
+    leaf.physical match
+      case ParquetFormat.TypeInt32 =>
+        val values = new Array[Long](entries)
+        var at = 0
+        PlainCodecs.readInt32(cursor, entries, v => { values(at) = v.toLong; at += 1 })
+        Dictionary.Ints(values)
+      case ParquetFormat.TypeInt64 =>
+        val values = new Array[Long](entries)
+        var at = 0
+        PlainCodecs.readInt64(cursor, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Ints(values)
+      case ParquetFormat.TypeDouble =>
+        val values = new Array[Double](entries)
+        var at = 0
+        PlainCodecs.readDouble(cursor, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Doubles(values)
+      case ParquetFormat.TypeFloat =>
+        val values = new Array[Float](entries)
+        var at = 0
+        PlainCodecs.readFloat(cursor, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Floats(values)
+      case ParquetFormat.TypeBoolean =>
+        val values = new Array[Boolean](entries)
+        var at = 0
+        PlainCodecs.readBool(cursor, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Bools(values)
+      case ParquetFormat.TypeByteArray =>
+        val values = new Array[Array[Byte]](entries)
+        var at = 0
+        PlainCodecs.readByteArray(cursor, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Texts(values)
+      case other =>
+        throw new IllegalArgumentException(
+          s"$where: dictionary entries of physical type $other are not supported",
+        )
+
+  /**
+   * One data page: definition levels first (when the leaf is optional), then the values, and the
+   * two interleave into the buffer in one pass so null slots land in row order.
+   */
+  private def readDataPage(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      page: Array[Byte],
+      header: ParquetMeta.PageHeaderInfo,
+      dictionary: Option[Dictionary],
+  ): Unit =
+    val count = header.numValues
+    if count > 0 then
+      val levels = new Array[Int](count)
+      var valueStart = 0
+      if leaf.optional then
+        var at = 0
+        // Data page v1 length-prefixes the definition-level section: four little-endian bytes of
+        // byte count, then the RLE/bit-packed hybrid runs. The bit width is not stored; it is the
+        // schema's maximum definition level, one for a flat optional leaf.
+        val defLength = Cursor(page, 0).littleEndian(4).toInt
+        if defLength < 0 || 4 + defLength > page.length then
+          throw new IllegalArgumentException(
+            s"$where: the definition-level section claims $defLength bytes, past the end of the page",
+          )
+        val _ = Rle.decode(page, 4, count, 1, v => { levels(at) = v; at += 1 })
+        valueStart = 4 + defLength
+      else java.util.Arrays.fill(levels, 1)
+      val nonNull = levels.count(_ == 1)
+      header.encoding match
+        case ParquetFormat.Plain =>
+          leaf.physical match
+            case ParquetFormat.TypeBoolean =>
+              // Boolean PLAIN packs bits; decode the run into its own array first.
+              val values = new Array[Boolean](nonNull)
+              var at = 0
+              val cursor = Cursor(page, valueStart)
+              PlainCodecs.readBool(cursor, nonNull, v => { values(at) = v; at += 1 })
+              var slot = 0
+              walkLevels(buffer, levels) {
+                addBool(where, buffer, values(slot))
+                slot += 1
+              }
+            case _ =>
+              val cursor = Cursor(page, valueStart)
+              walkLevels(buffer, levels) { decodeOne(where, leaf, buffer, cursor) }
+        case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
+          val dict = dictionary.getOrElse(
+            throw new IllegalArgumentException(
+              s"$where: a dictionary-encoded page has no dictionary",
+            ),
+          )
+          // Dictionary indices are RLE/bit-packed hybrid runs prefixed by one byte holding
+          // their bit width; it is not derived from the dictionary size.
+          if nonNull > 0 && valueStart >= page.length then
+            throw new IllegalArgumentException(
+              s"$where: a dictionary-encoded page ends before its index bit-width byte",
+            )
+          val indexWidth = if nonNull > 0 then page(valueStart) & 0xff else 0
+          if indexWidth > 32 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index bit width $indexWidth is above 32",
+            )
+          val indices = new Array[Int](nonNull)
+          var emitted = 0
+          val _ = Rle.decode(
+            page,
+            valueStart + 1,
+            nonNull,
+            indexWidth,
+            index =>
+              if index < 0 || index >= dict.size then
+                throw new IllegalArgumentException(
+                  s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
+                )
+              indices(emitted) = index
+              emitted += 1,
+          )
+          var slot = 0
+          walkLevels(buffer, levels) {
+            addFromDictionary(where, leaf, buffer, dict, indices(slot))
+            slot += 1
+          }
+        case other =>
+          throw new IllegalArgumentException(
+            s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
+              "RLE_DICTIONARY pages",
+          )
+
+  /** Walks the definition levels: absent levels add null slots, present levels run `present`. */
+  private def walkLevels(buffer: ColumnBuffer, levels: Array[Int])(present: => Unit): Unit =
+    levels.foreach { level =>
+      if level == 0 then buffer.addAbsent()
+      else present
+    }
+
+  /** One PLAIN value of the leaf's physical type, straight into the buffer. */
+  private def decodeOne(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      cursor: Cursor,
+  ): Unit =
+    leaf.physical match
+      case ParquetFormat.TypeInt32 => addInt(where, buffer, cursor.littleEndian(4).toInt)
+      case ParquetFormat.TypeInt64 => addLong(where, buffer, cursor.littleEndian(8))
+      case ParquetFormat.TypeDouble =>
+        addDouble(where, buffer, java.lang.Double.longBitsToDouble(cursor.littleEndian(8)))
+      case ParquetFormat.TypeFloat =>
+        addFloat(where, buffer, java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt))
+      case ParquetFormat.TypeBoolean =>
+        throw new IllegalArgumentException(
+          s"$where: BOOLEAN values decode through the bit-packed pass",
+        )
+      case ParquetFormat.TypeByteArray =>
+        val length = cursor.littleEndian(4).toInt
+        val bytes =
+          java.util.Arrays.copyOfRange(cursor.bytes, cursor.position, cursor.position + length)
+        cursor.advance(length)
+        addText(where, buffer, new String(bytes, StandardCharsets.UTF_8))
+      case ParquetFormat.TypeFixed =>
+        val byteLength = leaf.typeLength.getOrElse(
+          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
+        )
+        addLong(where, buffer, PlainCodecs.readFixedLong(cursor, byteLength))
+      case other =>
+        throw new IllegalArgumentException(
+          s"$where: PLAIN values of physical type $other are not supported",
+        )
+
+  private def addFromDictionary(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      dict: Dictionary,
+      index: Int,
+  ): Unit =
+    (leaf.physical, dict) match
+      case (ParquetFormat.TypeInt32, Dictionary.Ints(values)) =>
+        addInt(where, buffer, values(index).toInt)
+      case (ParquetFormat.TypeInt64, Dictionary.Ints(values)) =>
+        addLong(where, buffer, values(index))
+      case (ParquetFormat.TypeDouble, Dictionary.Doubles(values)) =>
+        addDouble(where, buffer, values(index))
+      case (ParquetFormat.TypeFloat, Dictionary.Floats(values)) =>
+        addFloat(where, buffer, values(index))
+      case (ParquetFormat.TypeBoolean, Dictionary.Bools(values)) =>
+        addBool(where, buffer, values(index))
+      case (ParquetFormat.TypeByteArray, Dictionary.Texts(values)) =>
+        addText(where, buffer, new String(values(index), StandardCharsets.UTF_8))
+      case _ =>
+        throw new IllegalArgumentException(
+          s"$where: the dictionary kind does not match the leaf's physical type",
+        )
+
+  private def addInt(where: String, buffer: ColumnBuffer, value: Int): Unit =
+    buffer match
+      case typed: Int32Buffer => typed.add(value)
+      case typed: DecimalBuffer => typed.add(value.toLong)
+      case _ =>
+        throw new IllegalArgumentException(s"$where: INT32 data meets ${buffer.name}'s kind")
+
+  private def addLong(where: String, buffer: ColumnBuffer, value: Long): Unit =
+    buffer match
+      case typed: Int64Buffer => typed.add(value)
+      case typed: DecimalBuffer => typed.add(value)
+      case _ =>
+        throw new IllegalArgumentException(s"$where: INT64 data meets ${buffer.name}'s kind")
+
+  private def addDouble(where: String, buffer: ColumnBuffer, value: Double): Unit = buffer match
+    case typed: Float64Buffer => typed.add(value)
+    case _ =>
+      throw new IllegalArgumentException(s"$where: DOUBLE data meets ${buffer.name}'s kind")
+
+  private def addFloat(where: String, buffer: ColumnBuffer, value: Float): Unit = buffer match
+    case typed: Float32Buffer => typed.add(value)
+    case _ => throw new IllegalArgumentException(s"$where: FLOAT data meets ${buffer.name}'s kind")
+
+  private def addBool(where: String, buffer: ColumnBuffer, value: Boolean): Unit = buffer match
+    case typed: BoolBuffer => typed.add(value)
+    case _ =>
+      throw new IllegalArgumentException(s"$where: BOOLEAN data meets ${buffer.name}'s kind")
+
+  private def addText(where: String, buffer: ColumnBuffer, value: String): Unit = buffer match
+    case typed: Utf8Buffer => typed.add(value)
+    case _ =>
+      throw new IllegalArgumentException(s"$where: BYTE_ARRAY data meets ${buffer.name}'s kind")
+
+end ParquetFileReader
+
+/** The decoded dictionary page values, by physical kind. */
+private[parquet] enum Dictionary:
+  case Ints(values: Array[Long])
+  case Doubles(values: Array[Double])
+  case Floats(values: Array[Float])
+  case Bools(values: Array[Boolean])
+  case Texts(values: Array[Array[Byte]])
+
+  def size: Int = this match
+    case Ints(values) => values.length
+    case Doubles(values) => values.length
+    case Floats(values) => values.length
+    case Bools(values) => values.length
+    case Texts(values) => values.length
+end Dictionary

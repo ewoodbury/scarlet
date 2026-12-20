@@ -1,0 +1,161 @@
+package com.ewoodbury.scarlet.parquet
+
+import java.nio.file.{Files, Path}
+
+import org.scalatest.BeforeAndAfterEach
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput, WideRow}
+import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+
+/**
+ * Pins the row-group filter: the statistics predicates unit by unit (a group is skipped only
+ * when its statistics prove it empty, never on a bound the file does not give), the smart
+ * constructors' validation, and end to end — a skipped group's rows are exactly the rows a
+ * post-read group filter would drop, and a filter on one column works while projecting another.
+ */
+class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+
+  private val idSchema = Vector(ColumnField("id", ColumnKind.Int32))
+
+  "an IntRange predicate" should "keep a group whose bounds overlap the range" in {
+    val stats = ColumnStatistics("id", 100, None, Some(1L), Some(100L))
+    RowGroupFilter.IntRange("id", 50, 60).mayMatch(stats) shouldBe true
+    RowGroupFilter.IntRange("id", 101, 200).mayMatch(stats) shouldBe false
+    RowGroupFilter.IntRange("id", -200, -101).mayMatch(stats) shouldBe false
+  }
+
+  it should "keep a group whose bounds the file does not give" in {
+    val stats = ColumnStatistics("id", 100, Some(0L), None, None)
+    RowGroupFilter.IntRange("id", 50, 60).mayMatch(stats) shouldBe true
+  }
+
+  it should "skip an entirely null group" in {
+    val stats = ColumnStatistics("id", 100, Some(100L), None, None)
+    RowGroupFilter.IntRange("id", 50, 60).mayMatch(stats) shouldBe false
+    RowGroupFilter.notNull("id").mayMatch(stats) shouldBe false
+  }
+
+  it should "keep a NotNull group that holds any value, and skip one that holds none" in {
+    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, Some(40L), None, None)) shouldBe true
+    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, None, None, None)) shouldBe true
+    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, Some(100L), None, None)) shouldBe false
+  }
+
+  it should "keep every group when it names another column" in {
+    val stats = ColumnStatistics("other", 100, Some(100L), Some(1L), Some(1L))
+    RowGroupFilter.IntRange("id", 50, 60).mayMatch(stats) shouldBe true
+    RowGroupFilter.notNull("id").mayMatch(stats) shouldBe true
+  }
+
+  "the filter constructors" should "validate their bounds and columns" in {
+    RowGroupFilter.between("id", 1, 10) shouldBe RowGroupFilter.IntRange("id", 1, 10)
+    RowGroupFilter.notNull("id") shouldBe RowGroupFilter.NotNull("id")
+    intercept[IllegalArgumentException](RowGroupFilter.between("id", 10, 1)).getMessage should
+      include("above the high bound")
+    RowGroupFilter.requireKnown(RowGroupFilter.notNull("id"), idSchema)
+    val unknown = intercept[IllegalArgumentException](
+      RowGroupFilter.requireKnown(RowGroupFilter.notNull("nope"), idSchema),
+    )
+    unknown.getMessage should include("not in the schema")
+  }
+
+  "a filtered read" should "skip only the groups the statistics prove empty, keeping whole groups" in {
+    val rows = (1 to 200).toArray
+    val data = DistCollection.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    withTempPath { path =>
+      ParquetWriter.write(data, path, rowGroupRows = 100)
+      // Groups: ids 1..100 (max 100 < 150, skipped) and 101..200 (kept whole, even below 150).
+      val filtered = ParquetReader.read(
+        path,
+        idSchema,
+        filter = Some(RowGroupFilter.IntRange("id", 150, 300)),
+      )
+      cellsOf(filtered) shouldBe (101 to 200).map(i => Vector(Cell.Int32(i))).toVector
+      val unfiltered = ParquetReader.read(path, idSchema)
+      cellsOf(unfiltered) shouldBe (1 to 200).map(i => Vector(Cell.Int32(i))).toVector
+    }
+  }
+
+  it should "skip an entirely null group with NotNull" in {
+    val ids = (1 to 200).toArray
+    val scores = Array.tabulate(200)(i => i.toDouble)
+    val present = Array.tabulate(200)(i => i >= 100)
+    val data = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", ids),
+        WideInput.nullableDoubles("score", scores, present),
+      ),
+      1,
+    )
+    val schema = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
+    withTempPath { path =>
+      ParquetWriter.write(data, path, rowGroupRows = 100)
+      val filtered = ParquetReader.read(
+        path,
+        schema,
+        filter = Some(RowGroupFilter.notNull("score")),
+      )
+      cellsOf(filtered).map(row => row.headOption) shouldBe (100 to 199).map(i =>
+        Option(Cell.Int32(i + 1)),
+      ).toVector
+    }
+  }
+
+  it should "filter on a column it does not project" in {
+    val rows = (1 to 200).toArray
+    val data = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", rows),
+        WideInput.strings("name", rows.map(i => s"name$i")),
+      ),
+      1,
+    )
+    val schema = Vector(
+      ColumnField("id", ColumnKind.Int32),
+      ColumnField("name", ColumnKind.Utf8),
+    )
+    withTempPath { path =>
+      ParquetWriter.write(data, path, rowGroupRows = 100)
+      val filtered = ParquetReader.read(
+        path,
+        schema,
+        projection = Some(Vector("name")),
+        filter = Some(RowGroupFilter.IntRange("id", 150, 300)),
+      )
+      cellsOf(filtered) shouldBe (101 to 200).map(i => Vector(Cell.Utf8(s"name$i"))).toVector
+    }
+  }
+
+  it should "keep every group when the range covers the file" in {
+    val rows = (1 to 50).toArray
+    val data = DistCollection.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    withTempPath { path =>
+      ParquetWriter.write(data, path, rowGroupRows = 10)
+      val filtered = ParquetReader.read(
+        path,
+        idSchema,
+        filter = Some(RowGroupFilter.IntRange("id", 0, 1000)),
+      )
+      cellsOf(filtered) shouldBe (1 to 50).map(i => Vector(Cell.Int32(i))).toVector
+    }
+  }
+
+  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+    collection.collect().map(_.cells).toVector
+
+  private def withTempPath(body: Path => Unit): Unit =
+    val dir = Files.createTempDirectory("scarlet-parquet-filter")
+    val file = dir.resolve("data.parquet")
+    try body(file)
+    finally
+      Files.deleteIfExists(file)
+      Files.deleteIfExists(dir)
+
+end TestParquetFilter
