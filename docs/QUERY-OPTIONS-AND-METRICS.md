@@ -183,7 +183,7 @@ dedicated `CountingSink`, so concurrent measured actions never mix counters
 | `columnarPath` | `Boolean` | none | Planner's choice: `true` when columnar lowering accepted the plan, `false` when it runs on rows; the same decision `explain` reports, not a trace of mid-run fallbacks | `ExecutionMetrics.scala:20-22`; `DefaultExecutionService.scala:343`, `:357` |
 | `queryId` | `String` | `""` | The run's query id in decimal, matching listener events; `""` only when metrics are built without a query context | `ExecutionMetrics.scala:23-25`, `:41`; `QueryContext.scala:155-156`; `DefaultExecutionService.scala:339`, `:358` |
 | `inputRows` | `Long` | `-1L` | Rows in the plan's leaf source partitions when the run started, summed across all sources (a join counts both sides); `-1` when not counted | `ExecutionMetrics.scala:26-28`, `:42`; `DefaultExecutionService.scala:103-120`, `:344`, `:359` |
-| `fallbackCount` | `Int` | `0` | Columnar kernels that refused at run time and fell back to rows; a plan routed to rows from the start contributes zero (and has `columnarPath = false`) | `ExecutionMetrics.scala:29-31`, `:43`; `QueryContext.scala:158-170`; `DefaultExecutionService.scala:360` |
+| `fallbackCount` | `Int` | `0` | Times the run noted a fallback to rows (the documented intent is columnar kernels that refused at run time; see the note below) | `ExecutionMetrics.scala:29-31`, `:43`; `QueryContext.scala:158-170`; `DefaultExecutionService.scala:360` |
 
 `inputRows` reads the source partition sizes when the run starts; for a non-materialized source
 partition that read iterates the partition, as the spill estimates do
@@ -210,14 +210,25 @@ events it needs (`QueryMetricsListener.scala:19-41`):
 | `onQueryStart(queryId: String)` | Every public action that runs | One action started under `queryId` | `QueryMetricsListener.scala:21-22`; `DefaultExecutionService.scala:41-43`, `:339-340` |
 | `onQueryEnd(queryId: String, metrics: ExecutionMetrics)` | Measured actions only (`collectMeasured`, `countMeasured`) | One measured action finished, with its full `ExecutionMetrics`, before the result is returned | `QueryMetricsListener.scala:24-28`; `DefaultExecutionService.scala:350-363` |
 | `onSpill(queryId: String, bytes: Long)` | Any action that published spill files | One call per action that spilled; `bytes` is everything that action's spill store published | `QueryMetricsListener.scala:30-34`; `DefaultExecutionService.scala:75-91`, `:349` |
-| `onFallback(queryId: String, reason: String)` | A columnar kernel refused at run time and the query fell back to rows | `reason` names the refused plan node; a plan the planner routed to rows from the start does not fire it | `QueryMetricsListener.scala:36-41`; `QueryContext.scala:167-170`; `DefaultExecutionService.scala:93-101` |
+| `onFallback(queryId: String, reason: String)` | A columnar kernel refused at run time and the query fell back to rows | `reason` names the refused plan node; the Scaladoc says a plan the planner routed to rows from the start does not fire it, but see the known gap below | `QueryMetricsListener.scala:36-41`; `QueryContext.scala:167-170`; `DefaultExecutionService.scala:93-101` |
 
 An unmeasured action reports its start, spill, and fallback events but no end event; only the
 measured actions build the full metrics value (`QueryMetricsListener.scala:9-12`). A plan the
 planner routed to rows from the start has `columnarPath = false` and contributes zero to
 `fallbackCount`, and does not fire `onFallback`; a mid-execution decline increments
 `fallbackCount` and fires `onFallback` (`QueryMetricsListener.scala:37-39`;
-`ExecutionMetrics.scala:20-31`). `explain()` and `Sql.explain` execute nothing, so they emit no
+`ExecutionMetrics.scala:20-31`).
+
+**Known gap on current `main`.** The count is taken whenever the typed executor declines a plan,
+and that includes plans the planner never accepted, so the Scaladoc rule does not hold for every
+shape. For example, `DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()` runs on
+rows from the start (`columnarPath = false`) but reports `fallbackCount = 1` and fires
+`onFallback` with reason `MapOp`; the null-pair `flatMap` plan does the same, while other
+row-path shapes such as `mapPartitions` and `sortBy` report zero. Do not treat
+`fallbackCount = 0` as proof that no plan ran on rows, or `fallbackCount > 0` as proof of a
+mid-execution refusal, until this is fixed.
+
+`explain()` and `Sql.explain` execute nothing, so they emit no
 events.
 
 The same `queryId` identifies the start, end, spill, fallback, and measured metrics of one run
