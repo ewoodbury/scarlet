@@ -12,8 +12,9 @@ module prefix are relative to `modules/scarlet-core/src/main/scala/com/ewoodbury
 
 ## Input: `WideInput` and its builders
 
-A `WideInput` is one named column: a `name`, a `length`, and the values as a private copy
-(`WideColumns.scala:85-88`). The sealed trait has seven kinds, matching `ColumnKind`
+A `WideInput` is one named column: a `name`, a `length`, and the values. The copying builders
+copy the arrays; the `owned*` builders take the caller's arrays without copying, under their
+ownership contract (`WideColumns.scala:81-88`). The sealed trait has seven kinds, matching `ColumnKind`
 (`WideSchema.scala:18-20`): `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, and
 `Decimal(precision, scale)`.
 
@@ -87,7 +88,8 @@ non-empty name and validates a decimal kind the same way (`WideSchema.scala:23-2
 
 `DistCollection.ofColumns(inputs, numPartitions)` builds the collection: each partition is a
 `WideColumns` slice of the same schema, including an empty slice, and the caller's arrays are
-copied by `WideInput` and not retained (`DistCollection.scala:627-634`,
+not retained: each partition slice copies its rows into new arrays
+(`WideColumns.scala:39-46`; `DistCollection.scala:627-634`,
 `DistCollectionSource.scala:80-86`). The split is deterministic and order-preserving: exactly
 `numPartitions` contiguous ranges, the first `length % numPartitions` ranges receive one extra
 index, and `numPartitions` must be positive (`Number of partitions must be positive.`,
