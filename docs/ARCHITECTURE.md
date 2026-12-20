@@ -1,9 +1,10 @@
 # Architecture
 
-Scarlet is a data processing engine inspired by Spark, written in Scala 3. It has a typed
-columnar path for selected plans, a wide-row path used by the column API and by SQL, and a
-row fallback, with type erasure confined to named boundaries. Current routing is in
-`docs/EXECUTION.md`. The target after the wide-fold is in `docs/PHYSICAL-V2.md`.
+Scarlet is a data processing engine inspired by Spark, written in Scala 3. It has one relational
+plan (`Rel`), one physical columnar planner and executor (`PhysicalPlanner` / `Executor`) for the
+shapes it accepts, and a row fallback (`RowBoundary` and the row stage engine) for plans it
+refuses, including arbitrary Scala lambdas. Type erasure is confined to named boundaries. Current
+routing is in `docs/EXECUTION.md`; the deferred target design is in `docs/PHYSICAL-V2.md`.
 
 ## Module layout
 
@@ -15,11 +16,17 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
 | `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends on `scarlet-api` and `scarlet-columnar`. |
+| `scarlet-io` | Optional streaming CSV and NDJSON readers and writers; JDK-only; depends on `scarlet-api` and `scarlet-core`; not a dependency of the umbrella `scarlet` artifact. |
+| `scarlet-bench` | Benchmark programs and studies; not published and not aggregated by `sbt test`. |
 | `scarlet-tests` | Aggregated ScalaTest suite (sequential by design; see Testing notes). |
+| `scarlet` | Umbrella artifact `"com.ewoodbury" %% "scarlet"`: no sources; its POM depends on `scarlet-api`, `scarlet-sql`, and `scarlet-execution`. |
 
 Dependency direction: `api -> core`; `sql -> api, columnar`; `execution -> api, core, runtime, columnar`;
-`runtime -> core`; `columnar` depends on `core` for `ScarletConf` and does not name `Plan`. The
-logical layer cannot name physical types — the split is enforced by the build.
+`runtime -> core`; `io -> api, core`; `tests -> api, execution, runtime, columnar, sql, io`;
+`bench -> tests` (test-only, not published); the umbrella `scarlet` -> `api, sql, execution` and not
+`io`, `bench`, or tests. `columnar` depends on `core` for `ScarletConf` and does not name `Plan`.
+The logical layer cannot name physical types — the split is enforced by the build. An optional
+`scarlet-parquet` module is planned upcoming work and is not yet on `main`.
 
 ## Logical vs physical
 
@@ -29,7 +36,7 @@ Two vocabularies, separated at the module level:
   `DistCollection` transformations only prepend nodes; nothing runs until an action.
 - **Physical** (`scarlet-execution`): `StageGraph` — stages, dependencies, shuffle boundaries.
   Narrow operations are fused into stages; wide operations become shuffle stages carrying a
-  structured `WideOp` record. `PhysicalPlanner` is the one planner: it lowers an eligible plan
+  structured `WideOp` record. `PhysicalPlanner` is the one physical columnar planner: it lowers an eligible plan
   to a separate `PhysicalOp` tree through the family planners `PlanNarrow`, `PlanJoin`,
   `PlanAggregate`, and `PlanSort` on the shared binder core `PlanInfo`, and `Executor`
   interprets that tree through the `Run*` files. Selection and fusion are documented under
@@ -45,10 +52,13 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 
 `Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
 does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
-`PhysicalPlanner`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
-project, compute, and limit tree, a group, a hash or broadcast join, a sort,
-and the set and window nodes) runs on `Executor` / `StageExecutor`, the
-only wide executor; a tree it does not accept is refused. A keyed group and a
+`PhysicalPlanner`, which lowers its `Rel` tree through `ColumnLower`. Every accepted wide
+physical tree (a narrow scan, filter, project, compute, and limit tree, a group, a hash or
+broadcast join, a sort, and the set and window nodes) runs on `Executor` / `StageExecutor`, the
+one physical columnar planner/executor; a tree it does not accept is refused. Refused plans,
+including arbitrary Scala lambdas, run on the row fallback: `RowBoundary` handles mixed
+row/column boundaries, and `DAGScheduler` / `StageBuilder` / `StageExecutor` handle fully refused
+plans. A keyed group and a
 hash join emit one partition per shuffle bucket. The staged keyed group uses
 the `HashExchange` bucket rule in memory and does not hash-exchange through
 the shuffle first. The staged hash join uses the `WideJoin` kernels and the
@@ -66,18 +76,20 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
+         Executor.act / PhysicalPlanner.accepted: lower and run an eligible typed or wide plan
          Plan.RelOp: PhysicalPlanner lowers the Rel tree and runs it on Executor
-         PhysicalPlanner.tryRun: lower and interpret an eligible plan
-         otherwise DAGScheduler.executePartitions
-       take:
-         PhysicalPlanner.tryTake: scan eligible partitions in order and decode their prefixes
-         otherwise row path
+         RowBoundary: decode a lowered child or one lowered join side, verify against rows, then
+           finish the row operator
+         otherwise row stage path: DAGScheduler.executePartitions
             -> StageBuilder.buildStageGraph
             -> TopologicalSort
             -> ExecutionPlanner.runStages
                  StageExecutor.getInputPartitions
                  StageExecutor.executeStage
                  ExecutionPlanner.writeShuffleIfNeeded
+       take:
+         Executor.act(Take): decode the prefix when the tree preserves partitions
+         otherwise RowBoundary.afterMiss or the row stage path
   -> final partitions, flattened only at the action boundary
 ```
 

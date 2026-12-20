@@ -17,19 +17,21 @@ DistCollection action or Sql.run
         v
 DefaultExecutionService
         |
-        +-- PhysicalPlanner.tryRun
-        |     typed plans  -> Executor.interpret (RunNarrow/RunAggregate/RunJoin/RunSort arms)
-        |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
-        |                      Executor / StageExecutor, the only wide
-        |                      executor; a tree it does not accept is refused.
-        |                      Hash join/group emit one partition per shuffle
-        |                      bucket; sort/limit gather.
+        +-- Executor.act / PhysicalPlanner.accepted
+        |     typed plans -> RunNarrow/RunAggregate/RunJoin/RunSort/RunAction arms
+        |     wide Rel    -> ColumnLower builds PhysicalOp.Wide* nodes;
+        |                    Executor / StageExecutor, the only wide executor;
+        |                    a tree it does not accept is refused.
+        |                    Hash join/group emit one partition per shuffle
+        |                    bucket; sort/limit gather.
         |
-        +-- wide special cases when tryRun misses
-        |     encode the row child once, then Executor (same as the hit)
-        |     refuse if that path cannot build a physical tree
+        +-- PhysicalPlanner.partitions / fallback for wide Rel misses
+        |     finish refused operators from rows, or lower a column scan built
+        |     from the child rows; refuse if no physical tree builds
         |
-        +-- MixedJoin / RowBoundary for some typed mixed plans
+        +-- RowBoundary for mixed row/column plans
+        |     decode a lowered child, verify it against the row executor, then
+        |     run the row operator; or decode one lowered join side
         |
         `-- otherwise DAGScheduler
               StageBuilder -> ExecutionPlanner -> StageExecutor
@@ -44,23 +46,26 @@ SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) an
 ## Typed path
 
 A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
-`reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` asks
-`PhysicalPlanner.tryRun`. On a hit, `PhysicalPlanner.lower` produces a `PhysicalOp` tree —
-the decision rows live in the family planners `PlanNarrow`, `PlanJoin`, `PlanAggregate`, and
-`PlanSort`, on the shared binder core `PlanInfo` — and `Executor` runs typed kernels in
-`scarlet-columnar` through `RunNarrow`, `RunAggregate`, `RunJoin`, `RunSort`, and `RunAction`
-(`RunCount` serves the count kernels). Narrow work is fused
-when the contract allows it. Parallelism on this path uses `MorselScheduler`, a
-process-wide lazy `ForkJoinPool` that is not shut down.
+`reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` calls `Executor.act` with a
+typed action (collect, count, sum, take, grouped sum). `Executor.act` lowers through
+`PhysicalPlanner.accepted` / `lower`, which produces a `PhysicalOp` tree — the decision rows live
+in the family planners `PlanNarrow`, `PlanJoin`, `PlanAggregate`, and `PlanSort`, on the shared
+binder core `PlanInfo` — and `Executor` runs typed kernels in `scarlet-columnar` through
+`RunNarrow`, `RunAggregate`, `RunJoin`, `RunSort`, and `RunAction`. Narrow work is fused when the
+contract allows it. Parallelism on this path uses `MorselScheduler`, a process-wide lazy
+`ForkJoinPool` that is not shut down.
 
-`lower` is all-or-nothing for a plan: a single unsupported node refuses the tree. Some
-actions (`tryTake`, `tryCount`, `tryGroupedSum`) have their own entry points.
+`lower` is all-or-nothing for a plan: a single unsupported node refuses the tree. Count, take,
+and grouped sum have their own action entries on `Executor.act`; a miss may still be handled by
+`RowBoundary` or the row path.
 
-A miss may still be handled by `RowBoundary` or `MixedJoin` (decode a lowered child and
-finish on rows when the decoded partitions match). Every other refused plan goes to
-`DAGScheduler`: `StageBuilder` compiles a `StageGraph`, `ExecutionPlanner` runs stages,
-and `LocalTaskScheduler` submits tasks on a fixed thread pool sized at construction.
-Details of that row scheduler are in `docs/DAGScheduler.md`.
+`RowBoundary` is the mixed row/column boundary: it decodes a lowered child and finishes the row
+operator when the decoded partitions match the row executor's rows, decodes one lowered side of
+a join and runs the join on rows when the decoded multiset matches, or splits `mapPartitions`
+and `take`/`count` after a columnar miss. Every other refused plan goes to `DAGScheduler`:
+`StageBuilder` compiles a `StageGraph`, `ExecutionPlanner` runs stages, and `LocalTaskScheduler`
+submits tasks on a fixed thread pool sized at construction. Details of that row scheduler are in
+`docs/DAGScheduler.md`.
 
 A typed `keys` or `values` is the one element `Rel` that is a project:
 `Rel.Project(Rel.ElemScan(), ..., Some(ColumnPick.Key | Value))` names the pair column and
@@ -99,21 +104,17 @@ order, not global first-seen order, on both the hit path and the miss path. A
 broadcast join, a global group with no key, a sort, and a limit still gather
 to one partition.
 
-When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
-of those misses, `DefaultExecutionService` and `MixedAction` run each row-only child
-in the same job, encode those rows to columns once, and finish the remaining wide
-operators on `Executor.partitions` — the same kernels as the hit path. `columnarExecution` being
-off does not block this path: `Executor` is called directly, not through
-`PhysicalPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
-a `Filter(Group(Map))` tree becomes one `Executor` call after the `Map` is encoded.
-When spill is on and a group bucket or a sort estimate is over budget, `ColumnSpill`
-decodes that input to numbered rows, calls `WideGroupSpill.fold` or
-`WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that
-still cannot lower is refused: `StageBuilder` no longer compiles wide operators
-onto the stage DAG. A join whose output names are not unique still returns rows
-with the original schema after `Executor` decodes the batches. The `Wide*Rows`
-helpers live under test sources only; they are test-only oracles and are not
-reachable from `DefaultExecutionService`.
+When a wide operator does not lower, `PhysicalPlanner.fallback` runs its children and finishes
+that operator: a row filter, limit, or sort stays on rows, a compute, join, or group builds a
+column scan from the child partitions and lowers through `ColumnLower` to `Executor.partitions`
+(the same kernels as the hit path), and a shape it still cannot accept is refused. There is no
+second wide plan node. When spill is on and a group bucket or a sort estimate is over budget,
+`ColumnSpill` decodes that input to numbered rows, calls `WideGroupSpill.fold` or
+`WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that still cannot
+lower is refused: `StageBuilder` no longer compiles wide operators onto the stage DAG. A join
+whose output names are not unique still returns rows with the original schema after `Executor`
+decodes the batches. The `Wide*Rows` helpers live under test sources only; they are test-only
+oracles and are not reachable from `DefaultExecutionService`.
 
 Group, sort, and live staged column batches reserve on the query's one
 `MemoryAccount`. Spill is still off unless `spillEnabled` is set; the default
@@ -159,10 +160,9 @@ refused.
 ## Decline vs ClassCastException
 
 `ColumnarFallback` is a dedicated `RuntimeException`, not a `ClassCastException`
-(`ColumnarFallback.scala`). `PhysicalPlanner.tryRun`, `tryCount`, `tryTake`, and
-`tryGroupedSum` catch only `ColumnarFallback` and return `None`, which
-`DefaultExecutionService` treats as a row-path retry. `RowBoundary`, `MixedJoin`, and
-`MixedAction` also rely on that `None`; they do not catch `IllegalArgumentException`.
+(`ColumnarFallback.scala`). `Executor.act` catches only `ColumnarFallback` and returns `None`,
+which `DefaultExecutionService` treats as a row-path retry. `RowBoundary` also relies on that
+`None`; it does not catch `IllegalArgumentException`.
 
 A user or kernel `ClassCastException` propagates, as does a user `IllegalArgumentException`
 from `require()` or an explicit throw in a lambda. Engine decline signals that used to be
@@ -176,10 +176,10 @@ v2 contract can still wrap this in an explicit `Decline` value later.
 
 ### Known P1 follow-ups
 
-`RowBoundary.matched` and `MixedAction.prefer` compare an untrusted child's columnar decode
-with a row-executor rerun (`RowBoundary.scala` around the `noteChildOracle` path,
-`MixedAction.prefer`). A lambda over three rows can therefore run six times when the
-compare agrees. This is a known P1 item, not fixed here.
+`RowBoundary.matched` compares an untrusted child's columnar decode with a row-executor rerun
+(`RowBoundary.scala` around the `noteChildOracle` path). A lambda over three rows can therefore
+run six times when the compare agrees (once per row on the columnar decode and once per row on
+the row oracle). This is a known P1 item, not fixed here.
 
 `AggregateBinding.witness` and `IntLongReduce.addsLongs` invoke a user reducer on synthetic
 inputs and swallow `ClassCastException` thrown on those probe values. A two-row
