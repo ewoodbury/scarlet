@@ -1,0 +1,118 @@
+package com.ewoodbury.scarlet.javaapi
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput, WideRow}
+
+/**
+ * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
+ * with `JavaTable.builder`; the builder copies the arrays it is given, so the caller may modify
+ * them afterwards. A table is immutable once built and is any action target: [[JavaEngine]],
+ * `com.ewoodbury.scarlet.javaapi.JavaSql`, or any engine action.
+ */
+final class JavaTable private[javaapi] (
+    private[javaapi] val collection: DistCollection[WideRow],
+    private[javaapi] val fields: Vector[ColumnField],
+):
+
+  /** The number of columns, in build order. */
+  def columnCount(): Int =
+    fields.length
+
+  /** The column names, in build order. */
+  def columnNames(): Array[String] =
+    fields.map(_.name).toArray
+
+/** Builds a [[JavaTable]] from named columns. */
+object JavaTable:
+
+  /** Starts an empty builder. */
+  def builder(): Builder =
+    new Builder(Vector.empty, Vector.empty)
+
+  /**
+   * Collects named columns and builds the table. Each column keeps the order it was added; names
+   * must be unique. Building runs nothing: the table is a plan until an action executes it.
+   */
+  final class Builder private[javaapi] (inputs: Vector[WideInput], fields: Vector[ColumnField]):
+
+    /** Adds an `Int32` column named `name`, copying `values`. */
+    def int32(name: String, values: Array[Int]): Builder =
+      add(ColumnField(name, ColumnKind.Int32), WideInput.ints(name, values))
+
+    /**
+     * Adds a nullable `Int32` column: `present(i)` true means `values(i)` is stored, false means
+     * the cell is null (the value at that slot is ignored; it must not be null).
+     */
+    def nullableInt32(name: String, values: Array[Int], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Int32), WideInput.nullableInts(name, values, present))
+
+    /** Adds an `Int64` column named `name`, copying `values`. */
+    def int64(name: String, values: Array[Long]): Builder =
+      add(ColumnField(name, ColumnKind.Int64), WideInput.longs(name, values))
+
+    /** Adds a nullable `Int64` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableInt64(name: String, values: Array[Long], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Int64), WideInput.nullableLongs(name, values, present))
+
+    /** Adds a `Float64` column named `name`, copying `values`. */
+    def float64(name: String, values: Array[Double]): Builder =
+      add(ColumnField(name, ColumnKind.Float64), WideInput.doubles(name, values))
+
+    /** Adds a nullable `Float64` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableFloat64(name: String, values: Array[Double], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Float64), WideInput.nullableDoubles(name, values, present))
+
+    /** Adds a `Float32` column named `name`, copying `values`. */
+    def float32(name: String, values: Array[Float]): Builder =
+      add(ColumnField(name, ColumnKind.Float32), WideInput.floats(name, values))
+
+    /** Adds a nullable `Float32` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableFloat32(name: String, values: Array[Float], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Float32), WideInput.nullableFloats(name, values, present))
+
+    /** Adds a `Bool` column named `name`, copying `values`. */
+    def bool(name: String, values: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Bool), WideInput.bools(name, values))
+
+    /** Adds a nullable `Bool` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableBool(name: String, values: Array[Boolean], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Bool), WideInput.nullableBools(name, values, present))
+
+    /** Adds a `Utf8` column named `name`, copying `values`; entries must not be null. */
+    def utf8(name: String, values: Array[String]): Builder =
+      add(ColumnField(name, ColumnKind.Utf8), WideInput.strings(name, values))
+
+    /** Adds a nullable `Utf8` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableUtf8(name: String, values: Array[String], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Utf8), WideInput.nullableStrings(name, values, present))
+
+    /**
+     * Adds a `Decimal(precision, scale)` column of unscaled `Int64` values named `name`, copying
+     * `values`; every stored value must fit the precision.
+     */
+    def decimal(name: String, precision: Int, scale: Int, values: Array[Long]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Decimal(precision, scale)),
+        WideInput.decimals(name, precision, scale, values),
+      )
+
+    /** Adds a nullable decimal column; see [[nullableInt32]] for the `present` contract. */
+    def nullableDecimal(
+        name: String,
+        precision: Int,
+        scale: Int,
+        values: Array[Long],
+        present: Array[Boolean],
+    ): Builder =
+      add(
+        ColumnField(name, ColumnKind.Decimal(precision, scale)),
+        WideInput.nullableDecimals(name, precision, scale, values, present),
+      )
+
+    /** Builds the table over `numPartitions` partitions. Requires at least one column. */
+    def build(numPartitions: Int): JavaTable =
+      require(inputs.nonEmpty, "a table needs at least one column")
+      new JavaTable(DistCollection.ofColumns(inputs, numPartitions), fields)
+
+    private def add(field: ColumnField, input: WideInput): Builder =
+      new Builder(inputs :+ input, fields :+ field)
