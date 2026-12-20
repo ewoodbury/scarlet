@@ -217,6 +217,21 @@ object ScarletConf {
     }
   }
 
+  /**
+   * Runs `body` on this thread with no engine override, then restores whatever override the thread
+   * had. A worker snapshot that captured no override uses this, so a borrowed pool thread does not
+   * keep a stale engine conf for the body.
+   */
+  private[scarlet] def withoutOverride[A](body: => A): A = {
+    val previous = threadLocal.get()
+    threadLocal.remove()
+    try body
+    finally {
+      if previous == null then threadLocal.remove()
+      else threadLocal.set(previous)
+    }
+  }
+
   /** This thread's engine override, or null outside one. [[WorkerLocals]] snapshots it. */
   private[core] def currentOverride: ScarletConf | Null = threadLocal.get()
 }

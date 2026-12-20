@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.api
 
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 import com.ewoodbury.scarlet.core.*
 
@@ -18,9 +18,12 @@ import com.ewoodbury.scarlet.core.*
  * snapshot. A collection created here also runs through the static facade at any time — the facade
  * keeps its process-wide behavior.
  *
- * [[close]] shuts the engine's owned pools down and is idempotent; a pool the host supplied at
- * construction keeps running. An action after `close` fails with
- * [[java.lang.IllegalStateException]].
+ * [[close]] stops admitting actions and is idempotent. A pool the host supplied at construction
+ * keeps running. An action already inside [[scoped]] finishes on the pools; [[close]] does not
+ * wait for it, including when the call comes from that action or from one of its workers, so the
+ * call cannot deadlock. Owned pools shut down when the last in-flight action leaves. An action
+ * that has not entered, and every later action, fails with [[java.lang.IllegalStateException]] and
+ * the message `this ScarletEngine is closed; an action cannot run after close`.
  */
 final class ScarletEngine private[api] (
     /** The engine's immutable configuration. */
@@ -29,6 +32,9 @@ final class ScarletEngine private[api] (
 ) extends AutoCloseable:
 
   private val closed = new AtomicBoolean(false)
+  private val poolsClosed = new AtomicBoolean(false)
+  private val inflight = new AtomicInteger(0)
+  private val gate = new Object
 
   /** True once [[close]] has run; actions after that fail. */
   def isClosed: Boolean = closed.get()
@@ -102,6 +108,13 @@ final class ScarletEngine private[api] (
   )(using ev: A =:= WideRow): Vector[ColumnarBatch] =
     scoped(collection.collectColumns())
 
+  /** Like [[DistCollection.collectColumns]] with per-query `options`, under this engine. */
+  def collectColumns[A](
+      collection: DistCollection[A],
+      options: QueryOptions,
+  )(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+    scoped(collection.collectColumns(options))
+
   /** Like [[DistCollection.openColumns]], under this engine's conf and runtime. */
   def openColumns[A](collection: DistCollection[A])(using ev: A =:= WideRow): ColumnarCursor =
     scoped(collection.openColumns())
@@ -138,21 +151,44 @@ final class ScarletEngine private[api] (
    * use it too: `Sql.run(engine, statement, tables)` is exactly that call around the SQL body.
    */
   def scoped[A](body: => A): A =
-    requireOpen()
-    ScarletConf.withOverride(conf)(runtime.scoped(body))
+    if !enter() then refuseClosed()
+    try ScarletConf.withOverride(conf)(runtime.scoped(body))
+    finally leave()
 
   /**
-   * Shuts the engine's owned pools down. A pool the host supplied at construction keeps running.
-   * Idempotent: a second call does nothing.
+   * Stops admitting actions. An action already inside [[scoped]] finishes; this does not wait for
+   * it, so a call from that action or from one of its workers returns and does not deadlock. Owned
+   * pools shut down when the last in-flight action leaves. A pool the host supplied at
+   * construction keeps running. Idempotent: a second call does nothing.
    */
   override def close(): Unit =
-    if closed.compareAndSet(false, true) then runtime.close()
+    val shutdown = gate.synchronized {
+      if !closed.compareAndSet(false, true) then false
+      else inflight.get() == 0
+    }
+    if shutdown then shutdownOwned()
 
-  private def requireOpen(): Unit =
-    if closed.get() then
-      throw new IllegalStateException(
-        "this ScarletEngine is closed; an action cannot run after close",
-      )
+  private def enter(): Boolean = gate.synchronized {
+    if closed.get() then false
+    else
+      val _ = inflight.incrementAndGet()
+      true
+  }
+
+  private def leave(): Unit =
+    val shutdown = gate.synchronized {
+      val left = inflight.decrementAndGet()
+      closed.get() && left == 0
+    }
+    if shutdown then shutdownOwned()
+
+  private def shutdownOwned(): Unit =
+    if poolsClosed.compareAndSet(false, true) then runtime.close()
+
+  private def refuseClosed(): Nothing =
+    throw new IllegalStateException(
+      "this ScarletEngine is closed; an action cannot run after close",
+    )
 
 object ScarletEngine:
 

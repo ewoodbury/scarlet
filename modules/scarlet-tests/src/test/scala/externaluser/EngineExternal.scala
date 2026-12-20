@@ -2,22 +2,27 @@ package externaluser
 
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.{Executors, TimeUnit}
+import java.util.concurrent.{
+  CancellationException,
+  CountDownLatch,
+  ExecutionException,
+  Executors,
+  TimeUnit,
+}
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.{ScarletConf, WideInput}
+import com.ewoodbury.scarlet.core.{CancellationToken, QueryOptions, ScarletConf, WideInput}
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * The engine API from a package outside `com.ewoodbury.scarlet`: two engines with different
- * confs run concurrently and return correct results, a spilling engine reports its spill in its
- * own measured metrics while the process conf stays untouched, a smaller engine batch size
- * publishes more batches for the same data, close is isolated from the other engines and the
- * static facade, a borrowed host pool outlives the engine, and the SQL entry points run under an
- * engine.
+ * The engine API from a package outside `com.ewoodbury.scarlet`: two engines with different confs
+ * run concurrently and return correct results, a spilling engine reports its spill in its own
+ * measured metrics while the process conf stays untouched, a smaller engine batch size publishes
+ * more batches for the same data, close is isolated from the other engines and the static facade,
+ * a borrowed host pool outlives the engine, and the SQL entry points run under an engine.
  */
 class TestExternalUserEngine extends AnyFunSuite with Matchers:
 
@@ -45,8 +50,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       }
     def guard(body: => Unit): Unit =
       try body
-      catch
-        case failed: Exception => failures.set(Some(failed))
+      catch case failed: Exception => failures.set(Some(failed))
     val pool = Executors.newFixedThreadPool(2)
     try
       val jobSmall: Runnable = () => guard(run(small))
@@ -123,6 +127,80 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     second.count(DistCollection(Seq(2, 3), 2)) shouldBe 2L
     DistCollection(Seq(4, 5), 2).collect().toSeq.sorted shouldBe Seq(4, 5)
     second.close()
+  }
+
+  test("collectColumns takes per-query options") {
+    val engine = ScarletEngine(base)
+    val token = CancellationToken()
+    token.cancel()
+    val rows = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    try
+      an[CancellationException] should be thrownBy
+        engine.collectColumns(rows, QueryOptions(cancellation = Some(token)))
+      engine.collectColumns(rows, QueryOptions()).map(_.length).sum shouldBe 3
+    finally engine.close()
+  }
+
+  test("an in-flight action finishes when the engine closes and the next action is refused") {
+    val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+    val started = new CountDownLatch(1)
+    val release = new CountDownLatch(1)
+    val data = DistCollection(Seq(1, 2, 3, 4), 2).map { n =>
+      started.countDown()
+      val _ = release.await(30L, TimeUnit.SECONDS)
+      n
+    }
+    val pool = Executors.newSingleThreadExecutor()
+    try
+      val future: java.util.concurrent.Future[Seq[Int]] =
+        pool.submit(() => engine.collect(data).toSeq.sorted)
+      started.await(30L, TimeUnit.SECONDS) shouldBe true
+      engine.close()
+      engine.isClosed shouldBe true
+      release.countDown()
+      future.get(30L, TimeUnit.SECONDS) shouldBe Seq(1, 2, 3, 4)
+      val failed = intercept[IllegalStateException] {
+        engine.collect(DistCollection(Seq(9), 1))
+      }
+      failed.getMessage should include("this ScarletEngine is closed")
+    finally
+      release.countDown()
+      pool.shutdownNow()
+      engine.close()
+  }
+
+  test("a close racing an action never surfaces RejectedExecutionException") {
+    (0 until 12).foreach { _ =>
+      val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+      val data = DistCollection(Seq.tabulate(256)(identity), 4).map(_ + 1)
+      val pool = Executors.newSingleThreadExecutor()
+      try
+        val future = pool.submit(() => engine.collect(data).size)
+        engine.close()
+        try
+          val n = future.get(30L, TimeUnit.SECONDS)
+          n shouldBe 256
+        catch
+          case failed: ExecutionException =>
+            failed.getCause shouldBe a[IllegalStateException]
+            failed.getCause.getMessage should include("closed")
+      finally
+        pool.shutdownNow()
+        engine.close()
+    }
+  }
+
+  test("close from inside an action returns and the action finishes") {
+    val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+    try
+      val data = DistCollection(Seq(1, 2, 3), 1).map { n =>
+        if n == 2 then engine.close()
+        n
+      }
+      engine.collect(data).toSeq.sorted shouldBe Seq(1, 2, 3)
+      engine.isClosed shouldBe true
+      an[IllegalStateException] should be thrownBy engine.count(DistCollection(Seq(1), 1))
+    finally engine.close()
   }
 
   test("a borrowed host pool outlives the engine that used it") {

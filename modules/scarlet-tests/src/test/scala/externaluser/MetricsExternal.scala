@@ -1,10 +1,7 @@
 package externaluser
 
 import java.nio.file.Files
-import java.util.concurrent.{
-  CancellationException,
-  CopyOnWriteArrayList
-}
+import java.util.concurrent.{CancellationException, CopyOnWriteArrayList}
 
 import scala.jdk.CollectionConverters.*
 
@@ -116,11 +113,29 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     counted.metrics.fallbackCount shouldBe 0
   }
 
-  test("a runtime fallback is counted") {
+  test("a planner-declined flatMap is not a runtime fallback") {
     val measured = fallbackPlan.collectMeasured()
     measured.result.toList shouldBe List((1, 2))
-    measured.metrics.fallbackCount shouldBe 1
+    measured.metrics.fallbackCount shouldBe 0
+    measured.metrics.columnarPath shouldBe false
     measured.metrics.inputRows shouldBe 2L
+  }
+
+  test("a planner-declined map reports no fallback") {
+    val measured = DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()
+    measured.result.toList shouldBe List("1", "2", "3")
+    measured.metrics.fallbackCount shouldBe 0
+    measured.metrics.columnarPath shouldBe false
+  }
+
+  test("columnar execution off reports no fallback") {
+    val engine = ScarletEngine(base.copy(columnarExecution = false))
+    try
+      val measured = engine.collectMeasured(sales)
+      measured.result.toSeq should have size 3
+      measured.metrics.fallbackCount shouldBe 0
+      measured.metrics.columnarPath shouldBe false
+    finally engine.close()
   }
 
   test("the listener sees start and end for a measured action") {
@@ -137,16 +152,37 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     finally QueryMetricsListeners.unregister(listener)
   }
 
-  test("the listener sees the refused node of a runtime fallback") {
+  test("a planner-declined flatMap fires no onFallback") {
     val listener = new RecordingListener
     QueryMetricsListeners.register(listener)
     try
       val _ = fallbackPlan.collectMeasured()
-      val fallbacks = listener.events.asScala.toList.filter(_.startsWith("fallback:"))
-      fallbacks should have size 1
-      fallbacks.exists(_.contains("FlatMapOp")) shouldBe true
+      listener.events.asScala.toList.filter(_.startsWith("fallback:")) shouldBe empty
     finally QueryMetricsListeners.unregister(listener)
   }
+
+  test("a runtime kernel refusal is counted and reported") {
+    assertRuntimeRefusal()
+  }
+
+  // The scan classifies from the first cell and the kernel then refuses a later string. The
+  // public collection type of that source is Any; the refusal is the runtime fallback the metric
+  // counts. A planner decline is covered by the tests above and must stay at zero.
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  private def assertRuntimeRefusal(): Unit =
+    val rows = Seq[Any](1, "a", 3)
+    val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+    val listener = new RecordingListener
+    QueryMetricsListeners.register(listener)
+    try
+      val measured = filtered.collectMeasured()
+      measured.result.toList shouldBe rows.toList
+      measured.metrics.fallbackCount shouldBe 1
+      measured.metrics.columnarPath shouldBe true
+      val fallbacks = listener.events.asScala.toList.filter(_.startsWith("fallback:"))
+      fallbacks should have size 1
+      fallbacks.exists(_.contains(measured.metrics.queryId)) shouldBe true
+    finally QueryMetricsListeners.unregister(listener)
 
   test("the listener sees a spill") {
     val spillDir = Files.createTempDirectory("scarlet-metrics-spill")

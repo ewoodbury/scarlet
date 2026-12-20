@@ -50,4 +50,4 @@ object WorkerLocals:
       }
     captured.conf match
       case Some(conf) => ScarletConf.withOverride(conf)(restore())
-      case None => restore()
+      case None => ScarletConf.withoutOverride(restore())

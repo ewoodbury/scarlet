@@ -112,6 +112,23 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     rowsOf(rows.openColumns().toVector) shouldBe expected
   }
 
+  test("collectColumns honors QueryOptions and overrides retained SQL options") {
+    val token = CancellationToken()
+    token.cancel()
+    an[CancellationException] should be thrownBy
+      table.collectColumns(QueryOptions(cancellation = Some(token)))
+    table.collectColumns(QueryOptions()).length shouldBe 2
+    val sqlRows = Sql.run(
+      "select id from sales",
+      Map("sales" -> table),
+      QueryOptions(cancellation = Some(token)),
+    ) match
+      case SqlResult.Rows(rows) => rows
+      case other => fail(s"expected rows, got $other")
+    an[CancellationException] should be thrownBy sqlRows.collectColumns()
+    sqlRows.collectColumns(QueryOptions()).map(_.length).sum shouldBe 4
+  }
+
   test("openColumns honors QueryOptions cancellation") {
     val token = CancellationToken()
     token.cancel()

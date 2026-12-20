@@ -108,7 +108,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       }
       rows.toMap shouldBe (0 until 9).map(key => key -> Seq(key * 2)).toMap
       GroupByKeySpill.filesWrittenForTest should be > 0L
-      GroupByKeySpill.lastDirectoryForTest should startWith (dir.toString)
+      GroupByKeySpill.lastDirectoryForTest should startWith(dir.toString)
       ScarletConf.get shouldBe base
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
@@ -154,8 +154,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       }
     def guard(body: => Unit): Unit =
       try body
-      catch
-        case failed: Exception => failures.set(Some(failed))
+      catch case failed: Exception => failures.set(Some(failed))
     val pool = Executors.newFixedThreadPool(2)
     try
       val jobSmall: Runnable = () => guard(run(small))
@@ -204,6 +203,21 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       executor.shutdownNow()
       borrowed.close()
       owned.close()
+  }
+
+  "WorkerLocals" should "clear a conf override when the snapshot has none" in {
+    val captured = WorkerLocals.snapshot()
+    val overridden = base.copy(threadPoolSize = 9, columnarBatchSize = 7)
+    ScarletConf.withOverride(overridden) {
+      ScarletConf.get.threadPoolSize shouldBe 9
+      WorkerLocals.using(captured) {
+        ScarletConf.get.threadPoolSize shouldBe base.threadPoolSize
+        ScarletConf.get.columnarBatchSize shouldBe base.columnarBatchSize
+      }
+      ScarletConf.get.threadPoolSize shouldBe 9
+      ScarletConf.get.columnarBatchSize shouldBe overridden.columnarBatchSize
+    }
+    ScarletConf.get.threadPoolSize shouldBe base.threadPoolSize
   }
 
   "the engine factories" should "build collections the engine and the facade both run" in {
