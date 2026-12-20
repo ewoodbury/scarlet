@@ -139,6 +139,31 @@ final case class ScarletConf(
 ):
 
   require(spillFanIn >= 2, s"spillFanIn must be >= 2, got $spillFanIn")
+  require(
+    defaultShufflePartitions > 0,
+    s"defaultShufflePartitions must be > 0, got $defaultShufflePartitions",
+  )
+  require(threadPoolSize > 0, s"threadPoolSize must be > 0, got $threadPoolSize")
+  require(
+    sortSamplePerPartition > 0,
+    s"sortSamplePerPartition must be > 0, got $sortSamplePerPartition",
+  )
+  require(sortMaxSample > 0, s"sortMaxSample must be > 0, got $sortMaxSample")
+  require(columnarBatchSize > 0, s"columnarBatchSize must be > 0, got $columnarBatchSize")
+  require(spillMaxFiles > 0, s"spillMaxFiles must be > 0, got $spillMaxFiles")
+  require(spillMaxBytes > 0, s"spillMaxBytes must be > 0, got $spillMaxBytes")
+  require(
+    broadcastJoinThreshold >= 0,
+    s"broadcastJoinThreshold must be >= 0, got $broadcastJoinThreshold",
+  )
+  require(
+    broadcastBuildBudgetBytes >= 0,
+    s"broadcastBuildBudgetBytes must be >= 0, got $broadcastBuildBudgetBytes",
+  )
+  require(maxTaskRetries >= 0, s"maxTaskRetries must be >= 0, got $maxTaskRetries")
+  require(baseRetryDelayMs >= 0, s"baseRetryDelayMs must be >= 0, got $baseRetryDelayMs")
+  require(maxRetryDelayMs >= 0, s"maxRetryDelayMs must be >= 0, got $maxRetryDelayMs")
+  require(spillBudgetBytes >= 0, s"spillBudgetBytes must be >= 0, got $spillBudgetBytes")
 
   /** Builds the task retry policy from this configuration. */
   def retryPolicy: RetryPolicy = RetryPolicy.ExponentialBackoff(
