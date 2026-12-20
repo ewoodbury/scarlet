@@ -185,7 +185,7 @@ private[sql] object SqlFinish:
           rows.sortColumn(ordinal, descending, Some(second))
         case Vector(_, (_, true)) =>
           rows.copy(plan = WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
-        case _ => throw new IllegalArgumentException("sort needs a key")
+        case _ => throw ScarletFailure.classified("sort needs a key")
 
   private def project(
       rows: DistCollection[WideRow],
@@ -254,7 +254,7 @@ private[sql] object SqlFinish:
           case long: LongValue => -long.getValue
           case other => SqlConvert.unsupported(other)
       case other => SqlConvert.unsupported(other)
-    if value < 0L then throw new IllegalArgumentException(negative)
+    if value < 0L then throw ScarletFailure.classified(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
 

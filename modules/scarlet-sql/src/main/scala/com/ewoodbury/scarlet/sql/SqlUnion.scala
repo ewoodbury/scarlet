@@ -117,9 +117,9 @@ private[sql] object SqlUnion:
     val leftFields = SqlConvert.fieldsOf(left)
     val rightFields = SqlConvert.fieldsOf(right)
     if leftFields.size != rightFields.size then
-      throw new IllegalArgumentException("union columns disagree")
+      throw ScarletFailure.classified("union columns disagree")
     if !leftFields.zip(rightFields).forall((a, b) => Schema.sameKind(a.kind, b.kind)) then
-      throw new IllegalArgumentException("union column kinds disagree")
+      throw ScarletFailure.classified("union column kinds disagree")
     if Schema.same(leftFields, rightFields) then right
     else
       right.projectColumns(leftFields.zipWithIndex.map { (field, ordinal) =>
@@ -227,6 +227,6 @@ private[sql] object SqlUnion:
     val value = SqlConvert.unwrap(expr) match
       case long: net.sf.jsqlparser.expression.LongValue => long.getValue
       case other => SqlConvert.unsupported(other)
-    if value < 0L then throw new IllegalArgumentException(negative)
+    if value < 0L then throw ScarletFailure.classified(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt

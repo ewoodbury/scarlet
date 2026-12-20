@@ -47,7 +47,7 @@ private object SqlDerived:
     else
       val fields = SqlConvert.fieldsOf(rows)
       if columns.size != fields.size then
-        throw new IllegalArgumentException("the derived table names a different width")
+        throw ScarletFailure.classified("the derived table names a different width")
       val spec = columns.zipWithIndex.map { (column, index) =>
         val renamed = column.name
         if renamed == null || renamed.isEmpty then SqlConvert.unsupported(alias)

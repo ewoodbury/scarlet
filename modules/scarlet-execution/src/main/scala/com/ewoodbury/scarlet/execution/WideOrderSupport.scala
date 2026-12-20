@@ -52,7 +52,7 @@ private[execution] object WideOrderSupport:
         val kinds = other.map((ordinal, _) => kindAt(fields, ordinal))
         orderedKeys(rows, other, kinds)
       case other =>
-        throw new IllegalArgumentException(s"sort of ${other.size} keys is not supported")
+        throw ScarletFailure.unsupported(s"sort of ${other.size} keys is not supported")
 
   private def orderedKind(
       rows: Vector[WideRow],

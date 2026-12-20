@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.annotation.targetName
 
 import com.ewoodbury.scarlet.api.{DistCollection, RetainedQueryOptions, ScarletEngine}
-import com.ewoodbury.scarlet.core.{Plan, QueryOptions, TableSource, WideRow}
+import com.ewoodbury.scarlet.core.{Plan, QueryOptions, ScarletFailure, TableSource, WideRow}
 
 /**
  * A SQL input: an already materialized wide collection, or a lazy
@@ -31,7 +31,8 @@ enum SqlResult:
 object Sql:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
-    require(statement.nonEmpty, "sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlBind(SqlConvert.run(statement, tables))
 
   /**
@@ -60,7 +61,8 @@ object Sql:
       tables: Map[String, DistCollection[WideRow]],
       options: QueryOptions,
   ): SqlResult =
-    require(statement.nonEmpty, "sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
     result match
       case SqlResult.Rows(rows) =>
@@ -88,7 +90,8 @@ object Sql:
    * action on those rows, not a plan node.
    */
   def explain(statement: String, tables: Map[String, DistCollection[WideRow]]): String =
-    require(statement.nonEmpty, "sql must not be empty")
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlConvert.explainable(statement, tables).explain()
 
   /** Like [[explain]], planned under `engine`'s conf. */

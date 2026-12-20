@@ -12,3 +12,4 @@ final class MemoryLimitExceededException(val limitBytes: Long, val observedBytes
       s"query memory limit exceeded: accounted working set is $observedBytes bytes, limit is $limitBytes bytes",
     )
     with NonRetryable
+    with ScarletResourceException

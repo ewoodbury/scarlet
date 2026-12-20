@@ -181,7 +181,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           }
 
       case Plan.RelOp(_, sources) if sources.isEmpty =>
-        throw new IllegalArgumentException("Rel is not executed")
+        throw ScarletFailure.unsupported("Rel is not executed")
 
       // An element chain, a picked project, an aggregate, sort, distinct, or typed union runs on
       // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
@@ -413,7 +413,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     val bound = TableScanRun.bind(plan)
     bound match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
-        throw new IllegalArgumentException("Rel is not executed")
+        throw ScarletFailure.unsupported("Rel is not executed")
       case Plan.RelOp(rel, _)
           if PhysicalPlanner.isElement(rel) || typedColumnar(rel) ||
             typedSet(rel) =>
@@ -498,7 +498,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   private def cellAt(row: WideRow, ordinal: Int): Cell =
     row.cells.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
     }
 
   private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
@@ -506,7 +506,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case Cell.Int64(value) => total + value
       case Cell.Null => total
       case other =>
-        throw new IllegalArgumentException(s"column $ordinal is $other, expected a long")
+        throw ScarletFailure.user(s"column $ordinal is $other, expected a long")
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     runPublic(query =>
@@ -539,7 +539,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     rowPartitions(plan, query).foreach { partition =>
       partition.data.foreach { row =>
         if (ordinal < 0 || ordinal >= row.cells.size) then
-          throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+          throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
         noteDistinct(seen, row, ordinal)
       }
     }
@@ -548,7 +548,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def noteDistinct(seen: mutable.HashSet[Cell], row: WideRow, ordinal: Int): Unit =
     val kind = row.fields.lift(ordinal).map(_.kind).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${row.fields.size}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${row.fields.size}")
     }
     kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
@@ -557,7 +557,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           case cell =>
             val _ = seen.add(cell)
       case other =>
-        throw new IllegalArgumentException(s"distinct of $other is not supported")
+        throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 
   private def ints(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Int =
     extremum(rowPartitions(plan, query), ordinal, least, 0, "an int") { case Cell.Int32(value) =>
@@ -593,7 +593,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
                     (value, true)
                   else acc
                 case None =>
-                  throw new IllegalArgumentException(
+                  throw ScarletFailure.user(
                     s"column $ordinal is $cell, expected $expected",
                   )
         }
@@ -661,7 +661,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       val found = cell match
         case null => "null"
         case other => other.asInstanceOf[AnyRef].getClass.getName
-      throw new IllegalArgumentException(s"grouped sum expected an Int $role, found $found")
+      throw ScarletFailure.user(s"grouped sum expected an Int $role, found $found")
 
     def one(row: Any): Long = row match
       case pair: Tuple2[?, ?] =>

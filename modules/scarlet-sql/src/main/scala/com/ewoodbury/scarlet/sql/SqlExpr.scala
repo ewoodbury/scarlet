@@ -99,7 +99,7 @@ private object SqlExpr:
     val (placed, ordinal) = side(inner, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Int32 | ColumnKind.Int64 => placed.bind(part(ordinal))
-      case other => throw new IllegalArgumentException(s"$name of $other is not supported")
+      case other => throw ScarletFailure.classified(s"$name of $other is not supported")
 
   private[sql] def minuteOf(
       extract: ExtractExpression,
@@ -112,7 +112,7 @@ private object SqlExpr:
     val (placed, ordinal) = side(inner, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Int64 => placed.bind(ColumnExpr.Minute(ordinal))
-      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
+      case other => throw ScarletFailure.classified(s"minute of $other is not supported")
 
   /**
    * True when a function is bound as a scalar, including date_trunc, the host replace, and the
@@ -175,7 +175,7 @@ private object SqlExpr:
     val (placed, ordinal) = side(column, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Int64 => placed.bind(ColumnExpr.TruncMinute(ordinal))
-      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
+      case other => throw ScarletFailure.classified(s"minute of $other is not supported")
 
   private[sql] def exactHost(function: Function): Boolean =
     val name = function.getName
@@ -197,7 +197,7 @@ private object SqlExpr:
     val (placed, ordinal) = side(column, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
-      case other => throw new IllegalArgumentException(s"replace of $other is not supported")
+      case other => throw ScarletFailure.classified(s"replace of $other is not supported")
 
   private[sql] def length(function: Function): Boolean =
     val name = function.getName
@@ -246,13 +246,13 @@ private object SqlExpr:
   private[sql] def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Int32 =>
       if value < Int.MinValue || value > Int.MaxValue then
-        throw new IllegalArgumentException(s"$value does not fit an int column")
+        throw ScarletFailure.classified(s"$value does not fit an int column")
       ColumnLiteral.Int32(value.toInt)
     case ColumnKind.Int64 => ColumnLiteral.Int64(value)
     case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
-    case other => throw new IllegalArgumentException(s"$other is not supported")
+    case other => throw ScarletFailure.classified(s"$other is not supported")
 
   private[sql] def intLiteral(value: Long): ColumnLiteral =
     if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)

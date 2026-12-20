@@ -4,3 +4,4 @@ package com.ewoodbury.scarlet.core
 private[scarlet] final class SpillHotKeyException(message: String)
     extends IllegalArgumentException(message)
     with NonRetryable
+    with ScarletResourceException

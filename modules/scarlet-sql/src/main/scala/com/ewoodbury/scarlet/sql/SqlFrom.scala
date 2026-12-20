@@ -153,7 +153,7 @@ private object SqlFrom:
     val rightItem = join.getRightItem
     val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
-      throw new IllegalArgumentException(s"table $rightName is already joined")
+      throw ScarletFailure.classified(s"table $rightName is already joined")
     val rightFields = SqlConvert.fieldsOf(right)
     val (equation, filters) = splitOn(join)
     linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, filters)
@@ -170,7 +170,7 @@ private object SqlFrom:
       case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) =>
         val joined = SqlLateral.rewrite(chain.frame, lateral)
         if chain.sides.exists(side => side.name.equalsIgnoreCase(joined.rightName)) then
-          throw new IllegalArgumentException(s"table ${joined.rightName} is already joined")
+          throw ScarletFailure.classified(s"table ${joined.rightName} is already joined")
         val next = Chain(
           chain.frame.copy(
             rows = joined.rows,
@@ -192,7 +192,7 @@ private object SqlFrom:
   ): (Chain, List[Expression]) =
     val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
-      throw new IllegalArgumentException(s"table $rightName is already joined")
+      throw ScarletFailure.classified(s"table $rightName is already joined")
     val rightFields = SqlConvert.fieldsOf(right)
     val found = rest.indexWhere(part => linksTables(part, chain, rightName, rightFields))
     val shared =
@@ -224,7 +224,7 @@ private object SqlFrom:
     val rightField = rightFields.lift(rightKey).getOrElse(SqlConvert.unsupported(equation))
     val rightKind = rightField.kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw new IllegalArgumentException("a join key must be an int, a long, or a decimal")
+      throw ScarletFailure.classified("a join key must be an int, a long, or a decimal")
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
     val joined =
@@ -296,11 +296,11 @@ private object SqlFrom:
         val (lefts, rights) = state
         sideOf(part, chain, rightName, rightFields) match
           case Some(true) if outer =>
-            throw new IllegalArgumentException("a left join filter must name the right side")
+            throw ScarletFailure.classified("a left join filter must name the right side")
           case Some(true) => (part :: lefts, rights)
           case Some(false) => (lefts, part :: rights)
           case None =>
-            throw new IllegalArgumentException("Join is not supported")
+            throw ScarletFailure.classified("Join is not supported")
       }
     val leftFrame = applyFilters(chain.frame, leftRev.reverse)
     val rightFrame = applyFilters(
@@ -386,15 +386,15 @@ private object SqlFrom:
         hits match
           case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
           case more if more.size > 1 =>
-            throw new IllegalArgumentException(s"column $name is on both sides of the join")
-          case _ => throw new IllegalArgumentException(s"column $name is not in the table")
+            throw ScarletFailure.classified(s"column $name is on both sides of the join")
+          case _ => throw ScarletFailure.classified(s"column $name is not in the table")
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = column.getColumnName
     if name == null then SqlConvert.unsupported(column)
     else
       ordinalNamed(chain, side, name).getOrElse(
-        throw new IllegalArgumentException(s"column $name is not in the table"),
+        throw ScarletFailure.classified(s"column $name is not in the table"),
       )
 
   private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
@@ -406,7 +406,7 @@ private object SqlFrom:
   private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
     val name = column.getColumnName
     val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-    if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
+    if found < 0 then throw ScarletFailure.classified(s"column $name is not in the table")
     else found
 
   private[sql] def hasJoins(plain: PlainSelect): Boolean =
@@ -447,18 +447,18 @@ private object SqlFrom:
     if from == null then SqlConvert.unsupported(plain)
     val inner = SqlConvert.bind(frame.tables, from)
     if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
-      throw new IllegalArgumentException("exists does not aggregate")
+      throw ScarletFailure.classified("exists does not aggregate")
     val where = plain.getWhere
-    if where == null then throw new IllegalArgumentException("exists needs one outer column")
+    if where == null then throw ScarletFailure.classified("exists needs one outer column")
     val (links, local, extra) = SqlExists.split(where, frame, inner)
     val (outerKey, innerKey) = links match
       case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
-      case _ => throw new IllegalArgumentException("exists needs one outer column")
+      case _ => throw ScarletFailure.classified("exists needs one outer column")
     if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
-    then throw new IllegalArgumentException("a join key must be an int, a long, or a decimal")
+    then throw ScarletFailure.classified("a join key must be an int, a long, or a decimal")
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then
-        throw new IllegalArgumentException("a nested subquery is not supported")
+        throw ScarletFailure.classified("a nested subquery is not supported")
       SqlPred.predicate(part, current)
     }
     extra match
@@ -694,7 +694,7 @@ private object SqlFrom:
           (rightOuter.isDefined && rightInner.isDefined)
         if shared then
           val name = Option(left.getColumnName).getOrElse(right.getColumnName)
-          throw new IllegalArgumentException(s"column $name is on both sides of the exists")
+          throw ScarletFailure.classified(s"column $name is on both sides of the exists")
         else None
 
   /**
@@ -760,7 +760,7 @@ private object SqlFrom:
     case CompareOp.Eq => CompareOp.Eq
     case CompareOp.Ne => CompareOp.Ne
     case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
+      throw ScarletFailure.classified("a pattern is not ordered")
 
   /**
    * Splits one correlation where-clause into its single equi-link and the predicates that stay. A
@@ -777,16 +777,16 @@ private object SqlFrom:
         case ((found, rest), part) =>
           equiLink(part, outer, inner) match
             case Some(pair) =>
-              if found.isDefined then throw new IllegalArgumentException(correlationRefused)
+              if found.isDefined then throw ScarletFailure.classified(correlationRefused)
               (Some(pair), rest)
             case None if mentionsOuter(part, outer, inner) =>
-              throw new IllegalArgumentException(correlationRefused)
+              throw ScarletFailure.classified(correlationRefused)
             case None =>
               (found, rest :+ part)
       }
     link match
       case Some((outerKey, innerKey)) => (outerKey, innerKey, local)
-      case None => throw new IllegalArgumentException(correlationRefused)
+      case None => throw ScarletFailure.classified(correlationRefused)
 
   private[sql] def columnsIn(expr: Expression): List[Column] =
     if expr == null then Nil
@@ -848,7 +848,7 @@ private object SqlFrom:
         hits match
           case Vector(one) => Some(one)
           case more if more.size > 1 =>
-            throw new IllegalArgumentException(s"column $name is on both sides of the join")
+            throw ScarletFailure.classified(s"column $name is on both sides of the join")
           case _ => None
 
   /** The surviving left key for an inner join's dropped right key. */
@@ -866,7 +866,7 @@ private object SqlFrom:
     hits match
       case Vector(ordinal) => Some(ordinal)
       case many if many.size > 1 =>
-        throw new IllegalArgumentException(s"column $name is on both sides of the join")
+        throw ScarletFailure.classified(s"column $name is on both sides of the join")
       case _ => None
 
   private def keptNames(frame: SqlConvert.Frame, name: String): Vector[Int] =

@@ -23,7 +23,7 @@ private[sql] object SqlDate:
   private[sql] def literal(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     read(expr) match
       case Found.Absent => None
-      case Found.Bad(message) => throw new IllegalArgumentException(message)
+      case Found.Bad(message) => throw ScarletFailure.classified(message)
       case Found.Day(day) => forKind(day, kind)
       case Found.Stamp(epoch) =>
         kind match
@@ -34,7 +34,7 @@ private[sql] object SqlDate:
   private[sql] def constant(expr: Expression): Option[ColumnLiteral] =
     read(expr) match
       case Found.Absent => None
-      case Found.Bad(message) => throw new IllegalArgumentException(message)
+      case Found.Bad(message) => throw ScarletFailure.classified(message)
       case Found.Day(day) => Some(ColumnLiteral.Int32(day))
       case Found.Stamp(epoch) => Some(ColumnLiteral.Int64(epoch))
 
@@ -50,7 +50,7 @@ private[sql] object SqlDate:
     read(expr) match
       case Found.Day(_) | Found.Stamp(_) => true
       case Found.Absent => false
-      case Found.Bad(message) => throw new IllegalArgumentException(message)
+      case Found.Bad(message) => throw ScarletFailure.classified(message)
 
   private def forKind(day: Int, kind: ColumnKind): Option[ColumnLiteral] =
     kind match

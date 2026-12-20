@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.core
 
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.{CancellationException, TimeoutException}
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -25,7 +25,7 @@ final class CancellationToken:
 
   /** Cancels the query this token guards; the first call wins. */
   def cancel(): Unit =
-    val _ = fired.compareAndSet(None, Some(new CancellationException("query cancelled")))
+    val _ = fired.compareAndSet(None, Some(new ScarletCancellationException("query cancelled")))
 
   /**
    * Records that the query timeout elapsed; true when this call fired the timeout and a later one
@@ -70,3 +70,4 @@ object CancellationToken:
   private final class QueryTimeoutException(message: String)
       extends TimeoutException(message)
       with NonRetryable
+      with ScarletCancelledException
