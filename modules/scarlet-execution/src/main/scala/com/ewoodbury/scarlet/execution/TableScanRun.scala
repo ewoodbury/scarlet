@@ -28,7 +28,31 @@ private[execution] object TableScanRun:
       val sources = rewriteSources(op.rel, op.sources, takeRows)
       if samePlans(sources, op.sources) then op
       else replaceSources(op, sources)
+    case op: Plan.MapOp[?, ?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.FilterOp[?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.FlatMapOp[?, ?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.MapPartitionsOp[?, ?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.RepartitionOp[?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.CoalesceOp[?] =>
+      unary(op, op.source)(child => op.copy(source = child))
+    case op: Plan.SortByOp[?, ?] =>
+      unary(op, op.source)(child => op.copy(source = child))
     case other => other
+
+  /**
+   * A row-path step over a lazy scan. The scan below it is bound with no pushed limit, because the
+   * step may drop, add, or reorder rows; the step itself is kept.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def unary[A](op: Plan[?], source: Plan[A])(wrap: Plan[A] => Plan[?]): Plan[?] =
+    val child = rewrite(source, None)
+    // The child keeps its element type: a scan is replaced by a wide column source of wide rows.
+    if child eq source then op else wrap(child.asInstanceOf[Plan[A]])
 
   private def samePlans(left: Vector[Plan[?]], right: Vector[Plan[?]]): Boolean =
     left.corresponds(right)((one, other) => one eq other)

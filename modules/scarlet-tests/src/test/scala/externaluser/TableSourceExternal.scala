@@ -207,6 +207,26 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       Files.deleteIfExists(dir)
   }
 
+  test("count, row-path steps, distinct, and union read a lazy source") {
+    val source = new MemoryTable(pairs)
+    val lazyRows = DistCollection.fromSource(source)
+    lazyRows.count() shouldBe 4L
+    lazyRows.countMeasured().result shouldBe 4L
+    Sql.run("select count(*) from t", Map[String, TableSource]("t" -> source)) match
+      case SqlResult.Value(value, _) => value shouldBe 4L
+      case SqlResult.Rows(_) => fail("expected a scalar")
+    lazyRows
+      .filter((row: WideRow) => row.cells.headOption.contains(Cell.Int32(2)) == false)
+      .collect()
+      .size shouldBe 3
+    lazyRows.map((row: WideRow) => row).filter((_: WideRow) => true).collect().size shouldBe 4
+    lazyRows.mapPartitions(rows => rows).collect().size shouldBe 4
+    lazyRows.repartition(2).count() shouldBe 4L
+    lazyRows.coalesce(1).collect().size shouldBe 4
+    lazyRows.distinct().count() shouldBe 4L
+    lazyRows.union(lazyRows).count() shouldBe 8L
+  }
+
   private def cells(rows: DistCollection[WideRow]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 
