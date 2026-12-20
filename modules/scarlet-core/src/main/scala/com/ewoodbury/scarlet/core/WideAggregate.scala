@@ -66,7 +66,9 @@ private[scarlet] object WideAggregate:
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
+        ColumnKind.Timestamp =>
+      false
     case ColumnKind.Decimal(_, _) => false
 
   private def secondField(
@@ -83,7 +85,9 @@ private[scarlet] object WideAggregate:
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
+        ColumnKind.Timestamp =>
+      false
     case ColumnKind.Decimal(_, _) => false
 
   private def body(
@@ -115,4 +119,6 @@ private[scarlet] object WideAggregate:
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => None
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
+        ColumnKind.Timestamp =>
+      None

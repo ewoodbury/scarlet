@@ -334,6 +334,8 @@ private[scarlet] object WideUnique:
     case text: DictUtf8Column => text.dictionary(text.codes(row)).hashCode
     case decimals: DecimalColumn =>
       31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
+    case other =>
+      throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def sameCell(
       left: ColumnBatch,

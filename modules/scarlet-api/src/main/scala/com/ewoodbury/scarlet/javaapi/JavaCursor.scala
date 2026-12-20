@@ -69,8 +69,8 @@ final class JavaColumn private[javaapi] (batch: ColumnarBatch, ordinal: Int):
     field.name
 
   /**
-   * The column kind as text: `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, or
-   * `Decimal(p, s)`.
+   * The column kind as text: `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, `Date`,
+   * `Timestamp`, or `Decimal(p, s)`.
    */
   def kind(): String =
     field.kind match
@@ -80,6 +80,8 @@ final class JavaColumn private[javaapi] (batch: ColumnarBatch, ordinal: Int):
       case ColumnKind.Float32 => "Float32"
       case ColumnKind.Bool => "Bool"
       case ColumnKind.Utf8 => "Utf8"
+      case ColumnKind.Date => "Date"
+      case ColumnKind.Timestamp => "Timestamp"
       case ColumnKind.Decimal(precision, scale) => s"Decimal($precision, $scale)"
 
   /**

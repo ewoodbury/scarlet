@@ -353,6 +353,10 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException("distinct of Bool is not supported")
           case Cell.Decimal(_, scale, value) =>
             val _ = values.add(DecimalRules.keyCell(value, scale))
+          case Cell.Date(_) =>
+            throw new IllegalArgumentException("distinct of Date is not supported")
+          case Cell.Timestamp(_) =>
+            throw new IllegalArgumentException("distinct of Timestamp is not supported")
       }
 
     def distinctCount: Option[Long] = distinctValues.map(seen => seen.size.toLong)

@@ -493,6 +493,8 @@ private[scarlet] object HashExchange:
       case bool: BoolColumn => scatterBool(bool, dest, counts)
       case utf8: DictUtf8Column => scatterUtf8(utf8, dest, counts)
       case decimal: DecimalColumn => scatterDecimal(decimal, dest, counts)
+      case other =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def scatterSelected(
       column: Column,

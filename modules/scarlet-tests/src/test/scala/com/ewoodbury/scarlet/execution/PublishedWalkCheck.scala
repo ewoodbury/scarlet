@@ -128,3 +128,5 @@ private[execution] object PublishedWalkCheck:
     case Cell.Float32(value) => s"f32:$value"
     case Cell.Decimal(precision, scale, value) => s"dec:$precision:$scale:$value"
     case Cell.Null => "null"
+    case Cell.Date(_) => throw new IllegalArgumentException("Date is not supported")
+    case Cell.Timestamp(_) => throw new IllegalArgumentException("Timestamp is not supported")

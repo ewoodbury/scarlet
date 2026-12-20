@@ -317,7 +317,7 @@ object ColumnExpr:
     case ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
         ColumnKind.Float64 =>
       true
-    case ColumnKind.Bool | ColumnKind.Utf8 => false
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => false
 
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>

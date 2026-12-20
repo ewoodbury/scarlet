@@ -406,4 +406,6 @@ private[scarlet] object WideExpr:
     case LogicalType.Bool => ColumnKind.Bool
     case LogicalType.Utf8Dict => ColumnKind.Utf8
     case LogicalType.Float32 => ColumnKind.Float32
+    case LogicalType.Date => ColumnKind.Date
+    case LogicalType.Timestamp => ColumnKind.Timestamp
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)

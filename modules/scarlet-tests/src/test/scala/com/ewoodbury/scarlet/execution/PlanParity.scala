@@ -102,6 +102,8 @@ private[execution] object PlanParity:
     case Cell.Utf8(value) => mix(5L, stringHash(value))
     case Cell.Decimal(precision, scale, value) =>
       mix(6L, precision.toLong) * 31L + mix(scale.toLong, value)
+    case Cell.Date(days) => mix(7L, days.toLong)
+    case Cell.Timestamp(micros) => mix(8L, micros)
 
   private def mix(left: Long, right: Long): Long = left * 31L + right
 

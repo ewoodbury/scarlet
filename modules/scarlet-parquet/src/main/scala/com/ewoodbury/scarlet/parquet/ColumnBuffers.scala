@@ -121,3 +121,7 @@ private[parquet] object ColumnBuffer:
     case ColumnKind.Bool => BoolBuffer(field.name)
     case ColumnKind.Utf8 => Utf8Buffer(field.name)
     case ColumnKind.Decimal(precision, scale) => DecimalBuffer(field.name, precision, scale)
+    case ColumnKind.Date =>
+      throw new IllegalArgumentException("Date is not supported")
+    case ColumnKind.Timestamp =>
+      throw new IllegalArgumentException("Timestamp is not supported")

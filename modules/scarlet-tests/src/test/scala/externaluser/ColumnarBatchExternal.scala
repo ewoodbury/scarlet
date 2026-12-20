@@ -214,6 +214,16 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
             Array.tabulate[Cell](batch.length) { row =>
               if present(row) then Cell.Decimal(precision, scale, values(row)) else Cell.Null
             }
+          case ColumnKind.Date =>
+            val values = batch.dates(ordinal)
+            Array.tabulate[Cell](batch.length) { row =>
+              if present(row) then Cell.Date(values(row)) else Cell.Null
+            }
+          case ColumnKind.Timestamp =>
+            val values = batch.timestamps(ordinal)
+            Array.tabulate[Cell](batch.length) { row =>
+              if present(row) then Cell.Timestamp(values(row)) else Cell.Null
+            }
       }.toArray
       Vector.tabulate(batch.length) { row =>
         WideRow(batch.fields, columns.iterator.map(column => column(row)).toVector)

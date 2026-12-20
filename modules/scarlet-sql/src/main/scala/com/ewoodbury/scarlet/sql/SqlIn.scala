@@ -255,7 +255,7 @@ private[sql] object SqlIn:
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Decimal(_, _) =>
       false
-    case ColumnKind.Bool | ColumnKind.Utf8 => true
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => true
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
@@ -275,6 +275,8 @@ private[sql] object SqlIn:
       case ColumnKind.Utf8 => ColumnLiteral.Utf8s(values.map(textOf))
       case ColumnKind.Decimal(precision, scale) =>
         ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
+      case ColumnKind.Date | ColumnKind.Timestamp =>
+        throw ScarletFailure.classified(s"$kind is not supported")
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value

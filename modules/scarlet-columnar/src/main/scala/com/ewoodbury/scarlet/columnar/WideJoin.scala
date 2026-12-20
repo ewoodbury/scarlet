@@ -368,6 +368,10 @@ private[scarlet] object WideJoin:
         DictUtf8Column.of(source.dictionary, new Array[Int](length), missing, length)
       case source: DecimalColumn =>
         DecimalColumn.of(source.precision, source.scale, new Array[Long](length), missing, length)
+      case _: DateColumn =>
+        DateColumn.of(new Array[Int](length), missing, length)
+      case _: TimestampColumn =>
+        TimestampColumn.of(new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
     val columns =
@@ -408,6 +412,10 @@ private[scarlet] object WideJoin:
       DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, Validity.allValid(0), 0)
     case ColumnKind.Decimal(precision, scale) =>
       DecimalColumn.of(precision, scale, Array.emptyLongArray, Validity.allValid(0), 0)
+    case ColumnKind.Date =>
+      DateColumn.of(Array.emptyIntArray, Validity.allValid(0), 0)
+    case ColumnKind.Timestamp =>
+      TimestampColumn.of(Array.emptyLongArray, Validity.allValid(0), 0)
 
   private def keyKind(
       leftFields: Vector[ColumnField],

@@ -203,6 +203,8 @@ private[scarlet] object WideDecimal:
     case source: DictUtf8Column =>
       val (codes, validity) = takeInts(source.codes, row => source.isValid(row), rows, count)
       DictUtf8Column.of(source.dictionary, codes, validity, count)
+    case other =>
+      throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def unsupported(column: Column): Nothing =
     throw new IllegalArgumentException(s"${column.logicalType} is not supported here")

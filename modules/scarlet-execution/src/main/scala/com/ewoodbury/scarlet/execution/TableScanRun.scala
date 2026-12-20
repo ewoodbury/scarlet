@@ -177,6 +177,8 @@ private[execution] object TableScanRun:
           case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(row))
           case ColumnKind.Decimal(precision, scale) =>
             Cell.Decimal(precision, scale, batch.longs(ordinal)(row))
+          case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(row))
+          case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(row))
     }
 
   private def emptyTable(schema: Vector[ColumnField]): WideColumns =

@@ -111,3 +111,5 @@ private[scarlet] object BatchFold:
       Some(ColumnLiteral.Decimal(precision, scale, value))
     case Cell.Utf8(value) => Some(ColumnLiteral.Utf8(value))
     case Cell.Null => None
+    case Cell.Date(_) | Cell.Timestamp(_) =>
+      throw new IllegalArgumentException(s"$cell is not supported")

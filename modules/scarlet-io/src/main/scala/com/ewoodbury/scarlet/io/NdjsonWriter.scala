@@ -59,6 +59,14 @@ object NdjsonWriter:
         value.toString
       case Cell.Utf8(value) => TextCodec.jsonString(value)
       case Cell.Decimal(_, scale, value) => NumberCodecs.decimalString(scale, value)
+      case Cell.Date(_) =>
+        throw new IllegalArgumentException(
+          s"row ${row + 1}, column ${column + 1}: Date is not supported",
+        )
+      case Cell.Timestamp(_) =>
+        throw new IllegalArgumentException(
+          s"row ${row + 1}, column ${column + 1}: Timestamp is not supported",
+        )
 
   private def requireFinite(value: Double, kind: String, row: Int, column: Int): Unit =
     if value.isNaN || value.isInfinite then

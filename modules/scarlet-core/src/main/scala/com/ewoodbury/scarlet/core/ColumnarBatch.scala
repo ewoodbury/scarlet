@@ -10,7 +10,9 @@ package com.ewoodbury.scarlet.core
  * placeholders and must be ignored.
  *
  * A batch with a decimal column returns the unscaled `Long` values from [[longs]]; the column's
- * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`.
+ * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A date column returns days since
+ * 1970-01-01 from [[dates]]. A timestamp column returns microseconds since 1970-01-01T00:00:00
+ * from [[timestamps]] and carries no zone.
  */
 final class ColumnarBatch private[scarlet] (
     private[scarlet] val buffers: Vector[WideColumn],
@@ -71,6 +73,22 @@ final class ColumnarBatch private[scarlet] (
     case other => mismatch(ordinal, other, "Utf8")
 
   /**
+   * Read-only view of a `Date` column: days since 1970-01-01. The caller must not modify the
+   * returned array.
+   */
+  def dates(ordinal: Int): Array[Int] = column(ordinal) match
+    case found: WideDate => found.values
+    case other => mismatch(ordinal, other, "Date")
+
+  /**
+   * Read-only view of a `Timestamp` column: microseconds since 1970-01-01T00:00:00, with no zone.
+   * The caller must not modify the returned array.
+   */
+  def timestamps(ordinal: Int): Array[Long] = column(ordinal) match
+    case found: WideTimestamp => found.values
+    case other => mismatch(ordinal, other, "Timestamp")
+
+  /**
    * Read-only presence bitmap of any column; `true` means present and `false` means null. The
    * caller must not modify the returned array.
    */
@@ -81,6 +99,8 @@ final class ColumnarBatch private[scarlet] (
     case found: WideFloat32 => found.present
     case found: WideBool => found.present
     case found: WideUtf8 => found.present
+    case found: WideDate => found.present
+    case found: WideTimestamp => found.present
 
   private def column(ordinal: Int): WideColumn =
     buffers

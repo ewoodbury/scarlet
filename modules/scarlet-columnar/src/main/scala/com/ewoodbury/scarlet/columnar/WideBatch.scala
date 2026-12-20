@@ -108,6 +108,10 @@ private[scarlet] object WideBatch:
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
       DictUtf8Column.fromNullable(stringCells(utf8))
+    case date: WideDate =>
+      DateColumn.of(date.values, bits(date), date.length)
+    case timestamp: WideTimestamp =>
+      TimestampColumn.of(timestamp.values, bits(timestamp), timestamp.length)
 
   private def bits(column: WideColumn): Validity =
     Validity.pack(column.length, row => column.isPresent(row))
@@ -144,6 +148,8 @@ private[scarlet] object WideBatch:
     case LogicalType.Bool => ColumnKind.Bool
     case LogicalType.Utf8Dict => ColumnKind.Utf8
     case LogicalType.Float32 => ColumnKind.Float32
+    case LogicalType.Date => ColumnKind.Date
+    case LogicalType.Timestamp => ColumnKind.Timestamp
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
 
   private def sameType(logical: LogicalType, kind: ColumnKind): Boolean =
@@ -154,6 +160,8 @@ private[scarlet] object WideBatch:
       case (LogicalType.Bool, ColumnKind.Bool) => true
       case (LogicalType.Utf8Dict, ColumnKind.Utf8) => true
       case (LogicalType.Float32, ColumnKind.Float32) => true
+      case (LogicalType.Date, ColumnKind.Date) => true
+      case (LogicalType.Timestamp, ColumnKind.Timestamp) => true
       case (
             LogicalType.Decimal(leftPrecision, leftScale),
             ColumnKind.Decimal(rightPrecision, rightScale),
@@ -187,6 +195,9 @@ private[scarlet] object WideBatch:
         case (decimal: DecimalColumn, ColumnKind.Decimal(precision, scale))
             if decimal.precision == precision && decimal.scale == scale =>
           Cell.Decimal(precision, scale, decimal.values(row))
+        case (date: DateColumn, ColumnKind.Date) => Cell.Date(date.values(row))
+        case (timestamp: TimestampColumn, ColumnKind.Timestamp) =>
+          Cell.Timestamp(timestamp.values(row))
         case _ =>
           throw new IllegalArgumentException(
             s"column $ordinal is ${column.logicalType}, field is $kind",
