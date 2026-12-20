@@ -1,7 +1,21 @@
 package com.ewoodbury.scarlet.sql
 
+import scala.annotation.targetName
+
 import com.ewoodbury.scarlet.api.{DistCollection, RetainedQueryOptions, ScarletEngine}
-import com.ewoodbury.scarlet.core.{Plan, QueryOptions, WideRow}
+import com.ewoodbury.scarlet.core.{Plan, QueryOptions, TableSource, WideRow}
+
+/**
+ * A SQL input: an already materialized wide collection, or a lazy
+ * [[com.ewoodbury.scarlet.core.TableSource]].
+ *
+ * Existing [[Sql.run]] overloads keep `Map[String, DistCollection[WideRow]]`. Use this when one
+ * statement mixes the two, and the [[com.ewoodbury.scarlet.core.TableSource]] overloads when every
+ * input is a source.
+ */
+enum SqlTable:
+  case Rows(rows: DistCollection[WideRow])
+  case Source(source: TableSource)
 
 /** A converted statement. A scalar carries the plan the aggregate read. */
 enum SqlResult:
@@ -84,3 +98,105 @@ object Sql:
       tables: Map[String, DistCollection[WideRow]],
   ): String =
     engine.scoped(explain(statement, tables))
+
+  /**
+   * Like [[run]], with every table a lazy [[com.ewoodbury.scarlet.core.TableSource]]. Existing
+   * signatures are unchanged. `Map` erases, so each new overload has its own bytecode name; Scala
+   * callers still write `run`.
+   */
+  @targetName("runSources")
+  def run(statement: String, tables: Map[String, TableSource]): SqlResult =
+    run(statement, collections(tables))
+
+  /**
+   * Like [[run]] with per-query `options`, with every table a lazy
+   * [[com.ewoodbury.scarlet.core.TableSource]].
+   */
+  @targetName("runSourcesWithOptions")
+  def run(
+      statement: String,
+      tables: Map[String, TableSource],
+      options: QueryOptions,
+  ): SqlResult =
+    run(statement, collections(tables), options)
+
+  /**
+   * Like [[run]] under `engine`, with every table a lazy
+   * [[com.ewoodbury.scarlet.core.TableSource]].
+   */
+  @targetName("runSourcesOnEngine")
+  def run(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, TableSource],
+  ): SqlResult =
+    engine.scoped(run(statement, tables))
+
+  /**
+   * Like [[run]] with `options` under `engine`, with every table a lazy
+   * [[com.ewoodbury.scarlet.core.TableSource]].
+   */
+  @targetName("runSourcesOnEngineWithOptions")
+  def run(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, TableSource],
+      options: QueryOptions,
+  ): SqlResult =
+    engine.scoped(run(statement, tables, options))
+
+  /**
+   * Like [[explain]], with every table a lazy [[com.ewoodbury.scarlet.core.TableSource]]. This
+   * executes nothing.
+   */
+  @targetName("explainSources")
+  def explain(statement: String, tables: Map[String, TableSource]): String =
+    explain(statement, collections(tables))
+
+  /**
+   * Like [[explain]] under `engine`, with every table a lazy
+   * [[com.ewoodbury.scarlet.core.TableSource]].
+   */
+  @targetName("explainSourcesOnEngine")
+  def explain(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, TableSource],
+  ): String =
+    engine.scoped(explain(statement, tables))
+
+  /**
+   * Like [[run]], mixing materialized collections and lazy sources in one map. A [[SqlTable.Rows]]
+   * value keeps that collection; a [[SqlTable.Source]] value becomes
+   * [[com.ewoodbury.scarlet.api.DistCollection.fromSource]].
+   */
+  @targetName("runMixed")
+  def run(statement: String, tables: Map[String, SqlTable]): SqlResult =
+    run(statement, mixed(tables))
+
+  /** Like [[run]] with per-query `options`, mixing collections and sources. */
+  @targetName("runMixedWithOptions")
+  def run(
+      statement: String,
+      tables: Map[String, SqlTable],
+      options: QueryOptions,
+  ): SqlResult =
+    run(statement, mixed(tables), options)
+
+  /** Like [[explain]], mixing collections and sources. This executes nothing. */
+  @targetName("explainMixed")
+  def explain(statement: String, tables: Map[String, SqlTable]): String =
+    explain(statement, mixed(tables))
+
+  private def collections(
+      tables: Map[String, TableSource],
+  ): Map[String, DistCollection[WideRow]] =
+    tables.map((name, source) => name -> DistCollection.fromSource(source))
+
+  private def mixed(tables: Map[String, SqlTable]): Map[String, DistCollection[WideRow]] =
+    tables.map { (name, table) =>
+      val rows = table match
+        case SqlTable.Rows(found) => found
+        case SqlTable.Source(source) => DistCollection.fromSource(source)
+      name -> rows
+    }

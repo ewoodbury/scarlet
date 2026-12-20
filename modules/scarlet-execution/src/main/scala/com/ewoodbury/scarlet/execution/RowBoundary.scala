@@ -347,6 +347,7 @@ private[execution] object RowBoundary:
       case Plan.FlatMapOp(source, _) => trusted(source)
       case Plan.FlatMapValuesOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
+      case _: Plan.TableScan => false
 
   /** Filter, project, and compute keep the child's nulls. A join or group does not. */
   private def narrowRel(rel: Rel): Boolean = rel match

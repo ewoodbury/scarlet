@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Path
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * The Parquet file reader. `read` materializes the whole file into a `DistCollection[WideRow]`;
@@ -56,6 +56,30 @@ object ParquetReader:
       reader.statisticsOf(group).find(_.name == predicate.columnName) match
         case Some(stats) => predicate.mayMatch(stats)
         case None => true
+
+  /**
+   * A lazy [[com.ewoodbury.scarlet.core.TableSource]] over `path`. Each scan opens the file, reads
+   * one row group at a time, and the cursor closes it. `projection` and `limit` are honored. The
+   * file needs no dependency beyond the ones `batches` already uses.
+   */
+  def source(path: Path, fields: Vector[ColumnField]): TableSource =
+    new TableSource:
+      def schema: Vector[ColumnField] = fields
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val names = projection.map { columns =>
+          val listed = columns.toVector
+          require(listed.nonEmpty, "projection must name a column")
+          require(listed.distinct.size == listed.size, "projection names must be unique")
+          listed.foreach { name =>
+            if !fields.exists(_.name == name) then
+              throw new IllegalArgumentException(s"column $name is not in the table")
+          }
+          listed
+        }
+        limit.foreach { rows =>
+          require(rows >= 0L, s"limit $rows must not be negative")
+        }
+        BatchCursor.fromInputs(batches(path, fields, names), limit)
 
   /** Opens `path` for chunked reads; one [[ParquetBatches]] per row group, in file order. */
   def batches(

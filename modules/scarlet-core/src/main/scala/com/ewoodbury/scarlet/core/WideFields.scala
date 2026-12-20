@@ -9,6 +9,7 @@ package com.ewoodbury.scarlet.core
 private[scarlet] object WideFields:
 
   def known(plan: Plan[?]): Option[Vector[ColumnField]] = plan match
+    case Plan.TableScan(source) => Some(source.schema)
     case Plan.Source(partitions, _) =>
       val tables = partitions.flatMap(_.data match
         case columns: WideColumns => Some(columns.fields)

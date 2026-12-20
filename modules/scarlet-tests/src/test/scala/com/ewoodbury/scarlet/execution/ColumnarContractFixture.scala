@@ -501,6 +501,7 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.CoalesceOp(_, _) => PlanNode.Coalesce
     case Plan.PartitionByOp(_, _) => PlanNode.PartitionBy
     case Plan.Source(_, _) => PlanNode.Source
+    case _: Plan.TableScan => PlanNode.Source
     case Plan.MapOp(_, _) => PlanNode.Map
     // The typed key map shares the generic map label. The physical shape is MapKey.
     case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) if spec.nonEmpty =>

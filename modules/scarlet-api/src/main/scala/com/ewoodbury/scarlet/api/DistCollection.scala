@@ -634,6 +634,14 @@ object DistCollection:
     DistCollectionSource.ofColumns(inputs, numPartitions)
 
   /**
+   * A lazy scan of `source`. Rows are read when an action runs, not when this collection is built.
+   * The engine closes the scan on every exit. Projection and limit are pushed when the plan
+   * allows.
+   */
+  def fromSource(source: TableSource): DistCollection[WideRow] =
+    DistCollection(Plan.TableScan(source))
+
+  /**
    * Partitions primitive `(Long, Long)` keys and values. Each partition is a
    * [[com.ewoodbury.scarlet.core.LongPairArrays]] copy of its range and does not expose those
    * arrays. The descriptor is [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.LongPairs]].

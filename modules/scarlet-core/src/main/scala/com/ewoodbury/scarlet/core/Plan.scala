@@ -89,6 +89,23 @@ object Plan {
   ) extends Plan[A]
 
   /**
+   * A lazy [[TableSource]] scan.
+   *
+   * This is its own node, not a [[Source]] of partitions. A partition iterable would be counted
+   * and copied by the row engine before anyone could close it, and projection and limit would
+   * already have been lost. Execution opens the cursor once, with the columns and limit the plan
+   * can push, reads it batch by batch into the wide path, and closes it on every exit.
+   *
+   * The schema is [[TableSource.schema]]. Names are unique. An empty schema is refused.
+   */
+  final case class TableScan(source: TableSource) extends Plan[WideRow]:
+    require(source.schema.nonEmpty, "a table source needs a column")
+    require(
+      source.schema.map(_.name).distinct.size == source.schema.size,
+      "column names must be unique",
+    )
+
+  /**
    * Represents a map transformation.
    * @param source
    *   The preceding plan node (producing elements of type I).

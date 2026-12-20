@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, TableSource, WideRow}
 
 /**
  * Streaming CSV reader: chunked reads straight into typed column arrays, RFC 4180 quoting, no
@@ -205,6 +205,38 @@ object CsvReader:
               s"line 1: header name ${index + 1} is '$name', the schema expects '${field.name}'",
             )
         }
+
+  /**
+   * A lazy [[com.ewoodbury.scarlet.core.TableSource]] over `path`. The file opens on `scan`, one
+   * chunk at a time, and the cursor closes it. `projection` and `limit` are honored: `limit` stops
+   * the read after that many data rows.
+   */
+  def source(
+      path: Path,
+      schema: Vector[ColumnField],
+      chunkRows: Int = 4096,
+      delimiter: Char = ',',
+      hasHeader: Boolean = true,
+  ): TableSource =
+    source(() => Files.newInputStream(path), schema, chunkRows, delimiter, hasHeader)
+
+  /** Like [[source]] for a path, but each scan calls `open` for a fresh stream. */
+  def source(
+      open: () => InputStream,
+      schema: Vector[ColumnField],
+      chunkRows: Int,
+      delimiter: Char,
+      hasHeader: Boolean,
+  ): TableSource =
+    new StreamTableSource(
+      schema,
+      open,
+      (in, projection, limit) =>
+        BatchCursor.fromInputs(
+          batches(in, schema, chunkRows, delimiter, hasHeader, projection),
+          limit,
+        ),
+    )
 
   /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
   private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =
