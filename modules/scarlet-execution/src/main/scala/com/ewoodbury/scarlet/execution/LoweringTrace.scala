@@ -1,20 +1,25 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**
- * One stderr line for a lowering that returns `None`.
+ * One `ScarletLogger` WARNING line for a lowering that returns `None`. The line goes through the
+ * JDK `System.Logger`, so a host routes it with its own bridge; the default JUL console handler
+ * shows WARNING, so the line still appears when the flag is on.
  *
  * [[PhysicalPlanner.lower]] calls [[traced]] only when the active query's `traceLowering` flag is
  * set. Every other call returns before a string is built. A successful `lower` does not reach
- * [[note]]. A speculative `None` that a later arm recovers is dropped: [[traced]] prints only when
- * the whole plan stays empty, and it prints one line.
+ * [[note]]. A speculative `None` that a later arm recovers is dropped: [[traced]] logs only when
+ * the whole plan stays empty, and it logs one line.
  *
- * [[captured]] records the same line for [[QueryExplain]] without printing and without the flag:
+ * [[captured]] records the same line for [[QueryExplain]] without logging and without the flag:
  * inside its body the notes record as if the flag were on, and the line comes back as the result.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object LoweringTrace:
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.LoweringTrace")
 
   private final class Slot:
     var line: String = ""
@@ -23,13 +28,13 @@ private[execution] object LoweringTrace:
 
   private val capturing: ThreadLocal[Boolean] = ThreadLocal.withInitial(() => false)
 
-  /** Run `run` and print the refusal line when it returns `None`. The flag is already on. */
+  /** Run `run` and log the refusal line when it returns `None`. The flag is already on. */
   def traced(plan: Plan[?])(run: Plan[?] => Option[PhysicalOp]): Option[PhysicalOp] =
     val slot = slots.get()
     slot.line = ""
     try
       val result = run(plan)
-      if (result.isEmpty) then Console.err.println(shown(slot.line, plan))
+      if (result.isEmpty) then logger.warn(shown(slot.line, plan))
       result
     finally slot.line = ""
 

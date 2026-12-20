@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.StageId
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 import StageBuilder.{ShuffleInput, Side, StageGraph}
 
@@ -11,6 +12,8 @@ import StageBuilder.{ShuffleInput, Side, StageGraph}
  */
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[scarlet] object StageGraphValidation:
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.StageGraphValidation")
 
   private[execution] def validate(graph: StageGraph): Unit = {
     // 0. A non-shuffle stage with a wide op is a gather: no chained narrow ops.
@@ -181,8 +184,7 @@ private[scarlet] object StageGraphValidation:
       val actualSet = stageIds.toSet
       val missing = expectedSequence.filterNot(actualSet.contains)
       if (missing.nonEmpty) {
-        // Use println instead of logging to avoid dependencies
-        println(
+        logger.warn(
           s"Warning: Stage ID sequence has gaps. Missing IDs: ${missing.map(_.toInt).mkString(", ")}",
         )
       }

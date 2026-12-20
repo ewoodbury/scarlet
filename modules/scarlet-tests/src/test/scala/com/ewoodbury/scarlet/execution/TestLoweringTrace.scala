@@ -1,6 +1,8 @@
 package com.ewoodbury.scarlet.execution
-import java.io.{ByteArrayOutputStream, PrintStream}
-import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.logging.{Handler, Level, LogRecord, Logger}
+
+import scala.jdk.CollectionConverters.*
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -11,8 +13,8 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * `SCARLET_TRACE_LOWERING` prints one refusal line and nothing for a plan that lowers. The flag
- * does not change the `lower` / `tryRun` result.
+ * `SCARLET_TRACE_LOWERING` logs one refusal line through `ScarletLogger` and nothing for a plan
+ * that lowers. The flag does not change the `lower` / `tryRun` result.
  */
 class TestLoweringTrace
     extends AnyFlatSpec
@@ -36,30 +38,30 @@ class TestLoweringTrace
     val offKept = withFlag(false)(values(kept))
 
     withFlag(false)(PhysicalPlanner.lower(sorted)).shouldBeEmpty
-    linesOf(withFlag(false)(stderr {
+    withFlag(false)(traceLines {
       val _ = PhysicalPlanner.lower(sorted)
       val _ = PhysicalPlanner.lower(widened)
       val _ = PhysicalPlanner.lower(kept)
-    })) shouldBe Vector.empty[String]
+    }) shouldBe Vector.empty[String]
 
-    linesOf(withFlag(true)(stderr {
+    withFlag(true)(traceLines {
       val _ = PhysicalPlanner.lower(sorted)
       val _ = PhysicalPlanner.lower(kept)
       val _ = PhysicalPlanner.lower(sorted)
-    })) shouldBe Vector(sortLine, sortLine)
+    }) shouldBe Vector(sortLine, sortLine)
 
-    linesOf(withFlag(true)(stderr {
+    withFlag(true)(traceLines {
       val _ = PhysicalPlanner.lower(widened)
-    })) shouldBe Vector(mapLine)
+    }) shouldBe Vector(mapLine)
 
     val left = DistCollection(Seq("a" -> 1), 1).plan
     val right = DistCollection(Seq("b" -> 2), 1).plan
     val outer = TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
-    val outerLines = withFlag(true)(stderr { val _ = PhysicalPlanner.lower(outer) })
-    linesOf(outerLines) shouldBe Vector.empty[String]
+    val outerLines = withFlag(true)(traceLines { val _ = PhysicalPlanner.lower(outer) })
+    outerLines shouldBe Vector.empty[String]
     withFlag(true)(PhysicalPlanner.lower(outer)).isDefined shouldBe true
 
-    linesOf(withFlag(true)(stderr { val _ = values(kept) })) shouldBe Vector.empty[String]
+    withFlag(true)(traceLines { val _ = values(kept) }) shouldBe Vector.empty[String]
     withFlag(true)(values(kept)) shouldBe offKept
     withFlag(true)(PhysicalPlanner.lower(sorted)).shouldBeEmpty
     withFlag(false)(values(kept)) shouldBe offKept
@@ -68,7 +70,7 @@ class TestLoweringTrace
   it should "stay quiet when columnar execution is off" in {
     val kept = DistCollection(Seq(1, 2, 3), 1).filter(_ > 0).plan
     ScarletConf.set(originalConf.copy(columnarExecution = false, traceLowering = true))
-    linesOf(stderr { val _ = PhysicalPlanner.lower(kept) }) shouldBe Vector.empty[String]
+    traceLines { val _ = PhysicalPlanner.lower(kept) } shouldBe Vector.empty[String]
     PhysicalPlanner.lower(kept).shouldBeEmpty
   }
 
@@ -81,15 +83,20 @@ class TestLoweringTrace
   private def values[A](plan: Plan[A]): Option[List[A]] =
     TypedActs.tryRun(plan).map(_.flatMap(_.data).toList)
 
-  private def stderr(body: => Unit): String =
-    val buffer = new ByteArrayOutputStream()
-    val stream = new PrintStream(buffer, true, StandardCharsets.UTF_8)
-    try Console.withErr(stream)(body)
-    finally stream.close()
-    buffer.toString(StandardCharsets.UTF_8)
-
-  private def linesOf(text: String): Vector[String] =
-    if (text.isEmpty) then Vector.empty[String]
-    else
-      val parts = text.split("\n", -1).toVector
-      if (parts.lastOption.contains("")) then parts.dropRight(1) else parts
+  /** The trace lines logged on the `LoweringTrace` logger while `body` runs, in record order. */
+  private def traceLines(body: => Unit): Vector[String] =
+    val logger = Logger.getLogger("com.ewoodbury.scarlet.execution.LoweringTrace")
+    val records = new CopyOnWriteArrayList[LogRecord]
+    val handler = new Handler:
+      override def publish(record: LogRecord): Unit =
+        val _ = records.add(record)
+      override def flush(): Unit = ()
+      override def close(): Unit = ()
+    handler.setLevel(Level.ALL)
+    logger.addHandler(handler)
+    try
+      body
+      records.iterator.asScala.toVector.map(_.getMessage)
+    finally
+      logger.removeHandler(handler)
+      handler.close()
