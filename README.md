@@ -123,6 +123,62 @@ object Totals:
       case SqlResult.Value(total, _) => println(total)
 ```
 
+## Performance and memory
+
+Every number below is recorded in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) or
+[`docs/CROSS-ENGINE.md`](docs/CROSS-ENGINE.md), cited with its source section, commit, machine,
+and JDK. Nothing here is re-measured or averaged from other runs.
+
+### Cross-engine board (2026-11-17)
+
+Twelve queries against DuckDB 2.0.0 at 1e6 and 1e7 rows, recorded at commit `22e90dc` on
+`sjc-gpu-01` (OpenJDK 21.0.13.0.2, four threads, spill on at a 64 MiB budget, `-Xmx10g`). This
+is a recorded comparison, not a CI gate; the CI gate is PerfCheck. Full protocol, checksums,
+plan arms, and allocation columns: [`docs/CROSS-ENGINE.md`](docs/CROSS-ENGINE.md),
+"2026-11-17 — full board, pinned".
+
+Scarlet is ahead on count, sum, countByKey, reduceByKey, join, join sum, and sort at both sizes;
+sort is 9.97x ahead at 1e6 and 9.73x ahead at 1e7. It is behind on these rows (p50 medians and
+Scarlet allocation from the same table):
+
+| rows | query | DuckDB p50 | Scarlet p50 | ratio | Scarlet alloc |
+| --- | --- | ---: | ---: | --- | ---: |
+| 1e6 | filter + distinct | 1.293 ms | 5.396 ms | 4.17x behind | 31.525 MB |
+| 1e6 | filter + topn | 1.602 ms | 4.500 ms | 2.81x behind | 16.315 MB |
+| 1e6 | filter + twogroup | 1.763 ms | 4.732 ms | 2.68x behind | 17.855 MB |
+| 1e6 | filter + keymod | 1.748 ms | 2.317 ms | 1.33x behind | 0.956 MB |
+| 1e7 | filter + join agg | 47.307 ms | 56.283 ms | 1.19x behind | 190.176 MB |
+| 1e7 | filter + distinct | 9.731 ms | 62.245 ms | 6.40x behind | 309.630 MB |
+| 1e7 | filter + topn | 9.599 ms | 48.938 ms | 5.10x behind | 162.907 MB |
+| 1e7 | filter + twogroup | 11.303 ms | 45.097 ms | 3.99x behind | 175.476 MB |
+
+### Spill
+
+SpillBench baseline, recorded 2026-10-28 on an Apple M1 Pro (8 cores) with OpenJDK 17.0.16,
+through sbt: grouped sum over 1e6 rows is 16.521 ms with spill off at one thread; with spill on
+at the default 64 MiB budget the same inputs fit, write no files, and measure 16.072 ms; at a
+64 KiB stress budget it is 234.846 ms and writes 22 files. Sort-merge over 147456 pairs is
+25.660 ms off, 11.563 ms on at the default budget with no files, and 492.002 ms at the 64 KiB
+stress budget with 44 files and 8 merge passes. The grouped and sort-merge checksums match the
+generators, the in-memory columnar result, and the row path. Source:
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), "Spill" / "Baseline".
+
+At 1e7 rows under heap caps (SpillScaleBench, aarch64 container with 4 cores, OpenJDK 21.0.13,
+warmup 1, rounds 3): filter-sort with spill on at a 1 MiB budget under `-Xmx256m` is 504.817 ms
+against 117.508 ms off under `-Xmx2g` (4.30x); filter-reducebykey on at 4 KiB under `-Xmx1g` is
+55.931 ms against 16.268 ms off under `-Xmx2g` (3.44x); filter-joinsum on at 16 MiB is
+445.721 ms against 128.310 ms off on the same `-Xmx3g` heap (3.47x, 8 files). The published
+checksums match the 1e7 cross-engine values, and spill files are deleted before the action
+returns. Source: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), "2026-11-17 — spill at 1e7".
+
+### The 128 MB spill gate
+
+`make test-spill` runs the spill suites and the spill bench in a forked JVM capped at 128 MB;
+the launcher sbt process gets 1 GB so compilation does not compete. The suites force spill with
+byte budgets and the bench asserts the file and merge counters, so a path that stops spilling
+fails on a counter. The heap cap bounds each forked process (in-memory Off mode and the bench
+digest included) but is not itself the spill oracle. Source: the `Makefile`.
+
 ## Known limitations for 0.1.0
 
 - **Spill is opt-in.** `spillEnabled` defaults to `false` (`ScarletConf`). Disk spill exists and

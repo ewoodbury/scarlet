@@ -19,7 +19,7 @@ Fast loop
 - `make test-lint` and `make test` each boot sbt. When both are due, use one process: `sbt ";checkFileLength; scalafixAll --check; scalafmtCheck; test"`.
 - `make lint` rewrites formatting. `make test-lint` only checks. Format in the worktree that holds the change.
 - `checkFileLength` fails above 1200 lines. 1200 is allowed. Aim near 1000.
-- A wart warning does not fail lint. A scalafix import diff does. Do not restyle unrelated warnings.
+- A wart warning fails lint: since #972 and #973, every wart in `wartremoverErrors` is a compile error in every module. A scalafix import diff does. Do not restyle unrelated warnings.
 - CI runs `make test-lint`, `sbt test`, PerfCheck, then `make test-spill`. Run PerfCheck when a change can send a query back to the row path. Run `make test-spill` when a change touches spill. Raise `SPILL_SUITE_FLOOR` when a spill suite is added.
 
 One heavy build at a time
