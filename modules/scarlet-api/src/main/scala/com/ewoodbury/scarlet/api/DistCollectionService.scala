@@ -1,0 +1,48 @@
+package com.ewoodbury.scarlet.api
+
+import java.lang.reflect.InvocationTargetException
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Package-private reflective loader and accessor for the registered [[ExecutionService]]. Kept out
+ * of [[DistCollection]]'s public companion; both the class and the moved actions trait reach it.
+ */
+private[api] object DistCollectionService:
+
+  /**
+   * Loads the execution module while the registry is still empty. A missing module leaves
+   * registration to the caller. A load that throws is not cached, so the next action retries it.
+   * The module's `initialize` is idempotent. The cause of an [[InvocationTargetException]] from
+   * that call is rethrown.
+   */
+  // `initialize` is static, so the reflective receiver is null.
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private lazy val serviceLoaded: Unit = {
+    val module =
+      try Some(Class.forName("com.ewoodbury.scarlet.execution.ExecutionModuleInit"))
+      catch {
+        case _: ClassNotFoundException => None
+      }
+    module.foreach { clazz =>
+      val method = clazz.getMethod("initialize")
+      try {
+        method.invoke(null)
+        ()
+      } catch {
+        case wrapped: InvocationTargetException =>
+          throw wrapped.getCause
+      }
+    }
+  }
+
+  /**
+   * The registered service. Skips the module load when a service is already installed, so a custom
+   * service is never reached through a broken module.
+   */
+  def get: ExecutionService = {
+    if (ExecutionService.unregistered) {
+      serviceLoaded
+    }
+    ExecutionService.get
+  }
