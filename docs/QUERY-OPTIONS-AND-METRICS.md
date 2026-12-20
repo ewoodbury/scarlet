@@ -1,7 +1,7 @@
 # Query options, metrics, and listener reference
 
 How a JVM host bounds one query, reads per-run metrics, and observes query events through the
-public listener SPI. Every claim cites the code on `origin/main` (`5314d25e`); docs only, this
+public listener SPI. Every claim cites the code on `origin/main` (`fb36602e`); docs only, this
 document adds no API. Citations without a module prefix are relative to
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/` (`QueryOptions.scala`,
 `CancellationToken.scala`, `QueryWatchdog.scala`, `ExecutionMetrics.scala`, `Measured.scala`,
@@ -86,45 +86,46 @@ the limit can still spill data out of the account when spill is enabled
 
 ### DistCollection actions
 
-`DistCollection` has explicit `QueryOptions` overloads for exactly three actions:
-`collect(options)`, `count(options)`, and `openColumns(options)` (`DistCollectionActions.scala:36-37`,
-`:79-80`, `:61-62`). They bind the given options directly with `QueryOptions.using(options)` and
-do not look up retained options, so they override any retained options (`DistCollectionActions.scala:13-20`,
-`:36-37`, `:79-80`, `:61-62`).
+`DistCollection` has explicit `QueryOptions` overloads for exactly four actions:
+`collect(options)`, `collectColumns(options)`, `count(options)`, and `openColumns(options)`
+(`DistCollectionActions.scala:36-37`, `:52-53`, `:86-87`, `:68-69`). They bind the given options
+directly with `QueryOptions.using(options)` and do not look up retained options, so they override
+any retained options (`DistCollectionActions.scala:17-20`, `:36-37`, `:52-53`, `:86-87`,
+`:68-69`).
 
 The other actions have no explicit-options overload. No-options actions call
 `withRetainedOptions`, which looks up options retained for this exact plan instance and wraps the
-action body in `QueryOptions.using(retained)` when found (`DistCollectionActions.scala:13-20`).
+action body in `QueryOptions.using(retained)` when found (`DistCollectionActions.scala:17-20`).
 The actions that honor retained options are `collect` (`:28-29`), `collectColumns` (`:45-46`),
-`openColumns` (`:54-55`), `count` (`:75-76`), `collectMeasured` (`:96-97`), `countMeasured`
-(`:103-104`), `sum` (`:111-112`), `groupedSum` (`:124-125`), `take` (`:130-131`), `first` (via
-`take`, `:136-137`), `reduce` and `fold` and `foreach` (via `collect`, `:143-150`, `:171`), and
-`aggregate` (`:157-165`). `explain()` does not look up retained options and executes nothing
-(`DistCollectionActions.scala:82-89`).
+`openColumns` (`:61-62`), `count` (`:82-83`), `collectMeasured` (`:103-104`), `countMeasured`
+(`:110-111`), `sum` (`:118-119`), `groupedSum` (`:131-132`), `take` (`:137-138`), `first` (via
+`take`, `:143-144`), `reduce` and `fold` and `foreach` (via `collect`, `:150-151`, `:157`,
+`:178`), and `aggregate` (`:164-172`). `explain()` does not look up retained options and executes
+nothing (`DistCollectionActions.scala:95-96`).
 
 A host can bind options around any action without an explicit overload with
 `QueryOptions.using(options)(...)` (`QueryOptions.scala:66-75`). For a no-options action on a
 collection that carries retained options, `withRetainedOptions` re-binds the retained options
 inside the outer binding; the outer binding applies when no retained options are attached. Use
-one of the three explicit overloads to override retained options. `collectColumns`,
-`collectMeasured`, and `countMeasured` have no explicit options overload; their options come from
-retained SQL options or from a surrounding `QueryOptions.using` when no retained attachment exists
-(`DistCollectionActions.scala:13-20`, `:45-46`, `:96-104`).
+one of the four explicit overloads to override retained options. `collectMeasured` and
+`countMeasured` have no explicit options overload; their options come from retained SQL options
+or from a surrounding `QueryOptions.using` when no retained attachment exists
+(`DistCollectionActions.scala:17-20`, `:103-111`).
 
 ### ScarletEngine
 
 `ScarletEngine` binds its conf and runtime around the collection action via `scoped`
-(`ScarletEngine.scala:136-142`). Its explicit `QueryOptions` overloads are `collect(collection,
-options)`, `count(collection, options)`, and `openColumns(collection, options)`
-(`ScarletEngine.scala:95-97`, `:109-114`, `:120-122`); each calls the matching collection action
-under `scoped`. The remaining engine actions delegate to the collection actions under `scoped` and
-therefore inherit the collection's retained-options behavior: `collect`, `collectColumns`,
-`openColumns`, `count`, `explain`, `collectMeasured`, and `countMeasured`
-(`ScarletEngine.scala:91-134`). `collectColumns`, `collectMeasured`, `countMeasured`, and
-`explain` have no explicit options overload on the engine (`ScarletEngine.scala:99-103`,
-`:124-134`). `scoped` itself only overrides `ScarletConf` and the runtime, not `QueryOptions`
-(`ScarletEngine.scala:140-142`); `QueryOptions` remain per action or per `QueryOptions.using`
-binding.
+(`ScarletEngine.scala:153-156`). Its explicit `QueryOptions` overloads are `collect(collection,
+options)`, `collectColumns(collection, options)`, `count(collection, options)`, and
+`openColumns(collection, options)` (`ScarletEngine.scala:101-103`, `:112-116`, `:133-135`,
+`:123-127`); each calls the matching collection action under `scoped`. The remaining engine
+actions delegate to the collection actions under `scoped` and therefore inherit the collection's
+retained-options behavior: `collect`, `collectColumns`, `openColumns`, `count`, `explain`,
+`collectMeasured`, and `countMeasured` (`ScarletEngine.scala:97-147`). `explain`,
+`collectMeasured`, and `countMeasured` have no explicit options overload on the engine
+(`ScarletEngine.scala:137-147`). `scoped` itself only overrides `ScarletConf` and the runtime,
+not `QueryOptions` (`ScarletEngine.scala:155`); `QueryOptions` remain per action or per
+`QueryOptions.using` binding.
 
 ### SQL options retention
 
@@ -154,15 +155,15 @@ overloads are (`Sql.scala:19-86`):
 - The key holds the plan weakly with a `ReferenceQueue`; the attachment is expunged when the plan
   is collected, never while the plan is still reachable (`RetainedQueryOptions.scala:23-42`,
   `:65-69`). The externaluser suite pins that retained options survive `System.gc()` while the
-  returned collection is reachable (`MetricsExternal.scala:204-207`).
+  returned collection is reachable (`MetricsExternal.scala:240-244`).
 - A later transformation builds a new plan and does not retain the options; a no-options run on a
   different plan is unaffected (`RetainedQueryOptions.scala:18-19`;
-  `MetricsExternal.scala:93-102`).
+  `MetricsExternal.scala:90-99`).
 - No-options actions on the returned rows run under the retained options; an explicit action
   overload (`collect(QueryOptions())`, `count(QueryOptions())`, `openColumns(QueryOptions())`)
-  overrides them (`MetricsExternal.scala:89-91`; `Sql.scala:36-42`).
+  overrides them (`MetricsExternal.scala:85-88`; `Sql.scala:36-42`).
 - `explain()` executes nothing and does not use options (`Sql.scala:41-42`, `:72-74`;
-  `DistCollectionActions.scala:82-89`).
+  `DistCollectionActions.scala:95-96`).
 
 ## ExecutionMetrics
 
@@ -170,35 +171,36 @@ overloads are (`Sql.scala:19-86`):
 `collectMeasured()` and `countMeasured()` (`ExecutionMetrics.scala:33-44`; `Measured.scala:8`).
 Each measured action runs in its own `QueryContext.of(..., QueryOptions.current)` with its own
 dedicated `CountingSink`, so concurrent measured actions never mix counters
-(`DefaultExecutionService.scala:316-369`; `QueryContext.scala:143-153`). The fields are:
+(`DefaultExecutionService.scala:328-376`; `QueryContext.scala:143-153`). The fields are:
 
 | Field | Type | Default | Meaning | Source |
 | --- | --- | --- | --- | --- |
-| `wallTime` | `FiniteDuration` | none | Time the action body ran; excludes context setup and job release | `ExecutionMetrics.scala:10`; `DefaultExecutionService.scala:316-328`, `:350-351` |
-| `outputRows` | `Option[Long]` | none | Result row count for `collectMeasured`; `None` for scalar `countMeasured` | `ExecutionMetrics.scala:11-12`; `DefaultExecutionService.scala:319-320`, `:326-327`, `:352` |
-| `peakAccountedBytes` | `Long` | none | High-water mark of the query's `MemoryAccount`: group, sort, and live column-batch working sets that reserved; not a heap measurement and not driver-side or unreserved buffers | `ExecutionMetrics.scala:13-15`; `MemoryAccount.scala:10-21`, `:32-34`; `DefaultExecutionService.scala:353` |
-| `spillFileCount` | `Long` | none | Spill files the query published; zero when it never spilled | `ExecutionMetrics.scala:16-17`; `DefaultExecutionService.scala:354` |
-| `spillByteCount` | `Long` | none | Spill bytes the query published; zero when it never spilled | `ExecutionMetrics.scala:16-17`; `DefaultExecutionService.scala:355` |
-| `publishedBatches` | `Long` | none | Column batches the query published; a row-only run publishes none | `ExecutionMetrics.scala:18-19`; `DefaultExecutionService.scala:356` |
-| `columnarPath` | `Boolean` | none | Planner's choice: `true` when columnar lowering accepted the plan, `false` when it runs on rows; the same decision `explain` reports, not a trace of mid-run fallbacks | `ExecutionMetrics.scala:20-22`; `DefaultExecutionService.scala:343`, `:357` |
-| `queryId` | `String` | `""` | The run's query id in decimal, matching listener events; `""` only when metrics are built without a query context | `ExecutionMetrics.scala:23-25`, `:41`; `QueryContext.scala:155-156`; `DefaultExecutionService.scala:339`, `:358` |
-| `inputRows` | `Long` | `-1L` | Rows in the plan's leaf source partitions when the run started, summed across all sources (a join counts both sides); `-1` when not counted | `ExecutionMetrics.scala:26-28`, `:42`; `DefaultExecutionService.scala:103-120`, `:344`, `:359` |
-| `fallbackCount` | `Int` | `0` | Times the run noted a fallback to rows (the documented intent is columnar kernels that refused at run time; see the note below) | `ExecutionMetrics.scala:29-31`, `:43`; `QueryContext.scala:158-170`; `DefaultExecutionService.scala:360` |
+| `wallTime` | `FiniteDuration` | none | Time the action body ran; excludes context setup and job release | `ExecutionMetrics.scala:10`; `DefaultExecutionService.scala:328-333`, `:363` |
+| `outputRows` | `Option[Long]` | none | Result row count for `collectMeasured`; `None` for scalar `countMeasured` | `ExecutionMetrics.scala:11-12`; `DefaultExecutionService.scala:332`, `:339`, `:364` |
+| `peakAccountedBytes` | `Long` | none | High-water mark of the query's `MemoryAccount`: group, sort, and live column-batch working sets that reserved; not a heap measurement and not driver-side or unreserved buffers | `ExecutionMetrics.scala:13-15`; `MemoryAccount.scala:10-21`, `:32-34`; `DefaultExecutionService.scala:365` |
+| `spillFileCount` | `Long` | none | Spill files the query published; zero when it never spilled | `ExecutionMetrics.scala:16-17`; `DefaultExecutionService.scala:366` |
+| `spillByteCount` | `Long` | none | Spill bytes the query published; zero when it never spilled | `ExecutionMetrics.scala:16-17`; `DefaultExecutionService.scala:367` |
+| `publishedBatches` | `Long` | none | Column batches the query published; a row-only run publishes none | `ExecutionMetrics.scala:18-19`; `DefaultExecutionService.scala:368` |
+| `columnarPath` | `Boolean` | none | Planner's choice: `true` when columnar lowering accepted the plan, `false` when it runs on rows; the same decision `explain` reports, not a trace of mid-run fallbacks | `ExecutionMetrics.scala:20-22`; `DefaultExecutionService.scala:355`, `:369` |
+| `queryId` | `String` | `""` | The run's query id in decimal, matching listener events; `""` only when metrics are built without a query context | `ExecutionMetrics.scala:23-25`, `:41`; `QueryContext.scala:155-156`; `DefaultExecutionService.scala:352`, `:370` |
+| `inputRows` | `Long` | `-1L` | Rows in the plan's leaf source partitions when the run started, summed across all sources (a join counts both sides); `-1` when not counted | `ExecutionMetrics.scala:26-28`, `:42`; `DefaultExecutionService.scala:111-129`, `:356`, `:371` |
+| `fallbackCount` | `Int` | `0` | Columnar kernels that refused at run time and the run fell back to rows. A planner decline, including `columnarExecution = false`, contributes zero | `ExecutionMetrics.scala:29-31`, `:43`; `QueryContext.scala:158-170`; `DefaultExecutionService.scala:98-104`, `:372` |
 
 `inputRows` reads the source partition sizes when the run starts; for a non-materialized source
 partition that read iterates the partition, as the spill estimates do
-(`DefaultExecutionService.scala:103-108`). `fallbackCount` is incremented by
-`QueryContext.noteFallback`, which also emits the public `onFallback` listener event
-(`QueryContext.scala:167-170`).
+(`DefaultExecutionService.scala:111-129`). `fallbackCount` is incremented by
+`QueryContext.noteFallback`, which also emits the public `onFallback` listener event, and only
+when the planner had accepted the plan (`QueryContext.scala:167-170`;
+`DefaultExecutionService.scala:98-104`).
 
 Both measured actions are on `DistCollection`: `collectMeasured(): Measured[Iterable[A]]` and
-`countMeasured(): Measured[Long]` (`DistCollectionActions.scala:91-104`). They have no explicit
+`countMeasured(): Measured[Long]` (`DistCollectionActions.scala:98-111`). They have no explicit
 `QueryOptions` overload; they honor retained SQL options through `withRetainedOptions` and a
 surrounding `QueryOptions.using` when no retained options are attached
-(`DistCollectionActions.scala:96-104`). `ScarletEngine.collectMeasured(collection)` and
+(`DistCollectionActions.scala:103-111`). `ScarletEngine.collectMeasured(collection)` and
 `countMeasured(collection)` delegate to those actions under the engine
-(`ScarletEngine.scala:128-134`). The externaluser suite pins `queryId`, `inputRows`, `outputRows`,
-`fallbackCount`, spill counts, and the listener's `onSpill` call (`MetricsExternal.scala:104-182`).
+(`ScarletEngine.scala:141-147`). The externaluser suite pins `queryId`, `inputRows`, `outputRows`,
+`fallbackCount`, spill counts, and the listener's `onSpill` call (`MetricsExternal.scala:101-218`).
 
 ## Public listener SPI
 
@@ -207,26 +209,25 @@ events it needs (`QueryMetricsListener.scala:19-41`):
 
 | Method | When it fires | Meaning | Source |
 | --- | --- | --- | --- |
-| `onQueryStart(queryId: String)` | Every public action that runs | One action started under `queryId` | `QueryMetricsListener.scala:21-22`; `DefaultExecutionService.scala:41-43`, `:339-340` |
-| `onQueryEnd(queryId: String, metrics: ExecutionMetrics)` | Measured actions only (`collectMeasured`, `countMeasured`) | One measured action finished, with its full `ExecutionMetrics`, before the result is returned | `QueryMetricsListener.scala:24-28`; `DefaultExecutionService.scala:350-363` |
-| `onSpill(queryId: String, bytes: Long)` | Any action that published spill files | One call per action that spilled; `bytes` is everything that action's spill store published | `QueryMetricsListener.scala:30-34`; `DefaultExecutionService.scala:75-91`, `:349` |
-| `onFallback(queryId: String, reason: String)` | A columnar kernel refused at run time and the query fell back to rows | `reason` names the refused plan node; the Scaladoc says a plan the planner routed to rows from the start does not fire it, but see the known gap below | `QueryMetricsListener.scala:36-41`; `QueryContext.scala:167-170`; `DefaultExecutionService.scala:93-101` |
+| `onQueryStart(queryId: String)` | Every public action that runs | One action started under `queryId` | `QueryMetricsListener.scala:21-22`; `DefaultExecutionService.scala:41-43`, `:352` |
+| `onQueryEnd(queryId: String, metrics: ExecutionMetrics)` | Measured actions only (`collectMeasured`, `countMeasured`) | One measured action finished, with its full `ExecutionMetrics`, before the result is returned | `QueryMetricsListener.scala:24-28`; `DefaultExecutionService.scala:362-374` |
+| `onSpill(queryId: String, bytes: Long)` | Any action that published spill files | One call per action that spilled; `bytes` is everything that action's spill store published | `QueryMetricsListener.scala:30-34`; `DefaultExecutionService.scala:75-91`, `:361` |
+| `onFallback(queryId: String, reason: String)` | A columnar kernel refused at run time and the query fell back to rows | `reason` names the refused plan node. A plan the planner routed to rows from the start does not fire it | `QueryMetricsListener.scala:36-41`; `QueryContext.scala:167-170`; `DefaultExecutionService.scala:98-104` |
 
 An unmeasured action reports its start, spill, and fallback events but no end event; only the
 measured actions build the full metrics value (`QueryMetricsListener.scala:9-12`). A plan the
-planner routed to rows from the start has `columnarPath = false` and contributes zero to
-`fallbackCount`, and does not fire `onFallback`; a mid-execution decline increments
+planner routed to rows from the start has `columnarPath = false`, contributes zero to
+`fallbackCount`, and does not fire `onFallback`. A runtime kernel refusal increments
 `fallbackCount` and fires `onFallback` (`QueryMetricsListener.scala:37-39`;
-`ExecutionMetrics.scala:20-31`).
-
-**Known gap on current `main`.** The count is taken whenever the typed executor declines a plan,
-and that includes plans the planner never accepted, so the Scaladoc rule does not hold for every
-shape. For example, `DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()` runs on
-rows from the start (`columnarPath = false`) but reports `fallbackCount = 1` and fires
-`onFallback` with reason `MapOp`; the null-pair `flatMap` plan does the same, while other
-row-path shapes such as `mapPartitions` and `sortBy` report zero. Do not treat
-`fallbackCount = 0` as proof that no plan ran on rows, or `fallbackCount > 0` as proof of a
-mid-execution refusal, until this is fixed.
+`ExecutionMetrics.scala:20-31`; `DefaultExecutionService.scala:98-104`).
+`DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()` and the null-pair `flatMap`
+of `Seq(Option((1, 2)), None)` report `fallbackCount = 0` and `columnarPath = false`, and that
+flatMap fires no `onFallback` (`MetricsExternal.scala:116-129`, `:155-162`). The same zero holds
+when `columnarExecution` is false (`MetricsExternal.scala:131-138`). A one-partition `filter`
+over `Seq[Any](1, "a", 3)` is a runtime kernel refusal: `fallbackCount = 1`,
+`columnarPath = true`, and one `onFallback` (`MetricsExternal.scala:164-185`).
+`fallbackCount = 0` does not prove the plan ran on columns; `columnarPath` is the planner
+decision.
 
 `explain()` and `Sql.explain` execute nothing, so they emit no
 events.
@@ -234,7 +235,7 @@ events.
 The same `queryId` identifies the start, end, spill, fallback, and measured metrics of one run
 (`QueryMetricsListener.scala:21-41`; `ExecutionMetrics.scala:23-25`). A failed action may have
 emitted start (and fallback) events; `onQueryEnd` is sent only when a measured action completes
-and builds its metrics (`DefaultExecutionService.scala:339-368`).
+and builds its metrics (`DefaultExecutionService.scala:351-380`).
 
 Listeners register on the process-wide `QueryMetricsListeners` object:
 `QueryMetricsListeners.register(listener)` and `QueryMetricsListeners.unregister(listener)`
@@ -242,7 +243,7 @@ Listeners register on the process-wide `QueryMetricsListeners` object:
 `:50`) and may happen while queries run; a listener sees events from registration until
 unregistration, including events raised on other threads (`:43-46`). Registering the same instance
 twice registers it once (`addIfAbsent`, `:55-57`); unregistering an absent listener does nothing
-(`:59-61`). The externaluser suite pins unregister stopping events (`MetricsExternal.scala:196-202`).
+(`:59-61`). The externaluser suite pins unregister stopping events (`MetricsExternal.scala:232-238`).
 
 Events arrive synchronously on the thread of the action that produced them; the engine waits for
 each listener, so implementations must be thread-safe and must not block
@@ -250,7 +251,7 @@ each listener, so implementations must be thread-safe and must not block
 `WARNING` by the `com.ewoodbury.scarlet.core.QueryMetricsListeners` logger with the message
 `a QueryMetricsListener failed: <class>: <message>`; it reaches neither the other listeners nor
 the query (`QueryMetricsListener.scala:52-53`, `:75-89`). The externaluser suite pins that a
-throwing listener does not fail a query (`MetricsExternal.scala:184-194`). The internal
+throwing listener does not fail a query (`MetricsExternal.scala:220-230`). The internal
 `MetricsSink` remains internal; `QueryMetricsListener` is the public push surface
 (`QueryMetricsListener.scala:16-17`).
 

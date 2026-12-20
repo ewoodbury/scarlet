@@ -148,31 +148,32 @@ These look like transformations but are **actions** — they execute when called
 | `collect()` | Runs the plan, returns the results as one local `Iterable` | `:24-29` |
 | `collect(options: QueryOptions)` | Like `collect`, under per-query options for this action only | `:31-37` |
 | `collectColumns()` | One public `ColumnarBatch` per result partition; `docs/COLUMNAR-BATCHES.md` covers the batch | `:39-46` |
-| `openColumns()` | A closeable `ColumnarCursor` over the batches; the query runs at the call | `:48-55` |
-| `openColumns(options)` | Like `openColumns`, under per-query options | `:57-62` |
-| `count()` | The element count; a columnar plan counts column lengths and builds no `Seq` | `:71-76` |
-| `count(options)` | Like `count`, under per-query options | `:78-80` |
-| `explain()` | Introspection: the stable plan description and the path the planner chooses; executes nothing | `:82-89` |
-| `collectMeasured()` | The rows plus the metrics of the run that produced them (`Measured[Iterable[A]]`) | `:91-97` |
-| `countMeasured()` | The count plus the run's metrics (`Measured[Long]`) | `:99-104` |
-| `sum[R](using SumOf[A, R])` | Sums an `Int` or `Long` collection as a `Long`, a `Double` as a `Double`, a `Float` as a `Float`; empty input is zero; an `Int` sum does not wrap (`DistCollection.scala:526-540`) | `:106-112` |
-| `groupedSum` | Sums `(Int, Int)` values by key as one `Long` | `:114-125` |
-| `take(n)` | The first `n` elements | `:127-131` |
-| `first()` | The first element; empty fails with `NoSuchElementException` | `:133-137` |
-| `reduce(op)` | Reduces with an associative operator; empty fails | `:139-144` |
-| `fold(initial)(op)` | Folds from `initial` | `:146-150` |
-| `aggregate(zero)(seqOp, combOp)` | Per-partition `seqOp` from `zero`, combined with `combOp`; empty returns `zero` | `:152-165` |
-| `foreach(f)` | Runs `f` over the collected rows | `:167-171` |
+| `collectColumns(options)` | Like `collectColumns`, under per-query options; explicit options override options retained from SQL | `:48-53` |
+| `openColumns()` | A closeable `ColumnarCursor` over the batches; the query runs at the call | `:55-62` |
+| `openColumns(options)` | Like `openColumns`, under per-query options | `:64-69` |
+| `count()` | The element count; a columnar plan counts column lengths and builds no `Seq` | `:78-83` |
+| `count(options)` | Like `count`, under per-query options | `:85-87` |
+| `explain()` | Introspection: the stable plan description and the path the planner chooses; executes nothing | `:89-96` |
+| `collectMeasured()` | The rows plus the metrics of the run that produced them (`Measured[Iterable[A]]`) | `:98-104` |
+| `countMeasured()` | The count plus the run's metrics (`Measured[Long]`) | `:106-111` |
+| `sum[R](using SumOf[A, R])` | Sums an `Int` or `Long` collection as a `Long`, a `Double` as a `Double`, a `Float` as a `Float`; empty input is zero; an `Int` sum does not wrap (`DistCollection.scala:526-540`) | `:113-119` |
+| `groupedSum` | Sums `(Int, Int)` values by key as one `Long` | `:121-132` |
+| `take(n)` | The first `n` elements | `:134-138` |
+| `first()` | The first element; empty fails with `NoSuchElementException` | `:140-144` |
+| `reduce(op)` | Reduces with an associative operator; empty fails | `:146-151` |
+| `fold(initial)(op)` | Folds from `initial` | `:153-157` |
+| `aggregate(zero)(seqOp, combOp)` | Per-partition `seqOp` from `zero`, combined with `combOp`; empty returns `zero` | `:159-172` |
+| `foreach(f)` | Runs `f` over the collected rows | `:174-178` |
 
-The options-taking actions are `collect`, `count`, and `openColumns`
-(`:31-37`, `:78-80`, `:57-62`); `collectColumns`, `explain`, `collectMeasured`, and
+The options-taking actions are `collect`, `collectColumns`, `count`, and `openColumns`
+(`:31-37`, `:48-53`, `:85-87`, `:64-69`); `explain`, `collectMeasured`, and
 `countMeasured` have no options overload on the collection. An engine takes the same actions under
 its own conf and runtime — `docs/ENGINE-LIFECYCLE.md` covers the engine overloads.
 
 **Retained options.** A collection returned by `Sql.run` with options retains them on its plan;
 the no-options actions above run under the retained options unless the action is given its own,
 which override (`:13-20`; `docs/SQL-REFERENCE.md` covers retention). `explain` runs nothing, so
-options never change it (`:82-89`).
+options never change it (`:89-96`).
 
 ## Examples
 

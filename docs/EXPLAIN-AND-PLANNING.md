@@ -1,7 +1,7 @@
 # Explain and planning
 
 How to read `explain()` and tell a columnar plan from a row fallback. Every claim cites the code
-on `origin/main` (`473cbaca`), and the two plans below are the strings a JDK 17 run printed.
+on `origin/main` (`fb36602e`), and the two plans below are the strings a JDK 17 run printed.
 This document adds no API. Query bounds and metrics fields are in
 [QUERY-OPTIONS-AND-METRICS.md](QUERY-OPTIONS-AND-METRICS.md).
 
@@ -12,8 +12,8 @@ counted zero calls inside `.map(_.toString)` during `explain`.
 
 | Call | Source |
 | --- | --- |
-| `DistCollection.explain()` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:88-89` |
-| `ScarletEngine.explain(collection)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/ScarletEngine.scala:124-126` |
+| `DistCollection.explain()` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:95-96` |
+| `ScarletEngine.explain(collection)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/ScarletEngine.scala:137-139` |
 | `Sql.explain(statement, tables)` | `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:76-78` |
 | `Sql.explain(engine, statement, tables)` | `Sql.scala:81-86` |
 | `JavaEngine.explain(table)` | `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/javaapi/JavaEngine.scala:58-63` |
@@ -22,7 +22,8 @@ counted zero calls inside `.map(_.toString)` during `explain`.
 
 `Sql.explain` on a scalar describes the rows the aggregate reads. The fold is an action, not a
 plan node (`Sql.scala:69-74`). `ScarletEngine.explain` and `JavaEngine.explain` go through the
-engine, so they throw `IllegalStateException` after `close` (`ScarletEngine.scala:140-155`).
+engine, so they throw `IllegalStateException` after `close` (`ScarletEngine.scala:153-156`,
+`:188-191`).
 
 None of these methods take `QueryOptions`. The run bound a one-second timeout with
 `QueryOptions.using` around `explain` and the string did not change. The accept-or-refuse
@@ -125,17 +126,15 @@ different event from this refusal, and `explain` does not show it.
    planner decision (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ExecutionMetrics.scala:20-22`).
    `fallbackCount` counts kernels that refused during the run. A plan that started on rows
    contributes zero; `columnarPath` is false for it (`ExecutionMetrics.scala:29-31`).
-   That rule does not hold for every shape on current `main`: some plans the planner sent to
-   rows, such as `.map(_.toString)`, still report `fallbackCount = 1`. See the known gap in
-   [QUERY-OPTIONS-AND-METRICS.md](QUERY-OPTIONS-AND-METRICS.md).
-3. `QueryMetricsListener.onFallback` is meant to fire only for those runtime refusals, not for a
-   plan `explain` already sent to rows (`QueryMetricsListener.scala:36-41`). The same gap applies:
-   `.map(_.toString)` fires `onFallback` with reason `MapOp`. Register on
-   `QueryMetricsListeners`. A listener exception is logged and does not fail the query
-   (`QueryMetricsListener.scala:12-13`).
+   `.map(_.toString)` is that case: `fallbackCount = 0` and `columnarPath = false`. The count and
+   the listener are in [QUERY-OPTIONS-AND-METRICS.md](QUERY-OPTIONS-AND-METRICS.md).
+3. `QueryMetricsListener.onFallback` fires only for those runtime refusals, not for a plan
+   `explain` already sent to rows (`QueryMetricsListener.scala:36-41`). `.map(_.toString)` fires
+   no `onFallback`. Register on `QueryMetricsListeners`. A listener exception is logged and does
+   not fail the query (`QueryMetricsListener.scala:12-13`).
 4. When an action takes the row path, `ScarletLogger` writes one INFO line:
    `DefaultExecutionService: query job=<id> row fallback; columnar lowering declined node=<name>`
-   (`DefaultExecutionService.scala:711-716`). The default JUL handler prints INFO
+   (`DefaultExecutionService.scala:725-730`). The default JUL handler prints INFO
    (`modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/ScarletLogger.scala:6-13`).
    `explain` does not emit that line.
 5. If every plan falls back, check `ScarletConf.columnarExecution`. The run above forced it

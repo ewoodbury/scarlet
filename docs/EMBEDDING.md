@@ -61,8 +61,8 @@ node.
 
 For batch-shaped consumption, `collectColumns` returns `Vector[ColumnarBatch]` and
 `openColumns` returns a `ColumnarCursor`
-(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:35`,
-`:44`, `:51`):
+(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:39-46`,
+`:55-62`):
 
 ```scala
 val batches: Vector[com.ewoodbury.scarlet.core.ColumnarBatch] = numbers.collectColumns()
@@ -104,9 +104,8 @@ QueryOptions.using(options) {
 }
 ```
 
-The same options object is accepted by `collect`, `count`, `openColumns`, and
-`Sql.run`. `collectColumns` has no options overload; `QueryOptions.using(options)`
-around it applies the options instead.
+The same options object is accepted by `collect`, `collectColumns`, `count`, `openColumns`, and
+`Sql.run`. Explicit options on `collectColumns` override options retained from SQL.
 
 ## Memory limits and configuration
 
