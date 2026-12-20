@@ -37,7 +37,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
     "org.wartremover.warts.MutableDataStructures",
   ),
 )
-object StringHashJoin:
+private[scarlet] object StringHashJoin:
 
   /**
    * The row-selection class. [[StringJoinInput.Selected]] is also named Selected, so the case

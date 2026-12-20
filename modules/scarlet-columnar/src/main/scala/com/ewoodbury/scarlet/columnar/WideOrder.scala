@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
  * typed sortByIntKey kernel instead (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideOrder:
+private[scarlet] object WideOrder:
 
   def sort(
       batches: Seq[ColumnBatch],

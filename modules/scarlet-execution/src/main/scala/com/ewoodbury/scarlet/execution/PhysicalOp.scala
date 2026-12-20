@@ -23,7 +23,7 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  * inner broadcast join is built. The planner records the right child. Hash and broadcast do not
  * spill. Sort-merge runs in memory and throws instead of spilling.
  */
-enum PhysicalOp:
+private[scarlet] enum PhysicalOp:
   case Scan(sourceKind: PhysicalOp.Kind, partitions: Seq[Partition[?]])
   case Filter(child: PhysicalOp, slot: PhysicalOp.Slot, predicate: AnyRef)
   case Project(child: PhysicalOp, fn: AnyRef)
@@ -253,7 +253,7 @@ enum PhysicalOp:
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
 
-object PhysicalOp:
+private[scarlet] object PhysicalOp:
 
   /**
    * Tag the builder stored on [[AggForm.HashAggregate]].

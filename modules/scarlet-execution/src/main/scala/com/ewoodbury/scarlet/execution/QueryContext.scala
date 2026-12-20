@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.runtime.api.{
  * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.ScarletConf]]. Spill routing is
  * unchanged; leftover files from stores opened under this context are released with the job.
  */
-final case class SpillSettings(
+private[scarlet] final case class SpillSettings(
     enabled: Boolean,
     budgetBytes: Long,
     directory: String,
@@ -25,7 +25,7 @@ final case class SpillSettings(
     fanIn: Int,
 )
 
-object SpillSettings:
+private[scarlet] object SpillSettings:
 
   def from(conf: ScarletConf): SpillSettings =
     SpillSettings(
@@ -41,9 +41,9 @@ object SpillSettings:
  * Identifier allocated for one [[QueryContext]]. Used to release that job's shuffle, broadcast,
  * and spill.
  */
-opaque type JobId = Long
+private[scarlet] opaque type JobId = Long
 
-object JobId:
+private[scarlet] object JobId:
   private[execution] def apply(value: Long): JobId = value
 
   extension (self: JobId) def toLong: Long = self
@@ -78,7 +78,7 @@ object JobId:
  * for group, sort, and live column-batch working sets. Spill stays off unless
  * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set.
  */
-final class QueryContext private (
+private[scarlet] final class QueryContext private (
     confOf: () => ScarletConf,
     runtime: ScarletRuntime.RuntimeComponents,
     val jobId: JobId,
@@ -151,7 +151,7 @@ final class QueryContext private (
       case None =>
         memory.reset()
 
-object QueryContext:
+private[scarlet] object QueryContext:
 
   private val jobs = new AtomicLong(0L)
 

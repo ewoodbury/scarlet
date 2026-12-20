@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
     "org.wartremover.warts.Var",
   ),
 )
-object DistinctKernel:
+private[scarlet] object DistinctKernel:
 
   private val intsCalls = new AtomicInteger
 

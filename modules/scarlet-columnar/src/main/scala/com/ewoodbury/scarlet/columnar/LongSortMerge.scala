@@ -22,7 +22,7 @@ package com.ewoodbury.scarlet.columnar
  * the partition fits. Over the budget, the caller throws and writes nothing.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongSortMerge:
+private[scarlet] object LongSortMerge:
 
   /**
    * Inner join of one co-located partition. Null keys are dropped before the sort. A null value is

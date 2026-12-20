@@ -5,7 +5,7 @@ import java.util.Arrays
 import scala.collection.immutable.ArraySeq
 
 /** Encode Scala sequences into batches, and read those batches back. */
-object BatchCodec extends BatchCodecParts:
+private[scarlet] object BatchCodec extends BatchCodecParts:
 
   /**
    * Same sentence as `IntPairArrays.LengthMismatch`. Columnar does not depend on core, so this

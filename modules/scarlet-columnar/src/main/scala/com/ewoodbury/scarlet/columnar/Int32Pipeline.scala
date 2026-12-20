@@ -13,7 +13,7 @@ import ColumnKernel.{Int32Map, Int32Predicate}
  * [[Int32Fuse]]. Each collect scans the morsel range. The output batch covers only that range.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Int32Pipeline:
+private[scarlet] object Int32Pipeline:
 
   private[scarlet] def sumFF(
       column: Int32Column,

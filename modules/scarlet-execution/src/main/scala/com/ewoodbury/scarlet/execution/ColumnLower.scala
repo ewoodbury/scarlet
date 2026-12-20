@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Sc
  * from the same [[com.ewoodbury.scarlet.core.GroupShape]] rules. Nothing here replaces the default
  * planner.
  */
-object ColumnLower:
+private[scarlet] object ColumnLower:
 
   /** The wide join node [[WideLowering]] would build for these already-lowered children. */
   def lowerJoin(

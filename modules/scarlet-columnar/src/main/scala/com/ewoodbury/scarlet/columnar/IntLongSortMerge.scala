@@ -12,7 +12,7 @@ import java.util.Arrays
  * no spill. This is not [[LongSortMerge]]: that kernel throws when a value bit is clear.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object IntLongSortMerge:
+private[scarlet] object IntLongSortMerge:
 
   private enum Place:
     case Inner, Left, Right, Full

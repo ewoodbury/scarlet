@@ -20,7 +20,7 @@ package com.ewoodbury.scarlet.columnar
     "org.wartremover.warts.Var",
   ),
 )
-object TripleToIntLong:
+private[scarlet] object TripleToIntLong:
 
   /** Present cells are unboxed. The cast is not a call. */
   trait TripleMap:

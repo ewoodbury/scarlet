@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.DecimalRules
  * kernel does not read the spill budget.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object DecimalHashJoin:
+private[scarlet] object DecimalHashJoin:
 
   def inner(build: HashJoin.JoinSide, probe: HashJoin.JoinSide): ColumnBatch =
     val buildKeys = ColumnHash.decimalAt(build.batch, build.key)

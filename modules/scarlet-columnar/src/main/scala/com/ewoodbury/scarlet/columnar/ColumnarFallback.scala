@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.NonRetryable
  * this decline, and the action fails.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-final class ColumnarFallback(message: String)
+private[scarlet] final class ColumnarFallback(message: String)
     extends RuntimeException(message, null, false, false)
     with NonRetryable
 
@@ -25,7 +25,7 @@ final class ColumnarFallback(message: String)
  * `budget` is the byte budget that estimate exceeded. A spill file may already exist for an
  * earlier piece of the same input. The store is deleted, and the action still fails.
  */
-final class ClosedKernelRefusal(val rows: Long, val bytes: Long, val budget: Long)
+private[scarlet] final class ClosedKernelRefusal(val rows: Long, val bytes: Long, val budget: Long)
     extends RuntimeException(
       s"$rows input rows ($bytes bytes) exceed the $budget byte budget",
     )

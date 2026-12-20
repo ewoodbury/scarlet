@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.DateRule
  * [[com.ewoodbury.scarlet.core.DateRule.secondOfEpoch]]. An int32 hour or second is 0.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideDate:
+private[scarlet] object WideDate:
 
   def year(column: Column, count: Int): Int32Column =
     part(column, count, DateRule.yearOfDay, DateRule.yearOfEpoch, "year")

@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.execution
  * it here, which matches the columnar path. Outer joins group both sides with this drop, so a null
  * key never matches, then emit each preserved null-key row once.
  */
-object NullKeys:
+private[scarlet] object NullKeys:
 
   /** Drops rows whose key is null. */
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))

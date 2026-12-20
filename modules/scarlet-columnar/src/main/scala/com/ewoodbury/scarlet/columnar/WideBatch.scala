@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
  * and this object refuses the call. String equality compares dictionary codes. String order and
  * `LIKE` read the dictionary string.
  */
-object WideBatch:
+private[scarlet] object WideBatch:
 
   /**
    * The batch shares the table's value arrays: neither side writes them. The first encode of a

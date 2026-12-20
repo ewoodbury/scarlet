@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.JobScope
  * [[SpillStore.withSpill]] was not used.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-object SpillJobs:
+private[scarlet] object SpillJobs:
 
   private val open = new ConcurrentHashMap[SpillStore, java.lang.Long]()
 

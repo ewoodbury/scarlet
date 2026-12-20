@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * [[WideGroup]]. Output order is not a contract.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideGroupText:
+private[scarlet] object WideGroupText:
 
   /** Keys of any int, long, or string kind: the columns [[WideGroup.laid]] writes. */
   private[columnar] def listed(

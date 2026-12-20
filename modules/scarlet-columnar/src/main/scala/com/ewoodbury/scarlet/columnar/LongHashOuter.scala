@@ -19,7 +19,7 @@ import java.util.Arrays
  * budget. This kernel does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashOuter:
+private[scarlet] object LongHashOuter:
 
   def open(sides: Vector[HashJoin.JoinSide], buildBudgetBytes: Long): LongBuild =
     val checked = sides.map(checkedSide)

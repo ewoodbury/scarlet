@@ -10,7 +10,7 @@ package com.ewoodbury.scarlet.columnar
  * measure of a wider batch, which is how a grouped sum folds its two-column result.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object ColumnReduce:
+private[scarlet] object ColumnReduce:
 
   def count(batches: Vector[ColumnBatch]): Long =
     batches.foldLeft(0L)((total, batch) => total + batch.length)

@@ -12,7 +12,7 @@ import ColumnKernel.{Float64Map, Float64Predicate}
  * returns whether the row survives, so a missing keep decision does not compile.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Float64Pipeline:
+private[scarlet] object Float64Pipeline:
 
   def FF(
       morsel: Morsel,

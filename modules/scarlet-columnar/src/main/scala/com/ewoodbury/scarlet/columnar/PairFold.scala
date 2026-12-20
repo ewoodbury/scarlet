@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
  * [[NarrowPipeline]] to keep that file under the source-length cap. The steps and the fold are the
  * pair half of the narrow pipeline, and the plan they build is the same [[NarrowPipeline.Plan]].
  */
-object PairFold:
+private[scarlet] object PairFold:
 
   /**
    * One opaque per-column operation of a typed pair stack, in stack order: a keep narrows the

@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.columnar
  * bucket and set slot. Every `NaN` is kept. One null is one clear bit.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Float32Distinct:
+private[scarlet] object Float32Distinct:
 
   def apply(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     require(partitions > 0, s"partitions must be positive, got $partitions")

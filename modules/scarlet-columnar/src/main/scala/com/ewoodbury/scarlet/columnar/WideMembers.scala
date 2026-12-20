@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.*
  * A null column value does not pass. A value passes when one literal equals it. An empty list
  * keeps nothing.
  */
-object WideMembers:
+private[scarlet] object WideMembers:
 
   def accepts(literal: ColumnLiteral): Boolean = literal match
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |

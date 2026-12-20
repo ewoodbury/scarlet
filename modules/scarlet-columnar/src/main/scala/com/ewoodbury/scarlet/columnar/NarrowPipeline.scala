@@ -32,7 +32,7 @@ import com.ewoodbury.scarlet.core.*
     "org.wartremover.warts.SeqUpdated",
   ),
 )
-object NarrowPipeline:
+private[scarlet] object NarrowPipeline:
   import NarrowKernels.*
 
   enum Step:

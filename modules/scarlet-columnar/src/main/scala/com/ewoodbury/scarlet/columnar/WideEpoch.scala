@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.EpochMinute
  * A null cell stays null. Both results use [[com.ewoodbury.scarlet.core.EpochMinute]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideEpoch:
+private[scarlet] object WideEpoch:
 
   def minute(column: Column, count: Int): Int32Column = column match
     case epochs: Int64Column =>

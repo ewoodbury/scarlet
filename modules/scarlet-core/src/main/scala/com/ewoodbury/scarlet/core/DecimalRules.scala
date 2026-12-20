@@ -9,7 +9,7 @@ package com.ewoodbury.scarlet.core
  * 18 digits, keeps a scale from 4 through 8, and rounds half away from zero.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object DecimalRules:
+private[scarlet] object DecimalRules:
 
   val MaxPrecision: Int = 18
 

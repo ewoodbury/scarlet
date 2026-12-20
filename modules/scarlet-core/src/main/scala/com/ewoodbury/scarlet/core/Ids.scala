@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.core
 /**
  * Unique identifier for a stage in an execution graph.
  */
-opaque type StageId = Int
-object StageId:
+private[scarlet] opaque type StageId = Int
+private[scarlet] object StageId:
   /** Construct a StageId from an `Int`. */
   inline def apply(i: Int): StageId = i
 
@@ -16,8 +16,8 @@ object StageId:
 /**
  * Unique identifier for a shuffle dataset.
  */
-opaque type ShuffleId = Int
-object ShuffleId:
+private[scarlet] opaque type ShuffleId = Int
+private[scarlet] object ShuffleId:
   /** Construct a ShuffleId from an `Int`. */
   inline def apply(i: Int): ShuffleId = i
 
@@ -29,8 +29,8 @@ object ShuffleId:
 /**
  * Partition index within a shuffle dataset.
  */
-opaque type PartitionId = Int
-object PartitionId:
+private[scarlet] opaque type PartitionId = Int
+private[scarlet] object PartitionId:
   /** Construct a PartitionId from an `Int`. */
   inline def apply(i: Int): PartitionId = i
 
@@ -42,8 +42,8 @@ object PartitionId:
 /**
  * Broadcast dataset identifier for distributed variable sharing.
  */
-opaque type BroadcastId = Int
-object BroadcastId:
+private[scarlet] opaque type BroadcastId = Int
+private[scarlet] object BroadcastId:
   /** Construct a BroadcastId from an `Int`. */
   inline def apply(i: Int): BroadcastId = i
 

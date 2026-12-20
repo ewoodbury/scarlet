@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
  * A Task represents a unit of computation that can be run on an executor. It operates on a single
  * input partition to produce a single output partition.
  */
-sealed trait Task[A, B] extends RunnableTask[A, B]:
+private[scarlet] sealed trait Task[A, B] extends RunnableTask[A, B]:
   def partition: Partition[A]
   def run(): Partition[B]
 
-object Task:
+private[scarlet] object Task:
   private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.Task")
   private val sortMergeJoinRuns = new AtomicInteger
 

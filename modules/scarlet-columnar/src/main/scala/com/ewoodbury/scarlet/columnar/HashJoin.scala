@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * part of `buildBudgetBytes`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashJoin:
+private[scarlet] object HashJoin:
 
   /**
    * First open-addressed capacity. A build whose ideal table is smaller starts at that size and

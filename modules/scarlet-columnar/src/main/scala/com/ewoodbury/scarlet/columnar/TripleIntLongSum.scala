@@ -10,7 +10,7 @@ package com.ewoodbury.scarlet.columnar
  * sum batches. [[projectAll]] only runs the function, so a decline can name a non-`(Int, Long)`
  * cell before a sum is published.
  */
-object TripleIntLongSum:
+private[scarlet] object TripleIntLongSum:
 
   def reduce(
       batches: Vector[ColumnBatch],

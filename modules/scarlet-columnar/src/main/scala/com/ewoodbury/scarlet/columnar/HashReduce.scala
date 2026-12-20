@@ -18,7 +18,7 @@ package com.ewoodbury.scarlet.columnar
  * the source rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashReduce extends HashReduceCore:
+private[scarlet] object HashReduce extends HashReduceCore:
 
   trait IntBinOp:
     def apply(left: Int, right: Int): Int

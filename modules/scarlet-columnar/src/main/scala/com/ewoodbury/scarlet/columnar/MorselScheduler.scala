@@ -60,7 +60,7 @@ import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolCl
  * caller, and the morsel body does not read it.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-final class MorselScheduler(
+private[scarlet] final class MorselScheduler(
     size: Int,
     daemon: Boolean = true,
     namePrefix: String = "scarlet-morsel-",
@@ -278,7 +278,7 @@ final class MorselScheduler(
       .map(other => Option(deques(other).pollLast()))
       .collectFirst { case Some(index) => index }
 
-object MorselScheduler:
+private[scarlet] object MorselScheduler:
 
   MorselExecutors.register(size => new MorselScheduler(size))
   BatchFold.bind()

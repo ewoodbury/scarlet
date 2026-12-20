@@ -27,7 +27,7 @@ package com.ewoodbury.scarlet.columnar
  * side, and emits both sides when one of them is empty.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object SortMerge:
+private[scarlet] object SortMerge:
 
   def join(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     val left = sortedSide(build)

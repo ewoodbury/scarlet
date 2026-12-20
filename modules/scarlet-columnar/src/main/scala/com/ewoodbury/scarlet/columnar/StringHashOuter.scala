@@ -28,7 +28,7 @@ import java.util.Arrays
     "org.wartremover.warts.MutableDataStructures",
   ),
 )
-object StringHashOuter:
+private[scarlet] object StringHashOuter:
 
   def open(sides: Vector[ColumnBatch], buildBudgetBytes: Long): StringBuild =
     val checked = sides.map(checkedSide)

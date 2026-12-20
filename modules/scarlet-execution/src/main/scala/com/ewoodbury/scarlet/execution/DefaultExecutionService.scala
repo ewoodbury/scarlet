@@ -26,7 +26,7 @@ import com.ewoodbury.scarlet.core.*
  * `MapPartitionsOp` first. Every other refused plan is compiled into a stage graph and executed
  * through the DAGScheduler.
  */
-class DefaultExecutionService extends ExecutionService {
+private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   /**
    * One job scope per public action; shuffle, broadcast, and leftover spill are released after.
@@ -553,7 +553,7 @@ class DefaultExecutionService extends ExecutionService {
  * Registers the default execution service when the execution module is loaded. A service already
  * installed in [[com.ewoodbury.scarlet.core.ExecutionService]] is left in place.
  */
-object DefaultExecutionService {
+private[scarlet] object DefaultExecutionService {
 
   /**
    * Installs this service only while the registry still holds its unregistered placeholder.

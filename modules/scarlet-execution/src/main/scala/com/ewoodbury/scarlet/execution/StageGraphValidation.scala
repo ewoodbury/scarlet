@@ -10,7 +10,7 @@ import StageBuilder.{ShuffleInput, Side, StageGraph}
  * Checks a finished stage graph before the scheduler runs it. Construction stays in StageBuilder.
  */
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-object StageGraphValidation:
+private[scarlet] object StageGraphValidation:
 
   private[execution] def validate(graph: StageGraph): Unit = {
     // 0. A non-shuffle stage with a wide op is a gather: no chained narrow ops.

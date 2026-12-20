@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.StageId
  * Utility class for performing topological sort on stage dependencies.
  */
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-object TopologicalSort:
+private[scarlet] object TopologicalSort:
   /**
    * Performs a topological sort over the given stages.
    *

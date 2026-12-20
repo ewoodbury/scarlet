@@ -20,7 +20,7 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
     "org.wartremover.warts.Equals",
   ),
 )
-final class LocalShuffleService extends ShuffleService:
+private[scarlet] final class LocalShuffleService extends ShuffleService:
   import ShuffleService.ShuffleData
 
   // Global storage shared across all threads to ensure writers/readers see the same data

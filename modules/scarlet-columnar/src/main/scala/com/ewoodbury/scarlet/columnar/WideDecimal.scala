@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.{ColumnKind, CompareOp, DecimalRules}
  * present zero divisor throws. The ungrouped sum skips nulls, refuses a total that needs a 19th
  * digit, and returns zero for empty input.
  */
-object WideDecimal:
+private[scarlet] object WideDecimal:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def arithmetic(

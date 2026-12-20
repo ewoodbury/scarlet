@@ -29,7 +29,7 @@ package com.ewoodbury.scarlet.columnar
  * [[HashCount.inputRowBytes]] uses.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashCount extends HashCountCore:
+private[scarlet] object LongHashCount extends HashCountCore:
 
   type Col = Int64Column
   protected def keyType: LogicalType = LogicalType.Int64

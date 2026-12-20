@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
  * not [[byKey]]. A null value uses the missing-group rule above.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashReduce extends HashReduceCore:
+private[scarlet] object LongHashReduce extends HashReduceCore:
 
   trait LongBinOp:
     def apply(left: Long, right: Long): Long

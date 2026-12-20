@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
     "org.wartremover.warts.Var",
   ),
 )
-object LongPairProject extends PairProjectCore[Long]:
+private[scarlet] object LongPairProject extends PairProjectCore[Long]:
 
   type Col = Int64Column
   type Map = LongPairMap

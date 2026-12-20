@@ -10,7 +10,7 @@ package com.ewoodbury.scarlet.columnar
  * [[IntLongHashOuter]] and already publish `(key, left, right)`. A full outer runs once, so
  * unmatched build rows are not repeated for every probe batch.
  */
-object IntLongBroadcast:
+private[scarlet] object IntLongBroadcast:
 
   def inner(
       left: Vector[ColumnBatch],

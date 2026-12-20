@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.DecimalRules
  */
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashExchange:
+private[scarlet] object HashExchange:
 
   /** Partition a null key lands in when `carryNullKeys` is set. Matches `HashPartitioner`. */
   private val nullKeyPartition = 0

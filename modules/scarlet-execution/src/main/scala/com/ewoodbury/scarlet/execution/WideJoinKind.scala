@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.execution
  * The physical node is one [[PhysicalOp.WideJoin]]. The tag keeps every pinned shape string, and
  * the two predicates are the only differences the stage and planner read.
  */
-enum WideJoinKind:
+private[scarlet] enum WideJoinKind:
   case HashInner, BroadcastInner, HashLeft, BroadcastLeft
 
   /** True for a broadcast build. */

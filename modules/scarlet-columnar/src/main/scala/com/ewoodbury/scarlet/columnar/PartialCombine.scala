@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.columnar
  * one partial per morsel. A batch that is already a single morsel keeps that partial. Input
  * batches stay separate, so the exchange still sees one partial from each of them.
  */
-object PartialCombine:
+private[scarlet] object PartialCombine:
 
   def perBatch(
       batches: Vector[ColumnBatch],

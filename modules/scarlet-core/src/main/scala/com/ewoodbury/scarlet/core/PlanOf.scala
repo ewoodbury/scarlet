@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.core
 /**
  * The scans that feed a wide plan, in left-to-right order. Nothing is executed.
  */
-object PlanOf:
+private[scarlet] object PlanOf:
 
   def sources(plan: Plan[WideRow]): Vector[Plan[?]] = plan match
     case source: Plan.Source[WideRow] => Vector(source)

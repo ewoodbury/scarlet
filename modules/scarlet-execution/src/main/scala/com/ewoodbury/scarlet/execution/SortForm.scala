@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.execution
  * The shape string is this case name and the child. A wide SQL sort is [[PhysicalOp.WideSort]],
  * not a case here.
  */
-enum SortForm:
+private[scarlet] enum SortForm:
 
   /**
    * Global sort of an int-pair scan. Each source partition is sorted by effective key, then the

@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.runtime.ScarletLogger
     "org.wartremover.warts.Equals",
   ),
 )
-final class StageExecutor(
+private[scarlet] final class StageExecutor(
     query: QueryContext,
     joinExecutor: JoinExecutor,
 ):

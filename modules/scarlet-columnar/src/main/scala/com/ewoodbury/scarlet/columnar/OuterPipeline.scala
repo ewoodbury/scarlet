@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * `IllegalArgumentException` when a value bit is clear. The arm throws [[ColumnarFallback]] before
  * those methods see that batch. [[sortMergeInnerJoin]] does not. It copies the clear bit.
  */
-abstract class OuterPipeline:
+private[scarlet] abstract class OuterPipeline:
 
   /** One kind's open build table. */
   protected trait Build:
@@ -278,7 +278,7 @@ abstract class OuterPipeline:
     }
 
 /** Outer joins of `(String, Int)` pairs over [[StringHashOuter]] and [[StringSortMerge]]. */
-object StringOuterPipeline extends OuterPipeline:
+private[scarlet] object StringOuterPipeline extends OuterPipeline:
   protected def kindLabel: String = "string"
 
   private[scarlet] def valuesFullyPresent(batches: Vector[ColumnBatch]): Boolean =
@@ -333,7 +333,7 @@ object StringOuterPipeline extends OuterPipeline:
     StringSortMerge.fullOuter(left, right)
 
 /** Outer joins of `(Long, Long)` pairs over [[LongHashOuter]] and [[LongSortMerge]]. */
-object LongOuterPipeline extends OuterPipeline:
+private[scarlet] object LongOuterPipeline extends OuterPipeline:
   protected def kindLabel: String = "long"
 
   private[scarlet] def valuesFullyPresent(batches: Vector[ColumnBatch]): Boolean =

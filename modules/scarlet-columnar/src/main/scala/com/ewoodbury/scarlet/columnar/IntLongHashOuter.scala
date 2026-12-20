@@ -21,7 +21,7 @@ import java.util.Arrays
     "org.wartremover.warts.Any",
   ),
 )
-object IntLongHashOuter:
+private[scarlet] object IntLongHashOuter:
 
   private enum Place:
     case Left, Right, Full

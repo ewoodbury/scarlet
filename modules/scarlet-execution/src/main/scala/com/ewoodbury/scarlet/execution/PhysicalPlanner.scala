@@ -27,7 +27,7 @@ import PlanNarrow.ElementStep
     "org.wartremover.warts.Null",
   ),
 )
-object PhysicalPlanner:
+private[scarlet] object PhysicalPlanner:
 
   /** An element chain: a scan plus closure filters and projects, not a wide tree. */
   private[execution] def isElement(rel: Rel): Boolean = elementRun(rel).isDefined

@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.*
  * Java conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a
  * bool that is never null: true when the input is null, false when it is present.
  */
-object WideExpr:
+private[scarlet] object WideExpr:
 
   def append(
       batch: ColumnBatch,

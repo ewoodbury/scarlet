@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.*
  * false and `OR` of true still fold, and anything else stays unfolded. Divide by zero and a list
  * literal stay unfolded.
  */
-object BatchFold:
+private[scarlet] object BatchFold:
 
   /**
    * Installs this fold for [[com.ewoodbury.scarlet.core.LiteralFold]]. Repeated calls keep the

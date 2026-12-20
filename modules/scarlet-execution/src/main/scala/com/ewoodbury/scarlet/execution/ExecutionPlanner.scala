@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.runtime.ScarletLogger
  * Why a stage's output was written to the shuffle service. Kept with the shuffle id so the write
  * policy is inspectable and testable rather than implicit in control flow.
  */
-sealed trait ShuffleWriteReason
+private[scarlet] sealed trait ShuffleWriteReason
 
-object ShuffleWriteReason:
+private[scarlet] object ShuffleWriteReason:
 
   /**
    * Selects the write reason for a stage whose dependents include shuffle stages. A distinct
@@ -141,7 +141,7 @@ object ShuffleWriteReason:
 /**
  * Planner for coordinating stage execution.
  */
-final class ExecutionPlanner(
+private[scarlet] final class ExecutionPlanner(
     stageExecutor: StageExecutor,
     shuffleHandler: ShuffleHandler,
 ):

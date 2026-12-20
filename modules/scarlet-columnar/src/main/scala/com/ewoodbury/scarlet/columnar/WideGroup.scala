@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.*
  * not a contract. Empty input emits no rows. `distinct` appends an exact distinct count and does
  * not change the aggregates already emitted.
  */
-object WideGroup:
+private[scarlet] object WideGroup:
 
   private val aggregateCalls = new AtomicInteger
 

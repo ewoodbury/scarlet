@@ -7,8 +7,8 @@ package com.ewoodbury.scarlet.core
  *
  * `Opaque(fn, inputs, kind, witness)` is a typed closure over its inputs, yielding `kind`. It is
  * built only from a proven specialized signature (`witness`, e.g. `apply$mcII$sp`), so an executor
- * runs it without boxing. It is a barrier: [[Optimize]] never merges, duplicates, drops, or moves
- * a row operator across it, so the closure runs once per input row, like the typed row path.
+ * runs it without boxing. It is a barrier: `Optimize` never merges, duplicates, drops, or moves a
+ * row operator across it, so the closure runs once per input row, like the typed row path.
  */
 enum Expr:
   case Col(at: Int)

@@ -7,11 +7,11 @@ import com.ewoodbury.scarlet.core.*
  * Represents a stage: a sequence of narrow transformations that can be executed together. Each
  * stage operates on partitions independently without requiring shuffles.
  */
-sealed trait Stage[A, B] {
+private[scarlet] sealed trait Stage[A, B] {
   def execute(partition: Partition[A]): Partition[B]
 }
 
-object Stage {
+private[scarlet] object Stage {
 
   /** A stage that applies a single transformation */
   case class SingleOpStage[A, B](operation: Partition[A] => Partition[B]) extends Stage[A, B] {

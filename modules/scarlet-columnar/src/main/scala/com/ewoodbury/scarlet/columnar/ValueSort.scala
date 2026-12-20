@@ -11,7 +11,7 @@ import java.util.Arrays
  * not [[RankSplitLong]] and not [[StringRankSplit]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object ValueSort:
+private[scarlet] object ValueSort:
 
   def longPairs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     require(partitions > 0, s"numPartitions must be positive, got $partitions")

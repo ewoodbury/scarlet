@@ -39,7 +39,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * overestimate is intentional. It charges dictionary bytes.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object StringHashCount:
+private[scarlet] object StringHashCount:
 
   private val byKeyCalls = new AtomicInteger
   private val byKeySelectedCalls = new AtomicInteger

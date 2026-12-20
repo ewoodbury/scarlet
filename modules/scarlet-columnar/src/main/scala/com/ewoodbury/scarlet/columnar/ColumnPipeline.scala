@@ -46,7 +46,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Null build keys are carried outside the table and emitted once. Those bitmaps are not part of
  * the build budget.
  */
-object ColumnPipeline:
+private[scarlet] object ColumnPipeline:
 
   /**
    * The row-selection class. [[JoinInput.Selected]] is also named Selected, so the case parameter

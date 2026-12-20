@@ -12,7 +12,7 @@ import scala.util.control.NonFatal
  * aborts an unfinished writer.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-final class SpillWriter private[columnar] (
+private[scarlet] final class SpillWriter private[columnar] (
     store: SpillStore,
     inner: SpillCodec.Writer,
     channel: FileChannel,

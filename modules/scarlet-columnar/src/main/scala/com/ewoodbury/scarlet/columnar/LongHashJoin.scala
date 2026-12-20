@@ -18,7 +18,7 @@ import java.util.Arrays
  * columns keep the grown capacity and `length` is the match count.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashJoin:
+private[scarlet] object LongHashJoin:
 
   def innerInt64(build: HashJoin.JoinSide, probe: HashJoin.JoinSide): ColumnBatch =
     val buildKeys = ColumnHash.int64At(build.batch, build.key)

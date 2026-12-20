@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.core
  * time zone. Division of a negative timestamp floors, so the second before the epoch is the
  * previous day.
  */
-object DateRule:
+private[scarlet] object DateRule:
 
   /**
    * Days since 1970-01-01 for `YYYY-MM-DD`.

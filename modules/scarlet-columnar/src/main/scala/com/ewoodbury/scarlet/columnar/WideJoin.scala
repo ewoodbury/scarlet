@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, DecimalRules, Scarle
  * each present left key. A missing partner is invalid. A stored zero stays present.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideJoin:
+private[scarlet] object WideJoin:
 
   /** Runs `fn` for each bucket index. Results stay in `ids` order. */
   type BucketEval = (Vector[Int], Int => ColumnBatch) => Vector[ColumnBatch]

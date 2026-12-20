@@ -12,7 +12,7 @@ package com.ewoodbury.scarlet.columnar
  * [[TripleIntLongSum.exchange]]. The caller interprets the child under the map, so the function
  * runs once.
  */
-object IntLongMap:
+private[scarlet] object IntLongMap:
 
   /** `(Int32, Int64)` for `[start, start + length)`. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

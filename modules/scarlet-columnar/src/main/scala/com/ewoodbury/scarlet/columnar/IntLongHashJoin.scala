@@ -17,7 +17,7 @@ import java.util.Arrays
  * its value as an int.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object IntLongHashJoin:
+private[scarlet] object IntLongHashJoin:
 
   def shuffled(
       build: Vector[ColumnBatch],
