@@ -67,7 +67,7 @@ private[sql] object SqlString:
     val (placed, ordinal) = sideText(source, frame)
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => placed.bind(expr(ordinal))
-      case other => throw new IllegalArgumentException(s"$name of $other is not supported")
+      case other => throw ScarletFailure.classified(s"$name of $other is not supported")
 
   private def cut(
       function: Function,
@@ -97,9 +97,9 @@ private[sql] object SqlString:
       case (ColumnKind.Utf8, Some(ColumnKind.Utf8)) =>
         frame.bind(ColumnExpr.Trim(ordinal, end, chars))
       case (ColumnKind.Utf8, Some(other)) =>
-        throw new IllegalArgumentException(s"$name of $other is not supported")
+        throw ScarletFailure.classified(s"$name of $other is not supported")
       case (other, _) =>
-        throw new IllegalArgumentException(s"$name of $other is not supported")
+        throw ScarletFailure.classified(s"$name of $other is not supported")
 
   def bindPipe(pipe: Pipe, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if isNull(pipe.getLeftExpression) || isNull(pipe.getRightExpression) then nullText(frame)
@@ -110,9 +110,9 @@ private[sql] object SqlString:
         case (ColumnKind.Utf8, ColumnKind.Utf8) =>
           rightFrame.bind(ColumnExpr.Concat(left, right, skipNull = false))
         case (ColumnKind.Utf8, other) =>
-          throw new IllegalArgumentException(s"|| of $other is not supported")
+          throw ScarletFailure.classified(s"|| of $other is not supported")
         case (other, _) =>
-          throw new IllegalArgumentException(s"|| of $other is not supported")
+          throw ScarletFailure.classified(s"|| of $other is not supported")
 
   private def bindConcat(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val parts = SqlConvert.arguments(function)
@@ -127,9 +127,9 @@ private[sql] object SqlString:
           case (ColumnKind.Utf8, ColumnKind.Utf8) =>
             next.bind(ColumnExpr.Concat(left, right, skipNull = true))
           case (ColumnKind.Utf8, other) =>
-            throw new IllegalArgumentException(s"concat of $other is not supported")
+            throw ScarletFailure.classified(s"concat of $other is not supported")
           case (other, _) =>
-            throw new IllegalArgumentException(s"concat of $other is not supported")
+            throw ScarletFailure.classified(s"concat of $other is not supported")
       }
 
   private[sql] def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =

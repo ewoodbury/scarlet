@@ -39,8 +39,8 @@ private[sql] object SqlSubstring:
     catch
       case failed: net.sf.jsqlparser.JSQLParserException =>
         if fromMissing(statement) then
-          throw new IllegalArgumentException("Function is not supported", failed)
-        else throw new IllegalArgumentException(failed.getMessage, failed)
+          throw ScarletFailure.classified("Function is not supported", failed)
+        else throw ScarletFailure.classified(failed.getMessage, failed)
 
   private def bindNamed(
       function: Function,
@@ -82,7 +82,7 @@ private[sql] object SqlSubstring:
     val name = Option(function.getName).getOrElse("substring")
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Substr(ordinal, start, units))
-      case other => throw new IllegalArgumentException(s"$name of $other is not supported")
+      case other => throw ScarletFailure.classified(s"$name of $other is not supported")
 
   private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
     named.asScala.toList.collect { case expression: Expression => expression }

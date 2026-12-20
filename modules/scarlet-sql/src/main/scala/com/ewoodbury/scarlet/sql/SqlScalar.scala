@@ -58,7 +58,7 @@ private[sql] object SqlScalar:
     val plain = select.getPlainSelect
     if plain == null then SqlConvert.unsupported(select)
     else if correlated(plain, outer) then
-      throw new IllegalArgumentException("a correlated subquery is not supported")
+      throw ScarletFailure.classified("a correlated subquery is not supported")
     else
       SqlConvert.convert(plain, outer.tables, explainOnly = false) match
         case SqlResult.Value(result, _) => Found.Kept(SqlExpr.literalFor(result, kind))
@@ -77,7 +77,7 @@ private[sql] object SqlScalar:
     val plain = select.getPlainSelect
     if plain == null then SqlConvert.unsupported(select)
     else if correlated(plain, frame) then
-      throw new IllegalArgumentException("a correlated subquery is not supported")
+      throw ScarletFailure.classified("a correlated subquery is not supported")
     else
       SqlConvert.convert(plain, frame.tables, explainOnly = false) match
         case SqlResult.Value(result, _) =>
@@ -100,7 +100,7 @@ private[sql] object SqlScalar:
   private def onlyKind(rows: DistCollection[WideRow]): ColumnKind =
     WideFields.known(rows.plan) match
       case Some(Vector(field)) => field.kind
-      case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
+      case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
 
   private def nullColumn(frame: SqlConvert.Frame, kind: ColumnKind): (SqlConvert.Frame, Int) =
     val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
@@ -126,10 +126,10 @@ private[sql] object SqlScalar:
     case Vector(Cell.Float32(value)) => ColumnLiteral.Float64(value.toDouble)
     case Vector(Cell.Bool(value)) => ColumnLiteral.Bool(value)
     case Vector(Cell.Utf8(value)) => ColumnLiteral.Utf8(value)
-    case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
+    case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
 
   private def tooMany(): Nothing =
-    throw new IllegalArgumentException("a scalar subquery returned more than one row")
+    throw ScarletFailure.classified("a scalar subquery returned more than one row")
 
   private def oneCell(row: WideRow, kind: ColumnKind): Found = row.cells match
     case Vector(Cell.Null) => Found.Unknown
@@ -141,7 +141,7 @@ private[sql] object SqlScalar:
     case Vector(Cell.Utf8(value)) => Found.Kept(ColumnLiteral.Utf8(value))
     case Vector(Cell.Int32(value)) => Found.Kept(SqlExpr.literalFor(value.toLong, kind))
     case Vector(Cell.Int64(value)) => Found.Kept(SqlExpr.literalFor(value, kind))
-    case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
+    case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
 
   private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
     val (bound, ordinal) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))

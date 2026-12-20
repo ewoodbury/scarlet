@@ -141,7 +141,7 @@ private object MinMatch:
           .foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
             case ((found, rest), part) =>
               if SqlSubquery.nested(part) then
-                throw new IllegalArgumentException("a nested subquery is not supported")
+                throw ScarletFailure.classified("a nested subquery is not supported")
               SqlFrom.equiLink(part, frame, inner) match
                 case Some(pair) => (found :+ pair, rest)
                 case None if SqlFrom.mentionsOuter(part, frame, inner) =>
@@ -236,7 +236,7 @@ private object MinMatch:
         marked.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))).rows
 
   private def refuse(): Nothing =
-    throw new IllegalArgumentException("a correlated subquery is not supported")
+    throw ScarletFailure.classified("a correlated subquery is not supported")
 
   private def projected(
       filtered: SqlConvert.Frame,
@@ -311,7 +311,7 @@ private object MinMatch:
 
   private def ordinalNamed(rows: DistCollection[WideRow], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
-    if found < 0 then throw new IllegalArgumentException(s"a group did not emit $name")
+    if found < 0 then throw ScarletFailure.classified(s"a group did not emit $name")
     else found
 
   private def widthOf(rows: DistCollection[WideRow]): Int = SqlConvert.fieldsOf(rows).size

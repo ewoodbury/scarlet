@@ -189,13 +189,13 @@ private[execution] object TableScanRun:
     projection match
       case None => None
       case Some(names) if names.isEmpty =>
-        throw new IllegalArgumentException("projection must name a column")
+        throw ScarletFailure.user("projection must name a column")
       case Some(names) if names.distinct.size != names.size =>
-        throw new IllegalArgumentException("projection names must be unique")
+        throw ScarletFailure.user("projection names must be unique")
       case Some(names) =>
         names.foreach { name =>
           if !schema.exists(_.name == name) then
-            throw new IllegalArgumentException(s"column $name is not in the table")
+            throw ScarletFailure.user(s"column $name is not in the table")
         }
         if names.size == schema.size then None else Some(names)
 

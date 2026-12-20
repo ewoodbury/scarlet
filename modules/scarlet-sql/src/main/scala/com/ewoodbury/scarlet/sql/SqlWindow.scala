@@ -71,7 +71,7 @@ private[sql] object SqlWindow:
     val ordinal = WideFields
       .known(rows.plan)
       .map(_.size - 1)
-      .getOrElse(throw new IllegalArgumentException("a window did not append"))
+      .getOrElse(throw ScarletFailure.classified("a window did not append"))
     (next, ordinal)
 
   private def functionOf(

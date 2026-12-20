@@ -4,6 +4,8 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{PlainSelect, SelectItem}
 
+import com.ewoodbury.scarlet.core.ScarletFailure
+
 /**
  * A GROUP BY name that is not a column of the frame.
  *
@@ -34,7 +36,7 @@ private[sql] object SqlGroupAlias:
       case Nil => None
       case List(item) => Some(SqlConvert.expressionOf(item))
       case _ =>
-        throw new IllegalArgumentException(s"alias $name names more than one select item")
+        throw ScarletFailure.classified(s"alias $name names more than one select item")
 
   private def sameAlias(item: SelectItem[?], name: String): Boolean =
     val alias = item.getAlias
