@@ -97,22 +97,25 @@ index, and `numPartitions` must be positive (`Number of partitions must be posit
 ## Output: `collectColumns` and `openColumns`
 
 The actions live on `DistCollection` and need the element type to be `WideRow` (a `=:= WideRow`
-evidence parameter, `DistCollectionActions.scala:35`, `:44`, `:51`):
+evidence parameter, `DistCollectionActions.scala:45`, `:54`, `:61`):
 
 | Action | What it returns | When the query runs | Source |
 | --- | --- | --- | --- |
-| `collectColumns()` | one `ColumnarBatch` per result partition — a read-only columnar view with the same schema, nulls, and row order as `collect` | at the call | `DistCollectionActions.scala:29-36` |
-| `openColumns()` | a closeable `ColumnarCursor` over the batches | at the call | `DistCollectionActions.scala:38-45` |
-| `openColumns(options)` | the same cursor, with per-query `QueryOptions` applied the way `collect(options)` applies them | at the call | `DistCollectionActions.scala:47-52` |
+| `collectColumns()` | one `ColumnarBatch` per result partition — a read-only columnar view with the same schema, nulls, and row order as `collect` | at the call | `DistCollectionActions.scala:39-46` |
+| `openColumns()` | a closeable `ColumnarCursor` over the batches | at the call | `DistCollectionActions.scala:48-55` |
+| `openColumns(options)` | the same cursor, with per-query `QueryOptions` applied the way `collect(options)` applies them | at the call | `DistCollectionActions.scala:57-62` |
 
 `collectColumns` has no options overload; `QueryOptions.using(options)` around it applies the
 options instead (the pattern `docs/EMBEDDING.md` documents at `:108-110`; `QueryOptions.using` is
-`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`).
+`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`). Actions
+on a collection returned by `Sql.run` with per-query options run under those options unless the
+action carries its own, which override (the trait Scaladoc `DistCollectionActions.scala:7-8`; the
+lookup is `withRetainedOptions`, `DistCollectionActions.scala:13-21`).
 
 The partition that already holds columns is viewed without copying; a partition produced on the
 row path is packed into columns while preserving row order and schema
 (`DistCollectionColumnar.scala:5-23`, `private[scarlet]`; the public Scaladoc states the rule at
-`DistCollectionActions.scala:30-33`). A partition produced on the row path also includes row
+`DistCollectionActions.scala:41-43`). A partition produced on the row path also includes row
 fallback output — the conversion matches `collect` row for row, which the externaluser suite pins
 at `modules/scarlet-tests/src/test/scala/externaluser/ColumnarBatchExternal.scala:108-113`. A
 `WideColumns` table also exposes its own view directly: `columnar` shares the table's column
@@ -123,7 +126,7 @@ thread (`ScarletEngine.scala:99-114`): `engine.collectColumns(collection)`,
 `engine.openColumns(collection)`, and `engine.openColumns(collection, options)`. An engine action
 after `close` fails with `IllegalStateException` (`ScarletEngine.scala:151-155`). A cancelled
 token makes `openColumns(options)` throw `CancellationException` at the call, because the query
-runs when the method is called (`DistCollectionActions.scala:40-41`; pinned at
+runs when the method is called (`DistCollectionActions.scala:50-52`; pinned at
 `modules/scarlet-tests/src/test/scala/externaluser/ColumnarBatchExternal.scala:115-121`).
 
 ## `ColumnarBatch`
@@ -177,9 +180,9 @@ A `ColumnarCursor` is a forward-only, closeable cursor over `ColumnarBatch` part
 - The implementation releases the resources it holds at that point (`ColumnarCursor.scala:10`);
   for the batched cursor that is dropping the underlying iterator (`ColumnarCursor.scala:37-38`).
   The query itself runs when `openColumns` is called, so an error such as cancellation surfaces
-  from that call, not from the cursor (`DistCollectionActions.scala:40-41`).
+  from that call, not from the cursor (`DistCollectionActions.scala:50-52`).
 - Close it early with `try`/`finally` when stopping before the end
-  (`DistCollectionActions.scala:42-43`).
+  (`DistCollectionActions.scala:52`).
 
 The I/O readers documented in `docs/IO-FORMATS.md` expose their own larger-than-heap batch
 iterators on the input side; this document covers the result-side columnar API only.
