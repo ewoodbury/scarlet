@@ -7,10 +7,9 @@ import com.ewoodbury.scarlet.core.*
  *
  * Filter uses the existing per-column kernels. A null in the predicate column is dropped and the
  * predicate is not called, except the absence compare, which keeps that null. A null in another
- * column stays null. Project drops or reorders columns and does not compute. Float32 compares are
- * not in the closed set: [[com.ewoodbury.scarlet.core.ColumnCompare.allows]] is false for them,
- * and this object refuses the call. String equality compares dictionary codes. String order and
- * `LIKE` read the dictionary string.
+ * column stays null. Project drops or reorders columns and does not compute. A Float32 literal
+ * compare uses the same cell predicate as [[com.ewoodbury.scarlet.core.ColumnCompare.keep]].
+ * String equality compares dictionary codes. String order and `LIKE` read the dictionary string.
  */
 private[scarlet] object WideBatch:
 
@@ -59,6 +58,8 @@ private[scarlet] object WideBatch:
             ColumnKernel.filterUtf8Compare(batch, ordinal, constant, compare.op == CompareOp.Eq)
           case _ =>
             ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
+      case (ColumnKind.Float32, _: ColumnLiteral.Float32) =>
+        WideMembers.filterFloat(batch, ordinal, value => compare.keep(Cell.Float32(value)))
       case _ if WideMembers.accepts(compare.literal) =>
         WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>

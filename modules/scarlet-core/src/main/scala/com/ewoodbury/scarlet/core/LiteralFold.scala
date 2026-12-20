@@ -30,6 +30,7 @@ private[scarlet] object LiteralFold:
     case ColumnLiteral.Int32(value) => Some(Cell.Int32(value))
     case ColumnLiteral.Int64(value) => Some(Cell.Int64(value))
     case ColumnLiteral.Float64(value) => Some(Cell.Float64(value))
+    case ColumnLiteral.Float32(value) => Some(Cell.Float32(value))
     case ColumnLiteral.Bool(value) => Some(Cell.Bool(value))
     case ColumnLiteral.Decimal(precision, scale, value) =>
       Some(Cell.Decimal(precision, scale, value))
@@ -40,6 +41,7 @@ private[scarlet] object LiteralFold:
     case (ColumnLiteral.Int32(a), ColumnLiteral.Int32(b)) => a == b
     case (ColumnLiteral.Int64(a), ColumnLiteral.Int64(b)) => a == b
     case (ColumnLiteral.Float64(a), ColumnLiteral.Float64(b)) => a == b
+    case (ColumnLiteral.Float32(a), ColumnLiteral.Float32(b)) => a == b
     case (ColumnLiteral.Bool(a), ColumnLiteral.Bool(b)) => a == b
     case (ColumnLiteral.Utf8(a), ColumnLiteral.Utf8(b)) => a.compareTo(b) == 0
     case (

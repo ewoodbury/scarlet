@@ -276,16 +276,22 @@ private[sql] object SqlBetween:
   private def kindOf(expr: Expression, column: ColumnKind): Option[Kind] =
     SqlConvert.unwrap(expr) match
       case _: LongValue => Some(Kind.Number)
-      case signed: SignedExpression if signed.getSign == '-' =>
+      case _: DoubleValue if column == ColumnKind.Float32 => Some(Kind.Number)
+      case signed: SignedExpression =>
         val inner = signed.getExpression
         if inner == null then None
-        else
-          inner match
-            case _: LongValue => Some(Kind.Number)
-            case _ => None
+        else signedNumber(signed.getSign, inner, column)
       case value: StringValue => stringKind(value, column)
       case cast: CastExpression if cast.isDate || cast.isTimeStamp => Some(Kind.Date)
       case other if SqlDate.binds(other) => Some(Kind.Date)
+      case _ => None
+
+  /** A signed number. A fraction counts only beside Float32, where it becomes `toFloat`. */
+  private def signedNumber(sign: Char, inner: Expression, column: ColumnKind): Option[Kind] =
+    (sign, inner, column) match
+      case ('-', _: LongValue, _) => Some(Kind.Number)
+      case ('+' | '-', _: LongValue, ColumnKind.Float32) => Some(Kind.Number)
+      case ('+' | '-', _: DoubleValue, ColumnKind.Float32) => Some(Kind.Number)
       case _ => None
 
   private def stringKind(value: StringValue, column: ColumnKind): Option[Kind] =
@@ -299,7 +305,7 @@ private[sql] object SqlBetween:
     text.length == 10 || DateRule.parseEpoch(text).isDefined
 
   private def accepted(bound: Kind, column: ColumnKind): Boolean = (bound, column) match
-    case (Kind.Number, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (Kind.Number, ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32) => true
     case (Kind.Text, ColumnKind.Utf8) => true
     case (Kind.Date, ColumnKind.Int32 | ColumnKind.Int64) => true
     case _ => false

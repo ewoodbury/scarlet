@@ -231,10 +231,13 @@ private object SqlExpr:
       case value: SignedExpression if value.getSign == '+' =>
         value.getExpression match
           case inner: DoubleValue => signedFraction(inner, kind, negative = false)
+          case inner: LongValue if kind == ColumnKind.Float32 =>
+            Some(literalFor(inner.getValue, kind))
           case _ => None
       case value: DoubleValue =>
         kind match
           case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
+          case ColumnKind.Float32 => Some(ColumnLiteral.Float32(value.getValue.toFloat))
           case ColumnKind.Decimal(_, _) => Some(fractional(value, negative = false))
           case _ => None
       case value: StringValue =>
@@ -250,6 +253,7 @@ private object SqlExpr:
       ColumnLiteral.Int32(value.toInt)
     case ColumnKind.Int64 => ColumnLiteral.Int64(value)
     case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
+    case ColumnKind.Float32 => ColumnLiteral.Float32(value.toFloat)
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
     case other => throw ScarletFailure.classified(s"$other is not supported")
@@ -270,13 +274,20 @@ private object SqlExpr:
         frame.bind(ColumnExpr.Lit(fractional(inner, sign == '-')))
       case other => SqlConvert.unsupported(other)
 
-  /** A signed fractional token beside a decimal column. Any other kind stays unmatched. */
+  /**
+   * A signed fractional token beside a decimal or Float32 column. The Float32 literal is `toFloat`
+   * of the signed token, so the compare stays in Float32. Any other kind stays unmatched.
+   */
   private def signedFraction(
       value: DoubleValue,
       kind: ColumnKind,
       negative: Boolean,
   ): Option[ColumnLiteral] = kind match
     case ColumnKind.Decimal(_, _) => Some(fractional(value, negative))
+    case ColumnKind.Float32 =>
+      val magnitude = value.getValue.toFloat
+      val signed = if negative then -magnitude else magnitude
+      Some(ColumnLiteral.Float32(signed))
     case _ => None
 
   private def fractional(value: DoubleValue, negative: Boolean): ColumnLiteral =

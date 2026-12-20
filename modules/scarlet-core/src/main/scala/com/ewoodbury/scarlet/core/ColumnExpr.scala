@@ -494,10 +494,12 @@ object ColumnExpr:
   /** A membership list is a filter, not a column this compute can append. */
   private def listed(value: ColumnLiteral): Boolean = value match
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
-        ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+        ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
+        ColumnLiteral.Decimals(_, _, _) =>
       true
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
-        ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
+        ColumnLiteral.Decimal(_, _, _) =>
       false
 
   /** One kind from the two arms. A missing arm is null of the other arm's kind. */

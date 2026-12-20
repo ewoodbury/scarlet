@@ -205,6 +205,8 @@ private[scarlet] object WideExpr:
         Int64Column.of(Array.tabulate(length)(_ => number), present, length)
       case ColumnLiteral.Float64(number) =>
         Float64Column.of(Array.tabulate(length)(_ => number), present, length)
+      case ColumnLiteral.Float32(number) =>
+        Float32Column.of(Array.tabulate(length)(_ => number), present, length)
       case ColumnLiteral.Bool(flag) =>
         val byte: Byte = if (flag) then 1.toByte else 0.toByte
         BoolColumn.of(Array.tabulate(length)(_ => byte), present, length)
@@ -214,7 +216,8 @@ private[scarlet] object WideExpr:
         require(text != null, "a string literal must not be null")
         DictUtf8Column.allValid(Array.fill(length)(text))
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
-          ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
+          ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -256,15 +259,19 @@ private[scarlet] object WideExpr:
     }
     BoolColumn.of(out, Validity.packed(present), length)
 
-  private def relate(op: CompareOp, left: Float, right: Float): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
+  /** A NaN on either side does not pass, including inequality. */
+  private def relate(op: CompareOp, left: Float, right: Float): Boolean =
+    if (java.lang.Float.isNaN(left) || java.lang.Float.isNaN(right)) then false
+    else
+      op match
+        case CompareOp.Gt => left > right
+        case CompareOp.Ge => left >= right
+        case CompareOp.Lt => left < right
+        case CompareOp.Le => left <= right
+        case CompareOp.Eq => left == right
+        case CompareOp.Ne => left != right
+        case CompareOp.Like | CompareOp.Unlike =>
+          throw new IllegalArgumentException("a pattern is not ordered")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def cast(column: Column, to: ColumnKind, length: Int): Column =

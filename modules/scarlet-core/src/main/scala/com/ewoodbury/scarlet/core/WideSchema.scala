@@ -11,9 +11,10 @@ package com.ewoodbury.scarlet.core
  * bool, a decimal against a decimal constant, or a string column against a string literal. String
  * order is JVM `compareTo`. `LIKE` uses `%` and `_` and is case sensitive. Scales align by an
  * exact power of ten. A null does not pass, except inequality with false on a non-bool column,
- * which keeps the null. Float32 compares are not in this set. A null string literal is refused.
- * Equality against a list of the same kind keeps a present value that the list contains. A null
- * literal is omitted, and it does not change the other literals.
+ * which keeps the null. A Float32 column compares with a Float32 literal, and equality also
+ * accepts a list of them. A NaN does not pass an ordered compare or an equality compare. A null
+ * string literal is refused. Equality against a list of the same kind keeps a present value that
+ * the list contains. A null literal is omitted, and it does not change the other literals.
  */
 enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32
@@ -56,12 +57,14 @@ enum ColumnLiteral:
   case Int32(value: Int)
   case Int64(value: Long)
   case Float64(value: Double)
+  case Float32(value: Float)
   case Bool(value: Boolean)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Utf8(value: String)
   case Int32s(values: Vector[Int])
   case Int64s(values: Vector[Long])
   case Float64s(values: Vector[Double])
+  case Float32s(values: Vector[Float])
   case Bools(values: Vector[Boolean])
   case Utf8s(values: Vector[String])
   case Decimals(precision: Int, scale: Int, values: Vector[Long])
@@ -70,6 +73,7 @@ enum ColumnLiteral:
     case _: Int32 | _: Int32s => ColumnKind.Int32
     case _: Int64 | _: Int64s => ColumnKind.Int64
     case _: Float64 | _: Float64s => ColumnKind.Float64
+    case _: Float32 | _: Float32s => ColumnKind.Float32
     case _: Bool | _: Bools => ColumnKind.Bool
     case Utf8(value) =>
       require(value != null, "a string literal must not be null")
@@ -105,6 +109,7 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Int32, _: ColumnLiteral.Int32, operator) if numeric(operator) => true
     case (ColumnKind.Int64, _: ColumnLiteral.Int64, operator) if numeric(operator) => true
     case (ColumnKind.Float64, _: ColumnLiteral.Float64, operator) if numeric(operator) => true
+    case (ColumnKind.Float32, _: ColumnLiteral.Float32, operator) if numeric(operator) => true
     case (ColumnKind.Bool, _: ColumnLiteral.Bool, CompareOp.Eq | CompareOp.Ne) => true
     case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimal, operator) if numeric(operator) =>
       true
@@ -112,6 +117,7 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Int32, _: ColumnLiteral.Int32s, CompareOp.Eq) => true
     case (ColumnKind.Int64, _: ColumnLiteral.Int64s, CompareOp.Eq) => true
     case (ColumnKind.Float64, _: ColumnLiteral.Float64s, CompareOp.Eq) => true
+    case (ColumnKind.Float32, _: ColumnLiteral.Float32s, CompareOp.Eq) => true
     case (ColumnKind.Bool, _: ColumnLiteral.Bools, CompareOp.Eq) => true
     case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s, CompareOp.Eq) => true
     case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimals, CompareOp.Eq) => true
@@ -168,6 +174,8 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       value == constant
     case (CompareOp.Ne, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
       value != constant
+    case (operator, ColumnLiteral.Float32(constant), Cell.Float32(value)) if numeric(operator) =>
+      relateFloat32(operator, constant, value)
     case (CompareOp.Eq, ColumnLiteral.Bool(constant), Cell.Bool(value)) =>
       sameBool(constant, value)
     case (CompareOp.Ne, ColumnLiteral.Bool(constant), Cell.Bool(value)) =>
@@ -183,6 +191,8 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Float64s(constants), Cell.Float64(value)) =>
       constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Float32s(constants), Cell.Float32(value)) =>
+      !java.lang.Float.isNaN(value) && constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Bools(constants), Cell.Bool(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Utf8s(constants), Cell.Utf8(value)) =>
@@ -197,6 +207,20 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       }
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
+
+  /** A NaN on either side does not pass, including inequality. */
+  private def relateFloat32(op: CompareOp, constant: Float, value: Float): Boolean =
+    if (java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant)) then false
+    else
+      op match
+        case CompareOp.Gt => value > constant
+        case CompareOp.Ge => value >= constant
+        case CompareOp.Lt => value < constant
+        case CompareOp.Le => value <= constant
+        case CompareOp.Eq => value == constant
+        case CompareOp.Ne => value != constant
+        case CompareOp.Like | CompareOp.Unlike =>
+          throw new IllegalArgumentException("a pattern is not ordered")
 
   private def numeric(operator: CompareOp): Boolean = operator match
     case CompareOp.Like | CompareOp.Unlike => false

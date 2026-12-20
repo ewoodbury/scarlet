@@ -264,7 +264,21 @@ private object SqlPred:
         val text = value.getValue
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
-      case _ => SqlExpr.side(expr, frame)
+      case _ =>
+        typedFloat32(expr, peer, frame) match
+          case Some(literal) => frame.bind(ColumnExpr.Lit(literal))
+          case None => SqlExpr.side(expr, frame)
+
+  /** A numeric literal beside a Float32 column. The compare stays in Float32. */
+  private def typedFloat32(
+      expr: Expression,
+      peer: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[ColumnLiteral] =
+    SqlConvert.plainColumn(peer, frame) match
+      case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float32 =>
+        SqlExpr.typedLiteral(expr, ColumnKind.Float32).filter(_.kind == ColumnKind.Float32)
+      case _ => None
 
   private def textPeer(peer: Expression, frame: SqlConvert.Frame): Boolean =
     SqlConvert.plainColumn(peer, frame).exists { ordinal =>
