@@ -1,11 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.{CancellationException, TimeoutException}
+
 import scala.collection.mutable
 import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
 
 import com.ewoodbury.scarlet.columnar.{CountingSink, PairStep}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
 /**
  * Bridges the API to the execution engine. A bare source returns its partitions. Plans that
@@ -30,11 +32,53 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  */
 private[scarlet] class DefaultExecutionService extends ExecutionService {
 
+  private val logger =
+    ScarletLogger.named("com.ewoodbury.scarlet.execution.DefaultExecutionService")
+
   /**
    * One job scope per public action; shuffle, broadcast, and leftover spill are released after.
    */
   private def runPublic[A](body: QueryContext => A): A =
-    QueryContext.run(QueryContext.compatibility)(body)
+    val query = QueryContext.compatibility
+    try
+      val result = QueryContext.run(query)(body)
+      noteSpillPublished(query)
+      result
+    catch
+      case failed: Exception =>
+        noteQueryFailure(query, failed)
+        throw failed
+
+  /** One INFO line when a public action fails by cancellation or timeout. */
+  private def noteQueryFailure(query: QueryContext, failed: Exception): Unit =
+    failed match
+      case _: CancellationException =>
+        logger.info(
+          s"DefaultExecutionService: query job=${query.jobId.toLong} failed by cancellation",
+        )
+      case _: TimeoutException =>
+        logger.info(s"DefaultExecutionService: query job=${query.jobId.toLong} failed by timeout")
+      case _ => ()
+
+  /**
+   * One INFO line when the action's sink counted published spill files: count and bytes at the end
+   * of the action. The message is by-name, so a disabled level builds no string.
+   */
+  private def noteSpillPublished(query: QueryContext): Unit =
+    query.metrics match
+      case counting: CountingSink =>
+        val files = counting.spillFileCount
+        if files > 0L then
+          logger.info(
+            s"DefaultExecutionService: query job=${query.jobId.toLong} published $files " +
+              s"spill file(s), ${counting.spillByteCount} byte(s)",
+          )
+      case _ => ()
+
+  /** The plan node name for the fallback line; the Rel node when the plan is a RelOp. */
+  private def planNode(plan: Plan[?]): String = plan match
+    case Plan.RelOp(rel, _) => rel.productPrefix
+    case product: Product => product.productPrefix
 
   def execute[A](plan: Plan[A]): Seq[A] =
     executePartitions(plan).flatMap(_.data)
@@ -223,13 +267,15 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   private def runMeasured[A](plan: Plan[?])(
       body: QueryContext => (A, Long, Option[Long]),
   ): Measured[A] =
-    QueryContext.run(QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)) {
-      query =>
+    val context = QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)
+    try
+      QueryContext.run(context) { query =>
         val columnar = PhysicalPlanner.lower(plan, query).isDefined
         val ran = body(query)
         val sink = query.dedicatedMetrics match
           case Some(counting: CountingSink) => Some(counting)
           case _ => None
+        noteSpillPublished(query)
         Measured(
           ran._1,
           ExecutionMetrics(
@@ -242,7 +288,11 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             columnarPath = columnar,
           ),
         )
-    }
+      }
+    catch
+      case failed: Exception =>
+        noteQueryFailure(context, failed)
+        throw failed
 
   /** A typed aggregate, sort, distinct, union, picked project, or slot filter. */
   private def typedColumnar(rel: Rel): Boolean = rel match
@@ -574,6 +624,10 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    logger.info(
+      s"DefaultExecutionService: query job=${query.jobId.toLong} row fallback; " +
+        s"columnar lowering declined node=${planNode(plan)}",
+    )
     new DAGScheduler(query).executePartitions(plan)
 
   def take[A](plan: Plan[A], n: Int): Seq[A] =

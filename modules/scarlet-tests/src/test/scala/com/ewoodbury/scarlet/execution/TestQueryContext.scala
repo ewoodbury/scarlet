@@ -1,9 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
-import java.io.{ByteArrayOutputStream, IOException, PrintStream}
-import java.nio.charset.StandardCharsets
+import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.logging.{Handler, Level, LogRecord, Logger}
+
+import scala.jdk.CollectionConverters.*
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -319,20 +322,20 @@ class TestQueryContext
     ScarletConf.set(original.copy(columnarExecution = true, traceLowering = false))
     val tracing = QueryContext.of(ScarletConf.get.copy(traceLowering = true), ScarletRuntime.get)
     val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
-    linesOf(stderr {
+    traceLines {
       val _ = PhysicalPlanner.lower(refused, tracing)
-    }) shouldBe Vector(sortLine)
-    linesOf(stderr {
+    } shouldBe Vector(sortLine)
+    traceLines {
       val _ = PhysicalPlanner.lower(refused, quiet)
       val _ = PhysicalPlanner.lower(refused)
-    }) shouldBe Vector.empty[String]
+    } shouldBe Vector.empty[String]
     ScarletConf.set(original.copy(columnarExecution = true, traceLowering = true))
-    linesOf(stderr {
+    traceLines {
       val _ = PhysicalPlanner.lower(refused, quiet)
-    }) shouldBe Vector.empty[String]
-    linesOf(stderr {
+    } shouldBe Vector.empty[String]
+    traceLines {
       val _ = PhysicalPlanner.lower(refused)
-    }) shouldBe Vector(sortLine)
+    } shouldBe Vector(sortLine)
   }
 
   it should "honor the query broadcast build budget" in {
@@ -455,15 +458,20 @@ class TestQueryContext
           sink.fusedCount
       case _ => fail("expected a counting sink")
 
-  private def stderr(body: => Unit): String =
-    val buffer = new ByteArrayOutputStream()
-    val stream = new PrintStream(buffer, true, StandardCharsets.UTF_8)
-    try Console.withErr(stream)(body)
-    finally stream.close()
-    buffer.toString(StandardCharsets.UTF_8)
-
-  private def linesOf(text: String): Vector[String] =
-    if text.isEmpty then Vector.empty[String]
-    else
-      val parts = text.split("\n", -1).toVector
-      if parts.lastOption.contains("") then parts.dropRight(1) else parts
+  /** The trace lines logged on the `LoweringTrace` logger while `body` runs, in record order. */
+  private def traceLines(body: => Unit): Vector[String] =
+    val logger = Logger.getLogger("com.ewoodbury.scarlet.execution.LoweringTrace")
+    val records = new CopyOnWriteArrayList[LogRecord]
+    val handler = new Handler:
+      override def publish(record: LogRecord): Unit =
+        val _ = records.add(record)
+      override def flush(): Unit = ()
+      override def close(): Unit = ()
+    handler.setLevel(Level.ALL)
+    logger.addHandler(handler)
+    try
+      body
+      records.iterator.asScala.toVector.map(_.getMessage)
+    finally
+      logger.removeHandler(handler)
+      handler.close()

@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path, StandardCopyOption, StandardOpenOption}
+import java.nio.file.attribute.{FileAttribute, PosixFilePermission, PosixFilePermissions}
+import java.nio.file.{FileSystems, Files, Path, StandardCopyOption, StandardOpenOption}
 import java.nio.{ByteBuffer, ByteOrder}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.CRC32
@@ -34,6 +35,13 @@ import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions, ScarletConf}
  * `System.getProperty("java.io.tmpdir")/scarlet-spill`, which is outside the repository. The
  * constructor takes the directory explicitly so tests can pass their own.
  *
+ * The spill directory may hold sensitive query data. On a POSIX file system a newly created spill
+ * directory is created `rwx------` and a new temp spill file `rw-------` — the attributes are
+ * passed at creation, so there is no window with default permissions, and the atomic move keeps
+ * the file's permissions on the published `.spill`. An existing directory keeps its permissions:
+ * the store never tightens a directory that is more permissive. On a file system without the
+ * `posix` attribute view the directory and the files keep the platform defaults.
+ *
  * [[sweep]] removes every `*.tmp` file and every spill file whose pid fails `pidIsAlive`. The
  * constructor runs that sweep before the first write, so opening a store drops temp files and
  * files left by a dead process.
@@ -61,7 +69,7 @@ private[scarlet] final class SpillStore private (
   locally {
     require(maxFiles > 0, s"maxFiles must be > 0, got $maxFiles")
     require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
-    val _ = Files.createDirectories(directory)
+    SpillStore.createPrivate(directory)
     sweep(SpillStore.processAlive)
     SpillJobs.register(this)
   }
@@ -101,7 +109,7 @@ private[scarlet] final class SpillStore private (
       val temporary = directory.resolve(s"$id.$pid.tmp")
       val destination = directory.resolve(s"$id.$pid.spill")
       val channel =
-        try FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        try SpillStore.openPrivateTemporary(temporary)
         catch
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
@@ -190,7 +198,7 @@ private[scarlet] final class SpillStore private (
       val temporary = directory.resolve(s"$id.$pid.tmp")
       val destination = directory.resolve(s"$id.$pid.spill")
       val channel =
-        try FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        try SpillStore.openPrivateTemporary(temporary)
         catch
           case thrown: Throwable =>
             val _ = Files.deleteIfExists(temporary)
@@ -254,6 +262,51 @@ private[scarlet] object SpillStore:
   /** `java.io.tmpdir/scarlet-spill`. Never a directory inside the repository. */
   def defaultDirectory: Path =
     Path.of(System.getProperty("java.io.tmpdir"), "scarlet-spill")
+
+  /** True when the default file system carries the `posix` attribute view. */
+  private def posixSupported: Boolean =
+    FileSystems.getDefault.supportedFileAttributeViews.contains("posix")
+
+  /** `rwx------` for a new spill directory; empty when POSIX is unavailable. */
+  private def directoryAttributes: Seq[FileAttribute[java.util.Set[PosixFilePermission]]] =
+    if posixSupported then
+      Seq(
+        PosixFilePermissions.asFileAttribute(
+          java.util.Set.of(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.OWNER_EXECUTE,
+          ),
+        ),
+      )
+    else Seq.empty
+
+  /** `rw-------` for a new temp spill file; empty when POSIX is unavailable. */
+  private def fileAttributes: Seq[FileAttribute[java.util.Set[PosixFilePermission]]] =
+    if posixSupported then
+      Seq(
+        PosixFilePermissions.asFileAttribute(
+          java.util.Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+        ),
+      )
+    else Seq.empty
+
+  /**
+   * Creates `directory` and any missing parent with POSIX `rwx------`, so a spill directory that
+   * may hold sensitive query data is private to the owning user. Only the directories this call
+   * creates get the attribute; an existing directory keeps its permissions. Off POSIX the platform
+   * default applies.
+   */
+  private[columnar] def createPrivate(directory: Path): Unit =
+    val _ = Files.createDirectories(directory, directoryAttributes*)
+
+  /** Opens `temporary` `CREATE_NEW` for writing; `rw-------` at creation on POSIX. */
+  private def openPrivateTemporary(temporary: Path): FileChannel =
+    FileChannel.open(
+      temporary,
+      java.util.Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+      fileAttributes*,
+    )
 
   /**
    * How many ways to split a side that is over budget.
