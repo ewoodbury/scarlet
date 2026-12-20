@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.javaapi;
 
+import com.ewoodbury.scarlet.javaapi.sql.JavaQueryResult;
+import com.ewoodbury.scarlet.javaapi.sql.JavaSql;
+
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -198,8 +201,11 @@ public final class JavaApiInteropTest {
                 .int32("id", new int[] {1, 2, 3})
                 .build(1);
 
+        Map<String, JavaTable> tables = new HashMap<>();
+        tables.put("t", table);
         JavaEngine engine = JavaEngine.create(2);
         check(!engine.isClosed(), "a fresh engine is open");
+        JavaQueryResult pendingSql = JavaSql.run(engine, "select id from t", tables);
         engine.close();
         engine.close();
         check(engine.isClosed(), "close is idempotent and marks the engine closed");
@@ -214,6 +220,18 @@ public final class JavaApiInteropTest {
             throw new AssertionError("expected IllegalStateException for a cursor after close");
         } catch (IllegalStateException expected) {
             // the documented failure after close
+        }
+        try {
+            pendingSql.rows();
+            throw new AssertionError("expected IllegalStateException for SQL rows after engine close");
+        } catch (IllegalStateException expected) {
+            // row results from JavaSql.run(engine, ...) stay bound to that engine
+        }
+        try {
+            pendingSql.openCursor();
+            throw new AssertionError("expected IllegalStateException for SQL cursor after engine close");
+        } catch (IllegalStateException expected) {
+            // cursor results from JavaSql.run(engine, ...) stay bound to that engine
         }
 
         ExecutorService pool = Executors.newFixedThreadPool(2);

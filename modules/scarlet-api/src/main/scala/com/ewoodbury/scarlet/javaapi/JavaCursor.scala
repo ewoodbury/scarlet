@@ -42,8 +42,10 @@ final class JavaBatch private[javaapi] (batch: ColumnarBatch):
   def columnNames(): Array[String] =
     batch.fields.map(_.name).toArray
 
-  /** The column at `ordinal`, by position. */
+  /** The column at `ordinal`, by position. Throws `IllegalArgumentException` when out of range. */
   def column(ordinal: Int): JavaColumn =
+    if ordinal < 0 || ordinal >= batch.columnCount then
+      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columnCount}")
     new JavaColumn(batch, ordinal)
 
   /**

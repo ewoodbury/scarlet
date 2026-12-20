@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput, WideRow}
  * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
  * with `JavaTable.builder`; the builder copies the arrays it is given, so the caller may modify
  * them afterwards. A table is immutable once built and is any action target: [[JavaEngine]],
- * `com.ewoodbury.scarlet.javaapi.JavaSql`, or any engine action.
+ * `com.ewoodbury.scarlet.javaapi.sql.JavaSql`, or any engine action.
  */
 final class JavaTable private[javaapi] (
     private[javaapi] val collection: DistCollection[WideRow],

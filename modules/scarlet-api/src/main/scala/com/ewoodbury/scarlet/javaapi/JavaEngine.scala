@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * A Java-friendly handle on one [[com.ewoodbury.scarlet.api.ScarletEngine]]: the same isolated
  * engine with its own conf and runtime, with Java types at every boundary. Build tables with
  * [[JavaTable]], run actions here, and read SQL results through
- * `com.ewoodbury.scarlet.javaapi.JavaSql`.
+ * `com.ewoodbury.scarlet.javaapi.sql.JavaSql`.
  *
  * Create one with `JavaEngine.create` and close it with [[close]] in a `try`/`finally`; an action
  * after close fails with `IllegalStateException`. A pool passed to `create` is borrowed: the
