@@ -83,3 +83,17 @@ object ScarletRuntime:
 
   /** Clears the thread-local override (restores global components). */
   def clearThreadLocal(): Unit = threadLocal.remove()
+
+  /**
+   * Runs `body` with `components` as this thread's runtime override, restoring any override the
+   * thread had before. A Scarlet engine action uses it so the engine's components serve the call
+   * on the submitting thread — and, through the worker snapshot, its pool workers — without
+   * touching the process global.
+   */
+  private[scarlet] def withForCurrentThread[A](components: RuntimeComponents)(body: => A): A =
+    val previous = threadLocal.get()
+    threadLocal.set(components)
+    try body
+    finally
+      if previous == null then threadLocal.remove()
+      else threadLocal.set(previous)

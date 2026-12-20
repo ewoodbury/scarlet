@@ -46,3 +46,11 @@ private[api] object DistCollectionService:
     }
     ExecutionService.get
   }
+
+  /**
+   * Runs the module load unconditionally, at most once. The action path skips the load when a
+   * service is already registered; a ScarletEngine needs the load even then, because the engine
+   * runtime factory is installed by the same initialization.
+   */
+  private[api] def ensureModuleLoaded(): Unit =
+    val _ = serviceLoaded

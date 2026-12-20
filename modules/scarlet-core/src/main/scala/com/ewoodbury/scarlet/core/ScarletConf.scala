@@ -172,7 +172,13 @@ final case class ScarletConf(
     maxDelay = FiniteDuration(maxRetryDelayMs, MILLISECONDS),
   )
 
-@SuppressWarnings(Array("org.wartremover.warts.DefaultArguments", "org.wartremover.warts.Var"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.DefaultArguments",
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.Null",
+  ),
+)
 object ScarletConf {
 
   /** `SCARLET_TRACE_LOWERING=1` is the only value that turns the trace on. */
@@ -181,11 +187,36 @@ object ScarletConf {
   @volatile private var current: ScarletConf =
     ScarletConf(traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING")))
 
-  /** Returns the active configuration. */
-  def get: ScarletConf = current
+  // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
+  // the direct ScarletConf.get reads across the modules see it on the calling thread;
+  // WorkerLocals snapshots it so the action's pool workers see it too. Outside an engine action
+  // it is unset and get returns the process conf exactly as before.
+  private val threadLocal: ThreadLocal[ScarletConf | Null] = new ThreadLocal[ScarletConf | Null]()
+
+  /**
+   * Returns the active configuration: this thread's engine override when one is set, else the
+   * process conf.
+   */
+  def get: ScarletConf = Option(threadLocal.get()).getOrElse(current)
 
   /** Overrides the active configuration at runtime. */
   def set(conf: ScarletConf): Unit = {
     current = conf
   }
+
+  /**
+   * Runs `body` on this thread with `conf` as the engine override; restores the previous state.
+   */
+  private[scarlet] def withOverride[A](conf: ScarletConf)(body: => A): A = {
+    val previous = threadLocal.get()
+    threadLocal.set(conf)
+    try body
+    finally {
+      if previous == null then threadLocal.remove()
+      else threadLocal.set(previous)
+    }
+  }
+
+  /** This thread's engine override, or null outside one. [[WorkerLocals]] snapshots it. */
+  private[core] def currentOverride: ScarletConf | Null = threadLocal.get()
 }
