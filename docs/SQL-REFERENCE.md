@@ -1,0 +1,609 @@
+# Scarlet SQL reference
+
+What the SQL surface accepts today: the `Sql.run` and `Sql.explain` entry points, the closed
+statement set they convert, the literals and null rules the converter implements, and the
+refusals it raises. Every claim cites the code on `origin/main`; docs only, this document adds
+no dialect. Citations without a module prefix are relative to
+`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/`.
+
+The parser is JSQLParser behind `SqlSubstring.parse` (`SqlConvert.scala:82-86`,
+`SqlSubstring.scala:37-43`): a statement it cannot parse carries the parser's own message, except
+`substring(s FOR n)` without `FROM`, which refuses with `Function is not supported`
+(`SqlSubstring.scala:40-42`). The converter is a closed set: anything it does not bind throws
+`IllegalArgumentException` naming the node (`SqlConvert.scala:718-719`).
+
+## Entry points
+
+All six live in `Sql.scala` (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala`):
+
+| Entry | What it does | Source |
+| --- | --- | --- |
+| `Sql.run(statement, tables)` | Converts one statement; binds the plan (`Sql.scala:19-21`) | `Sql.scala:19` |
+| `Sql.run(statement, tables, options)` | Same, with binding and any scalar aggregate computed under per-query `QueryOptions`; the returned rows retain them (`Sql.scala:44-55`) | `Sql.scala:44` |
+| `Sql.run(engine, statement, tables)` | Same, under the engine's conf and runtime (`Sql.scala:28-33`) | `Sql.scala:28` |
+| `Sql.run(engine, statement, tables, options)` | Engine plus options; the row result retains the options too (`Sql.scala:61-67`) | `Sql.scala:61` |
+| `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:76-78`) | `Sql.scala:76` |
+| `Sql.explain(engine, statement, tables)` | Same, planned under the engine's conf (`Sql.scala:81-86`) | `Sql.scala:81` |
+
+Every entry first requires a non-empty statement: `require(statement.nonEmpty, "sql must not be
+empty")` (`Sql.scala:20`, `:49`, `:77`).
+
+The result is `SqlResult` (`Sql.scala:7-9`):
+
+- `SqlResult.Value(result: Long, plan: Plan[WideRow])` — a scalar aggregate. The long is computed
+  while the statement converts, so a scalar statement runs its fold at `Sql.run` time, not at a
+  later action (`SqlConvert.scala:234-264`). The attached plan is the plan of the rows the
+  aggregate read (`Sql.scala:6-9`).
+- `SqlResult.Rows(rows: DistCollection[WideRow])` — the converted row collection; later actions run
+  whenever the caller runs them.
+
+Both shapes pass through `SqlBind` (`SqlBind.scala:29-38`), which re-attaches the relational plan
+and, when `ScarletConf.optimize` is on, simplifies it (`SqlBind.scala:20-27`).
+
+The engine overloads (added by assignment 118, #994) bind under the engine's conf and runtime
+without touching the process globals (`Sql.scala:23-27`): the overload calls
+`engine.scoped(...)` (`Sql.scala:33`, `:67`, `:86`). A `Rows` result from an engine overload runs
+its later action through the static facade unless the caller runs it under `engine.scoped` or an
+engine action such as `engine.collect(rows)` (`Sql.scala:25-26`).
+
+The options overload binds under `QueryOptions.using(options)` (`Sql.scala:50`;
+`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`): a scalar
+aggregate it computes sees the memory limit, spill caps, timeout, and cancellation token
+(`Sql.scala:37-38`). The returned row result retains the options: its later no-options actions —
+`collect()`, `count()`, `collectMeasured()`, `countMeasured()`, and the other actions on that
+collection — run under the same options unless the action carries its own, which override
+(`Sql.scala:38-40`; the actions consult the attachment in
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:17-21`).
+Retention follows the plan instance: a later transformation returns a new collection over a new
+plan and does not retain, and `explain` runs nothing, so options never change it
+(`Sql.scala:41-42`). The engine-plus-options overload retains them the same way (`Sql.scala:58-59`).
+`QueryOptions` fields are `memoryLimitBytes`,
+`spillMaxFiles`, `spillMaxBytes`, `timeout`, and `cancellation`
+(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:29-45`).
+
+## Statement matrix
+
+Each shape below is either bound or refused, with the converter that decides. "Refused" means the
+conversion throws `IllegalArgumentException` before any action runs.
+
+| Shape | Status | Deciding code |
+| --- | --- | --- |
+| `SELECT` projection: columns, aliases, expressions, bare `*` | supported | `SqlConvert.scala:131-145`, `:196-207`, output names `:624-627` |
+| `SELECT *` with `EXCEPT`/`REPLACE` lists | refused | a non-plain star is not a bare star (`SqlConvert.scala:204-207`), so the item falls to `SqlExpr.side`, which names the node (`SqlExpr.scala:62`) |
+| `FROM` one registered table | supported | `SqlConvert.scala:697-716` |
+| Table alias (`FROM orders o`) | supported; the alias becomes the input's qualifier | `SqlConvert.scala:678-694`, `SqlFrom.scala:28-29` |
+| Alias column list (`AS o(a, b)`) | refused | `SqlConvert.scala:684-688` |
+| Inner equi-join (`JOIN ... ON a = b`) | supported | `SqlFrom.scala:148-159`, `:211-252` |
+| `LEFT [OUTER]` equi-join | supported; unmatched left rows survive | `SqlFrom.scala:228-232` |
+| `RIGHT`/`FULL`/`CROSS`/`SEMI`/`NATURAL`/`APPLY` join | refused | `SqlFrom.scala:133-135` |
+| Comma join (`FROM a, b` with one where equality) | supported; the equality is consumed, not re-applied | `SqlFrom.scala:161-209`, `:42-45` |
+| `ON` with two or more equalities | refused (exactly one equation per join) | `SqlFrom.scala:267-280` |
+| Join key of any kind but int, long, or decimal | refused | `SqlFrom.scala:226-227`, `:416-418` |
+| `WHERE` comparisons, `AND`, `OR`, `NOT` | supported | `SqlPred.scala:21-30`, `:56-81` |
+| `LIKE`/`NOT LIKE`, `ILIKE` | supported (`%` and `_`); `ESCAPE` and binary `LIKE` refused | `SqlPred.scala:70-72`, `:83-113` |
+| `IN` literal list | supported | `SqlIn.scala:79-104`, `:178-200` |
+| `NOT IN` literal list | refused | `SqlIn.scala:192-193` |
+| `IN (SELECT one key ...)` | supported, uncorrelated or equality-correlated | `SqlIn.scala:189-191`, `SqlSubquery.scala:30-44` |
+| `(a, b) IN ((1, 2), ...)` or `IN (SELECT x, y ...)` | supported (exactly two keys) | `SqlIn.scala:87-104`, `SqlSubquery.scala:46-64` |
+| `NOT IN (SELECT ...)` | supported with the null rules below | `SqlSubquery.scala:300-324` |
+| `BETWEEN` / `NOT BETWEEN` | supported | `SqlBetween.scala:30-38`, `:69-75` |
+| `IS NULL` / `IS NOT NULL` | supported | `SqlPred.scala:75-77`, `:233-241` |
+| `EXISTS` / `NOT EXISTS` | supported: one equi key plus at most one `<>` of another outer column | `SqlPred.scala:29`, `:50`, `SqlFrom.scala:425-476`, `SqlExists.scala:31-54` |
+| Scalar subquery beside a comparison | supported: the value it returns, uncorrelated | `SqlPred.scala:164-178`, `SqlScalar.scala:26-51` |
+| Scalar subquery in a projection | supported; zero rows are null | `SqlExpr.scala:54-59`, `SqlScalar.scala:32-35`, `:87-98` |
+| Equality-correlated scalar subquery | supported: grouped and joined back | `SqlCorrelate.scala:21-50`, `:134-166` |
+| Correlated `sum`/`min`/`max`/`avg` in `WHERE` | supported: one or two outer keys, optional numeric coefficient | `MinMatch.scala:31-67` |
+| A subquery nested inside a subquery | refused | `SqlSubquery.scala:27`, `SqlFrom.scala:460-461`, `MinMatch.scala:143-144` |
+| `GROUP BY` | supported: columns, 1-based select ordinals, one select alias, arithmetic on ints, date literals, a searched case, `extract`, `date_trunc`, the host `regexp_replace`, constants | `SqlConvert.scala:120-128`, `:389-501`, `SqlGroupAlias.scala:16-22` |
+| `HAVING` | supported with `GROUP BY`; refused without it | `SqlConvert.scala:123`, `SqlGroup.scala:595-620` |
+| `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg` | supported | `SqlConvert.scala:343-368` |
+| `SELECT DISTINCT` | supported | `SqlFinish.scala:34-39` |
+| `DISTINCT ON` | refused | `SqlFinish.scala:55-56` |
+| `ORDER BY` | supported: output column, alias, a listed aggregate, a bare 1-based position, or a computed expression dropped after the sort | `SqlFinish.scala:65-131` |
+| `NULLS FIRST`/`NULLS LAST` | refused | `SqlFinish.scala:87-88` |
+| `LIMIT n`, `OFFSET m`, `LIMIT n OFFSET m`, `FETCH FIRST/NEXT n ROW[S] ONLY` | supported | `SqlFinish.scala:204-223`, `:225-235` |
+| `LIMIT ALL` / `LIMIT NULL` | no cap, matching DuckDB and Postgres | `SqlFinish.scala:237-241` |
+| `TOP n` | refused | `SqlConvert.scala:113` |
+| `UNION ALL`, `UNION`, `INTERSECT [ALL]`, `EXCEPT [ALL]` | supported | `SqlUnion.scala:27-69` |
+| `WITH` (non-recursive), later items may use earlier ones | supported | `SqlWith.scala:18-36` |
+| `WITH RECURSIVE`, one name, `UNION ALL` only | supported | `SqlRecursive.scala:21-49` |
+| Derived table (parenthesized `FROM`, alias required) | supported | `SqlDerived.scala:20-40` |
+| `LATERAL` subquery in `FROM` | supported: one equality to the outer row | `SqlLateral.scala:25-44` |
+| Window functions (list below) | supported | `SqlWindow.scala:53-99` |
+| Searched and simple `CASE` | supported; `ELSE` required | `SqlCase.scala:20-41` |
+| `CAST` to the listed targets | supported | `SqlCast.scala:28-58`, `:68-81` |
+| The scalar functions in the catalog below | supported | the cited binder |
+| Arithmetic `+`, `-`, `*`, `/` | supported | `SqlExpr.scala:40-45` |
+| String concatenation `||` | supported | `SqlExpr.scala:46`, `SqlString.scala:104-115` |
+| Boolean literals `TRUE`/`FALSE` | refused: no binder claims them | `SqlExpr.scala:31-62` has no `BooleanValue` case; the node is named |
+
+## SELECT shape
+
+A conversion runs in order: bind `WITH` items, read `FROM` and joins, apply `WHERE`, collect
+window definitions, group, then finish with order, project, limit (`SqlConvert.scala:106-129`).
+
+- **Projection.** Each select item is placed left to right; an alias names the output column, and
+  an unaliased expression keeps its source column's name or a generated `e<n>` name
+  (`SqlConvert.scala:624-627`, `:726-737`). A bare `*` projects the frame's schema as-is
+  (`SqlConvert.scala:138`, `:196-207`).
+- **Aggregates without a group.** A lone `count(*)`, `count(col)`, or `count(DISTINCT col)` of an
+  int, long, or string column computes one `Long` and returns `SqlResult.Value`
+  (`SqlConvert.scala:234-264`). A lone `sum`, `min`, or `max` of an int or long column also
+  computes one `Long` (`SqlConvert.scala:266-288`); a float or string source is refused there
+  (`sum of <kind> is not supported`, `min of <kind> is not supported`). A lone `avg`, and a
+  `sum`/`min`/`max` or `count(DISTINCT ...)` whose argument is a decimal column, becomes one global
+  group row instead (`SqlConvert.scala:159-166`, `:185-187`): a decimal sum, min, or max is a
+  decimal cell, null when no value was present; an average of no present value is null; a decimal
+  distinct is a count. Several aggregates with no `GROUP BY` are refused: `several aggregates need
+  a group` (`SqlConvert.scala:175-176`); an ungrouped `avg` in a multi-item select hits the same
+  message, and the scalar fold guards it with `avg needs a group` (`SqlConvert.scala:237-238`).
+- **Distinct.** `SELECT DISTINCT` projects first, keeps the first copy of each projected row, then
+  orders, then limits (`SqlFinish.scala:34-39`). `DISTINCT ON` names the node (`SqlFinish.scala:55-56`).
+- **Order.** `ORDER BY` sees columns the select list drops; a bare integer is a 1-based select-list
+  position; an expression that is not a column, alias, or listed aggregate is computed on the input
+  and dropped by the later project (`SqlFinish.scala:14-19`, `:95-131`). Sortable kinds are Int32,
+  Int64, Float64, Utf8, and Decimal (`SqlFinish.scala:133-137`). One or two keys with an int or
+  long key use the classic sort; three or more keys, or a float or decimal key, use the wide sort
+  list (`SqlFinish.scala:167-188`). A tie keeps input order, and a second key may descend
+  (`SqlFinish.scala:21-22`).
+- **Limit.** `FETCH FIRST/NEXT n ROW[S] ONLY` is a limit; `WITH TIES` is refused; `FETCH` together
+  with `LIMIT` is refused (`SqlFinish.scala:208`, `:217-223`). A negative count is
+  `limit must not be negative`, a negative offset `offset must not be negative`, and a count above
+  `Int.MaxValue` names the node (`SqlFinish.scala:243-261`). `LIMIT` with a `BY` list names the
+  node (`SqlFinish.scala:243-245`).
+
+## FROM and joins
+
+Joins form a left-deep chain in the written order; each inner join drops its right key column, so
+earlier columns keep their ordinals, and a later reference to a dropped right key reads the
+surviving left key (`SqlFrom.scala:16-31`, `:233-242`, `:854-870`). A left outer join does not drop
+the key (`SqlFrom.scala:240-242`).
+
+- One `ON` equality is the join key; the other `ON` conjuncts must name one side and filter that
+  side before the join (`SqlFrom.scala:266-280`, `:282-310`). A conjunct naming neither side is
+  `Join is not supported` (`SqlFrom.scala:302-303`); a left-side conjunct on an outer join is
+  `a left join filter must name the right side` (`SqlFrom.scala:298-299`).
+- Both keys must be an int, a long, or a decimal: `a join key must be an int, a long, or a decimal`
+  (`SqlFrom.scala:226-227`, `:416-418`).
+- A comma join consumes one where-clause equality and does not apply it again; a comma table with
+  no equality waits, and a later comma table that does connect joins first (`SqlFrom.scala:27`,
+  `:161-209`). An `OR` whose every arm holds the same comma equality joins on it
+  (`SqlFrom.scala:30-31`, `:521-529`).
+- Joining the same table name twice is `table <name> is already joined` (`SqlFrom.scala:155-156`).
+- When an alias is present, each input keeps its own columns and the alias is the qualifier; an
+  unqualified tie across aliased sides is `column <name> is on both sides of the join`
+  (`SqlFrom.scala:829-852`, `:866-869`).
+
+## WHERE and predicates
+
+`SqlPred` binds a predicate to a filter or a boolean compute (`SqlPred.scala:19-30`):
+
+- Comparisons `=`, `<>`, `>`, `>=`, `<`, `<=` with a typed literal, an uncorrelated scalar, or an
+  equality-correlated scalar on one side (`SqlPred.scala:56-81`, `:134-178`). A string beside a
+  string column stays text, including a date-shaped literal (`SqlPred.scala:253-267`).
+- `AND` filters twice; `OR` and `NOT` build a boolean column and filter on `= true`
+  (`SqlPred.scala:23-28`, `:195-228`). Inside a boolean, `IN` becomes one equality per literal, so
+  a null member stays unknown on a miss (`SqlIn.scala:28-54`).
+- `LIKE`/`NOT LIKE` stay a column filter when one side is a column; `ILIKE` lowers both sides and
+  reuses the compare; `ESCAPE`, a binary `LIKE`, and a non-`LIKE` keyword name the node
+  (`SqlPred.scala:83-113`). `ilike of <kind> is not supported` names a non-string side
+  (`SqlPred.scala:124-132`).
+- `IS NULL`/`IS NOT NULL` is a bool that is never unknown: a null input is true for `IS NULL` and
+  false for `IS NOT NULL` (`SqlPred.scala:14-17`, `:233-241`).
+- A bare boolean column is not a predicate: `SqlPred.compare` and `boolExpr` bind only comparisons,
+  `IS [NOT] NULL`, `IN`, `BETWEEN`, `LIKE`/`ILIKE`, boolean text functions, and their
+  `AND`/`OR`/`NOT` combinations, and name any other node (`SqlPred.scala:56-81`, `:195-228`).
+- A filter the kernel cannot run on the column's kind is `<op> on <kind> is not supported`
+  (`SqlConvert.scala:739-743`).
+
+## GROUP BY, HAVING, and aggregates
+
+Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum(col)`,
+`min(col)`, `max(col)`, and `avg(col)`, each with exactly one argument (`SqlConvert.scala:343-368`);
+`DISTINCT` on anything but `count` is refused, and `UNIQUE` names the node
+(`SqlConvert.scala:337-350`).
+
+- **Keys.** A group has any number of keys. A column key stays put; a date literal is one compute;
+  arithmetic appends, then groups (`SqlConvert.scala:434-458`). A key must be Int32, Int64, Utf8,
+  or Decimal — `group key <kind> is not supported` names any other (`SqlConvert.scala:438-441`,
+  `:455-458`); an arithmetic leaf must be Int32 or Int64 (`SqlConvert.scala:476-481`). An integer
+  literal is the 1-based select item (`group ordinal <n> is outside the select list`,
+  `SqlConvert.scala:409-424`); a name that is not a column of the frame and matches exactly one
+  select alias groups by that expression, and two items with that alias are refused
+  (`SqlGroupAlias.scala:16-37`). Every key must match one select item; an unselected key is
+  refused (`SqlGroup.scala:62-66`, `:96`).
+- **Measures.** The kernel emits the keys first, then the measures the select asked for; the output
+  follows the select list (`SqlGroup.scala:12-16`, `:27-60`). `count(col)` counts non-null values
+  and stays zero when the group saw only nulls; `count(*)` counts rows
+  (`SqlGroup.scala:16-17`, `SqlConvert.scala:212`). `avg` divides the sum by the non-null count;
+  an average of no present value is null (`SqlGroup.scala:17-19`). A decimal sum keeps the source
+  scale, is null when no value was present, and refuses a 19th digit; a decimal min or max keeps
+  the source precision and scale (`SqlGroup.scala:18-20`). A group has one distinct count
+  (`SqlGroup.scala:43-44`).
+- **Measure kinds.** `sum` takes int, long, float, or decimal — `sum of a string is not supported`
+  names a string (`SqlGroup.scala:177-184`); `min`/`max` take those plus string
+  (`SqlGroup.scala:186-191`); `count(DISTINCT ...)` takes int, long, string, or decimal
+  (`SqlGroup.scala:193-196`); `count(col)` takes int, long, float, string, or decimal
+  (`SqlGroup.scala:198-203`).
+- **Shapes that stay decimal.** A fractional literal times a sum, or that product divided by
+  another sum, stays decimal (`SqlFormula.scala:12-18`); `sum / sum` stays the float ratio
+  (`SqlGroup.scala:22-23`, `:99-105`).
+- **HAVING.** `HAVING` filters the group output; AND and OR use the same three-valued compute as
+  `WHERE` (`SqlGroup.scala:595-637`). Without `GROUP BY`, `HAVING` names the node
+  (`SqlConvert.scala:122-123`).
+
+## Set operations, CTEs, and derived tables
+
+- **Set operations.** `UNION ALL`, `UNION` (distinct), `INTERSECT [ALL]`, and `EXCEPT [ALL]` of two
+  or more compatible selects (`SqlUnion.scala:27-48`, `:50-55`). Column kinds must match by
+  ordinal — `union columns disagree` and `union column kinds disagree` (`SqlUnion.scala:113-127`) —
+  and names come from the first arm. `UNION` distinct keeps the first copy of each tuple, nulls
+  compare equal; `INTERSECT`/`EXCEPT` keep first-seen left tuples that do or do not appear on the
+  right; the `ALL` forms keep or subtract copies by multiplicity, in left order
+  (`SqlUnion.scala:12-19`, `:57-69`). An arm that is a scalar becomes one row of that long, named
+  by its alias or `count` (`SqlUnion.scala:98-111`). `ORDER BY` and `LIMIT`/`FETCH` over the set
+  follow the plain-select rules (`SqlUnion.scala:129-147`, `:181-195`).
+- **Non-recursive `WITH`.** Each item is a named row select; later items may use earlier ones;
+  column aliases, when present, rename the CTE output and must match its width —
+  `CTE columns disagree` (`SqlWith.scala:11-15`, `:43-60`). A duplicate name is `duplicate CTE name
+  <name>` (`SqlWith.scala:31-32`), and a CTE whose body is a scalar is refused
+  (`SqlWith.scala:84-86`).
+- **Recursive `WITH`.** One name, `UNION ALL` only: the seed runs once and must not reference the
+  name; each step reads only the previous step and must reference the name exactly once; an empty
+  step stops (`SqlRecursive.scala:12-18`, `:21-62`). Violations: `a recursive with has one name`,
+  `a recursive with must be union all`, `a recursive seed must not reference its name`,
+  `a recursive term must reference the name` / `... once` (`SqlWith.scala:24-25`,
+  `SqlRecursive.scala:32-45`, `:74`).
+- **Derived tables.** A parenthesized select in `FROM` runs as its own select; the alias is the
+  table name and is required; a column list renames the output and must match the inner width —
+  `the derived table names a different width` (`SqlDerived.scala:11-17`, `:20-59`). A pivot, an
+  `UNPIVOT`, and a `LATERAL` values list name the node (`SqlDerived.scala:24`, `:40`).
+- **LATERAL.** An uncorrelated body is the same derived table; one equality to the outer row joins
+  that key and keeps every matching inner row; a non-equality stays refused —
+  `correlation needs the same int, long, or decimal` (`SqlLateral.scala:9-14`, `:29-44`).
+
+## Subqueries
+
+- **Uncorrelated scalar.** Beside a comparison it becomes the one value it returns: the inner select
+  runs once, a long value is stored in the outer column's kind, zero rows and a null cell match
+  nothing, and two or more rows fail the query (`SqlScalar.scala:14-18`, `:53-71`). In a projection
+  it becomes one column, null when the select returns zero rows or a null cell
+  (`SqlScalar.scala:31-35`, `:87-98`). A correlated body in either position is
+  `a correlated subquery is not supported` (`SqlScalar.scala:60-61`, `:79-80`).
+- **Correlated scalar.** One equality to an outer column: the inner rows are grouped by that key
+  and joined back; a scalar with no inner row is null, and two or more inner rows for one outer key
+  fail the query with `a correlated scalar returned more than one row`; the select must be one
+  column (`SqlCorrelate.scala:10-16`, `:134-166`, `:177-196`). Keys must be the same int, long, or
+  decimal of the same precision and scale (`SqlCorrelate.scala:221-229`, `:243-244`).
+- **Correlated aggregates.** A correlated `sum`, `min`, `max`, or `average` beside a comparison is
+  the grouped inner side joined back: one or two outer equality keys, local filters first, the
+  inner `FROM` may join, a decimal sum uses that scale, a numeric coefficient widens the result to
+  float, and a null sum does not match (`MinMatch.scala:19-28`, `:31-67`, `:285-300`). Average
+  divides the grouped sum by the non-null count (`MinMatch.scala:23-24`). Any other correlated
+  shape names the node (`MinMatch.scala:238-239`).
+- **IN of a subquery.** One key — a column or one expression the binder places; the subquery may
+  group, and a grouped subquery applies one aggregate `HAVING` (`count`, `sum`, `min`, `max`) whose
+  key is the `IN` key (`SqlSubquery.scala:15-24`, `:30-44`, `:205-219`, `:358-403`). `NOT IN` of
+  an uncorrelated subquery matches nothing when the key contains a null; otherwise it keeps the
+  left join's unmatched partner (`SqlSubquery.scala:20-21`, `:300-324`). A correlated `NOT IN`
+  keeps an outer row whose subquery is empty, and a null on the equality key never joins, so it
+  does not poison other rows (`SqlSubquery.scala:22-23`, `SqlCorrelate.scala:52-55`). A join key
+  must be an int, a long, or a decimal (`SqlSubquery.scala:165-173`).
+- **Pairs.** `(a, b) IN ((1, 2), (3, 4))` and `(a, b) IN (SELECT x, y ...)` with exactly two
+  produced columns (`SqlIn.scala:87-104`, `SqlSubquery.scala:46-64`). A null in either inner key
+  makes `NOT IN` match nothing (`SqlSubquery.scala:62`).
+- **EXISTS.** One equi-join key, one inner group per key so a repeated match does not multiply the
+  outer row, and at most one `<>` of another outer column using the distinct inner values
+  (`SqlFrom.scala:420-424`, `:453-476`). The inner select may not carry `DISTINCT`, joins,
+  `GROUP BY`, `HAVING`, `ORDER BY`, a limit, or an aggregate — `exists does not aggregate`
+  (`SqlFrom.scala:438-450`). Nulls: a null inner value does not satisfy `<>`; a null outer value
+  matches nothing; `NOT EXISTS` keeps every other outer row, including a null outer value
+  (`SqlExists.scala:10-18`). Violations name the shape: `exists needs one outer column`,
+  `exists inequality needs the same int, long, or string kind`, `column <name> is on both sides of
+  the exists`, `exists inequality needs unique column names` (`SqlFrom.scala:452-456`,
+  `SqlExists.scala:48-52`, `:67-70`, `:115-117`, `:175-177`).
+- **Nesting.** A subquery inside a subquery is `a nested subquery is not supported` wherever the
+  walk finds one (`SqlSubquery.scala:27`, `:123-124`, `:418-438`, `SqlFrom.scala:460-461`,
+  `MinMatch.scala:143-144`).
+
+## Windows
+
+`SqlWindow` binds ranking and running-aggregate windows in a select list
+(`SqlWindow.scala:13-28`):
+
+| Function | Frame semantics | Source |
+| --- | --- | --- |
+| `row_number()`, `rank()`, `dense_rank()` over `PARTITION BY`/`ORDER BY` | one appended Int64 column; `rank` and `dense_rank` need an `ORDER BY` | `SqlWindow.scala:83-91`, `:64-65` |
+| `sum(col)`, `count(col)`/`count(*)`, `avg(col)` | the whole partition without `ORDER BY`, otherwise RANGE unbounded preceding to the current row, peers included | `SqlWindow.scala:101-126` |
+| `lag(col[, offset[, default]])`, `lead(...)` | literal offset (default 1) and literal default typed to the column's kind | `SqlWindow.scala:95-96`, `:320-334`, `:348-379` |
+| `first_value(col)`, `last_value(col)` | honor the frame | `SqlWindow.scala:97-98`, `:336-346` |
+
+- `IGNORE NULLS` skips null source rows on `lag`, `lead`, `first_value`, and `last_value`; the
+  default is RESPECT NULLS, and `IGNORE NULLS` on any other function names the node
+  (`SqlWindow.scala:21-22`, `:306-318`).
+- A named window expands `OVER w` from `WINDOW w AS (...)`; a window may not refer to another
+  named window, and an `OVER w` that also adds clauses names the node (`SqlWindow.scala:39-51`,
+  `:140-150`, `:23-27`).
+- An explicit frame may name `UNBOUNDED PRECEDING`/`FOLLOWING`, `CURRENT ROW`, or a literal
+  `N PRECEDING`/`FOLLOWING` (`0..Int.MaxValue`), in `ROWS` or `RANGE`
+  (`SqlWindow.scala:225-239`, `:262-297`). A RANGE literal offset is a value distance on a single
+  numeric `ORDER BY` key, peers included; a multi-key or non-numeric RANGE offset, and a frame on a
+  ranking function or on `lag`/`lead`, name the node (`SqlWindow.scala:23-26`, `:218-221`,
+  `:241-260`).
+- Refused outright: anything but `OVER`, `DISTINCT`/`UNIQUE`, `FILTER`, `KEEP`, a window `HAVING`
+  or `LIMIT`, and any function outside the table above (`SqlWindow.scala:99`, `:132-138`).
+  `NULLS FIRST`/`LAST` inside a window `ORDER BY` names the element (`SqlWindow.scala:180-181`).
+
+## CASE and CAST
+
+- **CASE.** Searched or simple, one or more `WHEN` arms each with a `THEN`, and an `ELSE`; a
+  missing `ELSE` is refused (`SqlCase.scala:10-17`, `:26-28`). A simple case compares the switch to
+  each `WHEN` value; a null switch matches no arm, so `ELSE` runs; a null condition is not true, so
+  that arm is skipped; a null arm yields null when chosen (`SqlCase.scala:13-16`, `:57-77`). The
+  arms are one kind: an int arm beside a decimal arm takes that scale, and an int arm is not
+  widened to long (`SqlCase.scala:119-148`, `:150-166`). A searched arm may test `LIKE`/`ILIKE`
+  (`SqlPred.scala:190-193`).
+- **CAST.** Numeric conversions the kernel runs and that agree with DuckDB: int and long among
+  themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
+  decimal to double (`SqlCast.scala:10-16`, `:68-81`). `CAST` to an unsized varchar (`text`,
+  `string`, `varchar`, `character varying`) runs for int, long, bool, and string: digits,
+  `true`/`false`, identity, and null stays null (`SqlCast.scala:17-19`, `:51`, `:69-73`). A decimal
+  target must name precision and scale, at most 18 digits (`SqlCast.scala:20-21`, `:56-57`,
+  `:60-66`). Refused: float or decimal to an integer (the kernel drops the fraction toward zero,
+  DuckDB rounds), float, decimal, or date to varchar, a sized varchar, a boolean target, a
+  `FORMAT` clause, and any conversion the kernel does not run — each names the node
+  (`SqlCast.scala:15-20`, `:32`, `:42`).
+
+## Scalar function catalog
+
+Binder order matters: the first binder that claims the name wins, and `length` is last so a more
+specific name is not classified as `length` (`SqlExpr.scala:123-152`).
+
+| Function | Accepted form | Notes | Source |
+| --- | --- | --- | --- |
+| `date_trunc('minute', col)` | exactly this unit; Int64 epoch input | `minute of <kind> is not supported` names another input | `SqlExpr.scala:159-178` |
+| `regexp_replace(col, pattern, replacement)` | the exact host pattern and replacement strings; Utf8 only | `replace of <kind> is not supported` | `SqlExpr.scala:180-200` |
+| `length(col)` | one argument | UTF-16 length | `SqlExpr.scala:202-212` |
+| `substring`/`substr(s, from[, for])` | the `FROM`/`FOR` named form, the comma form, and a missing length | 1-based literal start at least 1, non-negative literal length, UTF-16 units; a missing length returns the rest | `SqlSubstring.scala:12-19`, `:31-96` |
+| `coalesce(a, b, ...)` | two or more arguments, null arguments skipped | arms one kind; int beside decimal takes that scale | `SqlCoalesce.scala:7-14`, `:29-49` |
+| `nullif(a, b)` | two arguments | `NULLIF(a, NULL)` is `a`; a null compare does not make the condition unknown | `SqlCoalesce.scala:13-14`, `:51-86` |
+| `upper`, `lower` | Utf8 | one Unicode code point at a time | `SqlString.scala:8-12`, `:31-32`, `:58-70` |
+| `trim`, `ltrim`, `rtrim` | Utf8; optional character list | default drops Unicode space separators; `TRIM(BOTH 'x' FROM s)` supported | `SqlString.scala:11-13`, `:33-35`, `:40-48` |
+| `concat(...)` | one or more Utf8 values | skips a null argument; empty when every argument is null | `SqlString.scala:13-14`, `:117-133` |
+| `reverse` | Utf8 | by Unicode grapheme cluster, matching DuckDB | `SqlString.scala:15-16`, `:53-56` |
+| `||` | Utf8 on both sides | null if either side is null | `SqlString.scala:14`, `:104-115` |
+| `concat_ws(sep, values...)` | Utf8 separator plus one or more values | a null separator is null; null values are skipped; all null is the empty string | `SqlConcatWs.scala:7-14`, `:21-43` |
+| `position(needle IN source)` | the `IN` form only; the comma form is refused, matching DuckDB | 1-based UTF-16 start, 0 if missing, empty needle is 1, a null side is null | `SqlPosition.scala:10-17`, `:31-40` |
+| `strpos`, `instr(source, needle)` | two arguments, haystack first | same result rules as `POSITION` | `SqlPosition.scala:20-22`, `:42-46` |
+| `left`, `right` | Utf8 plus an int or long count | UTF-16 units; a negative count drops from the other end | `SqlTextCall.scala:18-19`, `:66-81` |
+| `repeat` | Utf8 plus an int or long count | a non-positive count is empty | `SqlTextCall.scala:19`, `:82-89` |
+| `contains`, `starts_with`/`prefix`, `ends_with`/`suffix` | two Utf8 values | case-sensitive with literal wildcards; boolean results usable as predicates | `SqlTextCall.scala:19-20`, `:90-113`, `:180-184` |
+| `lpad`, `rpad` | Utf8, an int-only count, Utf8 fill | width is code points | `SqlTextCall.scala:20-21`, `:114-129` |
+| `replace`, `translate` | three Utf8 values | non-overlapping left to right; code-point mapping, a repeated `from` character keeps the first mapping | `SqlTextCall.scala:21-22`, `:130-145` |
+| `split_part` | Utf8, Utf8 delimiter, int or long 1-based index | 0 or out of range is empty; a negative index counts from the end | `SqlTextCall.scala:23`, `:146-153` |
+| `ascii` | Utf8 | the first Unicode code point, or 0 if empty | `SqlTextCall.scala:21`, `:154-161` |
+| `chr` | an int32 code point only; a bigint is refused | a surrogate or an out-of-range code point names it | `SqlTextCall.scala:22`, `:32`, `:162-169` |
+| `extract(part from expr)` | year, month, day, hour, second, dow/dayofweek, doy/dayofyear, quarter, week, isodow, isoyear on an int32 day or int64 epoch; minute on an int64 epoch only | `<part> of <kind> is not supported` names another input | `SqlExpr.scala:64-115` |
+
+A `DISTINCT` or `UNIQUE` text call, or a wrong argument count, is unsupported; a null argument
+makes the call a null of its result kind — text, boolean, or int
+(`SqlTextCall.scala:10-12`, `:186-191`, `:214-224`). A refused argument names the function and the
+kind: `<name> of <kind> is not supported` (`SqlTextCall.scala:204-210`).
+
+## Literals, types, and nulls
+
+`ColumnKind` is `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, and
+`Decimal(precision, scale)` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:18-20`).
+
+- **Integers.** An integer literal is Int32 when it fits, otherwise Int64
+  (`SqlExpr.scala:257-259`). A literal compared with an int column is range-checked:
+  `<value> does not fit an int column` (`SqlExpr.scala:246-250`).
+- **Floating and decimal.** A fractional token is a scaled decimal, not a float: `DecimalLiteral`
+  parses it with scale equal to the digits after the dot and precision the larger of that scale and
+  the significant digits, so `0.00` is `decimal(2, 2)` (`DecimalLiteral.scala:5-11`, `:15-34`). An
+  exponent is refused — `a decimal exponent is not supported` — and more than 18 digits is refused
+  (`DecimalLiteral.scala:18-19`, `:27-28`, `:57-58`; `DecimalRules.MaxPrecision = 18`,
+  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/DecimalRules.scala:14`,
+  `:21-23`). Beside a Float64 column a fractional literal stays Float64
+  (`SqlExpr.scala:235-239`); an integer compared with a scaled decimal gains that scale
+  (`SqlExpr.scala:24-26`).
+- **Strings.** A quoted string in a case, trim, or substring call, and a string beside a string
+  column, is a UTF-8 literal, not a date (`SqlString.scala:159-164`, `SqlPred.scala:253-267`). A
+  date-shaped string folds: a 10-character `YYYY-MM-DD` is an int32 day count, and an
+  epoch-parseable string is an int64 timestamp (`SqlDate.scala:10-16`, `:89-95`); a malformed one is
+  `<text> is not a date` (`SqlDate.scala:94`, `:100`, `:105`). A null string literal is refused
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:14-15`,
+  `SqlExpr.scala:37-38`).
+- **Dates and intervals.** A date literal is an int32 day count; compared with an int64 column it
+  is midnight seconds (`SqlDate.scala:22-31`, `:55-59`). A timestamp literal is int64 seconds even
+  when the seconds fit an int (`SqlDate.scala:33-39`). A month or year interval steps the first of
+  a month — `a month interval needs the first of the month` — a day interval subtracts, and
+  anything else is `that interval is not supported` (`SqlDate.scala:13-16`, `:121-144`).
+- **Booleans.** `ColumnKind.Bool` exists, but SQL has no literal for it: no binder claims
+  `TRUE`/`FALSE` (`SqlExpr.scala:31-62`), and a boolean column's values come from predicates,
+  `IS [NOT] NULL`, `IN`, `BETWEEN`, `CASE` conditions, and the boolean text functions
+  (`SqlTextCall.scala:90-113`, `:180-184`).
+- **Nulls.** A comparison against null is not true, so a filter drops the row — `count(col)` uses
+  exactly this by filtering `col = col` (`SqlConvert.scala:228-232`); `count(*)` counts every row
+  (`SqlConvert.scala:212`, `:355`). `IS NULL`/`IS NOT NULL` is the only null test that is never
+  unknown (`SqlPred.scala:14-17`). `IN` treats a null list member as unknown, so it can be omitted
+  without changing which rows stay (`SqlIn.scala:19-21`, `:223-237`). `NOT IN` of a subquery whose
+  key contains a null matches nothing when uncorrelated; correlated, a null poisons only the outer
+  rows that join it (`SqlSubquery.scala:20-23`, `SqlCorrelate.scala:52-55`). `BETWEEN` with a null
+  on any side matches neither side, and `NOT BETWEEN` can still keep the other side
+  (`SqlBetween.scala:98-102`, `:109-111`). Aggregates skip nulls: `count(col)` counts non-null
+  values, `avg` divides by the non-null count and is null when nothing was present, and a decimal
+  sum, min, or max is null when no value was present (`SqlGroup.scala:16-20`). `EXISTS` skips null
+  inner values, and a null outer value matches nothing (`SqlExists.scala:13-15`).
+
+## Tables
+
+The `tables` map keys name the `FROM` items, matched case-insensitively
+(`SqlConvert.scala:708-716`). An unknown table is `table <name> is not registered`
+(`SqlConvert.scala:716`). A table without a wide schema is `the table has no wide schema`
+(`SqlConvert.scala:659-664`). An unknown column is `column <name> is not in the table`
+(`SqlConvert.scala:632-649`, `SqlFrom.scala:406-410`). A `WITH` item's name joins the table map for
+the statement body, and a derived table's alias is its name (`SqlWith.scala:18-36`,
+`SqlDerived.scala:25-34`). A pivot or `UNPIVOT` on a table or derived name names the node
+(`SqlConvert.scala:680-681`, `SqlDerived.scala:24`).
+
+## explain
+
+`Sql.explain` returns the stable, readable description of what the statement will run — the plan
+and the path the planner chooses for it — and executes nothing (`Sql.scala:69-75`). It converts with
+the scalar branches deferred to the rows they would fold, so a statement whose result is a scalar
+describes the plan of the rows its aggregate reads; the fold is an action on those rows, not a plan
+node (`SqlConvert.scala:88-104`, `SqlConvert.scala:142-143`, `:168-169`). A `Value` that still
+reaches the binding is `explain does not compute a scalar` (`SqlConvert.scala:103-104`).
+
+## Refusal messages
+
+The generic refusal names the JSQLParser node: `<Node> is not supported`
+(`SqlConvert.scala:718-719`). The named refusals the converter raises deliberately:
+
+| Message | Raised when | Source |
+| --- | --- | --- |
+| `sql must not be empty` | an empty statement | `Sql.scala:20`, `:49`, `:77` |
+| `Function is not supported` | `substring(s FOR n)` without `FROM`, at parse time | `SqlSubstring.scala:40-42` |
+| `table <name> is not registered` | an unknown `FROM` name | `SqlConvert.scala:716` |
+| `column <name> is not in the table` | an unknown column | `SqlConvert.scala:639`, `:648`; `SqlFrom.scala:409` |
+| `the table has no wide schema` | a table whose plan carries no wide schema | `SqlConvert.scala:663` |
+| `explain does not compute a scalar` | a `Value` reaches the explain binding | `SqlConvert.scala:104` |
+| `a join key must be an int, a long, or a decimal` | a join, `IN`, or `EXISTS` key of another kind | `SqlFrom.scala:227`, `:458`; `SqlSubquery.scala:173` |
+| `table <name> is already joined` | the same table joined twice | `SqlFrom.scala:156`, `:195` |
+| `Join is not supported` | an `ON` conjunct naming neither side | `SqlFrom.scala:303` |
+| `a left join filter must name the right side` | a left-side `ON` conjunct on an outer join | `SqlFrom.scala:299` |
+| `column <name> is on both sides of the join` | an unqualified tie across aliased sides | `SqlFrom.scala:851`, `:869` |
+| `<op> on <kind> is not supported` | a filter the kernel cannot run on the kind | `SqlConvert.scala:742`; `SqlSubquery.scala:355` |
+| `ilike of <kind> is not supported` | an `ILIKE` side that is not text | `SqlPred.scala:132` |
+| `a group needs a column` | an empty key list after binding | `SqlConvert.scala:127` |
+| `group ordinal <n> is outside the select list` | a `GROUP BY` ordinal out of range | `SqlConvert.scala:420` |
+| `group key <kind> is not supported` | a group key of another kind | `SqlConvert.scala:441`, `:458`, `:481` |
+| `group key list contains a null entry` | a null `GROUP BY` entry | `SqlConvert.scala:405` |
+| `alias <name> names more than one select item` | a `GROUP BY` alias matching two items | `SqlGroupAlias.scala:37` |
+| `several aggregates need a group` | aggregates with non-aggregate items, no `GROUP BY` | `SqlConvert.scala:176` |
+| `avg needs a group` | the scalar `avg` fold | `SqlConvert.scala:238` |
+| `distinct of <kind> is not supported` | `count(DISTINCT ...)` of another kind | `SqlConvert.scala:250`; `SqlGroup.scala:196` |
+| `sum of <kind> is not supported` / `sum of a string is not supported` | a `sum` source the kernel cannot sum | `SqlConvert.scala:272`, `:276`; `SqlGroup.scala:183-184` |
+| `min of <kind> is not supported` / `<name> of <kind> is not supported` | an extremum, extract/date part, or text-function argument of another kind | `SqlConvert.scala:288`; `SqlGroup.scala:191`; `SqlExpr.scala:102`, `:115`, `:178`, `:200`; `SqlString.scala:70`, `:100`, `:113`, `:130`; `SqlSubstring.scala:85`; `SqlPosition.scala:63`, `:65`; `SqlConcatWs.scala:38`, `:42`; `SqlTextCall.scala:210` |
+| `count of <kind> is not supported` | a `count(col)` source of another kind | `SqlGroup.scala:203` |
+| `a group has one distinct count` | two distinct counts in one group | `SqlGroup.scala:44` |
+| `limit must not be negative` / `offset must not be negative` | a negative `LIMIT`/`OFFSET` | `SqlFinish.scala:246`, `:257`, `:261` |
+| `union columns disagree` / `union column kinds disagree` | set-operation arms of another width or kind | `SqlUnion.scala:120`, `:122` |
+| `a recursive with has one name` | several items, one recursive | `SqlWith.scala:25` |
+| `duplicate CTE name <name>` | a repeated CTE name | `SqlWith.scala:32` |
+| `CTE columns disagree` | a column list of another width | `SqlWith.scala:56`; `SqlRecursive.scala:95`, `:116` |
+| `a recursive with must be union all` | a recursive body of another shape | `SqlRecursive.scala:32`, `:36`, `:74` |
+| `a recursive seed must not reference its name` / `a recursive term must reference the name` / `... once` | recursive reference violations | `SqlRecursive.scala:39`, `:43`, `:45` |
+| `the derived table names a different width` | a derived column list of another width | `SqlDerived.scala:50` |
+| `a nested subquery is not supported` | a subquery inside a subquery | `SqlSubquery.scala:27`; `SqlFrom.scala:461`; `MinMatch.scala:144` |
+| `a correlated subquery is not supported` | a correlation that cannot be linked, or a correlated body in a scalar position | `SqlFrom.scala:749` (raised at `:780`, `:783`, `:789`); `MinMatch.scala:239`; `SqlScalar.scala:61`, `:80` |
+| `a scalar subquery must be one column` | a correlated scalar selecting several columns | `SqlCorrelate.scala:180` |
+| `a correlated scalar returned more than one row` | two or more inner rows for one outer key | `SqlCorrelate.scala:196` |
+| `correlation needs the same int, long, or decimal` | correlation keys of another kind or scale | `SqlCorrelate.scala:244`; `SqlLateral.scala:36` |
+| `in needs one key` | an `IN` subquery key that is not one | `SqlSubquery.scala:28`, raised at `:160`, `:163`, `:203`, `:231-232`, `:251`, `:290`, `:410-411` |
+| `exists needs one outer column` | an `EXISTS` without exactly one link | `SqlFrom.scala:452`, `:456`; `SqlExists.scala:48`, `:52` |
+| `exists does not aggregate` | an aggregate inside `EXISTS` | `SqlFrom.scala:450` |
+| `exists inequality needs the same int, long, or string kind` | the `<>` sides of another kind | `SqlExists.scala:69` |
+| `column <name> is on both sides of the exists` | an ambiguous `<>` side | `SqlExists.scala:117`; `SqlFrom.scala:697` |
+| `exists inequality needs unique column names` | duplicate outer names on the `<>` path | `SqlExists.scala:177` |
+| `a pattern is not ordered` | reflecting `LIKE`/`UNLIKE` | `SqlFrom.scala:763` |
+| `<text> is not a date` | a malformed date literal | `SqlDate.scala:94`, `:100`, `:105` |
+| `that interval is not supported` / `a month interval needs the first of the month` | an unsupported interval shape | `SqlDate.scala:114`, `:124`, `:127`, `:135`, `:144` |
+| `a decimal literal is empty` / `a decimal exponent is not supported` / `decimal value does not fit precision <p>` / `decimal literal <token>` | decimal literal validation | `DecimalLiteral.scala:17`, `:19`, `:58`, `:55` |
+| `<value> does not fit an int column` | an integer literal beside an int column out of range | `SqlExpr.scala:249` |
+| `Eq on Float32 is not supported` | an `IN` list pack over Float32 | `SqlIn.scala:276` |
+| `correlation of <kind> is not supported` | a correlated null sample of another kind | `SqlCorrelate.scala:219` |
+| `a group did not emit <name>` | a measure the group kernel did not emit | `SqlConvert.scala:311`, `:320`; `SqlGroup.scala:302`, `:320`; `SqlCorrelate.scala:238`; `SqlSubquery.scala:340`, `:345`; `MinMatch.scala:314` |
+
+## Examples
+
+Short examples using only the public APIs on `origin/main`, in the style of the `externaluser`
+suites. Each compiles against the built modules (Scala 3.10.1, Homebrew JDK 17).
+
+### Rows, a group, and a scalar
+
+```scala
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{WideInput, WideRow}
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+object SqlReferenceRows:
+  def main(args: Array[String]): Unit =
+    val orders: DistCollection[WideRow] = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("customer", Array(1, 1, 2, 2, 3)),
+        WideInput.longs("amount", Array(40L, 15L, 20L, 80L, 5L)),
+      ),
+      numPartitions = 2,
+    )
+    Sql.run(
+      "select customer, sum(amount) as total from orders group by customer order by customer",
+      Map("orders" -> orders),
+    ) match
+      case SqlResult.Rows(rows) => rows.collect().foreach(row => println(row.cells))
+      case SqlResult.Value(total, _) => println(total)
+    // A lone count(*) is a scalar: it computes at run time and returns a Long.
+    Sql.run("select count(*) from orders", Map("orders" -> orders)) match
+      case SqlResult.Value(n, _) => println(n) // 5
+      case SqlResult.Rows(_) => ()
+```
+
+### An engine overload and explain
+
+```scala
+import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.core.{ScarletConf, WideInput, WideRow}
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+object SqlReferenceEngine:
+  def main(args: Array[String]): Unit =
+    val engine = ScarletEngine(ScarletConf(threadPoolSize = 2))
+    val events: DistCollection[WideRow] = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("kind", Array(1, 2, 1, 3)),
+        WideInput.strings("name", Array("a", "b", "c", "d")),
+      ),
+      numPartitions = 1,
+    )
+    // explain runs no action; it describes the plan the planner chooses.
+    println(
+      Sql.explain(engine, "select kind, count(*) from events group by kind", Map("events" -> events)),
+    )
+    // The engine overload binds under the engine; the row result's later action
+    // runs as an engine action, so it stays under the engine's runtime.
+    Sql.run(engine, "select kind from events where kind <> 2", Map("events" -> events)) match
+      case SqlResult.Rows(rows) => engine.collect(rows).foreach(row => println(row.cells))
+      case SqlResult.Value(total, _) => println(total)
+```
+
+### Per-query options, a case, and nulls
+
+```scala
+import scala.concurrent.duration.DurationInt
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{QueryOptions, WideInput, WideRow}
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+object SqlReferenceOptions:
+  def main(args: Array[String]): Unit =
+    val sales: DistCollection[WideRow] = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.decimals("amount", 10, 2, Array(1050L, 2000L, 750L)),
+        WideInput.nullableStrings("note", Array("x", "", "z"), Array(true, false, true)),
+      ),
+      numPartitions = 1,
+    )
+    val options = QueryOptions(timeout = Some(30.seconds))
+    // The binding and any scalar aggregate compute under the options; the returned
+    // rows retain them, so the count below runs under the same options.
+    Sql.run(
+      "select id, amount from sales where note is null or amount > 0",
+      Map("sales" -> sales),
+      options,
+    ) match
+      case SqlResult.Rows(rows) => println(rows.count())
+      case SqlResult.Value(total, _) => println(total)
+```
