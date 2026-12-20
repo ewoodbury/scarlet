@@ -131,30 +131,34 @@ private[io] object NumberCodecs:
       index += 1
     var whole = 0L
     var wholeDigits = 0
-    while index < until && isDigit(bytes(index)) do
-      whole = whole * 10 + (bytes(index) - '0')
-      wholeDigits += 1
-      index += 1
-    if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
-    var value = whole * DecimalRules.pow10(scale)
-    if index < until && bytes(index) == '.' then
-      index += 1
-      var fraction = 0L
-      var fractionDigits = 0
+    try
       while index < until && isDigit(bytes(index)) do
-        if fractionDigits < scale then
-          fraction = fraction * 10 + (bytes(index) - '0')
-          fractionDigits += 1
-        else throw new IllegalArgumentException(s"more than $scale fractional digits")
+        whole = Math.multiplyExact(whole, 10L) + (bytes(index) - '0')
+        wholeDigits += 1
         index += 1
-      while fractionDigits < scale do
-        fraction *= 10
-        fractionDigits += 1
-      value += fraction
-    if index != until then throw new IllegalArgumentException("trailing text")
-    if !DecimalRules.fits(value, precision) then
-      throw new IllegalArgumentException(s"does not fit precision $precision")
-    if negative then -value else value
+      if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
+      var value = Math.multiplyExact(whole, DecimalRules.pow10(scale))
+      if index < until && bytes(index) == '.' then
+        index += 1
+        var fraction = 0L
+        var fractionDigits = 0
+        while index < until && isDigit(bytes(index)) do
+          if fractionDigits < scale then
+            fraction = fraction * 10 + (bytes(index) - '0')
+            fractionDigits += 1
+          else throw new IllegalArgumentException(s"more than $scale fractional digits")
+          index += 1
+        while fractionDigits < scale do
+          fraction *= 10
+          fractionDigits += 1
+        value = Math.addExact(value, fraction)
+      if index != until then throw new IllegalArgumentException("trailing text")
+      if !DecimalRules.fits(value, precision) then
+        throw new IllegalArgumentException(s"does not fit precision $precision")
+      if negative then -value else value
+    catch
+      case _: ArithmeticException =>
+        throw new IllegalArgumentException("does not fit precision " + precision)
 
   /** Parses a `Float64` after [[numberShape]] accepted the span. */
   def double(bytes: Array[Byte], from: Int, until: Int): Double =
@@ -213,30 +217,34 @@ private[io] object NumberCodecs:
       index += 1
     var whole = 0L
     var wholeDigits = 0
-    while index < until && isDigit(line.charAt(index)) do
-      whole = whole * 10 + (line.charAt(index) - '0')
-      wholeDigits += 1
-      index += 1
-    if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
-    var value = whole * DecimalRules.pow10(scale)
-    if index < until && line.charAt(index) == '.' then
-      index += 1
-      var fraction = 0L
-      var fractionDigits = 0
+    try
       while index < until && isDigit(line.charAt(index)) do
-        if fractionDigits < scale then
-          fraction = fraction * 10 + (line.charAt(index) - '0')
-          fractionDigits += 1
-        else throw new IllegalArgumentException(s"more than $scale fractional digits")
+        whole = Math.multiplyExact(whole, 10L) + (line.charAt(index) - '0')
+        wholeDigits += 1
         index += 1
-      while fractionDigits < scale do
-        fraction *= 10
-        fractionDigits += 1
-      value += fraction
-    if index != until then throw new IllegalArgumentException("trailing text")
-    if !DecimalRules.fits(value, precision) then
-      throw new IllegalArgumentException(s"does not fit precision $precision")
-    if negative then -value else value
+      if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
+      var value = Math.multiplyExact(whole, DecimalRules.pow10(scale))
+      if index < until && line.charAt(index) == '.' then
+        index += 1
+        var fraction = 0L
+        var fractionDigits = 0
+        while index < until && isDigit(line.charAt(index)) do
+          if fractionDigits < scale then
+            fraction = fraction * 10 + (line.charAt(index) - '0')
+            fractionDigits += 1
+          else throw new IllegalArgumentException(s"more than $scale fractional digits")
+          index += 1
+        while fractionDigits < scale do
+          fraction *= 10
+          fractionDigits += 1
+        value = Math.addExact(value, fraction)
+      if index != until then throw new IllegalArgumentException("trailing text")
+      if !DecimalRules.fits(value, precision) then
+        throw new IllegalArgumentException(s"does not fit precision $precision")
+      if negative then -value else value
+    catch
+      case _: ArithmeticException =>
+        throw new IllegalArgumentException("does not fit precision " + precision)
 
   /** Parses a `Float64` from a char span after [[jsonNumberShape]] accepted it. */
   def double(line: String, from: Int, until: Int): Double =

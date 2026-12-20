@@ -63,8 +63,11 @@ object CsvReader:
       projection: Option[Vector[String]],
       bufferBytes: Int,
   ): DistCollection[WideRow] =
-    require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
-    val prepared = Prepared.of(schema, projection, delimiter)
+    val prepared =
+      try
+        require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
+        Prepared.of(schema, projection, delimiter)
+      catch case error => closeAfterFailure(in, error)
     val scanner = new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
     try
       if hasHeader then checkHeader(scanner, schema)
@@ -104,8 +107,11 @@ object CsvReader:
       projection: Option[Vector[String]],
       bufferBytes: Int,
   ): CsvBatches =
-    require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
-    val prepared = Prepared.of(schema, projection, delimiter)
+    val prepared =
+      try
+        require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
+        Prepared.of(schema, projection, delimiter)
+      catch case error => closeAfterFailure(in, error)
     val scanner = new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
     val iterator = new CsvBatches(scanner, prepared.builders, chunkRows)
     try
@@ -129,9 +135,14 @@ object CsvReader:
       delimiter: Char,
       sampleRows: Int,
   ): Vector[ColumnField] =
-    TextCodec.requireCsvDelimiter(delimiter)
-    require(sampleRows >= 1, s"sampleRows $sampleRows must be positive")
+    try
+      TextCodec.requireCsvDelimiter(delimiter)
+      require(sampleRows >= 1, s"sampleRows $sampleRows must be positive")
+    catch case error => closeAfterFailure(in, error)
     val scanner = new CsvScanner(in, Array.empty, delimiter.toInt, DefaultBufferBytes)
+    inferWith(scanner, sampleRows)
+
+  private def inferWith(scanner: CsvScanner, sampleRows: Int): Vector[ColumnField] =
     try
       val names = scanner.readRecordStrings() match
         case Some(header) if header.nonEmpty => header
@@ -194,5 +205,11 @@ object CsvReader:
               s"line 1: header name ${index + 1} is '$name', the schema expects '${field.name}'",
             )
         }
+
+  /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
+  private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =
+    try in.close()
+    catch case closeError => error.addSuppressed(closeError)
+    throw error
 
 end CsvReader

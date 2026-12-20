@@ -232,6 +232,18 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     stream.closes.get() shouldBe 1
   }
 
+  it should "close the stream when the arguments are refused before the read starts" in {
+    val stream = tracking("{\"id\":1}\n")
+    the[IllegalArgumentException] thrownBy NdjsonReader.read(stream, schema, 1, Some(Vector("missing")))
+    stream.closes.get() shouldBe 1
+  }
+
+  it should "refuse a decimal whose digits overflow the unscaled Long" in {
+    val decimals = Vector(ColumnField("d", ColumnKind.Decimal(18, 2)))
+    val thrown = the[IllegalArgumentException] thrownBy read("{\"d\":184467440737095516.17}\n", decimals)
+    thrown.getMessage should include("does not fit precision 18")
+  }
+
   private def read(
       text: String,
       table: Vector[ColumnField],

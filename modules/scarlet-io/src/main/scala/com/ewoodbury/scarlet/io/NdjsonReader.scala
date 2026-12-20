@@ -39,10 +39,20 @@ object NdjsonReader:
       numPartitions: Int,
       projection: Option[Vector[String]],
   ): DistCollection[WideRow] =
-    require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
-    val plan = NdjsonSchema.plan(schema, projection)
+    val plan =
+      try
+        require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
+        NdjsonSchema.plan(schema, projection)
+      catch case error => closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)
-    val reader = open(in)
+    readWith(open(in), parser, plan, numPartitions)
+
+  private def readWith(
+      reader: BufferedReader,
+      parser: NdjsonParser,
+      plan: NdjsonSchema.Plan,
+      numPartitions: Int,
+  ): DistCollection[WideRow] =
     try
       Iterator
         .continually(reader.readLine())
@@ -71,8 +81,11 @@ object NdjsonReader:
       chunkRows: Int,
       projection: Option[Vector[String]],
   ): NdjsonBatches =
-    require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
-    val plan = NdjsonSchema.plan(schema, projection)
+    val plan =
+      try
+        require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
+        NdjsonSchema.plan(schema, projection)
+      catch case error => closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)
     new NdjsonBatches(open(in), parser, plan, chunkRows)
 
@@ -85,5 +98,11 @@ object NdjsonReader:
         case Some(builder) => builder.input
         case None => throw new IllegalStateException("a projected column has no builder")
     }
+
+  /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
+  private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =
+    try in.close()
+    catch case closeError => error.addSuppressed(closeError)
+    throw error
 
 end NdjsonReader

@@ -115,6 +115,13 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  it should "refuse a decimal whose digits overflow the unscaled Long" in {
+    val decimals = Vector(ColumnField("d", ColumnKind.Decimal(18, 2)))
+    val thrown = the[IllegalArgumentException] thrownBy read("d\n184467440737095516.17\n", decimals)
+    thrown.getMessage should include("line 2, column d")
+    thrown.getMessage should include("does not fit precision 18")
+  }
+
   it should "refuse a decimal with more fractional digits than the scale" in {
     val decimals = Vector(ColumnField("d", ColumnKind.Decimal(6, 2)))
     val thrown = the[IllegalArgumentException] thrownBy read("d\n1.234\n", decimals)
@@ -271,6 +278,32 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val stream = tracking("id,score,name,active\nx,1.5,ada,true\n")
     the[IllegalArgumentException] thrownBy CsvReader.read(stream, schema, 1, ',', hasHeader = true, None)
     stream.closes.get() shouldBe 1
+  }
+
+  it should "close the stream when the arguments are refused before the read starts" in {
+    val stream = tracking(basic)
+    the[IllegalArgumentException] thrownBy
+      CsvReader.read(stream, schema, 1, ',', hasHeader = true, Some(Vector("missing")))
+    stream.closes.get() shouldBe 1
+    val inferStream = tracking(basic)
+    the[IllegalArgumentException] thrownBy CsvReader.infer(inferStream, '"', 10)
+    inferStream.closes.get() shouldBe 1
+  }
+
+  it should "refuse a record with fewer fields than the schema" in {
+    val thrown = the[IllegalArgumentException] thrownBy
+      read("id,score,name,active\n1,1.5,ada,true\n2,2.5\n", schema)
+    thrown.getMessage shouldBe "line 3: record has 2 fields, the schema has 4"
+    val iterator = CsvReader.batches(
+      new ByteArrayInputStream("id,score,name,active\n1,1.5\n".getBytes(StandardCharsets.UTF_8)),
+      schema,
+      10,
+      ',',
+      hasHeader = true,
+      None,
+    )
+    val batch = the[IllegalArgumentException] thrownBy iterator.next()
+    batch.getMessage shouldBe "line 2: record has 2 fields, the schema has 4"
   }
 
   "infer" should "guess the kinds from the sample and honor the documented rule" in {

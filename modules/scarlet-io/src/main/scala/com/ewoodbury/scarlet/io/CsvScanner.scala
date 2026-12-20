@@ -45,7 +45,12 @@ private[io] final class CsvScanner(
 
   def readRecord(): Boolean =
     fieldIndex = 0
-    parseRecord(emitField)
+    val found = parseRecord(emitField)
+    if found && fieldIndex != converters.length then
+      throw new IllegalArgumentException(
+        s"line $line: record has $fieldIndex fields, the schema has " + converters.length,
+      )
+    found
 
   // The string mode collects one record's fields as they parse; the buffer is local to the call.
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
