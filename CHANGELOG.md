@@ -47,7 +47,17 @@ tagged or published.
 - Optional `scarlet-io` module (not in the umbrella artifact) adds streaming CSV and NDJSON
   readers and writers with projection, schema inference, and `AutoCloseable` batches. (PR #979,
   merged as `0976b791`.)
-- Optional streaming Parquet (`scarlet-parquet`) is upcoming work and is not yet on `main`.
+- Optional streaming Parquet module (`scarlet-parquet`, not in the umbrella artifact): a
+  zero-third-party-dependency streaming reader and writer for uncompressed PLAIN data — a PLAIN
+  writer, a reader for PLAIN and RLE_DICTIONARY v1 pages, projection pushdown, and row-group
+  statistics filtering. (PR #983, merged as `4562c323`.)
+- Public columnar results: `collectColumns` returns `Vector[ColumnarBatch]` and `openColumns`
+  streams the same batches through an `AutoCloseable` `ColumnarCursor` for wide-row collections,
+  and the owned `WideInput` builders take the caller's arrays without copying under their
+  no-mutation contract. (PR #984, merged as `5e834b2b`.)
+- `scarlet-io` edge cases: NDJSON numeric conversion errors name the line and the column
+  (`line 3, column 'id': ...`), CSV rejects text or whitespace after a closing quote, and
+  NDJSON strips one leading UTF-8 BOM. (PR #985, merged as `96fe08b4`.)
 
 ### Performance
 
@@ -87,6 +97,8 @@ tagged or published.
   JDK 17 classfiles (major version 61). (PR #956, merged as `13d4563c`.)
 - `CONTRIBUTING.md` and `SECURITY.md` added, the README gained a sourced performance section,
   and the stale `AGENTS.md` wart line was fixed. (PR #975, merged as `28659b35`.)
+- The Dec 19 merges #974–#980 recorded in `CHANGELOG.md`, and the architecture, execution, and
+  physical-v2 docs synced with `main`. (PR #982, merged as `5188413d`.)
 - `DistCollection.scala` split into package-private traits and helpers to bring it under the
   1,200-line cap with no public API change. (PR #980, merged as `db398def`.)
 
