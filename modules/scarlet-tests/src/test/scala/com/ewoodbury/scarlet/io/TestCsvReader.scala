@@ -62,6 +62,25 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  it should "reject text after a closing quote instead of concatenating it" in {
+    val thrown = the[IllegalArgumentException] thrownBy
+      read("id,score,name,active\n1,1.5,\"ada\"xx,true\n", schema)
+    thrown.getMessage should include("line 2")
+    thrown.getMessage should include("unexpected text after the closing quote")
+  }
+
+  it should "reject whitespace after a closing quote" in {
+    val thrown = the[IllegalArgumentException] thrownBy
+      read("id,score,name,active\n1,1.5,\"ada\" ,true\n", schema)
+    thrown.getMessage should include("unexpected text after the closing quote")
+  }
+
+  it should "keep a delimiter, CR, LF, or end of input valid after a closing quote" in {
+    cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema)).size shouldBe 1
+    cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema)).size shouldBe 2
+    cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"", schema)).size shouldBe 1
+  }
+
   it should "read an empty file and a header-only file as empty collections" in {
     cellsOf(read("", schema)) shouldBe Vector.empty[Vector[Cell]]
     cellsOf(read("id,score,name,active\n", schema)) shouldBe Vector.empty[Vector[Cell]]

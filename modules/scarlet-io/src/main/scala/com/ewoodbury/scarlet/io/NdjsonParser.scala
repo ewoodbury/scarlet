@@ -118,16 +118,37 @@ private[io] final class NdjsonParser(
   ): Unit =
     builder match
       case typed: Int32Builder =>
-        typed.add(NumberCodecs.int32(line, start, stop))
+        typed.add(decodeNumber(key, start, stop)(NumberCodecs.int32(line, start, stop)))
       case typed: Int64Builder =>
-        typed.add(NumberCodecs.int64(line, start, stop))
+        typed.add(decodeNumber(key, start, stop)(NumberCodecs.int64(line, start, stop)))
       case typed: Float64Builder =>
-        typed.add(NumberCodecs.double(line, start, stop))
+        typed.add(decodeNumber(key, start, stop)(NumberCodecs.double(line, start, stop)))
       case typed: Float32Builder =>
-        typed.add(NumberCodecs.float(line, start, stop))
+        typed.add(decodeNumber(key, start, stop)(NumberCodecs.float(line, start, stop)))
       case typed: DecimalBuilder =>
-        typed.add(NumberCodecs.decimal(line, start, stop, typed.precision, typed.scale))
+        typed.add(
+          decodeNumber(key, start, stop)(
+            NumberCodecs.decimal(line, start, stop, typed.precision, typed.scale),
+          ),
+        )
       case _ => refuse(key, "a number", builder)
+
+  // NumberCodecs throws bare messages ("outside the Int32 range"); the CSV reader's
+  // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
+  // report the same shape. The codec messages themselves stay unchanged.
+  private def decodeNumber[T](key: String, start: Int, stop: Int)(thunk: => T): T =
+    try thunk
+    catch
+      case error: IllegalArgumentException =>
+        throw new IllegalArgumentException(
+          s"line $lineNo, column '$key': ${numberPreview(start, stop)}: ${error.getMessage}",
+          error,
+        )
+
+  /** The offending span, capped so one huge number cannot bury the message. */
+  private def numberPreview(start: Int, stop: Int): String =
+    val text = line.substring(start, stop)
+    if text.length <= 64 then text else text.take(64) + "..."
 
   private def refuse(key: String, found: String, builder: ColumnBuilder): Unit =
     fail(s"column '$key' is ${builder.field.kind}, found $found")
