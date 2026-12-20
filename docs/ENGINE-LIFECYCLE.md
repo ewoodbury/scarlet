@@ -13,7 +13,7 @@ docs only, this document adds no API. Citations name the file; `ScarletEngine.sc
 `modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/`,
 `ScarletEngineRuntime.scala` and `ExecutionModuleInit.scala` in
 `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/`, and
-`MorselScheduler.scala` in `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/`.
+`MorselScheduler.scala` in `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/`.
 
 ## What an engine is
 
@@ -154,7 +154,7 @@ at any time (`ScarletEngine.scala:18-19`; `EngineExternal.scala:141-155`).
   pool is still usable after `engine.close()` (`EngineExternal.scala:128-139`).
 - **Actions after close fail.** Every engine action calls `requireOpen` first
   (`ScarletEngine.scala:141`, `:151-155`) and throws `IllegalStateException` with
-  `this ScarletEngine is closed; an action cannot run after close` (`EngineExternal.scala:122`).
+  `this ScarletEngine is closed; an action cannot run after close` (`ScarletEngine.scala:151-155`; `EngineExternal.scala:122` pins the exception type).
 - **Close is isolated.** Closing one engine leaves the other engines and the static facade working
   (`EngineExternal.scala:116-126`).
 - **If `close` is never called**, as the code shows: the engine's row scheduler and morsel pool
@@ -176,7 +176,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 
 object EngineLifecycleConcurrent:
   def main(args: Array[String]): Unit =
-    // Two engines with different confs run concurrently in one JVM.
+    // Two engines with different confs live side by side in one JVM.
     val small = ScarletEngine(ScarletConf(threadPoolSize = 2, columnarBatchSize = 4))
     val large = ScarletEngine(ScarletConf(threadPoolSize = 3, columnarBatchSize = 512))
     val data = DistCollection.ofInts(Array.tabulate(64)(identity), 4)
