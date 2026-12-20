@@ -125,8 +125,12 @@ different event from this refusal, and `explain` does not show it.
    planner decision (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ExecutionMetrics.scala:20-22`).
    `fallbackCount` counts kernels that refused during the run. A plan that started on rows
    contributes zero; `columnarPath` is false for it (`ExecutionMetrics.scala:29-31`).
-3. `QueryMetricsListener.onFallback` fires only for those runtime refusals, not for a plan
-   `explain` already sent to rows (`QueryMetricsListener.scala:36-41`). Register on
+   That rule does not hold for every shape on current `main`: some plans the planner sent to
+   rows, such as `.map(_.toString)`, still report `fallbackCount = 1`. See the known gap in
+   [QUERY-OPTIONS-AND-METRICS.md](QUERY-OPTIONS-AND-METRICS.md).
+3. `QueryMetricsListener.onFallback` is meant to fire only for those runtime refusals, not for a
+   plan `explain` already sent to rows (`QueryMetricsListener.scala:36-41`). The same gap applies:
+   `.map(_.toString)` fires `onFallback` with reason `MapOp`. Register on
    `QueryMetricsListeners`. A listener exception is logged and does not fail the query
    (`QueryMetricsListener.scala:12-13`).
 4. When an action takes the row path, `ScarletLogger` writes one INFO line:
