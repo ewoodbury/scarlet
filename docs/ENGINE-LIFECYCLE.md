@@ -2,7 +2,7 @@
 
 How a JVM host uses `ScarletEngine`: what an engine is and what it owns, how it is created, its
 public members, how its conf reaches the calling thread and the pool workers without touching the
-process globals, and what `close` does. Every claim cites the code on `origin/main` (`1951d38c`);
+process globals, and what `close` does. Every claim cites the code on `origin/main` (`fb36602e`);
 docs only, this document adds no API. Citations name the file; `ScarletEngine.scala`,
 `DistCollectionService.scala`, and `DistCollectionActions.scala` are in
 `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/`, `Sql.scala` in
@@ -27,28 +27,29 @@ process `ScarletConf`, the process `ScarletRuntime`, or the `ExecutionService` r
 action's pool workers inherit both through the worker snapshot
 (`ScarletEngine.scala:15-18`). A collection created by an engine also runs through the static
 facade at any time — the facade keeps its process-wide behavior (`ScarletEngine.scala:18-19`).
-`close` shuts the engine's owned pools down and is idempotent; a pool the host supplied keeps
-running; an action after `close` fails with `IllegalStateException`
-(`ScarletEngine.scala:21-23`, `:144-155`).
+`close` stops admitting actions and is idempotent. An action already inside `scoped` finishes;
+`close` does not wait for it. Owned pools shut down when the last in-flight action leaves. A pool
+the host supplied keeps running. An action that has not entered fails with `IllegalStateException`
+(`ScarletEngine.scala:21-26`, `:164-191`).
 
 ## Creating an engine
 
-Two factories (`ScarletEngine.scala:157-199`):
+Two factories (`ScarletEngine.scala:211-220`):
 
 | Factory | What it does | Source |
 | --- | --- | --- |
-| `ScarletEngine(conf)` | Creates an engine over `conf`; it owns its row scheduler and morsel pool | `ScarletEngine.scala:175-177` |
-| `ScarletEngine(conf, executor)` | Creates an engine that borrows `executor`: row tasks run on the host pool and it keeps running when the engine closes | `ScarletEngine.scala:179-184` |
+| `ScarletEngine(conf)` | Creates an engine over `conf`; it owns its row scheduler and morsel pool | `ScarletEngine.scala:211-213` |
+| `ScarletEngine(conf, executor)` | Creates an engine that borrows `executor`: row tasks run on the host pool and it keeps running when the engine closes | `ScarletEngine.scala:215-220` |
 
 Creation loads the execution module first: `DistCollectionService.ensureModuleLoaded()` runs the
 module load unconditionally, at most once — the action path skips the load when a service is
 already registered, but an engine needs the load even then, because the engine runtime factory is
-installed by the same initialization (`ScarletEngine.scala:186-187`;
+installed by the same initialization (`ScarletEngine.scala:222-223`;
 `DistCollectionService.scala:51-56`). `ExecutionModuleInit.initialize` installs the factory
 (`ScarletEngine.registerEngineRuntime(ScarletEngineRuntime.create)`,
 `ExecutionModuleInit.scala:19-23`). When the execution module is not on the classpath, creation
 fails with `cannot create a ScarletEngine: the execution module is not on the classpath
-(scarlet-execution installs the engine runtime)` (`ScarletEngine.scala:188-194`).
+(scarlet-execution installs the engine runtime)` (`ScarletEngine.scala:227-230`).
 
 ### What the engine owns
 
@@ -73,22 +74,23 @@ runtime override (`ScarletEngineRuntime.scala:38-40`; `ScarletRuntime.scala:87-1
 
 | Member | What it is | Source |
 | --- | --- | --- |
-| `conf: ScarletConf` | The engine's immutable configuration | `ScarletEngine.scala:25-27` |
-| `isClosed: Boolean` | True once `close` has run; actions after that fail | `ScarletEngine.scala:33-34` |
-| `apply(data, numPartitions)`, `ofInts`, `ofLongs`, `ofBools`, `ofStrings`, `ofDoubles`, `ofFloats`, `ofIntPairs`, `ofColumns`, `ofLongPairs` | Collection factories, each "Like" the `DistCollection` companion's; creating runs nothing | `ScarletEngine.scala:36-87` |
-| `collect(collection)` / `collect(collection, options)` | Like `DistCollection.collect`, under the engine | `ScarletEngine.scala:91-97` |
-| `collectColumns(collection)` | Like `DistCollection.collectColumns`, under the engine | `ScarletEngine.scala:99-103` |
-| `openColumns(collection)` / `openColumns(collection, options)` | Like `DistCollection.openColumns`, under the engine | `ScarletEngine.scala:105-114` |
-| `count(collection)` / `count(collection, options)` | Like `DistCollection.count`, under the engine | `ScarletEngine.scala:116-122` |
-| `explain(collection)` | Like `DistCollection.explain`, planned under the engine's conf | `ScarletEngine.scala:124-126` |
-| `collectMeasured(collection)`, `countMeasured(collection)` | Like the `DistCollection` measured actions, under the engine | `ScarletEngine.scala:128-134` |
-| `scoped(body)` | Runs `body` on the calling thread under the engine's conf and runtime | `ScarletEngine.scala:136-142` |
-| `close()` | Shuts the engine's owned pools down; idempotent; a host-supplied pool keeps running | `ScarletEngine.scala:144-149` |
+| `conf: ScarletConf` | The engine's immutable configuration | `ScarletEngine.scala:29-30` |
+| `isClosed: Boolean` | True once `close` has run; actions after that fail | `ScarletEngine.scala:39-40` |
+| `apply(data, numPartitions)`, `ofInts`, `ofLongs`, `ofBools`, `ofStrings`, `ofDoubles`, `ofFloats`, `ofIntPairs`, `ofColumns`, `ofLongPairs` | Collection factories, each "Like" the `DistCollection` companion's; creating runs nothing | `ScarletEngine.scala:44-93` |
+| `collect(collection)` / `collect(collection, options)` | Like `DistCollection.collect`, under the engine | `ScarletEngine.scala:97-103` |
+| `collectColumns(collection)` / `collectColumns(collection, options)` | Like `DistCollection.collectColumns`, under the engine; explicit options override options retained from SQL | `ScarletEngine.scala:105-116` |
+| `openColumns(collection)` / `openColumns(collection, options)` | Like `DistCollection.openColumns`, under the engine | `ScarletEngine.scala:118-127` |
+| `count(collection)` / `count(collection, options)` | Like `DistCollection.count`, under the engine | `ScarletEngine.scala:129-135` |
+| `explain(collection)` | Like `DistCollection.explain`, planned under the engine's conf | `ScarletEngine.scala:137-139` |
+| `collectMeasured(collection)`, `countMeasured(collection)` | Like the `DistCollection` measured actions, under the engine | `ScarletEngine.scala:141-147` |
+| `scoped(body)` | Runs `body` on the calling thread under the engine's conf and runtime | `ScarletEngine.scala:149-156` |
+| `close()` | Stops admitting actions; idempotent; an in-flight action finishes; owned pools shut down when it leaves; a host-supplied pool keeps running | `ScarletEngine.scala:158-169` |
 
-The options overloads that exist are `collect`, `count`, and `openColumns`
-(`ScarletEngine.scala:96`, `:110`, `:121`); `collectColumns`, `explain`, `collectMeasured`, and
-`countMeasured` have no options overload on the engine. The columnar actions keep the `=:= WideRow`
-evidence of the collection actions (`ScarletEngine.scala:100-114`).
+The options overloads that exist are `collect`, `collectColumns`, `count`, and `openColumns`
+(`ScarletEngine.scala:101-103`, `:112-116`, `:133-135`, `:123-127`); `explain`,
+`collectMeasured`, and `countMeasured` have no options overload on the engine. The columnar
+actions keep the `=:= WideRow` evidence of the collection actions (`ScarletEngine.scala:108`,
+`:115`, `:118`, `:125`).
 
 ### SQL under an engine
 
@@ -101,7 +103,7 @@ The SQL entry points take an engine as their first argument (`Sql.scala`, added 
 | `Sql.explain(engine, statement, tables)` | Planned under the engine's conf; executes nothing | `Sql.scala:80-86` |
 
 Each is exactly `engine.scoped(...)` around the static call (`Sql.scala:33`, `:67`, `:86`), and
-`engine.scoped` is the entry point the SQL code uses (`ScarletEngine.scala:136-139`). A `Rows`
+`engine.scoped` is the entry point the SQL code uses (`ScarletEngine.scala:149-152`). A `Rows`
 result from an engine overload runs its later action through the static facade unless the caller
 runs it under `engine.scoped` or an engine action such as `engine.collect(rows)`
 (`Sql.scala:25-26`); `docs/SQL-REFERENCE.md` covers the SQL surface itself.
@@ -111,14 +113,14 @@ runs it under `engine.scoped` or an engine action such as `engine.collect(rows)`
 An engine action reaches the calling thread and its pool workers through two thread-scoped
 overrides, and writes no process global:
 
-- **Conf.** `scoped` wraps the body in `ScarletConf.withOverride(conf)` (`ScarletEngine.scala:140-142`).
+- **Conf.** `scoped` wraps the body in `ScarletConf.withOverride(conf)` (`ScarletEngine.scala:155`).
   `withOverride` sets a thread-local override, runs `body`, and restores the previous state
   (`ScarletConf.scala:207-218`). `ScarletConf.get` returns this thread's engine override when one
   is set, else the process conf (`ScarletConf.scala:196-200`), so the direct `ScarletConf.get`
   reads across the modules see the engine conf on the calling thread (`ScarletConf.scala:190-193`).
 - **Workers.** `WorkerLocals.snapshot` captures the thread-scoped engine override
   (`Option(ScarletConf.currentOverride)`, `WorkerLocals.scala:36-42`,
-  `ScarletConf.scala:220-221`), and `WorkerLocals.using` reinstalls it around the worker body
+  `ScarletConf.scala:235-236`), and `WorkerLocals.using` reinstalls it around the worker body
   (`WorkerLocals.scala:44-53`) — the snapshot "carries ... the thread-scoped `ScarletConf` engine
   override so a ScarletEngine's conf reaches its workers" (`WorkerLocals.scala:11-19`). The
   runtime module registers the companion hook that captures the thread's `ScarletRuntime` override
@@ -133,35 +135,47 @@ What is never written by an engine action: the process `ScarletConf` (the `curre
 and its `set`, `ScarletRuntime.scala:73-78`), and the `ExecutionService` registry
 (`ScarletEngine.scala:15-18`). The externaluser suite pins the first: a spilling engine reports
 its spill in its own measured metrics while `ScarletConf.get` stays the process conf
-(`modules/scarlet-tests/src/test/scala/externaluser/EngineExternal.scala:67-101`,
-`:169-179`), and two engines with different confs run concurrently and return correct results
-(`EngineExternal.scala:32-65`). A collection built by an engine also runs through the static facade
-at any time (`ScarletEngine.scala:18-19`; `EngineExternal.scala:141-155`).
+(`modules/scarlet-tests/src/test/scala/externaluser/EngineExternal.scala:71-105`), and two
+engines with different confs run concurrently and return correct results
+(`EngineExternal.scala:37-69`). A collection built by an engine also runs through the static facade
+at any time (`ScarletEngine.scala:18-19`; `EngineExternal.scala:219-232`).
 
 ## Closing
 
-- **Idempotent.** `close` shuts the engine's owned pools down with one `compareAndSet` guard; a
-  second call does nothing (`ScarletEngine.scala:144-149`).
-- **Owned pools stop.** `RuntimeComponents.close` shuts the scheduler down unless it is the
-  process-default scheduler, and closes the morsel executor unless it is the compatibility default
-  (`ScarletRuntime.scala:62-71`). The engine's components are both owned
-  (`ScarletEngineRuntime.scala:30-36`), so both stop. The owned row scheduler stops accepting tasks
-  and waits up to 30 seconds for workers to exit, then cancels queued work (`LocalTaskScheduler.scala:104-125`);
-  the morsel pool stops and fails live dispatches with `MorselPoolClosed`, counting their latches
-  down so a blocked `map` returns instead of hanging (`MorselScheduler.scala:125-141`).
+- **Idempotent.** `close` stops admitting actions with one `compareAndSet`; a second call does
+  nothing (`ScarletEngine.scala:164-169`).
+- **An in-flight action finishes.** `close` does not wait. An action already inside `scoped`
+  finishes on the pools, including when `close` is called from that action or from one of its
+  workers, so the call cannot deadlock (`ScarletEngine.scala:21-26`, `:158-163`). The suite pins
+  that the in-flight `collect` returns its rows and the next action throws
+  `IllegalStateException` (`EngineExternal.scala:144-169`), and that `close` from inside the
+  action returns and the action finishes (`EngineExternal.scala:193-203`).
+- **Owned pools shut down when the last in-flight action leaves.** If nothing is in flight,
+  `close` shuts them down immediately (`ScarletEngine.scala:165-169`, `:178-186`).
+  `ScarletEngineRuntime.close` is `RuntimeComponents.close` (`ScarletEngineRuntime.scala:42`).
+  That shuts the scheduler down unless it is the process-default scheduler, and closes the morsel
+  executor unless it is the compatibility default (`ScarletRuntime.scala:62-69`). The engine's
+  components are both owned (`ScarletEngineRuntime.scala:27-36`), so both stop. The owned row
+  scheduler stops accepting tasks and waits up to 30 seconds for workers to exit, then cancels
+  queued work (`LocalTaskScheduler.scala:104-131`); the morsel pool stops and fails live
+  dispatches with `MorselPoolClosed`, counting their latches down so a blocked `map` returns
+  instead of hanging (`MorselScheduler.scala:125-143`).
 - **A borrowed host pool keeps running.** A scheduler wrapped around a caller-provided pool never
-  touches that pool (`LocalTaskScheduler.scala:112-113`, `:151-152`); the suite pins that the host
-  pool is still usable after `engine.close()` (`EngineExternal.scala:128-139`).
-- **Actions after close fail.** Every engine action calls `requireOpen` first
-  (`ScarletEngine.scala:141`, `:151-155`) and throws `IllegalStateException` with
-  `this ScarletEngine is closed; an action cannot run after close` (`ScarletEngine.scala:151-155`; `EngineExternal.scala:122` pins the exception type).
+  touches that pool (`LocalTaskScheduler.scala:112-113`, `:149-154`); the suite pins that the host
+  pool is still usable after `engine.close()` (`EngineExternal.scala:206-217`).
+- **A racing action fails closed.** Admission is `enter` (`ScarletEngine.scala:171-176`). An
+  action that has not entered, and every later action, throws `IllegalStateException` with
+  `this ScarletEngine is closed; an action cannot run after close` (`ScarletEngine.scala:188-191`).
+  The failure is that exception, not `RejectedExecutionException`
+  (`EngineExternal.scala:126`, `:162-165`, `:172-190`).
 - **Close is isolated.** Closing one engine leaves the other engines and the static facade working
-  (`EngineExternal.scala:116-126`).
+  (`EngineExternal.scala:120-129`).
 - **If `close` is never called**, as the code shows: the engine's row scheduler and morsel pool
   are both created with daemon workers by default — "Daemon workers by default, so a missed
-  shutdown cannot pin the host JVM" (`LocalTaskScheduler.scala:33-36`,
-  `MorselScheduler.scala:71-73`, `:28-29`) — so a missed close cannot keep the JVM alive;
-  `close` is what stops the pools (`ScarletEngine.scala:144-149`).
+  shutdown cannot pin the host JVM" (`LocalTaskScheduler.scala:34-36`; the morsel factory uses
+  `daemon = true`, `MorselScheduler.scala:73`, `:294`) — so a missed close cannot keep the JVM
+  alive. `close` is what stops admission, and the owned pools stop when the last in-flight action
+  leaves (`ScarletEngine.scala:164-186`).
 
 ## Examples
 

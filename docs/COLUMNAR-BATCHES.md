@@ -94,21 +94,22 @@ not retained: each partition slice copies its rows into new arrays
 `numPartitions` contiguous ranges, the first `length % numPartitions` ranges receive one extra
 index, and `numPartitions` must be positive (`Number of partitions must be positive.`,
 `DistCollectionSource.scala:101-120`). `ScarletEngine.ofColumns` builds the same collection
-(`ScarletEngine.scala:74-79`).
+(`ScarletEngine.scala:80-85`).
 
 ## Output: `collectColumns` and `openColumns`
 
 The actions live on `DistCollection` and need the element type to be `WideRow` (a `=:= WideRow`
-evidence parameter, `DistCollectionActions.scala:45`, `:54`, `:61`):
+evidence parameter, `DistCollectionActions.scala:45`, `:52`, `:61`, `:68`):
 
 | Action | What it returns | When the query runs | Source |
 | --- | --- | --- | --- |
 | `collectColumns()` | one `ColumnarBatch` per result partition — a read-only columnar view with the same schema, nulls, and row order as `collect` | at the call | `DistCollectionActions.scala:39-46` |
-| `openColumns()` | a closeable `ColumnarCursor` over the batches | at the call | `DistCollectionActions.scala:48-55` |
-| `openColumns(options)` | the same cursor, with per-query `QueryOptions` applied the way `collect(options)` applies them | at the call | `DistCollectionActions.scala:57-62` |
+| `collectColumns(options)` | the same batches, with per-query `QueryOptions` applied the way `collect(options)` applies them; explicit options override options retained from SQL | at the call | `DistCollectionActions.scala:48-53` |
+| `openColumns()` | a closeable `ColumnarCursor` over the batches | at the call | `DistCollectionActions.scala:55-62` |
+| `openColumns(options)` | the same cursor, with per-query `QueryOptions` applied the way `collect(options)` applies them | at the call | `DistCollectionActions.scala:64-69` |
 
-`collectColumns` has no options overload; `QueryOptions.using(options)` around it applies the
-options instead (the pattern `docs/EMBEDDING.md` documents at `:108-110`; `QueryOptions.using` is
+`collectColumns(options)` is the options overload. `QueryOptions.using(options)` around the
+no-options action applies options when the call has none (`QueryOptions.using` is
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`). Actions
 on a collection returned by `Sql.run` with per-query options run under those options unless the
 action carries its own, which override (the trait Scaladoc `DistCollectionActions.scala:7-8`; the
@@ -123,12 +124,13 @@ at `modules/scarlet-tests/src/test/scala/externaluser/ColumnarBatchExternal.scal
 `WideColumns` table also exposes its own view directly: `columnar` shares the table's column
 storage (`WideColumns.scala:32-33`).
 
-Under an engine, the same three actions run under the engine's conf and runtime on the calling
-thread (`ScarletEngine.scala:99-114`): `engine.collectColumns(collection)`,
-`engine.openColumns(collection)`, and `engine.openColumns(collection, options)`. An engine action
-after `close` fails with `IllegalStateException` (`ScarletEngine.scala:151-155`). A cancelled
-token makes `openColumns(options)` throw `CancellationException` at the call, because the query
-runs when the method is called (`DistCollectionActions.scala:50-52`; pinned at
+Under an engine, the same four actions run under the engine's conf and runtime on the calling
+thread (`ScarletEngine.scala:105-127`): `engine.collectColumns(collection)`,
+`engine.collectColumns(collection, options)`, `engine.openColumns(collection)`, and
+`engine.openColumns(collection, options)`. An engine action that has not entered after `close`
+fails with `IllegalStateException` (`ScarletEngine.scala:188-191`). A cancelled token makes
+`openColumns(options)` throw `CancellationException` at the call, because the query runs when the
+method is called (`DistCollectionActions.scala:56-62`; pinned at
 `modules/scarlet-tests/src/test/scala/externaluser/ColumnarBatchExternal.scala:115-121`).
 
 ## `ColumnarBatch`
@@ -182,9 +184,9 @@ A `ColumnarCursor` is a forward-only, closeable cursor over `ColumnarBatch` part
 - The implementation releases the resources it holds at that point (`ColumnarCursor.scala:10`);
   for the batched cursor that is dropping the underlying iterator (`ColumnarCursor.scala:37-38`).
   The query itself runs when `openColumns` is called, so an error such as cancellation surfaces
-  from that call, not from the cursor (`DistCollectionActions.scala:50-52`).
+  from that call, not from the cursor (`DistCollectionActions.scala:56-62`).
 - Close it early with `try`/`finally` when stopping before the end
-  (`DistCollectionActions.scala:52`).
+  (`DistCollectionActions.scala:59`).
 
 The I/O readers documented in `docs/IO-FORMATS.md` expose their own larger-than-heap batch
 iterators on the input side; this document covers the result-side columnar API only.
