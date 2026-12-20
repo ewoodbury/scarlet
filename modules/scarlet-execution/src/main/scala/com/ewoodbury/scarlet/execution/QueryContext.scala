@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicLong
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
-import com.ewoodbury.scarlet.core.{JobScope, MorselExecutor, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -77,15 +77,42 @@ private[scarlet] object JobId:
  * (`broadcastBuildBudgetBytes`, `spillBudgetBytes`). [[memory]] is the one query-scoped account
  * for group, sort, and live column-batch working sets. Spill stays off unless
  * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set.
+ *
+ * A context also carries per-query `QueryOptions`: a memory limit on [[memory]], per-query spill
+ * caps that spill stores opened under the options use, a timeout, and a cancellation token.
+ * `compatibility` reads the options bound on the creating thread; `of` with options takes them
+ * explicitly. Options never mutate the process conf. `run` checks the token before the body and
+ * once more after it, so a cancelled or timed-out query produces no result, and every path
+ * releases the job.
  */
 private[scarlet] final class QueryContext private (
     confOf: () => ScarletConf,
     runtime: ScarletRuntime.RuntimeComponents,
     val jobId: JobId,
     dedicated: Option[MetricsSink],
+    val options: QueryOptions,
 ):
 
   def conf: ScarletConf = confOf()
+
+  /**
+   * The token this query checks at its checkpoints: the one `QueryOptions` carries, or one this
+   * context owns when the options set a timeout without a token. None when the query has neither.
+   */
+  val token: Option[CancellationToken] =
+    options.cancellation.orElse {
+      if options.timeout.isDefined then Some(new CancellationToken) else None
+    }
+
+  /**
+   * Options effective inside [[QueryContext.run]]: attaches [[token]] when `options` set a timeout
+   * without an explicit token so task and morsel checkpoints see the watchdog fire.
+   */
+  private[execution] val effectiveOptions: QueryOptions =
+    token match
+      case Some(active) if options.cancellation.isEmpty =>
+        options.copy(cancellation = Some(active))
+      case _ => options
 
   def scheduler: TaskScheduler = runtime.scheduler
 
@@ -103,11 +130,14 @@ private[scarlet] final class QueryContext private (
 
   /**
    * One memory account for this query. Group and sort spill decisions, and live staged batches,
-   * reserve here. The account is cleared when the job is released.
+   * reserve here. The account is cleared when the job is released. When the query options set a
+   * memory limit, a reservation over it fails the query with
+   * [[com.ewoodbury.scarlet.core.MemoryLimitExceededException]].
    */
   val memory: MemoryAccount = MemoryAccount(
     () => conf.spillBudgetBytes,
     () => conf.spillEnabled,
+    () => options.memoryLimitBytes,
   )
 
   /**
@@ -151,6 +181,17 @@ private[scarlet] final class QueryContext private (
       case None =>
         memory.reset()
 
+  /**
+   * Starts the timeout watchdog for this context's options when they set a timeout; the returned
+   * handle cancels the pending fire. A nested context inherits the outer timeout and schedules its
+   * own fire on the same token: the first fire wins, and each [[QueryContext.run]] cancels its own
+   * handle in `finally`.
+   */
+  private[execution] def startWatchdog(): Option[() => Unit] =
+    (options.timeout, token) match
+      case (Some(after), Some(fireToken)) => Some(QueryWatchdog.schedule(fireToken, after))
+      case _ => None
+
 private[scarlet] object QueryContext:
 
   private val jobs = new AtomicLong(0L)
@@ -160,14 +201,34 @@ private[scarlet] object QueryContext:
   /**
    * A new job id. Conf is read live from the process global. Runtime components are the
    * [[com.ewoodbury.scarlet.runtime.ScarletRuntime]] in effect at this call, held for the life of
-   * the context.
+   * the context. Per-query options are the ones bound on the submitting thread by
+   * `QueryOptions.using`, which the public options-aware entry points set; unbound, they are
+   * `QueryOptions.default` and the query behaves as it always has.
    */
   def compatibility: QueryContext =
-    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()), None)
+    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()), None, QueryOptions.current)
 
   /** An explicit context that holds `conf` and `runtime`. Allocates a job id. */
   def of(conf: ScarletConf, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
-    of(() => conf, runtime, JobId(jobs.incrementAndGet()), Some(new CountingSink))
+    of(
+      () => conf,
+      runtime,
+      JobId(jobs.incrementAndGet()),
+      Some(new CountingSink),
+      QueryOptions.default,
+    )
+
+  /**
+   * An explicit context that holds `conf`, `runtime`, and per-query `options`. Allocates a job id
+   * and its own [[com.ewoodbury.scarlet.columnar.CountingSink]]. Options set here never mutate the
+   * process `ScarletConf` for other queries.
+   */
+  def of(
+      conf: ScarletConf,
+      runtime: ScarletRuntime.RuntimeComponents,
+      options: QueryOptions,
+  ): QueryContext =
+    of(() => conf, runtime, JobId(jobs.incrementAndGet()), Some(new CountingSink), options)
 
   /**
    * An explicit context with a chosen job id. Test and internal helpers only; public callers
@@ -178,21 +239,23 @@ private[scarlet] object QueryContext:
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
   ): QueryContext =
-    of(() => conf, runtime, jobId, Some(new CountingSink))
+    of(() => conf, runtime, jobId, Some(new CountingSink), QueryOptions.default)
 
   private def of(
       confOf: () => ScarletConf,
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
       dedicated: Option[MetricsSink],
+      options: QueryOptions,
   ): QueryContext =
-    new QueryContext(confOf, runtime, jobId, dedicated)
+    new QueryContext(confOf, runtime, jobId, dedicated, options)
 
   /**
    * A context whose scheduler, shuffle, and partitioner are the instances given here. Broadcast is
    * taken from the current [[com.ewoodbury.scarlet.runtime.ScarletRuntime]]. Conf stays live. Used
    * by the three-argument [[DAGScheduler]], [[JoinExecutor]], and [[ShuffleHandler]] helpers so
-   * those components and the context cannot disagree.
+   * those components and the context cannot disagree. Per-query options are the ones bound on the
+   * creating thread, so a nested context inherits the query it belongs to.
    */
   private[execution] def fromComponents(
       shuffle: ShuffleService,
@@ -210,6 +273,7 @@ private[scarlet] object QueryContext:
       ),
       JobId(jobs.incrementAndGet()),
       None,
+      QueryOptions.current,
     )
 
   /**
@@ -217,29 +281,41 @@ private[scarlet] object QueryContext:
    * [[QueryContext.release]]s that job. Release runs on success, on failure (including a thrown
    * [[Error]]), and when the body is cancelled. A release error is added as a suppressed throwable
    * when `body` already failed, and is rethrown only when `body` succeeded.
+   *
+   * The query's cancellation token is checked before `body` starts and once more after it returns:
+   * a cancelled or timed-out query never produces a result, and cleanup runs on every path. When
+   * the options set a timeout, the watchdog is scheduled for this run and cancelled in `finally`.
    */
   @scala.annotation.nowarn(
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
-    JobScope.using(query.jobId.toLong) {
-      withMetrics(query) {
-        val outcome: Either[Throwable, A] =
-          try Right[Throwable, A](body(query))
-          catch case failed: Throwable => Left[Throwable, A](failed)
-        try query.release()
-        catch
-          case released: Throwable =>
+    val watchdog = query.startWatchdog()
+    try
+      QueryOptions.using(query.effectiveOptions) {
+        JobScope.using(query.jobId.toLong) {
+          withMetrics(query) {
+            query.token.foreach(_.throwIfCancelled())
+            val outcome: Either[Throwable, A] =
+              try Right[Throwable, A](body(query))
+              catch case failed: Throwable => Left[Throwable, A](failed)
+            try query.release()
+            catch
+              case released: Throwable =>
+                outcome match
+                  case Left(failed) =>
+                    failed.addSuppressed(released)
+                  case Right(_) =>
+                    throw released
             outcome match
-              case Left(failed) =>
-                failed.addSuppressed(released)
-              case Right(_) =>
-                throw released
-        outcome match
-          case Right(value) => value
-          case Left(failed) => throw failed
+              case Right(value) =>
+                query.token.foreach(_.throwIfCancelled())
+                value
+              case Left(failed) => throw failed
+          }
+        }
       }
-    }
+    finally watchdog.foreach(_.apply())
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job

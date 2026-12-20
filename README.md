@@ -179,6 +179,26 @@ byte budgets and the bench asserts the file and merge counters, so a path that s
 fails on a counter. The heap cap bounds each forked process (in-memory Off mode and the bench
 digest included) but is not itself the spill oracle. Source: the `Makefile`.
 
+### Query budgets, timeouts, and cancellation
+
+`QueryOptions` bounds one query without touching the process conf: a `memoryLimitBytes` working-set
+limit, per-query `spillMaxFiles`/`spillMaxBytes` caps with the same exclusive-upper-bound semantics
+as the process ones, a `timeout`, and a `CancellationToken` another thread can cancel. The entry
+points are `collect(options)` and `count(options)` on `DistCollection`, `Sql.run(statement, tables,
+options)`, and `QueryOptions.using` around any action; every field defaults to today's behavior,
+and pool workers inherit the bound options.
+
+The memory limit bounds the working set the engine accounts for a query — the group, sort, and
+live column-batch sets that reserve on the query's account. It is not a hard heap cap: driver-side
+collections and unreserved buffers are not counted. A reservation over the limit fails the query
+with `MemoryLimitExceededException`, which names the limit and the observed bytes and is never
+retried. Cancellation is cooperative: checkpoints sit at query start, task attempts, and morsel
+dispatches, so a single long user function cannot be preempted. A cancelled query fails with
+`CancellationException`, a timed-out query with `TimeoutException`, neither is retried, and every
+path — cancel, timeout, limit trip, and spill-cap trip — releases the job's spill files, shuffle,
+and broadcast state and resets the memory account. Source: `QueryOptions`, `CancellationToken`,
+`TestQueryOptions`, and `externaluser.TestExternalUserQueryOptions`.
+
 ## Known limitations for 0.1.0
 
 - **Spill is opt-in.** `spillEnabled` defaults to `false` (`ScarletConf`). Disk spill exists and
