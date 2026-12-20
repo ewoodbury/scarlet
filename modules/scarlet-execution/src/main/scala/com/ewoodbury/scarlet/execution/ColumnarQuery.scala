@@ -292,10 +292,10 @@ private[execution] object ColumnarQuery:
         )
 
   /**
-   * The 28 filter/project patterns for one element pipeline. The match is outside the row loop.
-   * [[ints]], [[floats]], and [[strings]] fuse up to four steps; longer chains run in four-step
-   * groups. [[longs]] runs the [[Int64Pipeline]] scan. An int or float scan covers only the morsel
-   * range.
+   * The 28 filter/project patterns for one element pipeline. The shared shape classification is
+   * outside the row loop; each type calls its typed unrolled kernel directly. [[ints]],
+   * [[floats]], and [[strings]] fuse up to four steps; longer chains run in four-step groups.
+   * [[longs]] runs the [[Int64Pipeline]] scan. An int or float scan covers only the morsel range.
    */
   def ints(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
     chunked(morsel, steps)(fusedInts)
@@ -316,6 +316,32 @@ private[execution] object ColumnarQuery:
         fused(Morsel(batch, 0, batch.length), group)
       }
 
+  /**
+   * The filter/project shape of one fused element chain of up to four steps. Ordinals follow the
+   * bit code from `1` then one bit per step (filter 0, project 1); `Unsupported` is never a code.
+   */
+  private enum FusedShape:
+    case F, P, FF, FP, PF, PP, FFF, FFP, FPF, FPP, PFF, PFP, PPF, PPP
+    case FFFF, FFFP, FFPF, FFPP, FPFF, FPFP, FPPF, FPPP
+    case PFFF, PFFP, PFPF, PFPP, PPFF, PPFP, PPPF, PPPP
+    case Unsupported
+
+  import FusedShape.*
+
+  private def shapeOf(steps: List[PlanNarrow.ElementStep]): FusedShape =
+    import PlanNarrow.ElementStep.*
+
+    @tailrec
+    def codeOf(remaining: List[PlanNarrow.ElementStep], code: Int): Int =
+      remaining match
+        case Nil => code
+        case Filter(_) :: rest => codeOf(rest, code << 1)
+        case Project(_) :: rest => codeOf(rest, (code << 1) | 1)
+
+    val code = codeOf(steps, 1)
+    if code >= 2 && code <= 31 then FusedShape.fromOrdinal(code - 2)
+    else Unsupported
+
   private def fusedInts(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
     import PlanNarrow.ElementStep.*
 
@@ -327,68 +353,45 @@ private[execution] object ColumnarQuery:
       val function = fn.asInstanceOf[Int => Int]
       value => function(value)
 
-    steps match
-      case List(Filter(a)) =>
-        ColumnKernel.filterInt32(morsel.batch, 0, morsel.start, morsel.length, pred(a))
-      case List(Project(a)) =>
-        ColumnKernel.projectInt32(morsel.batch, 0, morsel.start, morsel.length, proj(a))
-      case List(Filter(a), Filter(b)) =>
-        Int32Fuse.FF(morsel, pred(a), pred(b))
-      case List(Project(a), Filter(b)) =>
-        Int32Fuse.PF(morsel, proj(a), pred(b))
-      case List(Filter(a), Project(b)) =>
-        Int32Fuse.FP(morsel, pred(a), proj(b))
-      case List(Project(a), Project(b)) =>
-        Int32Fuse.PP(morsel, proj(a), proj(b))
-      case List(Filter(a), Filter(b), Filter(c)) =>
-        Int32Fuse.FFF(morsel, pred(a), pred(b), pred(c))
-      case List(Project(a), Filter(b), Filter(c)) =>
-        Int32Fuse.PFF(morsel, proj(a), pred(b), pred(c))
-      case List(Filter(a), Project(b), Filter(c)) =>
-        Int32Fuse.FPF(morsel, pred(a), proj(b), pred(c))
-      case List(Project(a), Project(b), Filter(c)) =>
-        Int32Fuse.PPF(morsel, proj(a), proj(b), pred(c))
-      case List(Filter(a), Filter(b), Project(c)) =>
-        Int32Fuse.FFP(morsel, pred(a), pred(b), proj(c))
-      case List(Project(a), Filter(b), Project(c)) =>
-        Int32Fuse.PFP(morsel, proj(a), pred(b), proj(c))
-      case List(Filter(a), Project(b), Project(c)) =>
-        Int32Fuse.FPP(morsel, pred(a), proj(b), proj(c))
-      case List(Project(a), Project(b), Project(c)) =>
-        Int32Fuse.PPP(morsel, proj(a), proj(b), proj(c))
-      case List(Filter(a), Filter(b), Filter(c), Filter(d)) =>
-        Int32Fuse.FFFF(morsel, pred(a), pred(b), pred(c), pred(d))
-      case List(Project(a), Filter(b), Filter(c), Filter(d)) =>
-        Int32Fuse.PFFF(morsel, proj(a), pred(b), pred(c), pred(d))
-      case List(Filter(a), Project(b), Filter(c), Filter(d)) =>
-        Int32Fuse.FPFF(morsel, pred(a), proj(b), pred(c), pred(d))
-      case List(Project(a), Project(b), Filter(c), Filter(d)) =>
-        Int32Fuse.PPFF(morsel, proj(a), proj(b), pred(c), pred(d))
-      case List(Filter(a), Filter(b), Project(c), Filter(d)) =>
-        Int32Fuse.FFPF(morsel, pred(a), pred(b), proj(c), pred(d))
-      case List(Project(a), Filter(b), Project(c), Filter(d)) =>
-        Int32Fuse.PFPF(morsel, proj(a), pred(b), proj(c), pred(d))
-      case List(Filter(a), Project(b), Project(c), Filter(d)) =>
-        Int32Fuse.FPPF(morsel, pred(a), proj(b), proj(c), pred(d))
-      case List(Project(a), Project(b), Project(c), Filter(d)) =>
-        Int32Fuse.PPPF(morsel, proj(a), proj(b), proj(c), pred(d))
-      case List(Filter(a), Filter(b), Filter(c), Project(d)) =>
-        Int32Fuse.FFFP(morsel, pred(a), pred(b), pred(c), proj(d))
-      case List(Project(a), Filter(b), Filter(c), Project(d)) =>
-        Int32Fuse.PFFP(morsel, proj(a), pred(b), pred(c), proj(d))
-      case List(Filter(a), Project(b), Filter(c), Project(d)) =>
-        Int32Fuse.FPFP(morsel, pred(a), proj(b), pred(c), proj(d))
-      case List(Project(a), Project(b), Filter(c), Project(d)) =>
-        Int32Fuse.PPFP(morsel, proj(a), proj(b), pred(c), proj(d))
-      case List(Filter(a), Filter(b), Project(c), Project(d)) =>
-        Int32Fuse.FFPP(morsel, pred(a), pred(b), proj(c), proj(d))
-      case List(Project(a), Filter(b), Project(c), Project(d)) =>
-        Int32Fuse.PFPP(morsel, proj(a), pred(b), proj(c), proj(d))
-      case List(Filter(a), Project(b), Project(c), Project(d)) =>
-        Int32Fuse.FPPP(morsel, pred(a), proj(b), proj(c), proj(d))
-      case List(Project(a), Project(b), Project(c), Project(d)) =>
-        Int32Fuse.PPPP(morsel, proj(a), proj(b), proj(c), proj(d))
-      case _ =>
+    def at(index: Int): Any =
+      steps.drop(index) match
+        case Filter(fn) :: _ => fn
+        case Project(fn) :: _ => fn
+        case Nil => throw new IllegalStateException(s"missing step $index")
+
+    shapeOf(steps) match
+      case F => ColumnKernel.filterInt32(morsel.batch, 0, morsel.start, morsel.length, pred(at(0)))
+      case P =>
+        ColumnKernel.projectInt32(morsel.batch, 0, morsel.start, morsel.length, proj(at(0)))
+      case FF => Int32Fuse.FF(morsel, pred(at(0)), pred(at(1)))
+      case PF => Int32Fuse.PF(morsel, proj(at(0)), pred(at(1)))
+      case FP => Int32Fuse.FP(morsel, pred(at(0)), proj(at(1)))
+      case PP => Int32Fuse.PP(morsel, proj(at(0)), proj(at(1)))
+      case FFF => Int32Fuse.FFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)))
+      case PFF => Int32Fuse.PFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)))
+      case FPF => Int32Fuse.FPF(morsel, pred(at(0)), proj(at(1)), pred(at(2)))
+      case PPF => Int32Fuse.PPF(morsel, proj(at(0)), proj(at(1)), pred(at(2)))
+      case FFP => Int32Fuse.FFP(morsel, pred(at(0)), pred(at(1)), proj(at(2)))
+      case PFP => Int32Fuse.PFP(morsel, proj(at(0)), pred(at(1)), proj(at(2)))
+      case FPP => Int32Fuse.FPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)))
+      case PPP => Int32Fuse.PPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)))
+      case FFFF => Int32Fuse.FFFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case PFFF => Int32Fuse.PFFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case FPFF => Int32Fuse.FPFF(morsel, pred(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case PPFF => Int32Fuse.PPFF(morsel, proj(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case FFPF => Int32Fuse.FFPF(morsel, pred(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case PFPF => Int32Fuse.PFPF(morsel, proj(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case FPPF => Int32Fuse.FPPF(morsel, pred(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case PPPF => Int32Fuse.PPPF(morsel, proj(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case FFFP => Int32Fuse.FFFP(morsel, pred(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case PFFP => Int32Fuse.PFFP(morsel, proj(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case FPFP => Int32Fuse.FPFP(morsel, pred(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case PPFP => Int32Fuse.PPFP(morsel, proj(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case FFPP => Int32Fuse.FFPP(morsel, pred(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case PFPP => Int32Fuse.PFPP(morsel, proj(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case FPPP => Int32Fuse.FPPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case PPPP => Int32Fuse.PPPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case Unsupported =>
         throw new IllegalStateException(s"unsupported ints pipeline of length ${steps.length}")
 
   /** Scans the morsel. The first step reads that range. Later steps read the owned batch. */
@@ -421,68 +424,46 @@ private[execution] object ColumnarQuery:
       val function = fn.asInstanceOf[Double => Double]
       value => function(value)
 
-    steps match
-      case List(Filter(a)) =>
-        ColumnKernel.filterFloat64(morsel.batch, 0, morsel.start, morsel.length, pred(a))
-      case List(Project(a)) =>
-        ColumnKernel.projectFloat64(morsel.batch, 0, morsel.start, morsel.length, proj(a))
-      case List(Filter(a), Filter(b)) =>
-        Float64Pipeline.FF(morsel, pred(a), pred(b))
-      case List(Project(a), Filter(b)) =>
-        Float64Pipeline.PF(morsel, proj(a), pred(b))
-      case List(Filter(a), Project(b)) =>
-        Float64Pipeline.FP(morsel, pred(a), proj(b))
-      case List(Project(a), Project(b)) =>
-        Float64Pipeline.PP(morsel, proj(a), proj(b))
-      case List(Filter(a), Filter(b), Filter(c)) =>
-        Float64Pipeline.FFF(morsel, pred(a), pred(b), pred(c))
-      case List(Project(a), Filter(b), Filter(c)) =>
-        Float64Pipeline.PFF(morsel, proj(a), pred(b), pred(c))
-      case List(Filter(a), Project(b), Filter(c)) =>
-        Float64Pipeline.FPF(morsel, pred(a), proj(b), pred(c))
-      case List(Project(a), Project(b), Filter(c)) =>
-        Float64Pipeline.PPF(morsel, proj(a), proj(b), pred(c))
-      case List(Filter(a), Filter(b), Project(c)) =>
-        Float64Pipeline.FFP(morsel, pred(a), pred(b), proj(c))
-      case List(Project(a), Filter(b), Project(c)) =>
-        Float64Pipeline.PFP(morsel, proj(a), pred(b), proj(c))
-      case List(Filter(a), Project(b), Project(c)) =>
-        Float64Pipeline.FPP(morsel, pred(a), proj(b), proj(c))
-      case List(Project(a), Project(b), Project(c)) =>
-        Float64Pipeline.PPP(morsel, proj(a), proj(b), proj(c))
-      case List(Filter(a), Filter(b), Filter(c), Filter(d)) =>
-        Float64Pipeline.FFFF(morsel, pred(a), pred(b), pred(c), pred(d))
-      case List(Project(a), Filter(b), Filter(c), Filter(d)) =>
-        Float64Pipeline.PFFF(morsel, proj(a), pred(b), pred(c), pred(d))
-      case List(Filter(a), Project(b), Filter(c), Filter(d)) =>
-        Float64Pipeline.FPFF(morsel, pred(a), proj(b), pred(c), pred(d))
-      case List(Project(a), Project(b), Filter(c), Filter(d)) =>
-        Float64Pipeline.PPFF(morsel, proj(a), proj(b), pred(c), pred(d))
-      case List(Filter(a), Filter(b), Project(c), Filter(d)) =>
-        Float64Pipeline.FFPF(morsel, pred(a), pred(b), proj(c), pred(d))
-      case List(Project(a), Filter(b), Project(c), Filter(d)) =>
-        Float64Pipeline.PFPF(morsel, proj(a), pred(b), proj(c), pred(d))
-      case List(Filter(a), Project(b), Project(c), Filter(d)) =>
-        Float64Pipeline.FPPF(morsel, pred(a), proj(b), proj(c), pred(d))
-      case List(Project(a), Project(b), Project(c), Filter(d)) =>
-        Float64Pipeline.PPPF(morsel, proj(a), proj(b), proj(c), pred(d))
-      case List(Filter(a), Filter(b), Filter(c), Project(d)) =>
-        Float64Pipeline.FFFP(morsel, pred(a), pred(b), pred(c), proj(d))
-      case List(Project(a), Filter(b), Filter(c), Project(d)) =>
-        Float64Pipeline.PFFP(morsel, proj(a), pred(b), pred(c), proj(d))
-      case List(Filter(a), Project(b), Filter(c), Project(d)) =>
-        Float64Pipeline.FPFP(morsel, pred(a), proj(b), pred(c), proj(d))
-      case List(Project(a), Project(b), Filter(c), Project(d)) =>
-        Float64Pipeline.PPFP(morsel, proj(a), proj(b), pred(c), proj(d))
-      case List(Filter(a), Filter(b), Project(c), Project(d)) =>
-        Float64Pipeline.FFPP(morsel, pred(a), pred(b), proj(c), proj(d))
-      case List(Project(a), Filter(b), Project(c), Project(d)) =>
-        Float64Pipeline.PFPP(morsel, proj(a), pred(b), proj(c), proj(d))
-      case List(Filter(a), Project(b), Project(c), Project(d)) =>
-        Float64Pipeline.FPPP(morsel, pred(a), proj(b), proj(c), proj(d))
-      case List(Project(a), Project(b), Project(c), Project(d)) =>
-        Float64Pipeline.PPPP(morsel, proj(a), proj(b), proj(c), proj(d))
-      case _ =>
+    def at(index: Int): Any =
+      steps.drop(index) match
+        case Filter(fn) :: _ => fn
+        case Project(fn) :: _ => fn
+        case Nil => throw new IllegalStateException(s"missing step $index")
+
+    shapeOf(steps) match
+      case F =>
+        ColumnKernel.filterFloat64(morsel.batch, 0, morsel.start, morsel.length, pred(at(0)))
+      case P =>
+        ColumnKernel.projectFloat64(morsel.batch, 0, morsel.start, morsel.length, proj(at(0)))
+      case FF => Float64Pipeline.FF(morsel, pred(at(0)), pred(at(1)))
+      case PF => Float64Pipeline.PF(morsel, proj(at(0)), pred(at(1)))
+      case FP => Float64Pipeline.FP(morsel, pred(at(0)), proj(at(1)))
+      case PP => Float64Pipeline.PP(morsel, proj(at(0)), proj(at(1)))
+      case FFF => Float64Pipeline.FFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)))
+      case PFF => Float64Pipeline.PFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)))
+      case FPF => Float64Pipeline.FPF(morsel, pred(at(0)), proj(at(1)), pred(at(2)))
+      case PPF => Float64Pipeline.PPF(morsel, proj(at(0)), proj(at(1)), pred(at(2)))
+      case FFP => Float64Pipeline.FFP(morsel, pred(at(0)), pred(at(1)), proj(at(2)))
+      case PFP => Float64Pipeline.PFP(morsel, proj(at(0)), pred(at(1)), proj(at(2)))
+      case FPP => Float64Pipeline.FPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)))
+      case PPP => Float64Pipeline.PPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)))
+      case FFFF => Float64Pipeline.FFFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case PFFF => Float64Pipeline.PFFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case FPFF => Float64Pipeline.FPFF(morsel, pred(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case PPFF => Float64Pipeline.PPFF(morsel, proj(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case FFPF => Float64Pipeline.FFPF(morsel, pred(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case PFPF => Float64Pipeline.PFPF(morsel, proj(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case FPPF => Float64Pipeline.FPPF(morsel, pred(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case PPPF => Float64Pipeline.PPPF(morsel, proj(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case FFFP => Float64Pipeline.FFFP(morsel, pred(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case PFFP => Float64Pipeline.PFFP(morsel, proj(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case FPFP => Float64Pipeline.FPFP(morsel, pred(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case PPFP => Float64Pipeline.PPFP(morsel, proj(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case FFPP => Float64Pipeline.FFPP(morsel, pred(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case PFPP => Float64Pipeline.PFPP(morsel, proj(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case FPPP => Float64Pipeline.FPPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case PPPP => Float64Pipeline.PPPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case Unsupported =>
         throw new IllegalStateException(s"unsupported floats pipeline of length ${steps.length}")
 
   /**
@@ -500,66 +481,42 @@ private[execution] object ColumnarQuery:
       val function = fn.asInstanceOf[String => Any]
       value => PlanInfo.stringResult(function(value))
 
-    steps match
-      case List(Filter(a)) =>
-        ColumnKernel.filterUtf8(morsel.batch, 0, morsel.start, morsel.length, pred(a))
-      case List(Project(a)) =>
-        ColumnKernel.projectUtf8(morsel.batch, 0, morsel.start, morsel.length, proj(a))
-      case List(Filter(a), Filter(b)) =>
-        Utf8Pipeline.FF(morsel, pred(a), pred(b))
-      case List(Project(a), Filter(b)) =>
-        Utf8Pipeline.PF(morsel, proj(a), pred(b))
-      case List(Filter(a), Project(b)) =>
-        Utf8Pipeline.FP(morsel, pred(a), proj(b))
-      case List(Project(a), Project(b)) =>
-        Utf8Pipeline.PP(morsel, proj(a), proj(b))
-      case List(Filter(a), Filter(b), Filter(c)) =>
-        Utf8Pipeline.FFF(morsel, pred(a), pred(b), pred(c))
-      case List(Project(a), Filter(b), Filter(c)) =>
-        Utf8Pipeline.PFF(morsel, proj(a), pred(b), pred(c))
-      case List(Filter(a), Project(b), Filter(c)) =>
-        Utf8Pipeline.FPF(morsel, pred(a), proj(b), pred(c))
-      case List(Project(a), Project(b), Filter(c)) =>
-        Utf8Pipeline.PPF(morsel, proj(a), proj(b), pred(c))
-      case List(Filter(a), Filter(b), Project(c)) =>
-        Utf8Pipeline.FFP(morsel, pred(a), pred(b), proj(c))
-      case List(Project(a), Filter(b), Project(c)) =>
-        Utf8Pipeline.PFP(morsel, proj(a), pred(b), proj(c))
-      case List(Filter(a), Project(b), Project(c)) =>
-        Utf8Pipeline.FPP(morsel, pred(a), proj(b), proj(c))
-      case List(Project(a), Project(b), Project(c)) =>
-        Utf8Pipeline.PPP(morsel, proj(a), proj(b), proj(c))
-      case List(Filter(a), Filter(b), Filter(c), Filter(d)) =>
-        Utf8Pipeline.FFFF(morsel, pred(a), pred(b), pred(c), pred(d))
-      case List(Project(a), Filter(b), Filter(c), Filter(d)) =>
-        Utf8Pipeline.PFFF(morsel, proj(a), pred(b), pred(c), pred(d))
-      case List(Filter(a), Project(b), Filter(c), Filter(d)) =>
-        Utf8Pipeline.FPFF(morsel, pred(a), proj(b), pred(c), pred(d))
-      case List(Project(a), Project(b), Filter(c), Filter(d)) =>
-        Utf8Pipeline.PPFF(morsel, proj(a), proj(b), pred(c), pred(d))
-      case List(Filter(a), Filter(b), Project(c), Filter(d)) =>
-        Utf8Pipeline.FFPF(morsel, pred(a), pred(b), proj(c), pred(d))
-      case List(Project(a), Filter(b), Project(c), Filter(d)) =>
-        Utf8Pipeline.PFPF(morsel, proj(a), pred(b), proj(c), pred(d))
-      case List(Filter(a), Project(b), Project(c), Filter(d)) =>
-        Utf8Pipeline.FPPF(morsel, pred(a), proj(b), proj(c), pred(d))
-      case List(Project(a), Project(b), Project(c), Filter(d)) =>
-        Utf8Pipeline.PPPF(morsel, proj(a), proj(b), proj(c), pred(d))
-      case List(Filter(a), Filter(b), Filter(c), Project(d)) =>
-        Utf8Pipeline.FFFP(morsel, pred(a), pred(b), pred(c), proj(d))
-      case List(Project(a), Filter(b), Filter(c), Project(d)) =>
-        Utf8Pipeline.PFFP(morsel, proj(a), pred(b), pred(c), proj(d))
-      case List(Filter(a), Project(b), Filter(c), Project(d)) =>
-        Utf8Pipeline.FPFP(morsel, pred(a), proj(b), pred(c), proj(d))
-      case List(Project(a), Project(b), Filter(c), Project(d)) =>
-        Utf8Pipeline.PPFP(morsel, proj(a), proj(b), pred(c), proj(d))
-      case List(Filter(a), Filter(b), Project(c), Project(d)) =>
-        Utf8Pipeline.FFPP(morsel, pred(a), pred(b), proj(c), proj(d))
-      case List(Project(a), Filter(b), Project(c), Project(d)) =>
-        Utf8Pipeline.PFPP(morsel, proj(a), pred(b), proj(c), proj(d))
-      case List(Filter(a), Project(b), Project(c), Project(d)) =>
-        Utf8Pipeline.FPPP(morsel, pred(a), proj(b), proj(c), proj(d))
-      case List(Project(a), Project(b), Project(c), Project(d)) =>
-        Utf8Pipeline.PPPP(morsel, proj(a), proj(b), proj(c), proj(d))
-      case _ =>
+    def at(index: Int): Any =
+      steps.drop(index) match
+        case Filter(fn) :: _ => fn
+        case Project(fn) :: _ => fn
+        case Nil => throw new IllegalStateException(s"missing step $index")
+
+    shapeOf(steps) match
+      case F => ColumnKernel.filterUtf8(morsel.batch, 0, morsel.start, morsel.length, pred(at(0)))
+      case P => ColumnKernel.projectUtf8(morsel.batch, 0, morsel.start, morsel.length, proj(at(0)))
+      case FF => Utf8Pipeline.FF(morsel, pred(at(0)), pred(at(1)))
+      case PF => Utf8Pipeline.PF(morsel, proj(at(0)), pred(at(1)))
+      case FP => Utf8Pipeline.FP(morsel, pred(at(0)), proj(at(1)))
+      case PP => Utf8Pipeline.PP(morsel, proj(at(0)), proj(at(1)))
+      case FFF => Utf8Pipeline.FFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)))
+      case PFF => Utf8Pipeline.PFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)))
+      case FPF => Utf8Pipeline.FPF(morsel, pred(at(0)), proj(at(1)), pred(at(2)))
+      case PPF => Utf8Pipeline.PPF(morsel, proj(at(0)), proj(at(1)), pred(at(2)))
+      case FFP => Utf8Pipeline.FFP(morsel, pred(at(0)), pred(at(1)), proj(at(2)))
+      case PFP => Utf8Pipeline.PFP(morsel, proj(at(0)), pred(at(1)), proj(at(2)))
+      case FPP => Utf8Pipeline.FPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)))
+      case PPP => Utf8Pipeline.PPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)))
+      case FFFF => Utf8Pipeline.FFFF(morsel, pred(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case PFFF => Utf8Pipeline.PFFF(morsel, proj(at(0)), pred(at(1)), pred(at(2)), pred(at(3)))
+      case FPFF => Utf8Pipeline.FPFF(morsel, pred(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case PPFF => Utf8Pipeline.PPFF(morsel, proj(at(0)), proj(at(1)), pred(at(2)), pred(at(3)))
+      case FFPF => Utf8Pipeline.FFPF(morsel, pred(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case PFPF => Utf8Pipeline.PFPF(morsel, proj(at(0)), pred(at(1)), proj(at(2)), pred(at(3)))
+      case FPPF => Utf8Pipeline.FPPF(morsel, pred(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case PPPF => Utf8Pipeline.PPPF(morsel, proj(at(0)), proj(at(1)), proj(at(2)), pred(at(3)))
+      case FFFP => Utf8Pipeline.FFFP(morsel, pred(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case PFFP => Utf8Pipeline.PFFP(morsel, proj(at(0)), pred(at(1)), pred(at(2)), proj(at(3)))
+      case FPFP => Utf8Pipeline.FPFP(morsel, pred(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case PPFP => Utf8Pipeline.PPFP(morsel, proj(at(0)), proj(at(1)), pred(at(2)), proj(at(3)))
+      case FFPP => Utf8Pipeline.FFPP(morsel, pred(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case PFPP => Utf8Pipeline.PFPP(morsel, proj(at(0)), pred(at(1)), proj(at(2)), proj(at(3)))
+      case FPPP => Utf8Pipeline.FPPP(morsel, pred(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case PPPP => Utf8Pipeline.PPPP(morsel, proj(at(0)), proj(at(1)), proj(at(2)), proj(at(3)))
+      case Unsupported =>
         throw new IllegalStateException(s"unsupported strings pipeline of length ${steps.length}")
