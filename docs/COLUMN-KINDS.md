@@ -63,26 +63,36 @@ divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throw
 ## The compare set
 
 `CompareOp` is `Gt`, `Ge`, `Lt`, `Le`, `Eq`, `Ne`, `Like`, `Unlike` (`WideSchema.scala:28-29`).
-`ColumnCompare.allows` is the closed set (`:104-119`):
+`ColumnCompare.allows` is the closed set (`:108-125`). Line numbers in this section and in
+"SQL literals and casts" were checked on `origin/main` `8b60b151`.
 
 | Column | Literal | Operators |
 | --- | --- | --- |
 | `Int32`, `Int64`, `Float64` | the same kind | `Gt` `Ge` `Lt` `Le` `Eq` `Ne` |
-| `Decimal` | `Decimal` | those six; scales align (`:177-179`) |
+| `Float32` | `Float32` (`:60`) | those six (`:112`) |
+| `Decimal` | `Decimal` | those six; scales align (`:185-187`) |
 | `Bool` | `Bool` | `Eq` and `Ne` only |
 | `Utf8` | `Utf8` | every operator, including `Like` and `Unlike` |
 | `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Decimal` | a list of that kind | `Eq` only |
+| `Float32` | `Float32s` (`:67`) | `Eq` only (`:120`) |
 
-`Like` and `Unlike` are not numeric (`:201-204`). String order is `String.compareTo`
+`Like` and `Unlike` are not numeric (`:225-228`). String order is `String.compareTo`
 (`TextRule.scala:41`). `Like` treats `%` as any sequence and `_` as one UTF-16 code unit, has
 no escape, and is case sensitive (`LikeMatch.scala:6-8`). A null string literal is refused
-with `a string literal must not be null` (`WideSchema.scala:75-78`, `:93-95`).
+with `a string literal must not be null` (`WideSchema.scala:79`, `:82`, `:98`, `:100`).
 
-A null cell does not pass `keep` (`:134-136`). The exception is inequality with `false` on a
-non-bool column: `allows` is true (`:118`) and `keepsAbsent` is true (`:125-128`), so the null
-is kept and a present value is not. That absence compare is the only `Float32` compare in the
-set. A `Float32` column against an `Int32`, `Float64`, or `Decimal` literal is not allowed
-(`:104-119`). There is no `ColumnLiteral.Float32`.
+A null cell does not pass `keep` (`:140-142`). The exception is inequality with `false` on a
+non-bool column: `allows` is true (`:124`) and `keepsAbsent` is true (`:131-134`), so the null
+is kept and a present value is not. That absence compare stays legal on `Float32`. A `Float32`
+column against an `Int32`, `Float64`, or `Decimal` literal is still not allowed (`:108-125`).
+SQL converts a numeric literal beside a `Float32` column to `Float32` before that check.
+
+A NaN on either side does not pass a `Float32` ordered, equality, or inequality compare,
+including `<>` (`relateFloat32`, `:212-223`). A `Float32` `IN` list drops a NaN cell
+(`:194-195`). Column-to-column `Float32` `<>` does the same (`WideExpr.scala:262-272`), and
+`NOT` of a `Float32` compare is the opposite operator (`SqlPred.scala:32-45`), so a NaN still
+does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:175-176`), so a
+`Float64` NaN passes it. Column-to-column `Float64` `<>` does the same.
 
 `DistCollection.filterColumn(ordinal, compare)` drops a null in that column, except for the
 absence compare above, which keeps the null. A compare the
@@ -91,14 +101,18 @@ set does not name stays on the row path (`DistCollection.scala:42-44`).
 ## SQL literals and casts
 
 An integer token that fits in an `Int` is `ColumnLiteral.Int32`. A wider integer is
-`ColumnLiteral.Int64` (`SqlExpr.scala:257-259`). On its own, a fractional token is a scaled
+`ColumnLiteral.Int64` (`SqlExpr.scala:261-263`). On its own, a fractional token is a scaled
 decimal (`:35`): scale is the digits after the dot, and precision is the larger of that scale
 and the significant digits, so `0.00` is `decimal(2, 2)`. An exponent is refused. More than 18
 digits is refused (`DecimalLiteral.scala:6-19`, `:15-34`). Beside a known column,
-`typedLiteral` follows that column (`SqlExpr.scala:223-239`): an integer beside a decimal
-gains the decimal's scale (`:253-254`); a fraction beside `Float64` is `ColumnLiteral.Float64`
-(`:237`); a fraction beside `Decimal` stays a scaled decimal (`:238`); a fraction beside
-`Float32` is `None` (`:239`).
+`typedLiteral` follows that column (`SqlExpr.scala:223-247`): an integer beside a decimal
+gains the decimal's scale (`:257-258`); a fraction beside `Float64` is `ColumnLiteral.Float64`
+(`:239`); a fraction beside `Decimal` stays a scaled decimal (`:241`); a fraction, an integer,
+or a signed number beside `Float32` is `ColumnLiteral.Float32` of `toFloat` (`:240`,
+`literalFor` `:256`, `signedFraction` `:287-290`). `BETWEEN` and `IN` use that literal
+(`SqlBetween.scala:271`, `SqlIn.scala:250-252`). So `f = 0.1` matches a stored `0.1f`, and
+`f = 16777217` matches the stored `16777217.0f`, which is `16777216.0f`. A non-numeric literal
+beside `Float32` stays refused.
 
 `CAST` names (`SqlCast.scala:50-58`): `int` / `integer` / `int4` / `int32` / `signed` are
 `Int32`; `bigint` / `int8` / `int64` / `long` are `Int64`; `real` / `float4` / `float` are
@@ -108,8 +122,8 @@ Allowed casts are int or bool or text to text, int to decimal, decimal to `Float
 int, and int or float to float (`:68-81`).
 
 A compare the set rejects, once a literal exists, throws `OP on KIND is not supported`
-(`SqlConvert.scala:739-742`). `Float32` has no numeric literal in that set. Assignment 139 is
-queued to add Float32 literal compares. This document describes the set above.
+(`SqlConvert.scala:739-742`). A numeric literal beside `Float32` is in that set. Assignment
+139 added it and is merged as `37f6d47a` (#1015). This document describes the set above.
 
 CSV, NDJSON, and Parquet read and write these same seven kinds. Inference never produces
 `Float32` or `Decimal`. Parquet refuses `DATE`, `TIMESTAMP`, and the other leaves named in
