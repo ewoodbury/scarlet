@@ -1,6 +1,6 @@
 # Window operations
 
-Wide-row windows on `DistCollection`. Checked on `origin/main` (`ad4b757b`). The method
+Wide-row windows on `DistCollection`. Checked on `origin/main` (`3137c983`). The method
 row is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Column kinds are in
 [COLUMN-KINDS.md](COLUMN-KINDS.md). The SQL surface and its refusals are in the Windows
 section of [SQL-REFERENCE.md](SQL-REFERENCE.md).
@@ -21,7 +21,7 @@ values. A null still sorts last.
 `WindowFn` (`WindowFn.scala:16-27`) is the function. `WindowCall(fn, name)`
 (`:81-82`) is one appended column, and `name` is that field. Calls are appended after
 the input columns (`WideWindow.scala:737`, `WindowRows.scala:41`). An empty call list
-throws `window needs a function` (`WideWindow.scala:30`).
+throws `requirement failed: window needs a function` (`WideWindow.scala:30`).
 
 | Function | Result kind | Lines |
 | --- | --- | --- |
@@ -30,7 +30,9 @@ throws `window needs a function` (`WideWindow.scala:30`).
 | `Avg` | `Float64` for int, long, float, or double; decimal division when that kind exists | `:72-79` |
 | `Lag`, `Lead`, `FirstValue`, `LastValue` | the source column's kind | `:50-53` |
 
-An ordinal outside the schema throws `NAME column N outside width W` (`:58-64`). `sum`
+An ordinal outside the schema fails at execution with `column N outside width W`
+(`WideGroup.scala:786`). `WindowFn.outputKind`, which SQL calls when it binds a window,
+throws `NAME column N outside width W` instead (`:58-64`). `sum`
 of another kind throws `sum of KIND is not supported` (`:70`). `avg` of another kind
 throws `avg of KIND is not supported` (`:79`).
 
