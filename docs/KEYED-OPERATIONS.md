@@ -1,7 +1,7 @@
 # Keyed operations, joins, and partitioning
 
 Pair operations on `DistCollection`: grouping, joins, partitioning, and sorts. Checked on
-`origin/main` (`0778ba1a`). The method table is
+`origin/main` (`37f6d47a`). The method table is
 [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Hash-exchange nulls and spill are
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md). Join measurements are
 [JOIN-PARALLELISM.md](JOIN-PARALLELISM.md).
@@ -13,14 +13,15 @@ Pair operations on `DistCollection`: grouping, joins, partitioning, and sorts. C
 in its group: the drop tests only the key (`NullKeys.scala:12-15`). The method does not
 document a key order. `collect` concatenates partition rows in partition order
 (`DefaultExecutionService.scala:131-132`). Inside one already
-key-partitioned partition, values follow input order and keys follow encounter order
-(`Stage.scala:142-153`).
+key-partitioned partition, values follow input order (`Stage.scala:142-153`). The local
+group builds a hash map (`groupMap`), so key order inside a partition is hash order, not
+encounter order.
 
 `reduceByKey(op)` (`DistCollection.scala:505-515`) shuffles and returns one `(K, V)` per
 remaining key. `op` must be associative and commutative. Scarlet may combine values
 inside a mapper partition before the shuffle and again after. A null key is dropped. A
-key with one value is returned unchanged (`Stage.scala:204-213`). Key order is that same
-encounter order.
+key with one value is returned unchanged (`Stage.scala:204-213`). Key order inside a
+partition is that same hash order.
 
 `groupedSum` is an action on `(Int, Int)` pairs (`DistCollectionActions.scala:121-132`).
 It sums values by key as a `Long`, then folds those group sums into one `Long`. Empty
