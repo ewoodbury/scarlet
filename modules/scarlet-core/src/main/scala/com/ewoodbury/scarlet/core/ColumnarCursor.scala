@@ -11,6 +11,12 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
  */
 trait ColumnarCursor extends Iterator[ColumnarBatch] with AutoCloseable
 
+object ColumnarCursor:
+
+  /** A cursor over `batches` in order. Close is idempotent and also runs at the last batch. */
+  def of(batches: Vector[ColumnarBatch]): ColumnarCursor =
+    new BatchedColumnarCursor(batches)
+
 private[scarlet] final class BatchedColumnarCursor(batches: Vector[ColumnarBatch])
     extends ColumnarCursor:
   private val remaining = new AtomicReference[Iterator[ColumnarBatch]](batches.iterator)

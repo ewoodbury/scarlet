@@ -96,6 +96,14 @@ final class ColumnarBatch private[scarlet] (
 
 object ColumnarBatch:
 
+  /**
+   * A batch that owns `inputs`. Copying builders copy the arrays; `owned*` builders keep the
+   * caller's arrays under their own contract. The batch is empty of rows when every column has
+   * length zero. At least one column is required.
+   */
+  def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
+    fromColumns(WideColumns(inputs))
+
   private[scarlet] def fromColumns(columns: WideColumns): ColumnarBatch =
     new ColumnarBatch(columns.columns)
 

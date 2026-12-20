@@ -11,6 +11,8 @@ private[scarlet] object WideRel:
 
   def of(plan: Plan[WideRow]): (Rel, Vector[Plan[?]]) = plan match
     case Plan.RelOp(rel, sources) => (rel, sources)
+    case scan: Plan.TableScan =>
+      (Rel.Scan(Schema(scan.source.schema), scan.source.estimatedRows), Vector(scan))
     case source: Plan.Source[WideRow] =>
       val schema = WideFields.known(source).map(Schema.apply).getOrElse(Schema.empty)
       (Rel.Scan(schema, knownRows(source)), Vector(source))

@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, WideInput, WideRow}
+import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, TableSource, WideInput, WideRow}
 
 /**
  * Streaming NDJSON reader: one JSON object per line, parsed straight into typed column arrays, no
@@ -104,6 +104,30 @@ object NdjsonReader:
         case Some(builder) => builder.input
         case None => throw new IllegalStateException("a projected column has no builder")
     }
+
+  /**
+   * A lazy [[com.ewoodbury.scarlet.core.TableSource]] over `path`. The file opens on `scan`, one
+   * chunk at a time, and the cursor closes it. `projection` and `limit` are honored.
+   */
+  def source(
+      path: Path,
+      schema: Vector[ColumnField],
+      chunkRows: Int = 4096,
+  ): TableSource =
+    source(() => Files.newInputStream(path), schema, chunkRows)
+
+  /** Like [[source]] for a path, but each scan calls `open` for a fresh stream. */
+  def source(
+      open: () => InputStream,
+      schema: Vector[ColumnField],
+      chunkRows: Int,
+  ): TableSource =
+    new StreamTableSource(
+      schema,
+      open,
+      (in, projection, limit) =>
+        BatchCursor.fromInputs(batches(in, schema, chunkRows, projection), limit),
+    )
 
   /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
   private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =

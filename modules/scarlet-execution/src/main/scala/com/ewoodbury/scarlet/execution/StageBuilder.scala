@@ -756,6 +756,9 @@ private[scarlet] object StageBuilder:
 
       case _: Plan.RelOp[?] =>
         throw new IllegalArgumentException("Rel is not executed")
+
+      case _: Plan.TableScan =>
+        throw new IllegalStateException("a table scan must be bound before a stage is built")
     }
   }
 

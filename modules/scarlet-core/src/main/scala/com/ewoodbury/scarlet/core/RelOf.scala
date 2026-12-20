@@ -8,6 +8,8 @@ private[scarlet] object RelOf:
 
   def fromWide(plan: Plan[WideRow]): Option[Rel] = plan match
     case Plan.RelOp(rel, _) => Some(rel)
+    case Plan.TableScan(source) =>
+      Some(Rel.Scan(Schema(source.schema), source.estimatedRows))
     case Plan.Source(_, _) =>
       WideFields.known(plan).map(fields => Rel.Scan(Schema(fields)))
     case _ => None
