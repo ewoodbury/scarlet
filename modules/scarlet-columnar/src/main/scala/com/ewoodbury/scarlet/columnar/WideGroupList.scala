@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * Empty keys are one group. Empty input of that group has a zero count and null measures. This
  * does not replace [[WideGroup]].
  */
-object WideGroupList:
+private[scarlet] object WideGroupList:
 
   def aggregate(
       batches: Seq[ColumnBatch],

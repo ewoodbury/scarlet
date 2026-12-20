@@ -13,7 +13,7 @@ import DistinctKernel.LongSet
  * and each output row gains the size of that key's set. There is no spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
-object WideDistinct:
+private[scarlet] object WideDistinct:
 
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
     kind match

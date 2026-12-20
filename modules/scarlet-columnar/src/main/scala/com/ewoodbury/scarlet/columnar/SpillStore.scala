@@ -49,7 +49,7 @@ import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
  * batch CRC before it yields that batch. The iterator retains the footer index, one batch, and
  * that batch's buffer.
  */
-final class SpillStore private (
+private[scarlet] final class SpillStore private (
     val directory: Path,
     val maxFiles: Int,
     val maxBytes: Long,
@@ -243,7 +243,7 @@ final class SpillStore private (
       catch case NonFatal(_) => ()
     }
 
-object SpillStore:
+private[scarlet] object SpillStore:
 
   /** Exclusive cap. A store may publish at most `DefaultMaxFiles - 1` files. */
   val DefaultMaxFiles: Int = 1024
@@ -400,7 +400,10 @@ object SpillStore:
     else acc
 
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
-final class SpillFile private[columnar] (val location: Path, release: Path => Unit):
+private[scarlet] final class SpillFile private[columnar] (
+    val location: Path,
+    release: Path => Unit,
+):
 
   def read(): Vector[ColumnBatch] = SpillCodec.read(location)
 

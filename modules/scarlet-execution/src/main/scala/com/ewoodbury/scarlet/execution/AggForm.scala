@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.execution
  * The shape string is this case name and the child. A wide SQL group is [[PhysicalOp.WideGroup]],
  * not a case here.
  */
-enum AggForm:
+private[scarlet] enum AggForm:
 
   /**
    * Int hash reduce. `tag` is the binder tag the builder stored. The child schema does not set it.

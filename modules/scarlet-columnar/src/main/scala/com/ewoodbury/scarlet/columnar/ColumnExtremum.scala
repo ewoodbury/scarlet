@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.columnar
  * type. The scan of each column is its own loop. A present value of zero is a real result.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object ColumnExtremum:
+private[scarlet] object ColumnExtremum:
 
   def minInt32(batches: Vector[ColumnBatch], ordinal: Int): Int =
     acrossInt(batches, ordinal, least = true)

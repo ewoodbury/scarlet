@@ -12,7 +12,7 @@ package com.ewoodbury.scarlet.execution
  * Grouping the preserved side as well costs one grouped copy per task compared with streaming it;
  * the shuffle data is already resident, and the price buys one path for all three outer joins.
  */
-object OuterJoinRows:
+private[scarlet] object OuterJoinRows:
 
   def emit[K, L, R, A](
       leftData: Seq[(K, L)],

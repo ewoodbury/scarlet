@@ -25,7 +25,7 @@ import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
  * [[LocalTaskScheduler.wrap]] builds the same scheduler over a pool the caller provides and keeps:
  * that scheduler never shuts the caller's pool down.
  */
-final class LocalTaskScheduler private (
+private[scarlet] final class LocalTaskScheduler private (
     parallelism: Int,
     pool: ExecutorService,
     ownsPool: Boolean,
@@ -130,7 +130,7 @@ final class LocalTaskScheduler private (
             case _ => ()
           }
 
-object LocalTaskScheduler:
+private[scarlet] object LocalTaskScheduler:
   private val threadIds = new AtomicInteger(0)
 
   // The process-wide compatibility scheduler uses daemon workers so they do not keep the JVM

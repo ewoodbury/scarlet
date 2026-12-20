@@ -18,7 +18,7 @@ package com.ewoodbury.scarlet.columnar
  * key, then reduced again. Empty input is `numPartitions` empty `(Int32, Int64)` batches.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object IntLongBinReduce:
+private[scarlet] object IntLongBinReduce:
 
   trait LongBinOp:
     def apply(left: Long, right: Long): Long

@@ -26,7 +26,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * the source rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object StringHashReduce:
+private[scarlet] object StringHashReduce:
 
   /**
    * Partial-reduce each morsel, merge those partials per input batch, exchange on the string key,

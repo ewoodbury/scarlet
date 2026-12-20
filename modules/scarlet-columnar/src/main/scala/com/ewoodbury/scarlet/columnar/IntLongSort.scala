@@ -10,7 +10,7 @@ import java.util.Arrays
  * There is no spill. This is not [[RankSplitLong]] and not [[ValueSort]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object IntLongSort:
+private[scarlet] object IntLongSort:
 
   private val Schema = Vector(LogicalType.Int32, LogicalType.Int64)
 

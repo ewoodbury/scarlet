@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService, TaskSched
  * The single execution entry point: compiles a plan into a stage graph and runs its stages in
  * topological order, coordinating shuffles between them.
  */
-final class DAGScheduler(query: QueryContext) {
+private[scarlet] final class DAGScheduler(query: QueryContext) {
 
   private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.DAGScheduler")
 

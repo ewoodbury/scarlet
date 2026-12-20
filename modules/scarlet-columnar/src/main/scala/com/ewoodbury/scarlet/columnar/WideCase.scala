@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.ColumnKind
  * arms already share one kind, and an int is not widened.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideCase:
+private[scarlet] object WideCase:
 
   private val Miss: Byte = 0
   private val Then: Byte = 1

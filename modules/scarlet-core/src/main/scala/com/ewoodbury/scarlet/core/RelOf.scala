@@ -4,7 +4,7 @@ package com.ewoodbury.scarlet.core
  * Reads a wide [[Plan]] as [[Rel]]. A typed plan, and any wide node this reader does not name,
  * returns [[None]]. Nothing is rewritten and nothing is executed.
  */
-object RelOf:
+private[scarlet] object RelOf:
 
   def fromWide(plan: Plan[WideRow]): Option[Rel] = plan match
     case Plan.RelOp(rel, _) => Some(rel)

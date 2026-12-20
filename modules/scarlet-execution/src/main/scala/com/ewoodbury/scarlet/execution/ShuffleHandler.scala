@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 /**
  * Handler for managing shuffle operations.
  */
-final class ShuffleHandler(query: QueryContext):
+private[scarlet] final class ShuffleHandler(query: QueryContext):
 
   private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.ShuffleHandler")
 

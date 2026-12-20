@@ -139,7 +139,7 @@ private[columnar] final class DictionaryMemo:
  * and does not copy. It also owns the zero-row batch constructor for each schema.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object ColumnBatches:
+private[scarlet] object ColumnBatches:
 
   def slice(batch: ColumnBatch, batchSize: Int): Vector[ColumnBatch] =
     require(batchSize > 0, s"batch size must be positive, got $batchSize")

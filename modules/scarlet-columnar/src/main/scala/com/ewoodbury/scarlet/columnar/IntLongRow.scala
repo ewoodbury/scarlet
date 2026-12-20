@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.columnar
  * is the input schema. An empty range publishes an empty batch and does not call the predicate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object IntLongRow:
+private[scarlet] object IntLongRow:
 
   trait Predicate:
     def apply(key: Int, value: Long): Boolean

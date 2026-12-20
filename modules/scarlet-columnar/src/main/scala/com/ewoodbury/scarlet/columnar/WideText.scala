@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * `reverse`, `lpad`, `rpad`, and `concatWs` use [[com.ewoodbury.scarlet.core.TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
-object WideText:
+private[scarlet] object WideText:
 
   def length(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>

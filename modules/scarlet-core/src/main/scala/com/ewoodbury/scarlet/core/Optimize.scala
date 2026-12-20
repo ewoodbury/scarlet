@@ -20,7 +20,7 @@ package com.ewoodbury.scarlet.core
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
-object Optimize:
+private[scarlet] object Optimize:
 
   def simplify(rel: Rel): Rel = rel match
     // An element chain has no columns to prune, and its filter is a closure, not a compare.

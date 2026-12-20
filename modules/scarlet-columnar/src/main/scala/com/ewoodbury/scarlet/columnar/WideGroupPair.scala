@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * Output order is not a contract. This does not call `groupByKey`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideGroupPair:
+private[scarlet] object WideGroupPair:
 
   /** Two int or long keys: the columns [[WideGroup.laid]] writes, after both keys. */
   private[columnar] def listed(

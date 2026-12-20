@@ -8,7 +8,7 @@ import scala.collection.immutable.ArraySeq
  * An owned array is copied. Any other iterable fills. A null in `elements` stays a clear bit.
  * `values` rejects that bit. `NaN` and `-0.0f` keep the bits the caller stored.
  */
-object Float32Codec:
+private[scarlet] object Float32Codec:
 
   def copied(values: Array[Float]): ColumnBatch =
     ColumnMetrics.primitiveEncode()

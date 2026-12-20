@@ -22,7 +22,7 @@ import ColumnKernel.{Int64Map, Int64Predicate}
  * `[start, start + length)`. The batch entry uses the whole column.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Int64Pipeline:
+private[scarlet] object Int64Pipeline:
 
   enum Step:
     case Filter(predicate: Int64Predicate)

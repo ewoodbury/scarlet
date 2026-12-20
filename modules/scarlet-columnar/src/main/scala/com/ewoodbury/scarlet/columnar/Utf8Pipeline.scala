@@ -12,7 +12,7 @@ import ColumnKernel.{Utf8Map, Utf8Predicate}
  * input dictionary. A run that projects interns only the strings it stores.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Utf8Pipeline:
+private[scarlet] object Utf8Pipeline:
 
   def FF(
       morsel: Morsel,

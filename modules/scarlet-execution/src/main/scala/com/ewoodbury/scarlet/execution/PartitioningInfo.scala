@@ -12,7 +12,7 @@ package com.ewoodbury.scarlet.execution
  * logical key (the pair key, or the sort key). That is not a schema column. Columnar execution
  * will substitute real ordinals; shuffle bypass does not compare ordinals yet.
  */
-final case class PartitioningInfo(
+private[scarlet] final case class PartitioningInfo(
     distribution: Distribution,
     ordering: OrderingTag,
     layout: Layout,
@@ -124,7 +124,7 @@ final case class PartitioningInfo(
  * know how many partitions they have and nothing else. Missing metadata is `Option.None`, not
  * `Unknown`.
  */
-enum Distribution:
+private[scarlet] enum Distribution:
   case Unknown(numPartitions: Int)
   case Hash(numPartitions: Int, keyOrdinals: Seq[Int])
   case Range(numPartitions: Int, keyOrdinals: Seq[Int])
@@ -133,7 +133,7 @@ enum Distribution:
  * Order of rows inside the output. Named `Unsorted` rather than `None` so it is not read as
  * `scala.None`. Empty `ascending` means the direction is not known.
  */
-enum OrderingTag:
+private[scarlet] enum OrderingTag:
   case Unsorted
   case Sorted(keyOrdinals: Seq[Int], ascending: Seq[Boolean])
 
@@ -152,7 +152,7 @@ enum OrderingTag:
  * shuffle partition. Keys, offsets, and values do not share one row width, so none of them is
  * [[Layout.Columnar]].
  */
-enum Layout:
+private[scarlet] enum Layout:
   case BoxedRows
   case Columnar(batchSize: Int)
   case Utf8Dict(batchSize: Int)
@@ -163,7 +163,7 @@ enum Layout:
   case GroupedLong(batchSize: Int)
   case GroupedIntLong(batchSize: Int)
 
-object PartitioningInfo:
+private[scarlet] object PartitioningInfo:
 
   /** Upper bound enforced by stage-graph validation. */
   val MaxPartitions: Int = 1000000

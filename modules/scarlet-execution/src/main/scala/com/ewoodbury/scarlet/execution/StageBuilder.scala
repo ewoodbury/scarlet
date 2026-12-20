@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.*
     "org.wartremover.warts.RedundantAsInstanceOf",
   ),
 )
-object StageBuilder:
+private[scarlet] object StageBuilder:
 
   /**
    * Information about a stage in the execution graph.

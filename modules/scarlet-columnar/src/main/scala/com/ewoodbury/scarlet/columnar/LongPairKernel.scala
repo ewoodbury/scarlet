@@ -14,7 +14,7 @@ package com.ewoodbury.scarlet.columnar
  * batch and does not call the predicate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongPairKernel:
+private[scarlet] object LongPairKernel:
 
   trait LongPairPredicate:
     def apply(key: Long, value: Long): Boolean

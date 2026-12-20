@@ -32,7 +32,7 @@ import java.util.Arrays
  * matching `ColumnKernel`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashAggregate:
+private[scarlet] object HashAggregate:
 
   /**
    * Measures emitted after the key, in this order: sum, count, min, max. Build it with named

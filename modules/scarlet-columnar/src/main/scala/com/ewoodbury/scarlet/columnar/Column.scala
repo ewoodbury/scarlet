@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.core.DecimalRules
  * The column keeps the arrays it is given. Callers do not mutate them after publication. Kernels
  * allocate a fresh column for their output.
  */
-sealed trait Column:
+private[scarlet] sealed trait Column:
   def logicalType: LogicalType
   def validity: Validity
   def length: Int
@@ -23,7 +23,7 @@ sealed trait Column:
     require(row >= 0 && row < length, s"row $row outside column length $length")
     validity.isValid(row)
 
-object Column:
+private[scarlet] object Column:
 
   private[columnar] def check(length: Int, valueCapacity: Int, validity: Validity): Unit =
     require(length >= 0, s"length must be >= 0, got $length")
@@ -41,7 +41,7 @@ object Column:
  * row is absent. A set absence bit is not a null value. The validity bit still says whether an int
  * is stored.
  */
-final class Int32Column private (
+private[scarlet] final class Int32Column private (
     val values: Array[Int],
     val validity: Validity,
     val length: Int,
@@ -54,7 +54,7 @@ final class Int32Column private (
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
 
-object Int32Column:
+private[scarlet] object Int32Column:
 
   def apply(values: Seq[Int]): Int32Column =
     val buffer = values.toArray
@@ -108,7 +108,7 @@ object Int32Column:
  * row is absent. A set absence bit is not a null value. The validity bit still says whether a long
  * is stored.
  */
-final class Int64Column private (
+private[scarlet] final class Int64Column private (
     val values: Array[Long],
     val validity: Validity,
     val length: Int,
@@ -121,7 +121,7 @@ final class Int64Column private (
     require(row >= 0 && row < length, s"row $row outside column length $length")
     absence.exists(_.isValid(row))
 
-object Int64Column:
+private[scarlet] object Int64Column:
 
   def apply(values: Seq[Long]): Int64Column =
     val buffer = values.toArray
@@ -170,14 +170,14 @@ object Int64Column:
     Column.check(length, values.length, validity)
     new Int64Column(values, validity, length, absence)
 
-final class Float64Column private (
+private[scarlet] final class Float64Column private (
     val values: Array[Double],
     val validity: Validity,
     val length: Int,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Float64
 
-object Float64Column:
+private[scarlet] object Float64Column:
 
   def apply(values: Seq[Double]): Float64Column =
     val buffer = values.toArray
@@ -199,14 +199,14 @@ object Float64Column:
     new Float64Column(values, validity, length)
 
 /** One `Float32` column. A null slot stores `0.0f` and is not a value. */
-final class Float32Column private (
+private[scarlet] final class Float32Column private (
     val values: Array[Float],
     val validity: Validity,
     val length: Int,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Float32
 
-object Float32Column:
+private[scarlet] object Float32Column:
 
   def fromNullable(values: Seq[Option[Float]]): Float32Column =
     val buffer = new Array[Float](values.size)
@@ -227,14 +227,14 @@ object Float32Column:
  * Boolean values are bytes, `0` or `1`, not a bitset. A later filter kernel can scan them without
  * unpacking. Nulls still use [[Validity]].
  */
-final class BoolColumn private (
+private[scarlet] final class BoolColumn private (
     val values: Array[Byte],
     val validity: Validity,
     val length: Int,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Bool
 
-object BoolColumn:
+private[scarlet] object BoolColumn:
 
   def apply(values: Seq[Boolean]): BoolColumn =
     val buffer = new Array[Byte](values.length)
@@ -266,7 +266,7 @@ object BoolColumn:
  * every piece contains the same strings in the same order, and otherwise remaps each present code
  * into a new dictionary.
  */
-final class DictUtf8Column private (
+private[scarlet] final class DictUtf8Column private (
     val dictionary: Array[String],
     val codes: Array[Int],
     val validity: Validity,
@@ -277,7 +277,7 @@ final class DictUtf8Column private (
   /** Returns the dictionary code for `value`, or `-1` when this batch does not contain it. */
   private[columnar] def codeOf(value: String): Int = dictionary.indexOf(value)
 
-object DictUtf8Column:
+private[scarlet] object DictUtf8Column:
 
   def apply(values: Seq[String]): DictUtf8Column = fromIterable(values)
 
@@ -417,7 +417,7 @@ object DictUtf8Column:
  * integer, multiplied by `10^scale`. A present value that does not fit the precision is refused.
  * There is no absence bitmap: a decimal is not an outer-join key.
  */
-final class DecimalColumn private (
+private[scarlet] final class DecimalColumn private (
     val precision: Int,
     val scale: Int,
     val values: Array[Long],
@@ -426,7 +426,7 @@ final class DecimalColumn private (
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Decimal(precision, scale)
 
-object DecimalColumn:
+private[scarlet] object DecimalColumn:
 
   /**
    * Retains `values`. A present slot that needs a 19th digit, or more than `precision`, refuses.

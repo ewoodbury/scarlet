@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.JobScope
  * implementation must be thread-safe. A plain field drops a note when two workers write it
  * together. [[CountingSink]] uses an atomic counter for each note for that reason.
  */
-trait MetricsSink:
+private[scarlet] trait MetricsSink:
 
   /** One published [[ColumnBatch]]. */
   def batch(): Unit
@@ -44,7 +44,7 @@ trait MetricsSink:
   def spillPublished(bytes: Long): Unit = ()
 
 /** Ignores every note. This is the sink installed at startup. */
-object NoOpSink extends MetricsSink:
+private[scarlet] object NoOpSink extends MetricsSink:
 
   def batch(): Unit = ()
 
@@ -60,7 +60,7 @@ object NoOpSink extends MetricsSink:
  * Counters are atomic because [[MetricsSink]] notes arrive from several threads. A later
  * [[ColumnMetrics.install]] still replaces this sink for every thread.
  */
-final class CountingSink extends MetricsSink:
+private[scarlet] final class CountingSink extends MetricsSink:
 
   private val batches = new AtomicLong(0L)
   private val visits = new AtomicLong(0L)
@@ -124,7 +124,7 @@ final class CountingSink extends MetricsSink:
  * columns. One note may copy two arrays: a pair encode copies the keys and the values and still
  * counts once. A boxed iterable does not count. A pair or triple row counts once when decoded.
  */
-object ColumnMetrics:
+private[scarlet] object ColumnMetrics:
 
   private val current: AtomicReference[MetricsSink] = new AtomicReference(NoOpSink)
 

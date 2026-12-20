@@ -281,6 +281,9 @@ private[scarlet] abstract class RankSplitCore[K]:
       val copiedValues = copyOf(arrayOf(values), rows)
       radix(copiedKeys, copiedValues, rows)
 
+  private def newPrefix(keys: Array[K], values: Array[K], count: Int): RankSplitCore.Prefix[K] =
+    new RankSplitCore.Prefix(keys, values, count)
+
   /**
    * One dense prefix. Ties are still input order because the ids are ascending and [[RadixPass]]
    * is stable. The source batch is not reused: it still holds dropped rows. The copy is what
@@ -304,7 +307,7 @@ private[scarlet] abstract class RankSplitCore[K]:
         copiedValues(slot) = valueValues(row)
         slot += 1
       }
-      new RankSplitCore.Prefix(copiedKeys, copiedValues, count)
+      newPrefix(copiedKeys, copiedValues, count)
 
   /** Sort one copied prefix. `count <= 1` publishes the copy and does not allocate scratch. */
   private[columnar] inline def radixPrefixBody(
@@ -555,7 +558,7 @@ private[scarlet] abstract class RankSplitCore[K]:
       rows: Int,
       partitions: Int,
   ): Vector[ColumnBatch] =
-    val opened: Array[RankSplitCore.Run[K]] = openRuns(runs)
+    val opened = openRuns(runs)
     val cursors = new Array[Int](opened.length)
     val keys = newArray(opened.length)
     val heap = newHeap(keys)
@@ -634,8 +637,8 @@ private[scarlet] abstract class RankSplitCore[K]:
     )
     (keys, values)
 
-/** Run and prefix holders. Public only because the `inline` bodies above construct them. */
-object RankSplitCore:
+/** Run and prefix holders for the rank-split bodies in the class above. */
+private[scarlet] object RankSplitCore:
 
   /** Gathered dense prefix. [[RadixPass]] uses `keys` and `values` as ping-pong storage. */
   final class Prefix[K](val keys: Array[K], val values: Array[K], val count: Int)

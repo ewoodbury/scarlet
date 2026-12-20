@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
     "org.wartremover.warts.Var",
   ),
 )
-object StringPairProject:
+private[scarlet] object StringPairProject:
 
   private val published = new AtomicInteger
 

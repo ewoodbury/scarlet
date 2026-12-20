@@ -9,13 +9,13 @@ import java.util.Arrays
  * `capacity` is the number of rows the bitmap can describe. A column may use a shorter live
  * `length`.
  */
-final class Validity private (val words: Array[Long], val capacity: Int):
+private[scarlet] final class Validity private (val words: Array[Long], val capacity: Int):
 
   def isValid(row: Int): Boolean =
     require(row >= 0 && row < capacity, s"row $row outside validity capacity $capacity")
     Validity.isSet(words, row)
 
-object Validity:
+private[scarlet] object Validity:
 
   /** Word that holds bit `bit`. */
   private[columnar] inline def wordIndex(bit: Int): Int = bit >>> 6

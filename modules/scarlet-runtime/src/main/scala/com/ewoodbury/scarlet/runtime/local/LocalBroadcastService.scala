@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.runtime.api.BroadcastService
     "org.wartremover.warts.Equals",
   ),
 )
-final class LocalBroadcastService extends BroadcastService:
+private[scarlet] final class LocalBroadcastService extends BroadcastService:
   // Thread-safe storage for broadcast variables
   private val storage = new ConcurrentHashMap[BroadcastId, Seq[?]]()
   private val owners = new ConcurrentHashMap[BroadcastId, java.lang.Long]()

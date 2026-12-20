@@ -13,7 +13,7 @@ package com.ewoodbury.scarlet.columnar
     "org.wartremover.warts.SeqApply",
   ),
 )
-object WideUnique:
+private[scarlet] object WideUnique:
 
   def apply(batches: Seq[ColumnBatch]): ColumnBatch =
     require(batches.nonEmpty, "distinct needs a batch")

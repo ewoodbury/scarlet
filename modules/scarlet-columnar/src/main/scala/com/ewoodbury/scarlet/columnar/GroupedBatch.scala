@@ -14,7 +14,7 @@ package com.ewoodbury.scarlet.columnar
  * `valueBits` is a null int. [[rows]] keeps that null. [[valuesFor]] stays an [[IndexedSeq]] and
  * is the view for a group whose bits are all set.
  */
-final case class GroupedIntBatch(
+private[scarlet] final case class GroupedIntBatch(
     keys: Int32Column,
     offsets: Array[Int],
     values: Array[Int],
@@ -37,7 +37,7 @@ final case class GroupedIntBatch(
       (keys.values(group), intGroupValues(values, valueBits, offsets, group)),
     )
 
-object GroupedIntBatch:
+private[scarlet] object GroupedIntBatch:
 
   /** A fresh empty bucket. `0` groups, `offsets = Array(0)`, and no values. */
   def empty: GroupedIntBatch =
@@ -74,7 +74,7 @@ private final class IntGroupView(values: Array[Int], start: Int, end: Int) exten
  * view is an [[IndexedSeq]], so iteration is multi-pass and `equals` is structural. A clear bit in
  * `valueBits` is a null int. [[rows]] keeps that null.
  */
-final case class GroupedStringBatch(
+private[scarlet] final case class GroupedStringBatch(
     keys: DictUtf8Column,
     offsets: Array[Int],
     values: Array[Int],
@@ -97,7 +97,7 @@ final case class GroupedStringBatch(
       (keys.dictionary(keys.codes(group)), intGroupValues(values, valueBits, offsets, group))
     }
 
-object GroupedStringBatch:
+private[scarlet] object GroupedStringBatch:
 
   /**
    * A fresh empty bucket. `0` groups, `offsets = Array(0)`, no values, and an empty dictionary.
@@ -124,7 +124,7 @@ object GroupedStringBatch:
  * [[IndexedSeq]], so iteration is multi-pass and `equals` is structural. A clear bit in
  * `valueBits` is a null long. [[rows]] keeps that null.
  */
-final case class GroupedLongBatch(
+private[scarlet] final case class GroupedLongBatch(
     keys: Int64Column,
     offsets: Array[Int],
     values: Array[Long],
@@ -152,7 +152,7 @@ final case class GroupedLongBatch(
       (keys.values(group), grouped)
     }
 
-object GroupedLongBatch:
+private[scarlet] object GroupedLongBatch:
 
   /** A fresh empty bucket. `0` groups, `offsets = Array(0)`, and no values. */
   def empty: GroupedLongBatch =
@@ -273,7 +273,7 @@ private final class NullableLongValues(values: Array[Long], bits: Validity, star
  * value column. The view is an [[Iterable]] that re-reads the column, so iteration is multi-pass.
  * It is not an [[IndexedSeq]]: `apply` would return `Long` and turn a clear bit into `0L`.
  */
-final case class GroupedIntLongBatch(
+private[scarlet] final case class GroupedIntLongBatch(
     keys: Int32Column,
     offsets: Array[Int],
     values: Int64Column,
@@ -294,7 +294,7 @@ final case class GroupedIntLongBatch(
   def rows: Seq[(Int, Iterable[Long])] =
     Seq.tabulate(groups)(group => (keys.values(group), valuesFor(group)))
 
-object GroupedIntLongBatch:
+private[scarlet] object GroupedIntLongBatch:
 
   /** A fresh empty bucket. `0` groups, `offsets = Array(0)`, and no values. */
   def empty: GroupedIntLongBatch =

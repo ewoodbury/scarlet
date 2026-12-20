@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.runtime.local
 
 import com.ewoodbury.scarlet.runtime.api.Partitioner
 
-final class HashPartitioner extends Partitioner:
+private[scarlet] final class HashPartitioner extends Partitioner:
   /**
    * Assigns a key to a partition using a non-negative modulus, so negative hash codes (including
    * `Int.MinValue`) map to valid partition indexes. A null key uses hash code 0 and does not

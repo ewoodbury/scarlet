@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
  * default path never spills. Reservations are still tracked so a later operator on the same query
  * sees the live working set.
  */
-final class MemoryAccount(budgetOf: () => Long, enabledOf: () => Boolean):
+private[scarlet] final class MemoryAccount(budgetOf: () => Long, enabledOf: () => Boolean):
 
   private val used = new AtomicLong(0L)
   private val high = new AtomicLong(0L)

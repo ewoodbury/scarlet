@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
  * when partials share a key.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashCount extends HashCountCore:
+private[scarlet] object HashCount extends HashCountCore:
 
   type Col = Int32Column
   protected def keyType: LogicalType = LogicalType.Int32

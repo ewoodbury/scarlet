@@ -19,7 +19,7 @@ package com.ewoodbury.scarlet.columnar
  * null is stored as `0` with a clear bit.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object PairKernel:
+private[scarlet] object PairKernel:
 
   trait IntPairPredicate:
     def apply(key: Int, value: Int): Boolean

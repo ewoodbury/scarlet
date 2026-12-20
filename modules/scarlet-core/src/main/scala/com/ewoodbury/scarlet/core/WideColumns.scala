@@ -299,7 +299,7 @@ object WideInput:
       new WideInt64(ColumnField(name, ColumnKind.Decimal(precision, scale)), values, present)
 
 /** One column of a [[WideColumns]] partition. The arrays are owned by the partition. */
-sealed trait WideColumn:
+private[scarlet] sealed trait WideColumn:
   def field: ColumnField
   def length: Int
   def isPresent(row: Int): Boolean
@@ -307,7 +307,7 @@ sealed trait WideColumn:
   def renamed(name: String): WideColumn
   def copyRows(rows: Array[Int], count: Int): WideColumn
 
-final class WideInt32 private[scarlet] (
+private[scarlet] final class WideInt32 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Int],
     private[scarlet] val present: Array[Boolean],
@@ -334,7 +334,7 @@ final class WideInt32 private[scarlet] (
     }
     new WideInt32(field, out, bits, all)
 
-final class WideInt64 private[scarlet] (
+private[scarlet] final class WideInt64 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Long],
     private[scarlet] val present: Array[Boolean],
@@ -362,7 +362,7 @@ final class WideInt64 private[scarlet] (
     }
     new WideInt64(field, out, bits)
 
-final class WideFloat64 private[scarlet] (
+private[scarlet] final class WideFloat64 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Double],
     private[scarlet] val present: Array[Boolean],
@@ -386,7 +386,7 @@ final class WideFloat64 private[scarlet] (
     }
     new WideFloat64(field, out, bits)
 
-final class WideBool private[scarlet] (
+private[scarlet] final class WideBool private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Boolean],
     private[scarlet] val present: Array[Boolean],
@@ -409,7 +409,7 @@ final class WideBool private[scarlet] (
     }
     new WideBool(field, out, bits)
 
-final class WideUtf8 private[scarlet] (
+private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
@@ -432,7 +432,7 @@ final class WideUtf8 private[scarlet] (
     }
     new WideUtf8(field, out, bits)
 
-final class WideFloat32 private[scarlet] (
+private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Float],
     private[scarlet] val present: Array[Boolean],

@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.columnar
  * The sum skips nulls and adds `Float`, starting at `0.0f`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object Float32Kernel:
+private[scarlet] object Float32Kernel:
 
   trait Float32Predicate:
     def apply(value: Float): Boolean

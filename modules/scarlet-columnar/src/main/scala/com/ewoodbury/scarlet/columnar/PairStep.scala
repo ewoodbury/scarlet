@@ -9,9 +9,9 @@ import scala.annotation.tailrec
  * replaces the pair, and later steps see that pair. The sum then groups by the resulting key. The
  * caller drops a row with a null component before [[PairStep.valueAfter]] runs.
  */
-sealed trait PairStep
+private[scarlet] sealed trait PairStep
 
-object PairStep:
+private[scarlet] object PairStep:
 
   final case class KeepKey(predicate: Int => Boolean) extends PairStep
   final case class KeepValue(predicate: Int => Boolean) extends PairStep

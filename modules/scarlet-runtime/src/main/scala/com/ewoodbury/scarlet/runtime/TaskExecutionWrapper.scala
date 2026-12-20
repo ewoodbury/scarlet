@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
  * Wrapper that executes tasks with retry logic. Handles transient failures with exponential
  * backoff and propagates permanent failures to the caller.
  */
-class TaskExecutionWrapper private (
+private[scarlet] class TaskExecutionWrapper private (
     retryPolicy: RetryPolicy,
 ) {
 
@@ -68,7 +68,7 @@ class TaskExecutionWrapper private (
   }
 }
 
-object TaskExecutionWrapper {
+private[scarlet] object TaskExecutionWrapper {
 
   /**
    * Create a task execution wrapper with the given retry policy.

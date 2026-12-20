@@ -30,7 +30,7 @@ package com.ewoodbury.scarlet.columnar
  * builds a selection or publishes a column.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object ColumnKernel:
+private[scarlet] object ColumnKernel:
 
   trait Int32Predicate:
     def apply(value: Int): Boolean

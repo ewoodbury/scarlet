@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.core
 /**
  * Unique identifier for a stage in an execution graph.
  */
-opaque type StageId = Int
-object StageId:
+private[scarlet] opaque type StageId = Int
+private[scarlet] object StageId:
   /** Construct a StageId from an `Int`. */
   inline def apply(i: Int): StageId = i
 

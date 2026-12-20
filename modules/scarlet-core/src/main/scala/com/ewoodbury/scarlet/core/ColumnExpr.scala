@@ -36,9 +36,9 @@ package com.ewoodbury.scarlet.core
  * width; a non-positive width is empty, a longer string is truncated to that many leading code
  * points, an empty pad is an error only when padding is needed, and a null side is null. The one
  * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
- * to a minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]],
- * and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`,
- * `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds.
+ * to a minute read an int64 epoch in seconds. `year` of an int32 day uses `DateRule.yearOfDay`,
+ * and `year` of an int64 epoch uses `DateRule.yearOfEpoch`. `month`, `day`, `hour`, `second`,
+ * `dow`, `doy`, `quarter`, and `week` use the matching `DateRule` readers on the same kinds.
  * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
  * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
  * week. A date literal compared with an int is the day count, and compared with a long is midnight

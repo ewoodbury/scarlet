@@ -23,7 +23,7 @@ package com.ewoodbury.scarlet.columnar
  * decides whether the partition fits. Over the budget, the caller throws and writes nothing.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object StringSortMerge:
+private[scarlet] object StringSortMerge:
 
   /**
    * Inner join of one co-located partition. Null keys are dropped before the sort. A null value is

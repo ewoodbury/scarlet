@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.core
  * There is no time zone and no calendar. Division floors, so one second before the epoch is the
  * previous minute.
  */
-object EpochMinute:
+private[scarlet] object EpochMinute:
 
   def minute(epoch: Long): Int =
     val minutes = floorDiv(epoch, 60L)

@@ -37,7 +37,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * bucket while spill is off, keep [[MorselScheduler.map]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object GroupByKey:
+private[scarlet] object GroupByKey:
 
   private val builtValueLists = new AtomicLong
 

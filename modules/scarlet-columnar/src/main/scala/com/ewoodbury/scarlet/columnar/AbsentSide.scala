@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.columnar
  * `(key, (Option[Int], Option[Int]))`. An absence bit is a missing partner. A clear validity bit
  * is a null value, which this path does not publish.
  */
-enum AbsentSide:
+private[scarlet] enum AbsentSide:
 
   /** The left value may be absent. A right outer join publishes this side. */
   case Left

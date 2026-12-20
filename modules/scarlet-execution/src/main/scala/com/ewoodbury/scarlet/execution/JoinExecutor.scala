@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
  * graph expects. Safe because every task in a submission produces the same record type as the
  * stage it belongs to.
  */
-final class JoinExecutor(query: QueryContext):
+private[scarlet] final class JoinExecutor(query: QueryContext):
 
   private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.JoinExecutor")
 

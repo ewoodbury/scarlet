@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.core
  * optional `www.` is taken only when a host remains after it. A line break after the slash does
  * not match, and that string stays as it is. Any other pattern stays out.
  */
-object HostText:
+private[scarlet] object HostText:
 
   val pattern: String = "^https?://(?:www\\.)?([^/]+)/.*$"
   val replacement: String = "\\1"

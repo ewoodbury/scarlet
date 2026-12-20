@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.*
  * and last_value. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object WideWindow:
+private[scarlet] object WideWindow:
 
   def rank(
       batches: Seq[ColumnBatch],

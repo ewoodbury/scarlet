@@ -28,7 +28,7 @@ package com.ewoodbury.scarlet.columnar
  * [[sortAndSplitSelected]] sorts the live prefix of each [[Selected]]. An empty prefix is an empty
  * run. A null key orders as `""` and stays null. `""` stays present. This object does not spill.
  */
-object StringRankSplit:
+private[scarlet] object StringRankSplit:
 
   def sortAndSplit(
       batches: Vector[ColumnBatch],
