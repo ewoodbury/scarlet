@@ -1,7 +1,7 @@
 # Set operations
 
 `distinct`, `union`, `intersect`, and `except` on `DistCollection`. Checked on
-`origin/main` (`8b60b151`). The method row is in
+`origin/main` (`2dd0c113`). The method row is in
 [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Null keys in joins and groups are in
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md). The SQL surface is the "Set operations" section
 of [SQL-REFERENCE.md](SQL-REFERENCE.md).
@@ -16,7 +16,7 @@ There is no second plan node (`TypedDistinct.scala:3-10`).
 
 | Input | What runs | Equality |
 | --- | --- | --- |
-| Wide rows | `PhysicalOp.WideDistinct`, then one partition (`ColumnDistinct.scala:7-16`) | Whole row. Two absent cells in one column match. A later duplicate is dropped. Order is the first time each tuple appeared (`WideUnique.scala:3-7`, `:338-366`) |
+| Wide rows | `PhysicalOp.WideDistinct`, then one partition (`ColumnDistinct.scala:7-16`) | Whole row. Two absent cells in one column match. A later duplicate is dropped. Order is the first time each tuple appeared (`WideUnique.scala:3-7`, `:340-368`) |
 | Int, long, double, float, or string | `Dedupe(Exchange(scan))` (`PlanSort.scala:615-621`, `:634-637`) | One null. Double and float collapse `-0.0` with `0.0` and keep every `NaN` (`DistinctKernel.scala:69-75`, `:149-153`, `Float32Distinct.scala:3-7`, `:55-57`) |
 | Bool, a pair, or columnar execution off | Hash-shuffle by the element, then `iterator.distinct` in each shuffle partition (`DistinctStages.scala:7-10`, `Stage.scala:62-70`) | Scala `==`. A null string and a null pair key are each one value |
 
@@ -45,7 +45,7 @@ A wide union lowers to `PhysicalOp.Union` only when `Schema.same` holds
 (`PhysicalPlanner.scala:180-188`, `:476-479`). Otherwise the row fallback throws
 `Union could not be lowered onto Executor` (`:507-509`). `Schema.same` requires the
 same names and the same kind at every ordinal, including decimal precision and scale
-(`Schema.scala:7-9`, `:21-24`, `:33-37`). Wide intersect and except lower when both
+(`Schema.scala:7-9`, `:21-24`, `:35-39`). Wide intersect and except lower when both
 sides are column trees with a known schema (`PlanSort.scala:654-668`). The result
 schema is known only when those schemas agree (`WideLowering.scala:32`, `:59-66`).
 They publish one partition and do not spill (`ColumnSetOp.scala:6-12`, `:44`).
@@ -62,18 +62,18 @@ left encounter order, `HashSet` for distinct and a count map for `all`
 ## Nulls and decimals
 
 A null cell compares equal to a null cell in the same column, on both the wide kernel
-and the typed path (`WideUnique.scala:349-350`, `DistCollection.scala:270-278`). A null
+and the typed path (`WideUnique.scala:351-352`, `DistCollection.scala:270-278`). A null
 and a present value do not match. The stored zero in a null slot is not the value.
 
 Wide equality is per column, then the whole row (`WideUnique.scala:296-310`). Present
 ints, longs, and bools use `==`. Text compares the decoded strings. Float and double
-compare `floatToIntBits` and `doubleToLongBits` (`:326-332`, `:355-360`), so a wide row
+compare `floatToIntBits` and `doubleToLongBits` (`:326-332`, `:357-362`), so a wide row
 keeps `-0.0` distinct from `0.0` and collapses only NaNs that share a bit pattern. That
 is not the single-column `DistinctKernel` rule above.
 
 A decimal column has one scale. Two present decimals match when the unscaled longs match
-(`WideUnique.scala:364-365`). `Schema.sameKind` also requires the same precision and scale
-(`Schema.scala:33-37`), so a set operation never sees two decimal columns of different
+(`WideUnique.scala:366-367`). `Schema.sameKind` also requires the same precision and scale
+(`Schema.scala:35-39`), so a set operation never sees two decimal columns of different
 scales. `DecimalRules.canonical` drops trailing zeros and is the group-key identity
 (`DecimalRules.scala:154-161`). Set equality does not call it. `1.20` at scale 2 and
 `1.2` at scale 1 compare equal under `DecimalRules.compare` (`:149-152`) and still cannot
