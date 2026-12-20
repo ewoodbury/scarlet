@@ -1,0 +1,121 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * A read-only columnar view of one result partition of wide rows.
+ *
+ * The batch exposes its schema ([[fields]]), row count ([[length]] / [[rowCount]]), and per-column
+ * typed arrays plus a presence array. Every accessor returns a view over the batch's own storage;
+ * the caller must not modify a returned array, because doing so can corrupt the batch or a cached
+ * columnar encoding. Copy an array before changing it. Values at a clear presence bit are
+ * placeholders and must be ignored.
+ *
+ * A batch with a decimal column returns the unscaled `Long` values from [[longs]]; the column's
+ * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`.
+ */
+final class ColumnarBatch private[scarlet] (
+    private[scarlet] val buffers: Vector[WideColumn],
+):
+  /** The schema of this batch, in column order. */
+  val fields: Vector[ColumnField] = buffers.map(_.field)
+
+  /** Number of rows in this batch. */
+  val length: Int = buffers.headOption.map(_.length).getOrElse(0)
+
+  /** Number of rows in this batch; an alias for [[length]]. */
+  def rowCount: Int = length
+
+  /** Number of columns in this batch. */
+  def columnCount: Int = buffers.length
+
+  /**
+   * Read-only view of an `Int32` column. The caller must not modify the returned array.
+   */
+  def ints(ordinal: Int): Array[Int] = column(ordinal) match
+    case found: WideInt32 => found.values
+    case other => mismatch(ordinal, other, "Int32")
+
+  /**
+   * Read-only view of an `Int64` or `Decimal` column; decimal values are unscaled. The caller must
+   * not modify the returned array.
+   */
+  def longs(ordinal: Int): Array[Long] = column(ordinal) match
+    case found: WideInt64 => found.values
+    case other => mismatch(ordinal, other, "Int64 or Decimal")
+
+  /**
+   * Read-only view of a `Float64` column. The caller must not modify the returned array.
+   */
+  def doubles(ordinal: Int): Array[Double] = column(ordinal) match
+    case found: WideFloat64 => found.values
+    case other => mismatch(ordinal, other, "Float64")
+
+  /**
+   * Read-only view of a `Float32` column. The caller must not modify the returned array.
+   */
+  def floats(ordinal: Int): Array[Float] = column(ordinal) match
+    case found: WideFloat32 => found.values
+    case other => mismatch(ordinal, other, "Float32")
+
+  /**
+   * Read-only view of a `Bool` column. The caller must not modify the returned array.
+   */
+  def bools(ordinal: Int): Array[Boolean] = column(ordinal) match
+    case found: WideBool => found.values
+    case other => mismatch(ordinal, other, "Bool")
+
+  /**
+   * Read-only view of a `Utf8` column. The caller must not modify the returned array.
+   */
+  def strings(ordinal: Int): Array[String] = column(ordinal) match
+    case found: WideUtf8 => found.values
+    case other => mismatch(ordinal, other, "Utf8")
+
+  /**
+   * Read-only presence bitmap of any column; `true` means present and `false` means null. The
+   * caller must not modify the returned array.
+   */
+  def presence(ordinal: Int): Array[Boolean] = column(ordinal) match
+    case found: WideInt32 => found.present
+    case found: WideInt64 => found.present
+    case found: WideFloat64 => found.present
+    case found: WideFloat32 => found.present
+    case found: WideBool => found.present
+    case found: WideUtf8 => found.present
+
+  private def column(ordinal: Int): WideColumn =
+    buffers
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${buffers.size}"),
+      )
+
+  private def mismatch(ordinal: Int, found: WideColumn, expected: String): Nothing =
+    throw new IllegalArgumentException(
+      s"column $ordinal is ${found.field.kind}, expected $expected",
+    )
+
+object ColumnarBatch:
+
+  private[scarlet] def fromColumns(columns: WideColumns): ColumnarBatch =
+    new ColumnarBatch(columns.columns)
+
+  private[scarlet] def fromRows(
+      rows: Vector[WideRow],
+      schema: Vector[ColumnField],
+  ): ColumnarBatch =
+    val fields = rows.headOption.map(_.fields).getOrElse(schema)
+    if fields.isEmpty then new ColumnarBatch(Vector.empty)
+    else
+      val buffers = fields.zipWithIndex.map { (field, ordinal) =>
+        val cells = rows.map { row =>
+          row.cells
+            .lift(ordinal)
+            .getOrElse(
+              throw new IllegalArgumentException(
+                s"column $ordinal outside width ${row.cells.size}",
+              ),
+            )
+        }
+        WideInput.ofCells(field, cells).toColumn
+      }
+      new ColumnarBatch(buffers)

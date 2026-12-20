@@ -27,6 +27,38 @@ private[scarlet] trait DistCollectionActions[A]:
     QueryOptions.using(options)(DistCollectionService.get.execute(this.plan))
 
   /**
+   * Action: like [[collect]], but returns one public [[com.ewoodbury.scarlet.core.ColumnarBatch]]
+   * per result partition. Each batch is a read-only columnar view with the same schema, nulls, and
+   * row order as [[collect]]. A partition produced on the row path is packed into columns without
+   * changing its rows.
+   */
+  def collectColumns()(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+    columnarBatches
+
+  /**
+   * Action: like [[collectColumns]], but returns a closeable
+   * [[com.ewoodbury.scarlet.core.ColumnarCursor]] over the batches. The query runs when this
+   * method is called; the cursor releases its state on its `close` method, at the end, and on
+   * error. Close it early with `try`/`finally` when stopping before the end.
+   */
+  def openColumns()(using ev: A =:= WideRow): ColumnarCursor =
+    new BatchedColumnarCursor(columnarBatches)
+
+  /**
+   * Action: like [[openColumns]], with per-query `options` applied to the run the same way
+   * [[collect(options)]] applies them.
+   */
+  def openColumns(options: QueryOptions)(using ev: A =:= WideRow): ColumnarCursor =
+    QueryOptions.using(options)(new BatchedColumnarCursor(columnarBatches))
+
+  private def columnarBatches(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+    DistCollectionColumnar.batches(
+      DistCollectionService.get.executePartitions(this.plan),
+      WideFields.known(this.plan).getOrElse(Vector.empty[ColumnField]),
+      ev,
+    )
+
+  /**
    * Action: Executes the plan and returns the count of elements. This triggers computation. A
    * columnar plan counts column lengths and does not build a `Seq`.
    */

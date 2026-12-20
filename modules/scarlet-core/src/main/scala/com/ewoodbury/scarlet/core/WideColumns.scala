@@ -29,6 +29,9 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
 
   def rows: Vector[WideRow] = iterator.toVector
 
+  /** A read-only columnar view of this table. The view shares this table's column storage. */
+  def columnar: ColumnarBatch = ColumnarBatch.fromColumns(this)
+
   /**
    * Rows from `from` inclusive to `until` exclusive. The slice keeps this schema, including when
    * it is empty.
@@ -75,7 +78,10 @@ object WideColumns:
     require(names.distinct.size == names.size, "column names must be unique")
     new WideColumns(buffers)
 
-/** One named input column. Construction copies the arrays. */
+/**
+ * One named input column. The copying builders copy the arrays; the `owned*` builders take the
+ * caller's arrays without copying under their documented ownership contract.
+ */
 sealed trait WideInput:
   def name: String
   def length: Int
@@ -231,6 +237,215 @@ object WideInput:
   def nullableFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
     requireLength(name, values.length, present.length)
     new FloatInput(name, values.clone(), present.clone())
+
+  /**
+   * Owned dense `Int32` column. Takes `values` without copying. The caller must not modify
+   * `values` after this call; the partition and the engine's encoded batch may share the array and
+   * never write it.
+   */
+  def ownedInts(name: String, values: Array[Int]): WideInput =
+    ownedInts(name, values, allPresent(values.length), fullyPresent = true)
+
+  /**
+   * Owned nullable `Int32` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them.
+   */
+  def ownedNullableInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
+    ownedInts(name, values, present, fullyPresent = present.forall(flag => flag))
+
+  /** Alias for [[ownedNullableInts]]. */
+  def ownedInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
+    ownedNullableInts(name, values, present)
+
+  /**
+   * Owned dense `Int64` column. Takes `values` without copying. The caller must not modify
+   * `values` after this call; the partition and the engine's encoded batch may share the array and
+   * never write it.
+   */
+  def ownedLongs(name: String, values: Array[Long]): WideInput =
+    ownedNullableLongs(name, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Int64` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them.
+   */
+  def ownedNullableLongs(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    new LongInput(name, values, present)
+
+  /** Alias for [[ownedNullableLongs]]. */
+  def ownedLongs(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
+    ownedNullableLongs(name, values, present)
+
+  /**
+   * Owned dense `Float64` column. Takes `values` without copying. The caller must not modify
+   * `values` after this call; the partition and the engine's encoded batch may share the array and
+   * never write it.
+   */
+  def ownedDoubles(name: String, values: Array[Double]): WideInput =
+    ownedNullableDoubles(name, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Float64` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them.
+   */
+  def ownedNullableDoubles(
+      name: String,
+      values: Array[Double],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    new DoubleInput(name, values, present)
+
+  /** Alias for [[ownedNullableDoubles]]. */
+  def ownedDoubles(name: String, values: Array[Double], present: Array[Boolean]): WideInput =
+    ownedNullableDoubles(name, values, present)
+
+  /**
+   * Owned dense `Bool` column. Takes `values` without copying. The caller must not modify `values`
+   * after this call; the partition and the engine's encoded batch may share the array and never
+   * write it.
+   */
+  def ownedBools(name: String, values: Array[Boolean]): WideInput =
+    ownedNullableBools(name, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Bool` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them.
+   */
+  def ownedNullableBools(
+      name: String,
+      values: Array[Boolean],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    new BoolInput(name, values, present)
+
+  /** Alias for [[ownedNullableBools]]. */
+  def ownedBools(name: String, values: Array[Boolean], present: Array[Boolean]): WideInput =
+    ownedNullableBools(name, values, present)
+
+  /**
+   * Owned dense `Utf8` column. Takes `values` without copying. The caller must not modify `values`
+   * after this call; the partition and the engine's encoded batch may share the array and never
+   * write it. The value array must not contain null.
+   */
+  def ownedStrings(name: String, values: Array[String]): WideInput =
+    ownedNullableStrings(name, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Utf8` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them. The value array must not contain null.
+   */
+  def ownedNullableStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    requireNoNullStrings(name, values)
+    new StringInput(name, values, present)
+
+  /** Alias for [[ownedNullableStrings]]. */
+  def ownedStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+  ): WideInput =
+    ownedNullableStrings(name, values, present)
+
+  /**
+   * Owned dense `Float32` column. Takes `values` without copying. The caller must not modify
+   * `values` after this call; the partition and the engine's encoded batch may share the array and
+   * never write it.
+   */
+  def ownedFloats(name: String, values: Array[Float]): WideInput =
+    ownedNullableFloats(name, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Float32` column. Takes `values` and `present` without copying. The caller must
+   * not modify either array after this call; the partition and the engine's encoded batch may
+   * share them and never write them.
+   */
+  def ownedNullableFloats(
+      name: String,
+      values: Array[Float],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    new FloatInput(name, values, present)
+
+  /** Alias for [[ownedNullableFloats]]. */
+  def ownedFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
+    ownedNullableFloats(name, values, present)
+
+  /**
+   * Owned dense `Decimal` column; `values` are unscaled longs at `scale`. Takes `values` without
+   * copying. The caller must not modify `values` after this call; the partition and the engine's
+   * encoded batch may share the array and never write it. Every value must fit `precision`.
+   */
+  def ownedDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+  ): WideInput =
+    ownedNullableDecimals(name, precision, scale, values, allPresent(values.length))
+
+  /**
+   * Owned nullable `Decimal` column; `values` are unscaled longs at `scale`. Takes `values` and
+   * `present` without copying. The caller must not modify either array after this call; the
+   * partition and the engine's encoded batch may share them and never write them. Every present
+   * value must fit `precision`.
+   */
+  def ownedNullableDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    DecimalRules.check(precision, scale)
+    requireDecimalsFit(values, present, precision)
+    new DecimalInput(name, precision, scale, values, present)
+
+  /** Alias for [[ownedNullableDecimals]]. */
+  def ownedDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    ownedNullableDecimals(name, precision, scale, values, present)
+
+  private def requireNoNullStrings(name: String, values: Array[String]): Unit =
+    require(
+      values.forall(value => Option(value).isDefined),
+      s"column $name stores null in the value array",
+    )
+
+  private def requireDecimalsFit(
+      values: Array[Long],
+      present: Array[Boolean],
+      precision: Int,
+  ): Unit =
+    require(
+      values.indices.forall(index =>
+        !present(index) || DecimalRules.fits(values(index), precision),
+      ),
+      s"decimal value does not fit precision $precision",
+    )
 
   private def requireLength(name: String, values: Int, present: Int): Unit =
     require(name.nonEmpty, "column name must not be empty")
