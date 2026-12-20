@@ -66,9 +66,13 @@ throwing an `IllegalArgumentException` with the message shown:
 Six fields accept zero: `broadcastJoinThreshold` (no record count is ever below a zero threshold,
 so broadcast join is never preferred), `broadcastBuildBudgetBytes` (a zero budget throws for any
 non-empty build table, `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/RunJoin.scala:203-208`),
-`maxTaskRetries` (a failed task is never retried), `baseRetryDelayMs` and
-`maxRetryDelayMs` (retries, if any, happen without delay), and `spillBudgetBytes` (every over-zero
-estimate is over budget). The other eight reject zero, and `spillFanIn` rejects everything below 2.
+`maxTaskRetries` (a failed task is never retried), and `spillBudgetBytes` (every over-zero
+estimate is over budget). `baseRetryDelayMs` and `maxRetryDelayMs` also accept zero at
+construction, but the derived `retryPolicy` requires a positive `baseDelay`
+(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/RetryPolicy.scala:57`), so
+`baseRetryDelayMs = 0` fails later with `IllegalArgumentException: baseDelay must be positive`
+when a query builds its retry policy, and `maxRetryDelayMs = 0` fails the
+`maxDelay >= baseDelay` check below unless the base delay is zero too. The other eight reject zero, and `spillFanIn` rejects everything below 2.
 `spillDirectory` accepts any string, empty included; empty is the documented way to take the spill
 store default.
 
