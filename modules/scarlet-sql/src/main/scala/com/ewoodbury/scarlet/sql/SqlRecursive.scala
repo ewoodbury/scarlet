@@ -81,7 +81,7 @@ private[sql] object SqlRecursive:
       case body: PlainSelect => body
       case wrapped: ParenthesedSelect if wrapped.getPlainSelect != null => wrapped.getPlainSelect
       case other => SqlConvert.unsupported(other)
-    SqlConvert.convert(plain, tables) match
+    SqlConvert.convert(plain, tables, explainOnly = false) match
       case SqlResult.Rows(rows) => rows
       case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
 

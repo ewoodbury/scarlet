@@ -9,6 +9,9 @@ import com.ewoodbury.scarlet.core.Plan
  * set. Every other call returns before a string is built. A successful `lower` does not reach
  * [[note]]. A speculative `None` that a later arm recovers is dropped: [[traced]] prints only when
  * the whole plan stays empty, and it prints one line.
+ *
+ * [[captured]] records the same line for [[QueryExplain]] without printing and without the flag:
+ * inside its body the notes record as if the flag were on, and the line comes back as the result.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object LoweringTrace:
@@ -17,6 +20,8 @@ private[execution] object LoweringTrace:
     var line: String = ""
 
   private val slots: ThreadLocal[Slot] = ThreadLocal.withInitial(() => new Slot)
+
+  private val capturing: ThreadLocal[Boolean] = ThreadLocal.withInitial(() => false)
 
   /** Run `run` and print the refusal line when it returns `None`. The flag is already on. */
   def traced(plan: Plan[?])(run: Plan[?] => Option[PhysicalOp]): Option[PhysicalOp] =
@@ -28,9 +33,26 @@ private[execution] object LoweringTrace:
       result
     finally slot.line = ""
 
+  /**
+   * Run `run` and return its result with the refusal line it recorded, without printing. Notes
+   * record inside the body as if `traceLowering` were on; the line is empty when the lowering
+   * succeeded, and [[shown]]'s fallback line when the refusal recorded nothing.
+   */
+  def captured(plan: Plan[?])(run: Plan[?] => Option[PhysicalOp]): (Option[PhysicalOp], String) =
+    val slot = slots.get()
+    val previous = capturing.get()
+    capturing.set(true)
+    slot.line = ""
+    try
+      val result = run(plan)
+      (result, if (result.isEmpty) shown(slot.line, plan) else "")
+    finally
+      slot.line = ""
+      capturing.set(previous)
+
   /** Direct refusal addressed by the plan-node name. The name is a constant. */
   def note(node: String, kind: PhysicalOp.Kind, lowering: String): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering) then record(node, kind.productPrefix, lowering)
+    if (tracing) then record(node, kind.productPrefix, lowering)
 
   /** Two children lowered and their kinds do not make a kernel. */
   def note(
@@ -39,8 +61,7 @@ private[execution] object LoweringTrace:
       right: PhysicalOp.Kind,
       lowering: String,
   ): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering) then
-      record(nodeName(node), pairKind(left, right), lowering)
+    if (tracing) then record(nodeName(node), pairKind(left, right), lowering)
 
   /** Two children lowered and their kinds do not make a kernel. The node name is a constant. */
   def note(
@@ -49,22 +70,23 @@ private[execution] object LoweringTrace:
       right: PhysicalOp.Kind,
       lowering: String,
   ): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering) then
-      record(node, pairKind(left, right), lowering)
+    if (tracing) then record(node, pairKind(left, right), lowering)
 
   /** Refusal with no physical kind in scope. */
   def note(node: Plan[?], lowering: String): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering) then record(nodeName(node), "none", lowering)
+    if (tracing) then record(nodeName(node), "none", lowering)
 
   /** Propagation. Keeps a child's note. Records `lowering` only when nothing else has. */
   def noteIfEmpty(node: Plan[?], lowering: String): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering && slots.get().line.isEmpty) then
-      record(nodeName(node), "none", lowering)
+    if (tracing && slots.get().line.isEmpty) then record(nodeName(node), "none", lowering)
 
   /** Propagation. The node name is a constant. */
   def noteIfEmpty(node: String, lowering: String): Unit =
-    if (PhysicalPlanner.activeConf.traceLowering && slots.get().line.isEmpty) then
-      record(node, "none", lowering)
+    if (tracing && slots.get().line.isEmpty) then record(node, "none", lowering)
+
+  /** True when the trace flag is on, or when [[captured]] is recording on this thread. */
+  private def tracing: Boolean =
+    PhysicalPlanner.activeConf.traceLowering || capturing.get()
 
   private def shown(noted: String, plan: Plan[?]): String =
     if (noted.nonEmpty) then noted else fallback(plan)

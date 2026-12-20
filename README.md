@@ -123,6 +123,33 @@ object Totals:
       case SqlResult.Value(total, _) => println(total)
 ```
 
+## Inspecting queries: explain and metrics
+
+`explain` describes what a query will run without running it: the plan as the collection holds it,
+and the path the planner chooses for it — `columnar` with its physical operator tree, or `row
+fallback` with the one-line refusal reason. It executes no action and calls no user function, and
+its output is deterministic: functions, partitions, and data mask to stable tokens.
+
+```scala
+orders.explain()
+Sql.explain("select customer, sum(amount) from orders group by customer", Map("orders" -> orders))
+```
+
+A measured action returns the same result as the plain action, with the metrics of the run that
+produced it: wall time, output rows (where the action returns rows), peak accounted memory, spill
+files and bytes published, batches published, and the planner's path. Each measured run gets its
+own metrics sink, so concurrent measured queries never mix numbers. A spilling query publishes its
+files instead of reserving them, so its accounted peak stays zero.
+
+```scala
+val measured = orders.collectMeasured()
+measured.result // the same rows collect() returns
+measured.metrics // wallTime, outputRows, peakAccountedBytes, spill counters, ...
+```
+
+Source: `DistCollection.explain`/`collectMeasured`/`countMeasured`, `Sql.explain`,
+`ExecutionMetrics`, and `TestQueryIntrospection`.
+
 ## Performance and memory
 
 Every number below is recorded in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) or

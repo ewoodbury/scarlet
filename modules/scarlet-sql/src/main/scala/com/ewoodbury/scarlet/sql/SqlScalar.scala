@@ -60,7 +60,7 @@ private[sql] object SqlScalar:
     else if correlated(plain, outer) then
       throw new IllegalArgumentException("a correlated subquery is not supported")
     else
-      SqlConvert.convert(plain, outer.tables) match
+      SqlConvert.convert(plain, outer.tables, explainOnly = false) match
         case SqlResult.Value(result, _) => Found.Kept(SqlExpr.literalFor(result, kind))
         case SqlResult.Rows(rows) => oneRow(rows, kind)
 
@@ -79,7 +79,7 @@ private[sql] object SqlScalar:
     else if correlated(plain, frame) then
       throw new IllegalArgumentException("a correlated subquery is not supported")
     else
-      SqlConvert.convert(plain, frame.tables) match
+      SqlConvert.convert(plain, frame.tables, explainOnly = false) match
         case SqlResult.Value(result, _) =>
           frame.bind(ColumnExpr.Lit(SqlExpr.literalFor(result, ColumnKind.Int64)))
         case SqlResult.Rows(rows) => placeRows(rows, frame)
