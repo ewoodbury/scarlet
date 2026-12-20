@@ -17,16 +17,18 @@ routing is in `docs/EXECUTION.md`; the deferred target design is in `docs/PHYSIC
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
 | `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends on `scarlet-api` and `scarlet-columnar`. |
 | `scarlet-io` | Optional streaming CSV and NDJSON readers and writers; JDK-only; depends on `scarlet-api` and `scarlet-core`; not a dependency of the umbrella `scarlet` artifact. |
+| `scarlet-parquet` | Optional streaming Parquet reader and writer; JDK-only, zero third-party dependencies; depends on `scarlet-api` and `scarlet-core`; not a dependency of `scarlet-io` or the umbrella `scarlet` artifact. |
 | `scarlet-bench` | Benchmark programs and studies; not published and not aggregated by `sbt test`. |
 | `scarlet-tests` | Aggregated ScalaTest suite (sequential by design; see Testing notes). |
 | `scarlet` | Umbrella artifact `"com.ewoodbury" %% "scarlet"`: no sources; its POM depends on `scarlet-api`, `scarlet-sql`, and `scarlet-execution`. |
 
 Dependency direction: `api -> core`; `sql -> api, columnar`; `execution -> api, core, runtime, columnar`;
-`runtime -> core`; `io -> api, core`; `tests -> api, execution, runtime, columnar, sql, io`;
+`runtime -> core`; `io -> api, core`; `parquet -> api, core`; `tests -> api, execution, runtime, columnar, sql, io, parquet`;
 `bench -> tests` (test-only, not published); the umbrella `scarlet` -> `api, sql, execution` and not
-`io`, `bench`, or tests. `columnar` depends on `core` for `ScarletConf` and does not name `Plan`.
-The logical layer cannot name physical types — the split is enforced by the build. An optional
-`scarlet-parquet` module is planned upcoming work and is not yet on `main`.
+`io`, `parquet`, `bench`, or tests. `columnar` depends on `core` for `ScarletConf` and does not name `Plan`.
+The logical layer cannot name physical types — the split is enforced by the build. The optional
+`scarlet-parquet` module is on `main` (PR #983, merged as `4562c323`); it is not a dependency of
+`scarlet-io`.
 
 ## Logical vs physical
 
@@ -98,7 +100,14 @@ The columnar planner accepts only supported typed plan shapes when
 its `Plan` match has no default case, so adding a logical node requires classifying it. The suite
 asserts both `partitioning` and the exact `PhysicalOp.shape`; this table mirrors that contract.
 `TestTypeCoverage` is a separate type-by-operation matrix. It does not replace that inventory.
-`columnarBatchSize` (default 8192) sets the morsel width.
+`columnarBatchSize` (default 8192) sets the morsel width: the row budget of the batches the
+columnar path exchanges, through `PhysicalPlanner.batchSize`. `NarrowPipeline.ChunkRows` (4096) is
+a separate, fixed internal chunk width — the rows per chunk of the fused narrow pass, whose
+scratch columns stay in the core's cache — and `columnarBatchSize` does not change it.
+Public columnar results: `collectColumns` returns `Vector[ColumnarBatch]` and `openColumns` streams
+the same batches through an `AutoCloseable` `ColumnarCursor`, for wide-row collections; on the
+input side, the owned `WideInput` builders take the caller's arrays without copying under their
+no-mutation contract.
 
 ### Columnar completion contract
 

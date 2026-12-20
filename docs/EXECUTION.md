@@ -194,7 +194,11 @@ run on `LocalTaskScheduler`. They do not share a pool: a row task may wait on mo
 and putting that wait on the same fixed pool can deadlock when every row worker is already
 blocked. The runtime reached through `QueryContext` owns both pools and can shut them down
 explicitly. Public APIs still use a process-wide compatibility pair (daemon workers, no
-required close). `ScarletConf` and `ScarletRuntime` are process-global.
+required close). A `MorselScheduler` pool worker drops its `HashAggregate` sum holder and its
+`HashCount` tables when its task returns, but a `LongHashReduce` table of at most 65536 slots
+(`retainSlots`) stays on that worker thread for the next reduce with the same operator; a larger
+table is dropped. The retention is bounded per worker thread and is not evicted on idle — the
+thread outlives the call. `ScarletConf` and `ScarletRuntime` are process-global.
 `LocalShuffleService` and `LocalBroadcastService` tag writes with the active `JobScope` id
 and drop that job's data when the public action finishes, including when it fails. Untagged
 writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries only
