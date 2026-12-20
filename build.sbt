@@ -188,6 +188,17 @@ lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
+// Optional Parquet I/O (assignment 110): deliberately NOT a dependency of core, api, sql,
+// execution, or the umbrella `scarlet` artifact, so the default dependency set stays free of
+// Parquet weight. The reader and writer are in-house (Thrift compact protocol over the JDK
+// streams), so this module adds zero third-party dependencies of its own.
+lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
+  .settings(
+    name := "scarlet-parquet",
+    commonSettings,
+  )
+  .dependsOn(`scarlet-api`, `scarlet-core`)
+
 // Test module aggregating all tests
 lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
   .settings(
@@ -245,6 +256,7 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     `scarlet-columnar`,
     `scarlet-sql`,
     `scarlet-io`,
+    `scarlet-parquet`,
   )
 
 
@@ -282,6 +294,7 @@ lazy val root = (project in file("."))
     `scarlet-columnar`,
     `scarlet-sql`,
     `scarlet-io`,
+    `scarlet-parquet`,
     `scarlet-tests`,
   )
   .settings(

@@ -36,11 +36,13 @@ SPILL_SUITES := com.ewoodbury.scarlet.columnar.Test*Spill \
 	com.ewoodbury.scarlet.execution.TestWideStageSpill \
 	com.ewoodbury.scarlet.execution.TestWideStageSpillHeap \
 	com.ewoodbury.scarlet.io.Test* \
-	externaluser.TestExternalUserIo
+	com.ewoodbury.scarlet.parquet.Test* \
+	externaluser.TestExternalUserIo \
+	externaluser.TestExternalUserParquet
 
 # `testOnly` exits 0 on a name it cannot find, so a renamed or dropped suite would
 # shrink the run silently. Raise this floor when a spill suite is added.
-SPILL_SUITE_FLOOR := 23
+SPILL_SUITE_FLOOR := 28
 
 .PHONY: test-spill
 test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap

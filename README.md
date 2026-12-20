@@ -34,7 +34,7 @@ libraryDependencies += "com.ewoodbury" %% "scarlet" % "0.1.0-SNAPSHOT"
 ```
 
 No remote repository serves the artifact yet. Run `sbt publishLocal` in this repository first;
-it publishes the seven publishable modules to the local Ivy repository, and the line above
+it publishes the nine publishable modules to the local Ivy repository, and the line above
 then resolves in a consumer build.
 
 ## Architecture
@@ -191,6 +191,34 @@ measured.metrics // wallTime, outputRows, peakAccountedBytes, spill counters, ..
 
 Source: `DistCollection.explain`/`collectMeasured`/`countMeasured`, `Sql.explain`,
 `ExecutionMetrics`, and `TestQueryIntrospection`.
+
+## Parquet files
+
+The `scarlet-parquet` module is optional and deliberately not part of the `scarlet` umbrella:
+adding `"com.ewoodbury" %% "scarlet-parquet" % "0.1.0-SNAPSHOT"` beside the umbrella brings a
+small reader and writer that read and write Parquet files with no third-party dependencies —
+the Thrift compact protocol metadata is coded on JDK streams.
+
+```scala
+import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter, RowGroupFilter}
+
+ParquetWriter.write(collection, Paths.get("data.parquet"), rowGroupRows = 65536)
+val rows = ParquetReader.read(
+  Paths.get("data.parquet"),
+  schema,
+  projection = Some(Vector("id", "name")),
+  filter = Some(RowGroupFilter.between("id", 10, 20)),
+)
+```
+
+The writer emits uncompressed, PLAIN-encoded files with one data page per column per row group
+and per-column statistics (null count, and min/max for the ordered kinds). The reader reads those
+files and files written by other writers that use PLAIN or RLE_DICTIONARY values and v1 data
+pages; it maps Int32, Int64, Float32, Float64, Bool, Utf8, and Decimal columns (precision up to
+18), validates the file's schema against the declared one column by column, and skips row groups
+whose statistics prove they hold no matching rows — a skip only ever happens on a bound the file
+really gives, so the result never differs from filtering after the read. Compressed files, v2
+data pages, nested schemas, and DATE, TIMESTAMP, or INT96 columns are refused by name.
 
 ## Performance and memory
 
