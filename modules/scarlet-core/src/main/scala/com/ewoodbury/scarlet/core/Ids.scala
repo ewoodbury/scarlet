@@ -16,8 +16,8 @@ private[scarlet] object StageId:
 /**
  * Unique identifier for a shuffle dataset.
  */
-private[scarlet] opaque type ShuffleId = Int
-private[scarlet] object ShuffleId:
+opaque type ShuffleId = Int
+object ShuffleId:
   /** Construct a ShuffleId from an `Int`. */
   inline def apply(i: Int): ShuffleId = i
 
@@ -29,8 +29,8 @@ private[scarlet] object ShuffleId:
 /**
  * Partition index within a shuffle dataset.
  */
-private[scarlet] opaque type PartitionId = Int
-private[scarlet] object PartitionId:
+opaque type PartitionId = Int
+object PartitionId:
   /** Construct a PartitionId from an `Int`. */
   inline def apply(i: Int): PartitionId = i
 
@@ -42,8 +42,8 @@ private[scarlet] object PartitionId:
 /**
  * Broadcast dataset identifier for distributed variable sharing.
  */
-private[scarlet] opaque type BroadcastId = Int
-private[scarlet] object BroadcastId:
+opaque type BroadcastId = Int
+object BroadcastId:
   /** Construct a BroadcastId from an `Int`. */
   inline def apply(i: Int): BroadcastId = i
 
