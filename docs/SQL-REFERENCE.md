@@ -19,14 +19,14 @@ All six live in `Sql.scala` (`modules/scarlet-sql/src/main/scala/com/ewoodbury/s
 | Entry | What it does | Source |
 | --- | --- | --- |
 | `Sql.run(statement, tables)` | Converts one statement; binds the plan (`Sql.scala:19-21`) | `Sql.scala:19` |
-| `Sql.run(statement, tables, options)` | Same, with binding and any scalar aggregate computed under per-query `QueryOptions` (`Sql.scala:41-47`) | `Sql.scala:41` |
+| `Sql.run(statement, tables, options)` | Same, with binding and any scalar aggregate computed under per-query `QueryOptions`; the returned rows retain them (`Sql.scala:44-55`) | `Sql.scala:44` |
 | `Sql.run(engine, statement, tables)` | Same, under the engine's conf and runtime (`Sql.scala:28-33`) | `Sql.scala:28` |
-| `Sql.run(engine, statement, tables, options)` | Engine plus options (`Sql.scala:52-58`) | `Sql.scala:52` |
-| `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:67-69`) | `Sql.scala:67` |
-| `Sql.explain(engine, statement, tables)` | Same, planned under the engine's conf (`Sql.scala:72-77`) | `Sql.scala:72` |
+| `Sql.run(engine, statement, tables, options)` | Engine plus options; the row result retains the options too (`Sql.scala:61-67`) | `Sql.scala:61` |
+| `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:76-78`) | `Sql.scala:76` |
+| `Sql.explain(engine, statement, tables)` | Same, planned under the engine's conf (`Sql.scala:81-86`) | `Sql.scala:81` |
 
 Every entry first requires a non-empty statement: `require(statement.nonEmpty, "sql must not be
-empty")` (`Sql.scala:20`, `:46`, `:68`).
+empty")` (`Sql.scala:20`, `:49`, `:77`).
 
 The result is `SqlResult` (`Sql.scala:7-9`):
 
@@ -42,15 +42,22 @@ and, when `ScarletConf.optimize` is on, simplifies it (`SqlBind.scala:20-27`).
 
 The engine overloads (added by assignment 118, #994) bind under the engine's conf and runtime
 without touching the process globals (`Sql.scala:23-27`): the overload calls
-`engine.scoped(...)` (`Sql.scala:33`, `:58`, `:77`). A `Rows` result from an engine overload runs
+`engine.scoped(...)` (`Sql.scala:33`, `:67`, `:86`). A `Rows` result from an engine overload runs
 its later action through the static facade unless the caller runs it under `engine.scoped` or an
 engine action such as `engine.collect(rows)` (`Sql.scala:25-26`).
 
-The options overload binds under `QueryOptions.using(options)` (`Sql.scala:47`;
+The options overload binds under `QueryOptions.using(options)` (`Sql.scala:50`;
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:71`): a scalar
 aggregate it computes sees the memory limit, spill caps, timeout, and cancellation token
-(`Sql.scala:35-39`). A row result's later action must carry its own options, since the binding ends
-when `Sql.run` returns (`Sql.scala:38-39`). `QueryOptions` fields are `memoryLimitBytes`,
+(`Sql.scala:37-38`). The returned row result retains the options: its later no-options actions —
+`collect()`, `count()`, `collectMeasured()`, `countMeasured()`, and the other actions on that
+collection — run under the same options unless the action carries its own, which override
+(`Sql.scala:38-40`; the actions consult the attachment in
+`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionActions.scala:17-21`).
+Retention follows the plan instance: a later transformation returns a new collection over a new
+plan and does not retain, and `explain` runs nothing, so options never change it
+(`Sql.scala:41-42`). The engine-plus-options overload retains them the same way (`Sql.scala:58-59`).
+`QueryOptions` fields are `memoryLimitBytes`,
 `spillMaxFiles`, `spillMaxBytes`, `timeout`, and `cancellation`
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:29-45`).
 
@@ -443,7 +450,7 @@ the statement body, and a derived table's alias is its name (`SqlWith.scala:18-3
 ## explain
 
 `Sql.explain` returns the stable, readable description of what the statement will run — the plan
-and the path the planner chooses for it — and executes nothing (`Sql.scala:60-66`). It converts with
+and the path the planner chooses for it — and executes nothing (`Sql.scala:69-75`). It converts with
 the scalar branches deferred to the rows they would fold, so a statement whose result is a scalar
 describes the plan of the rows its aggregate reads; the fold is an action on those rows, not a plan
 node (`SqlConvert.scala:88-104`, `SqlConvert.scala:142-143`, `:168-169`). A `Value` that still
@@ -456,7 +463,7 @@ The generic refusal names the JSQLParser node: `<Node> is not supported`
 
 | Message | Raised when | Source |
 | --- | --- | --- |
-| `sql must not be empty` | an empty statement | `Sql.scala:20`, `:46`, `:68` |
+| `sql must not be empty` | an empty statement | `Sql.scala:20`, `:49`, `:77` |
 | `Function is not supported` | `substring(s FOR n)` without `FROM`, at parse time | `SqlSubstring.scala:40-42` |
 | `table <name> is not registered` | an unknown `FROM` name | `SqlConvert.scala:716` |
 | `column <name> is not in the table` | an unknown column | `SqlConvert.scala:639`, `:648`; `SqlFrom.scala:409` |
@@ -590,8 +597,8 @@ object SqlReferenceOptions:
       numPartitions = 1,
     )
     val options = QueryOptions(timeout = Some(30.seconds))
-    // The binding and any scalar aggregate compute under the options; the rows'
-    // later action would need its own, since the binding ends when run returns.
+    // The binding and any scalar aggregate compute under the options; the returned
+    // rows retain them, so the count below runs under the same options.
     Sql.run(
       "select id, amount from sales where note is null or amount > 0",
       Map("sales" -> sales),
