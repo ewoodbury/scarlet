@@ -49,6 +49,8 @@ list once named no longer exist.
   also reads the slot survivors and the interpreted child; `KeyedPeel` holds the slot peel and the
   null-pair fallback; `StageBuilder` narrows a source in one local `narrow` (952 to 851 lines); the
   mixed bridges share `RowCells`. `CountByKeyArms` is 650 lines.
+- The element pipeline's 28 filter/project shapes are classified once by `ColumnarQuery.shapeOf`;
+  each element type still dispatches directly to its typed unrolled kernel.
 
 ## Ranked remainder
 
@@ -57,13 +59,6 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
 - **Public surface with no product caller.** `ScarletRuntime.setForCurrentThread` and
   `clearThreadLocal` (`ScarletRuntime.scala:41`, `:45`): `get` still prefers the thread local.
   Public surface / no product caller.
-
-- **The element pipeline still matches the same 28 filter/project shapes three times.**
-  `ColumnarQuery.scala:457` (int), `:551` (float), `:630` (string). Each arm calls a typed
-  unrolled kernel (`Int32Fuse.FF`, `Float64Pipeline.FF`, `Utf8Pipeline.FF`, …). Longs
-  already build an `Int64Pipeline.Step` list (`:525`) and do not share that match. Finding:
-  longs diverged. Leave the unrolled `FF` / `PPPP` methods. A merged match would still have
-  to call 28 typed methods per element type.
 
 - **Int open-addressed `add` / `locate` are not one table.** The probe
   (`ColumnHash.mix`, then linear) is the same in `HashCount.scala:383`,
@@ -149,9 +144,10 @@ Do not merge these. The bodies differ by primitive type, and each type has its o
 - `checkFileLength` fails above 1200. 1200 is allowed (`build.sbt:6`, `AGENTS.md:21`).
 - `commonSettings` keeps `Test / parallelExecution := false`. `scarlet-tests` forks two JVMs and sets `Test / parallelExecution := true` only to schedule those JVMs. `Test / testForkedParallel` stays false, so suites inside one JVM stay sequential. `Test / fork` stays false, so `runMain` stays in the sbt JVM.
 - `spillEnabled` defaults to false (`ScarletConf.scala:69`).
-- `Wart.AsInstanceOf` and `Wart.Any` are errors (`build.sbt:27`). `wartremoverWarnings` is
-  `Warts.allBut` of the list at `build.sbt:28`, so those names are neither errors nor warnings.
-  There is no `-Werror`. A warning does not fail lint (`AGENTS.md:22`).
+- `-Werror` is global with `-deprecation`, `-feature`, `-unchecked`, `-Wunused:all`, and Compile
+  `-Wvalue-discard` / `-Wnonunit-statement` (`build.sbt:71`). `wartremoverErrors` covers
+  `Wart.AsInstanceOf`, `Wart.Any`, and `warnedWarts` in every module (`build.sbt:108`), so any
+  compiler or WartRemover warning fails the build (`AGENTS.md:22`).
 - CI (`.github/workflows/test-sbt.yaml`) lints on Temurin 25 (`checkFileLength`,
   `scalafixAll --check`, `scalafmtCheck`, plus the bench checks), runs `sbt test` and
   `make test-spill` on Temurin 25, and reruns `sbt test` plus the umbrella `publishLocal`
