@@ -190,6 +190,42 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
+  it should "read DuckDB dictionary-encoded pages, including nulls and negative values" in {
+    withDuckDb { path =>
+      duckExecute(
+        s"""COPY (
+           |  SELECT (i % 7)::INTEGER AS k,
+           |         CASE WHEN i % 5 = 0 THEN NULL ELSE ('cat' || CAST(i % 3 AS VARCHAR)) END AS s,
+           |         CASE WHEN i < 10000 THEN -1000 - (i % 7) ELSE 5000 + (i % 7) END::BIGINT AS b,
+           |         CASE WHEN i % 9 = 0 THEN NULL
+           |              ELSE (CAST(i % 4 AS DOUBLE))::DECIMAL(18,4) END AS d
+           |  FROM range(20000) t(i)
+           |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
+      )
+      withQuery(
+        s"""SELECT DISTINCT encodings FROM parquet_metadata('${path.toString}')
+           |WHERE path_in_schema IN ('k', 's', 'b', 'd')""".stripMargin,
+      )(rows => rows shouldBe Vector(Vector(Some("PLAIN_DICTIONARY"))))
+      val schema = Vector(
+        ColumnField("k", ColumnKind.Int32),
+        ColumnField("s", ColumnKind.Utf8),
+        ColumnField("b", ColumnKind.Int64),
+        ColumnField("d", ColumnKind.Decimal(18, 4)),
+      )
+      val cells = cellsOf(ParquetReader.read(path, schema))
+      cells.length shouldBe 20000
+      cells.zipWithIndex.foreach { (row, i) =>
+        val b = if i < 10000 then -1000 - (i % 7) else 5000 + (i % 7)
+        row shouldBe Vector(
+          Cell.Int32(i % 7),
+          if i % 5 == 0 then Cell.Null else Cell.Utf8(s"cat${i % 3}"),
+          Cell.Int64(b.toLong),
+          if i % 9 == 0 then Cell.Null else Cell.Decimal(18, 4, (i % 4).toLong * 10000L),
+        )
+      }
+    }
+  }
+
   // ----- helpers -----
 
   private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =

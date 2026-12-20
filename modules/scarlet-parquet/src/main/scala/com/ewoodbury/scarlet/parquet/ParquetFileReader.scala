@@ -237,13 +237,24 @@ private[parquet] final class ParquetFileReader(
               s"$where: a dictionary-encoded page has no dictionary",
             ),
           )
+          // Dictionary indices are RLE/bit-packed hybrid runs prefixed by one byte holding
+          // their bit width; it is not derived from the dictionary size.
+          if nonNull > 0 && valueStart >= page.length then
+            throw new IllegalArgumentException(
+              s"$where: a dictionary-encoded page ends before its index bit-width byte",
+            )
+          val indexWidth = if nonNull > 0 then page(valueStart) & 0xff else 0
+          if indexWidth > 32 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index bit width $indexWidth is above 32",
+            )
           val indices = new Array[Int](nonNull)
           var emitted = 0
           val _ = Rle.decode(
             page,
-            valueStart,
+            valueStart + 1,
             nonNull,
-            Rle.widthFor(dict.size),
+            indexWidth,
             index =>
               if index < 0 || index >= dict.size then
                 throw new IllegalArgumentException(

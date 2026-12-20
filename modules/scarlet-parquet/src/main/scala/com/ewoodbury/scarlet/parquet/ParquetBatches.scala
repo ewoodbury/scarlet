@@ -57,6 +57,10 @@ final class ParquetBatches private[parquet] (
         case error: IllegalArgumentException =>
           close()
           throw error
+        case scala.util.control.NonFatal(error) =>
+          // A malformed page can surface as a bounds or buffer error; still release the file.
+          close()
+          throw error
       pending = Some(buffers.map(_.input))
       nextGroup += 1
 end ParquetBatches
