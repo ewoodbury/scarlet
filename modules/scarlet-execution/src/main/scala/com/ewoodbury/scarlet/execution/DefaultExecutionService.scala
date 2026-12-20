@@ -5,7 +5,7 @@ import java.util.concurrent.{CancellationException, TimeoutException}
 import scala.collection.mutable
 import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
 
-import com.ewoodbury.scarlet.columnar.{CountingSink, PairStep}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, PairStep}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
@@ -41,8 +41,19 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   private def runPublic[A](body: QueryContext => A): A =
     val query = QueryContext.compatibility
     try
-      val result = QueryContext.run(query)(body)
-      noteSpillPublished(query)
+      // A compatibility context reads the process-wide sink, which is a no-op unless a host
+      // installed a counting sink. Bind a counting sink to this job for the run so the spill
+      // notes are counted; a host's installed counting sink keeps receiving them unchanged.
+      val bound = query.metrics match
+        case _: CountingSink => None
+        case _ => Some(new CountingSink)
+      val result = bound match
+        case Some(counting) =>
+          ColumnMetrics.withJobSink(query.jobId.toLong, counting)(QueryContext.run(query)(body))
+        case None => QueryContext.run(query)(body)
+      bound match
+        case Some(counting) => noteSpillPublished(query, counting)
+        case None => noteSpillPublished(query)
       result
     catch
       case failed: Exception =>
@@ -66,14 +77,16 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    */
   private def noteSpillPublished(query: QueryContext): Unit =
     query.metrics match
-      case counting: CountingSink =>
-        val files = counting.spillFileCount
-        if files > 0L then
-          logger.info(
-            s"DefaultExecutionService: query job=${query.jobId.toLong} published $files " +
-              s"spill file(s), ${counting.spillByteCount} byte(s)",
-          )
+      case counting: CountingSink => noteSpillPublished(query, counting)
       case _ => ()
+
+  private def noteSpillPublished(query: QueryContext, counting: CountingSink): Unit =
+    val files = counting.spillFileCount
+    if files > 0L then
+      logger.info(
+        s"DefaultExecutionService: query job=${query.jobId.toLong} published $files " +
+          s"spill file(s), ${counting.spillByteCount} byte(s)",
+      )
 
   /** The plan node name for the fallback line; the Rel node when the plan is a RelOp. */
   private def planNode(plan: Plan[?]): String = plan match

@@ -39,12 +39,10 @@ class TestQueryLogging
 
   "the row fallback" should "log one INFO line with the job id and the plan node" in {
     // A null pair is a ColumnarFallback: flatMap's decode declines and the plan runs on rows.
-    val plan = DistCollection(Seq(Option((1, 2)), None), 2)
-      .flatMap {
-        case Some((key, value)) => Seq((key, value))
-        case None => Seq.empty[(Int, Int)]
-      }
-      .plan
+    val plan = DistCollection(Seq(Option((1, 2)), None), 2).flatMap {
+      case Some((key, value)) => Seq((key, value))
+      case None => Seq.empty[(Int, Int)]
+    }.plan
     val lines = logged(serviceName) {
       val _ = ExecutionService.get.execute(plan)
     }
@@ -113,6 +111,48 @@ class TestQueryLogging
         ColumnMetrics.withSink(new CountingSink) {
           val _ = ExecutionService.get.executePartitions(planned.plan)
         }
+      }
+      lines.count(_.contains("published")) shouldBe 1
+      lines.exists { line =>
+        line.contains("spill file(s)") && line.contains("byte(s)") && line.contains("query job=")
+      } shouldBe true
+    finally
+      SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
+      val _ = Files.deleteIfExists(dir)
+  }
+
+  "a query that published spill files without an installed counting sink" should "still log one INFO line with the count and bytes" in {
+    val dir = Files.createTempDirectory("scarlet-logging-spill")
+    try
+      ScarletConf.set(
+        originalConf.copy(
+          columnarExecution = false,
+          columnarBatchSize = 1024,
+          threadPoolSize = 2,
+          defaultShufflePartitions = 4,
+          spillEnabled = true,
+          spillBudgetBytes = 64L,
+          spillDirectory = dir.toString,
+          spillMaxFiles = SpillStore.DefaultMaxFiles,
+          spillMaxBytes = SpillStore.DefaultMaxBytes,
+          spillFanIn = 8,
+        ),
+      )
+      val numbers: DistCollection[WideRow] = DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableInts(
+            "k",
+            Array(1, 1, 0, 2, 2, 3, -1, 2),
+            Array(true, true, false, true, true, true, true, true),
+          ),
+          WideInput.ints("q", Array(10, 0, 7, 4, 8, 1, 9, 5)),
+        ),
+        4,
+      )
+      val planned = numbers.groupColumns(0, 1)
+      // The default process-wide sink is a no-op; the action binds its own job counting sink.
+      val lines = logged(serviceName) {
+        val _ = ExecutionService.get.executePartitions(planned.plan)
       }
       lines.count(_.contains("published")) shouldBe 1
       lines.exists { line =>
