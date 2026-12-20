@@ -86,13 +86,16 @@ with `IllegalArgumentException: maxDelay must be >= baseDelay`.
 ## Setting configuration today
 
 `ScarletConf.get` returns the active configuration and `ScarletConf.set` overrides it at runtime
-(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:184-190`). Both
-are process-wide: the active instance is one `@volatile` field read by every engine component, so
-`set` changes the configuration for every query in the JVM from that point on, and there is no
-per-query or per-engine scope in the current code. A host that runs two workloads with different
-settings in one JVM has to serialize `set` calls around the queries that need each configuration.
-Assignment 118 is adding a per-engine lifecycle for exactly that case; it is not merged, so this
-document describes the process-wide behavior only.
+(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:200-205`). Both
+are process-wide: outside a `ScarletEngine` action, the active instance is one `@volatile` field
+read by every engine component, so `set` changes the configuration for every static-facade query
+in the JVM from that point on. A host that runs two workloads with different settings in one JVM
+through the static facade has to serialize `set` calls around the queries that need each
+configuration. Assignment 118 (#994) added `com.ewoodbury.scarlet.api.ScarletEngine`, a
+closeable engine that owns one immutable `ScarletConf`: while an engine action runs,
+`ScarletConf.get` on the calling thread and on that action's pool workers returns the engine's
+conf, and the process conf is left untouched. This section describes the process-wide static
+facade.
 
 `QueryOptions` bounds one query — memory limit, per-query spill caps, timeout, cancellation
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/QueryOptions.scala:5-56`) — but it
@@ -103,7 +106,7 @@ never mutates `ScarletConf` for other queries
 
 - `SCARLET_TRACE_LOWERING` is the only environment input that affects the configuration. The
   process starts with `traceLowering` on exactly when
-  `SCARLET_TRACE_LOWERING=1` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:178-182`):
+  `SCARLET_TRACE_LOWERING=1` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletConf.scala:184-188`):
   `traceEnabled` accepts only the string `"1"`, and the process-wide instance is built with
   `traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING"))`. Any other value, and an
   unset variable, leave the flag at its `false` default.
