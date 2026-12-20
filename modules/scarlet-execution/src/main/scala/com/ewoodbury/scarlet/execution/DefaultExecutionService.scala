@@ -95,9 +95,17 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(rel, _) => rel.productPrefix
     case product: Product => product.productPrefix
 
-  /** Notes one runtime fallback to the row path, then runs the row body. */
+  /**
+   * Counts a fallback only when the planner accepted `plan` and the kernel then refused. A planner
+   * decline, including `columnarExecution = false` and a shape lowering never accepts, contributes
+   * nothing: [[ExecutionMetrics.fallbackCount]] and `onFallback` stay at the documented zero.
+   */
+  private def noteRuntimeFallback(query: QueryContext, plan: Plan[?]): Unit =
+    if PhysicalPlanner.accepted(plan, query).isDefined then query.noteFallback(planNode(plan))
+
+  /** Notes a runtime fallback when the planner had accepted `plan`, then runs the row body. */
   private def fallback[A](query: QueryContext, plan: Plan[?])(row: => A): A =
-    query.noteFallback(planNode(plan))
+    noteRuntimeFallback(query, plan)
     row
 
   /**
@@ -163,7 +171,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             RowBoundary.map(source, f, query).getOrElse(runRow(bound, query))
           }
 
@@ -176,7 +184,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(bound, query))
           }
 
@@ -190,7 +198,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             runRow(bound, query)
           }
 
@@ -198,7 +206,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query))
           }
 
@@ -208,7 +216,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             rowSet(left, right, query, present = true, all)
           }
 
@@ -216,7 +224,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             rowSet(left, right, query, present = false, all)
           }
 
@@ -226,7 +234,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             joinedSumRows[A](bound, query)
           }
 
@@ -237,7 +245,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query))
           }
     }
@@ -420,21 +428,21 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             countAfterMiss(bound, query)
           }
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         Executor
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             countAfterMiss(bound, query)
           }
       case bound if JoinedSum.matches(bound) =>
         Executor
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             count(JoinedSum.rowPlan(bound), query)
           }
       case Plan.RelOp(rel, sources) =>
@@ -443,7 +451,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             countAfterMiss(bound, query)
           }
 
@@ -729,7 +737,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
           case Some(result) => result
           case None =>
-            query.noteFallback(planNode(bound))
+            noteRuntimeFallback(query, bound)
             // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
             // the root opaque, and the row scheduler then publishes no child batch.
             if JoinedSum.matches(bound) then

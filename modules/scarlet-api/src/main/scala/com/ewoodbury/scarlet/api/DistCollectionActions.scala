@@ -46,6 +46,13 @@ private[scarlet] trait DistCollectionActions[A]:
     withRetainedOptions(columnarBatches)
 
   /**
+   * Action: like [[collectColumns]], with per-query `options` applied to the run the same way
+   * [[collect(options)]] applies them. Explicit options override options retained from SQL.
+   */
+  def collectColumns(options: QueryOptions)(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+    QueryOptions.using(options)(columnarBatches)
+
+  /**
    * Action: like [[collectColumns]], but returns a closeable
    * [[com.ewoodbury.scarlet.core.ColumnarCursor]] over the batches. The query runs when this
    * method is called; the cursor releases its state on its `close` method, at the end, and on
