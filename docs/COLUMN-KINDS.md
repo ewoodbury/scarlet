@@ -84,7 +84,8 @@ is kept and a present value is not. That absence compare is the only `Float32` c
 set. A `Float32` column against an `Int32`, `Float64`, or `Decimal` literal is not allowed
 (`:104-119`). There is no `ColumnLiteral.Float32`.
 
-`DistCollection.filterColumn(ordinal, compare)` drops a null in that column. A compare the
+`DistCollection.filterColumn(ordinal, compare)` drops a null in that column, except for the
+absence compare above, which keeps the null. A compare the
 set does not name stays on the row path (`DistCollection.scala:42-44`).
 
 ## SQL literals and casts
