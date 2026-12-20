@@ -153,6 +153,13 @@ private[parquet] object PlainCodecs:
     val shift = 64 - 8 * byteLength
     if shift > 0 then (value << shift) >> shift else value
 
+  /**
+   * `count` two's-complement big-endian FIXED values of `byteLength` bytes each. The caller checks
+   * that the page holds enough bytes (and names the column); this decodes them in order.
+   */
+  def readFixed(cursor: Cursor, byteLength: Int, count: Int, sink: Long => Unit): Unit =
+    (0 until count).foreach { _ => sink(readFixedLong(cursor, byteLength)) }
+
   def readFixedBytes(cursor: Cursor, byteLength: Int): Array[Byte] =
     val value =
       java.util.Arrays.copyOfRange(cursor.bytes, cursor.position, cursor.position + byteLength)

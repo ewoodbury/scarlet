@@ -226,6 +226,31 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
+  it should "read a DuckDB-written dictionary decimal with nulls and a negative value" in {
+    withDuckDb { path =>
+      duckExecute(
+        s"""COPY (
+           |  SELECT CASE WHEN i % 5 = 0 THEN NULL
+           |              ELSE ((-100 + i % 7)::DOUBLE)::DECIMAL(9,2) END AS d
+           |  FROM range(500) t(i)
+           |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
+      )
+      withQuery(
+        s"""SELECT DISTINCT encodings FROM parquet_metadata('${path.toString}')
+           |WHERE path_in_schema IN ('d')""".stripMargin,
+      )(rows => rows shouldBe Vector(Vector(Some("PLAIN_DICTIONARY"))))
+      val cells =
+        cellsOf(ParquetReader.read(path, Vector(ColumnField("d", ColumnKind.Decimal(9, 2)))))
+      cells.length shouldBe 500
+      cells.zipWithIndex.foreach { (row, i) =>
+        row shouldBe Vector(
+          if i % 5 == 0 then Cell.Null
+          else Cell.Decimal(9, 2, (-100 + i % 7).toLong * 100L),
+        )
+      }
+    }
+  }
+
   // ----- helpers -----
 
   private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =

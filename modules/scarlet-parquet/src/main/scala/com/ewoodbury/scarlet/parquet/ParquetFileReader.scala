@@ -140,7 +140,11 @@ private[parquet] final class ParquetFileReader(
           s"${chunk.numValues}",
       )
 
-  /** The dictionary page's values, PLAIN-encoded per the physical type. */
+  /**
+   * The dictionary page's values, PLAIN-encoded per the physical type. FIXED entries are decimal
+   * unscaled values — two's-complement big-endian of the leaf's type length — so they land in the
+   * `Ints` kind, which the decimal buffers consume.
+   */
   private def readDictionary(
       where: String,
       leaf: LeafSchema,
@@ -179,6 +183,23 @@ private[parquet] final class ParquetFileReader(
         var at = 0
         PlainCodecs.readByteArray(cursor, entries, v => { values(at) = v; at += 1 })
         Dictionary.Texts(values)
+      case ParquetFormat.TypeFixed =>
+        // FIXED dictionary entries are decimal unscaled values: two's-complement big-endian of
+        // the leaf's type length. A FIXED leaf without a decimal annotation is refused earlier,
+        // by LeafSchema.kind, before a chunk is read.
+        val byteLength = leaf.typeLength.getOrElse(
+          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
+        )
+        val available = cursor.bytes.length - cursor.position
+        if available < entries * byteLength then
+          throw new IllegalArgumentException(
+            s"$where: the dictionary page holds $available bytes, not $entries FIXED values of " +
+              s"$byteLength bytes",
+          )
+        val values = new Array[Long](entries)
+        var at = 0
+        PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
+        Dictionary.Ints(values)
       case other =>
         throw new IllegalArgumentException(
           s"$where: dictionary entries of physical type $other are not supported",
@@ -335,6 +356,8 @@ private[parquet] final class ParquetFileReader(
         addBool(where, buffer, values(index))
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values)) =>
         addText(where, buffer, new String(values(index), StandardCharsets.UTF_8))
+      case (ParquetFormat.TypeFixed, Dictionary.Ints(values)) =>
+        addLong(where, buffer, values(index))
       case _ =>
         throw new IllegalArgumentException(
           s"$where: the dictionary kind does not match the leaf's physical type",
