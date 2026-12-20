@@ -223,24 +223,25 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   private def runMeasured[A](plan: Plan[?])(
       body: QueryContext => (A, Long, Option[Long]),
   ): Measured[A] =
-    QueryContext.run(QueryContext.of(ScarletConf.get, ScarletRuntime.get)) { query =>
-      val columnar = PhysicalPlanner.lower(plan, query).isDefined
-      val ran = body(query)
-      val sink = query.dedicatedMetrics match
-        case Some(counting: CountingSink) => Some(counting)
-        case _ => None
-      Measured(
-        ran._1,
-        ExecutionMetrics(
-          wallTime = FiniteDuration(ran._2, NANOSECONDS),
-          outputRows = ran._3,
-          peakAccountedBytes = query.memory.highWaterBytes,
-          spillFileCount = sink.fold(0L)(_.spillFileCount),
-          spillByteCount = sink.fold(0L)(_.spillByteCount),
-          publishedBatches = sink.fold(0L)(_.batchCount),
-          columnarPath = columnar,
-        ),
-      )
+    QueryContext.run(QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)) {
+      query =>
+        val columnar = PhysicalPlanner.lower(plan, query).isDefined
+        val ran = body(query)
+        val sink = query.dedicatedMetrics match
+          case Some(counting: CountingSink) => Some(counting)
+          case _ => None
+        Measured(
+          ran._1,
+          ExecutionMetrics(
+            wallTime = FiniteDuration(ran._2, NANOSECONDS),
+            outputRows = ran._3,
+            peakAccountedBytes = query.memory.highWaterBytes,
+            spillFileCount = sink.fold(0L)(_.spillFileCount),
+            spillByteCount = sink.fold(0L)(_.spillByteCount),
+            publishedBatches = sink.fold(0L)(_.batchCount),
+            columnarPath = columnar,
+          ),
+        )
     }
 
   /** A typed aggregate, sort, distinct, union, picked project, or slot filter. */

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.runtime
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
+import com.ewoodbury.scarlet.core.{CancellationToken, Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
 /**
@@ -17,7 +17,8 @@ private[scarlet] class TaskExecutionWrapper private (
   private val logger = ScarletLogger.named("com.ewoodbury.scarlet.runtime.TaskExecutionWrapper")
 
   /**
-   * Execute a task with retry logic.
+   * Execute a task with retry logic. Each attempt starts at a cancellation checkpoint: a query
+   * whose cancellation token has fired fails this task without running or retrying it.
    *
    * @param task
    *   The task to execute
@@ -38,6 +39,10 @@ private[scarlet] class TaskExecutionWrapper private (
     var attempt = 1
     var result: Option[Partition[B]] = None
     while (result.isEmpty) {
+      // A cancelled or timed-out query fails here, before the attempt: the thrown
+      // CancellationException or TimeoutException is permanent for the policy, so the task is
+      // never retried.
+      CancellationToken.checkCurrent()
       logger.debug(s"Executing task $taskId (attempt $attempt)")
       try {
         val partition = task.run()

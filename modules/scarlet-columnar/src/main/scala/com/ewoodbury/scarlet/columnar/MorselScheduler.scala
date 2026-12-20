@@ -5,7 +5,13 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolClosed, WorkerLocals}
+import com.ewoodbury.scarlet.core.{
+  CancellationToken,
+  MorselExecutor,
+  MorselExecutors,
+  MorselPoolClosed,
+  WorkerLocals,
+}
 
 /**
  * Runs morsels on an owned `ForkJoinPool`. Each parallel dispatch queues one index per morsel,
@@ -38,9 +44,11 @@ import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolCl
  *
  * Results line up with `morsels`. A worker failure, including an `Error`, fails the call with that
  * throwable. The first one wins, and the other workers stop taking morsels once it is recorded.
- * `parallelism` of 1 or below, or a single morsel, runs on the calling thread and does not touch
- * the pool. Each morsel handed to a worker counts as one visit on the installed [[ColumnMetrics]]
- * sink.
+ * Each dispatch entry and each morsel is a cancellation checkpoint: a fired
+ * [[com.ewoodbury.scarlet.core.CancellationToken]] fails the dispatch before the next morsel
+ * starts. `parallelism` of 1 or below, or a single morsel, runs on the calling thread and does not
+ * touch the pool. Each morsel handed to a worker counts as one visit on the installed
+ * [[ColumnMetrics]] sink.
  *
  * [[mapByThread]] ids run from 0 until `min(parallelism, morsels.length)`. A pool thread records
  * its id on the dispatch's `Thread -> id` map the first time it takes a slot, and keeps that id
@@ -145,6 +153,7 @@ private[scarlet] final class MorselScheduler(
       worker: (Int, Int, M) => A,
   ): Vector[A] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+    CancellationToken.checkCurrent()
     if (morsels.isEmpty) then Vector.empty
     else if (parallelism <= 1 || morsels.length == 1 || (MorselScheduler.onInstance.get() eq this))
     then onCaller(morsels, byThread, worker)
@@ -158,6 +167,7 @@ private[scarlet] final class MorselScheduler(
       worker: (Int, Int, M) => A,
   ): Vector[A] =
     morsels.iterator.zipWithIndex.map { (morsel, index) =>
+      CancellationToken.checkCurrent()
       ColumnMetrics.visit()
       val id = if (byThread) then 0 else index
       worker(id, index, morsel)
@@ -252,6 +262,7 @@ private[scarlet] final class MorselScheduler(
       worker: (Int, Int, M) => A,
   ): Unit =
     if (failure.get().isEmpty) then
+      CancellationToken.checkCurrent()
       take(slot, deques, failure) match
         case None => ()
         case Some(index) =>

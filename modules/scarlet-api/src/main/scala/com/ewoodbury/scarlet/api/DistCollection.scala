@@ -900,11 +900,23 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection.service.execute(this.plan)
 
   /**
+   * Action: like [[collect]], but the action runs under per-query `options` — a memory limit,
+   * spill caps, a timeout, and a cooperative cancellation token. The options apply to this action
+   * only and never mutate the process conf; workers inherit them.
+   */
+  def collect(options: QueryOptions): Iterable[A] =
+    QueryOptions.using(options)(DistCollection.service.execute(this.plan))
+
+  /**
    * Action: Executes the plan and returns the count of elements. This triggers computation. A
    * columnar plan counts column lengths and does not build a `Seq`.
    */
   def count(): Long =
     DistCollection.service.count(this.plan)
+
+  /** Action: like [[count]], but the action runs under per-query `options`. */
+  def count(options: QueryOptions): Long =
+    QueryOptions.using(options)(DistCollection.service.count(this.plan))
 
   /**
    * Introspection: Returns the stable, readable description of what this collection will run — the

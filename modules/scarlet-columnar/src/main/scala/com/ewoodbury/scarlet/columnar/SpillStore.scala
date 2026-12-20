@@ -11,7 +11,7 @@ import java.util.{Arrays, UUID}
 import scala.annotation.{nowarn, tailrec}
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
+import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions, ScarletConf}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -281,8 +281,18 @@ private[scarlet] object SpillStore:
     val quotient = math.max(0L, (numerator + denominator - 1L) / denominator)
     if (quotient > Int.MaxValue.toLong) Int.MaxValue else quotient.toInt
 
+  /**
+   * Opens a store with the given caps, unless `QueryOptions` bound on the calling thread carry
+   * per-query spill caps: those replace the given caps for stores this thread opens, with the same
+   * exclusive-upper-bound semantics.
+   */
   def open(directory: Path, maxFiles: Int, maxBytes: Long): SpillStore =
-    new SpillStore(directory, maxFiles, maxBytes)
+    val options = QueryOptions.current
+    new SpillStore(
+      directory,
+      options.spillMaxFiles.getOrElse(maxFiles),
+      options.spillMaxBytes.getOrElse(maxBytes),
+    )
 
   def open(directory: Path): SpillStore =
     open(directory, DefaultMaxFiles, DefaultMaxBytes)
