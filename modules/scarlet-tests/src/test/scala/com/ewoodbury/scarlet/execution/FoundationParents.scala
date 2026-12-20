@@ -84,7 +84,8 @@ object FoundationParents:
   /** The whole parent does not run columnar. The widening child does lower. */
   private def refuse(name: String, plan: Plan[?]): Unit =
     if PhysicalPlanner.lower(plan).isDefined then throw new IllegalStateException(s"$name lowered")
-    if TypedActs.tryRun(plan).isDefined then throw new IllegalStateException(s"$name ran columnar")
+    if TypedActs.tryRun(plan).isDefined then
+      throw new IllegalStateException(s"$name ran columnar")
 
   private def keptCount(rows: Int): Seq[(Int, Int)] =
     scheduled(TypedAggregate.count(frozen(rows)))

@@ -17,11 +17,11 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * column as the group key, the classic `Sum`/`Min`/`Max` bundle over the value column, and the
  * kind unset — so it lowers through the same operator the SQL grouped count and sum run, comes out
  * of [[Optimize.simplify]] unchanged like its SQL twin, and returns the SQL twin's rows. The null
- * contracts of the typed call hold on the new route: a null key is dropped, a null value is
- * counted and not added, a key whose values are all null emits a row with a zero sum, the count
- * narrows to `Int` with the two's-complement wrap, and the sum stays a `Long` at full 64-bit width
- * end to end. The widened stack runs the bridge's staged path — the fused pair fold refuses an
- * int-long map, so the staged path is the SQL route for it too.
+ * contracts of the typed call hold on the new route: a null key is dropped, a null value is counted
+ * and not added, a key whose values are all null emits a row with a zero sum, the count narrows to
+ * `Int` with the two's-complement wrap, and the sum stays a `Long` at full 64-bit width end to end.
+ * The widened stack runs the bridge's staged path — the fused pair fold refuses an int-long map, so
+ * the staged path is the SQL route for it too.
  */
 class TestIntLongCountSumKindlessParity
     extends AnyFlatSpec
@@ -137,9 +137,7 @@ class TestIntLongCountSumKindlessParity
     val widenedSource = base.mapValues((value: Int) => value.toLong)
     shapeOrNone(widenedSource.countSumByIntLongKey) shouldBe
       Some("WideGroup(IntLongMapValue(Scan))")
-    shapeOrNone(
-      widenedSource.filterValues((value: Long) => value > 0L).countSumByIntLongKey,
-    ) shouldBe
+    shapeOrNone(widenedSource.filterValues((value: Long) => value > 0L).countSumByIntLongKey) shouldBe
       Some("WideGroup(FilterValue(IntLongMapValue(Scan)))")
     shapeOrNone(widenedSource.mapValues((value: Long) => value + 1L).countSumByIntLongKey) shouldBe
       Some("WideGroup(MapValue(IntLongMapValue(Scan)))")
@@ -236,7 +234,8 @@ class TestIntLongCountSumKindlessParity
     triples.map { case (key, count, sum) => (key.toLong, count.toLong, sum) }.sorted
 
   private def intTripleChecksum(rows: Iterable[(Int, Int, Long)]): Long =
-    rows.iterator.toSeq
+    rows.iterator
+      .toSeq
       .sortBy { case (key, _, _) => key }
       .foldLeft(0L) { (total, row) =>
         val (key, count, sum) = row
@@ -255,7 +254,8 @@ class TestIntLongCountSumKindlessParity
       ScarletConf.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally ScarletConf.set(saved)
+    finally
+      ScarletConf.set(saved)
 
   private def shapeOrNone(collection: DistCollection[?]): Option[String] =
     PhysicalPlanner.lower(collection.plan).map(_.shape)

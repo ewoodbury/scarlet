@@ -6,8 +6,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
- * `WideDistinct.Groups.grow` rehashes the per-group distinct sets once the group table passes 70%
- * of its 16-slot capacity. The current tests keep every distinct under that capacity, so the
+ * `WideDistinct.Groups.grow` rehashes the per-group distinct sets once the group table passes
+ * 70% of its 16-slot capacity. The current tests keep every distinct under that capacity, so the
  * rehash never runs. Coverage-gap survey, 2026-12-12.
  */
 final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:

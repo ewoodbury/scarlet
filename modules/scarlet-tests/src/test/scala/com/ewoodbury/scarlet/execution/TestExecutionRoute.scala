@@ -15,10 +15,10 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
  * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact and is
  * not that label. A joined sum publishes wide columns: it lowers onto the wide join and the group
- * operators and does not enter [[IntLongReduce]]. A count of that project is
- * [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still calls
- * [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass that
- * maps every other tag to the old match is not this test.
+ * operators and does not enter [[IntLongReduce]].
+ * A count of that project is [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still
+ * calls [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass
+ * that maps every other tag to the old match is not this test.
  */
 class TestExecutionRoute
     extends AnyFlatSpec

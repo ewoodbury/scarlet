@@ -4,10 +4,9 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 /**
- * `JoinSlots.sumNullable` is the nullable arm of the join-pair value sum:
- * [[JoinSlots.foldValuePair]] takes it only when a build value, a probe key, or a probe value
- * carries a null. The current join-sum tests keep every value present, so the arm never runs.
- * Coverage-gap survey, 2026-12-12.
+ * `JoinSlots.sumNullable` is the nullable arm of the join-pair value sum: [[JoinSlots.foldValuePair]]
+ * takes it only when a build value, a probe key, or a probe value carries a null. The current
+ * join-sum tests keep every value present, so the arm never runs. Coverage-gap survey, 2026-12-12.
  */
 final class TestJoinSumNulls extends AnyFlatSpec with Matchers:
 
@@ -43,10 +42,7 @@ final class TestJoinSumNulls extends AnyFlatSpec with Matchers:
 
   it should "fold as long and keep Int extremes" in {
     val max = Int.MaxValue
-    HashJoin.sumValuePair(
-      side(Seq((Some(max), Some(max)))),
-      side(Seq((Some(max), Some(max)))),
-    ) shouldBe
+    HashJoin.sumValuePair(side(Seq((Some(max), Some(max)))), side(Seq((Some(max), Some(max))))) shouldBe
       max.toLong * 31L + max.toLong
     // The MaxValue case is what pins the long fold: 2147483647 * 32 overflows an Int. The
     // negative case only pins the sign: (-5) * 31 + 7 = -148.

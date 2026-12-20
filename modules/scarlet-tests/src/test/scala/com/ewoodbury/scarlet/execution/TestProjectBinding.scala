@@ -1,17 +1,23 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Partition, Plan}
-import com.ewoodbury.scarlet.execution.PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
+import com.ewoodbury.scarlet.execution.PlanInfo.{
+  NullAdmission,
+  Operator,
+  ReducerWitness,
+  Side,
+}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Same-type element maps lower through [[PhysicalPlanner.lower]]: one map builds
- * [[PhysicalOp.Pipeline]] or [[PhysicalOp.Project]] with the shape the [[PlanInfo]] tag named, and
- * a plan that stays [[scala.None]] is one the binder or the function witness refused. The
- * binder-only facts stay here: the layout cells [[PlanInfo.choose]] answers for an [[scala.None]]
- * map, which no plan shows, the ask counters that tell "refused before the ask" from "asked and
- * refused", and the synthetic Kind.Pairs child the project binder refuses without a plan.
+ * [[PhysicalOp.Pipeline]] or [[PhysicalOp.Project]] with the shape the [[PlanInfo]] tag
+ * named, and a plan that stays [[scala.None]] is one the binder or the function witness refused.
+ * The binder-only facts stay here: the layout cells [[PlanInfo.choose]] answers for an
+ * [[scala.None]] map, which no plan shows, the ask counters that tell "refused before the ask"
+ * from "asked and refused", and the synthetic Kind.Pairs child the project binder refuses without
+ * a plan.
  */
 class TestProjectBinding extends BindingSources:
 

@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * Result pins for a typed value count over int pair columns, whatever kernel counts it: the same
  * count as a brute-force reference for the `value-count` and `filter-count` shapes, a key filter
- * alone, a whole-row filter, empty input, and one and four partitions, plus the null behaviour of
- * a boxed source. The visit contract is pinned in the new form: every row range is visited exactly
+ * alone, a whole-row filter, empty input, and one and four partitions, plus the null behaviour of a
+ * boxed source. The visit contract is pinned in the new form: every row range is visited exactly
  * once, and each row's keep is evaluated exactly once. These tests assert no route and no batch
  * shape, so they hold on either side of the move to the SQL count kernel.
  */
@@ -90,8 +90,7 @@ class TestValueCountResult
   }
 
   it should "keep the null behaviour of a boxed source" in {
-    /* The null value sits on key 2, which the key filter keeps: the count is the five present
-     * keys. */
+    // The null value sits on key 2, which the key filter keeps: the count is the five present keys.
     // The value filter drops the null value and the one negative, leaving four.
     val boxed = DistCollection(
       Seq(

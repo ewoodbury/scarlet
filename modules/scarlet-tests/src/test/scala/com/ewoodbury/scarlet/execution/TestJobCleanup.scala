@@ -39,8 +39,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "leave storedCount at zero after N shuffle jobs" in {
     Vector.range(0, 8).foreach { round =>
-      val rows =
-        DistCollection[(Int, Int)]((0 until 32).map(value => (value % 4, value + round)), 2)
+      val rows = DistCollection[(Int, Int)]((0 until 32).map(value => (value % 4, value + round)), 2)
       rows.reduceByKey[Int, Int](_ + _).collect().size should be > 0
     }
     shuffleStored shouldBe 0
@@ -157,6 +156,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shuffleStored shouldBe 0
   }
 
+
   it should "keep releasing broadcast and spill when shuffle release throws" in {
     withDir { dir =>
       val broadcasts = new AtomicInteger(0)
@@ -271,7 +271,6 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       override def releaseJob(jobId: Long): Unit =
         val _ = released.incrementAndGet()
 
-/**
- * Test-only [[Error]] used to prove [[QueryContext.run]] releases when the body throws an Error.
- */
+
+/** Test-only [[Error]] used to prove [[QueryContext.run]] releases when the body throws an Error. */
 final class JobCleanupError(message: String) extends Error(message)

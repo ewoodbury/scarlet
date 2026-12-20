@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.api.DistCollection
 /**
  * The plan-level schema reader for a typed union. Main read a kinded union plan through
  * `WideFields.known`'s child walk, `sameFields(left, right)`. 67 replaced that arm with the
- * kindless node and the typed union lost the walk: `knownRel` sees two `ElemScan` placeholders and
- * reports no schema, so `sortColumn` and `compute` — both read the same lookup — refused a union
- * main accepted. These pins hold main's answer: a typed union of typed distincts over a wide
- * source reports the source's fields, a union of windows over those distincts reports the source's
- * fields plus the window column, and `sortColumn` accepts both.
+ * kindless node and the typed union lost the walk: `knownRel` sees two `ElemScan` placeholders
+ * and reports no schema, so `sortColumn` and `compute` — both read the same lookup — refused a
+ * union main accepted. These pins hold main's answer: a typed union of typed distincts over a
+ * wide source reports the source's fields, a union of windows over those distincts reports the
+ * source's fields plus the window column, and `sortColumn` accepts both.
  */
 class TestUnionWideFields extends AnyFlatSpec with Matchers:
 

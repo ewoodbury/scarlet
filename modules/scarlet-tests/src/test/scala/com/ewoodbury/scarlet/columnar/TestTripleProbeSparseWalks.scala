@@ -40,9 +40,7 @@ final class TestTripleProbeSparseWalks extends AnyFlatSpec with Matchers:
     // The key-0 build row is the witness: a null key read as present stores 0, and the hit
     // would change the sum.
     val build =
-      side(
-        Seq((Some(1), Some(10)), (Some(1), Some(20)), (Some(2), Some(30)), (Some(0), Some(100))),
-      )
+      side(Seq((Some(1), Some(10)), (Some(1), Some(20)), (Some(2), Some(30)), (Some(0), Some(100))))
     val probe = side(Seq((None, Some(5)), (Some(1), Some(5)), (Some(3), Some(7))))
 
     sumsOf(TripleProbeSum.sum(build, probe, probeSum)) shouldBe Map(1 -> 40L)

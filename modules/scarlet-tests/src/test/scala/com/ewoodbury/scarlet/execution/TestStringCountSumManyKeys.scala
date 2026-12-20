@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * The assignment-60 rework partially aggregates each input batch before the shuffle and merges the
- * partial counts and sums by key. This suite pins the behavior the rework must not change at a
- * scale where one key spans many input batches and therefore many partials: 1,024 distinct keys
+ * The assignment-60 rework partially aggregates each input batch before the shuffle and merges
+ * the partial counts and sums by key. This suite pins the behavior the rework must not change at
+ * a scale where one key spans many input batches and therefore many partials: 1,024 distinct keys
  * with 16 rows each, a null value on every 11th row, one key whose values are all null, the
  * empty-string key, and one null-key row. The expected groups are computed from the same rows, so
  * the suite is a result pin on either route.

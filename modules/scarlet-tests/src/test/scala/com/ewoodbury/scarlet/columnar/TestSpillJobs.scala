@@ -17,9 +17,7 @@ class TestSpillJobs extends AnyFlatSpec with Matchers:
         if fail then throw new IOException(label)
 
     val failed = intercept[IOException] {
-      SpillJobs.closeEach(
-        Vector(store("first", true), store("second", false), store("third", true)),
-      )
+      SpillJobs.closeEach(Vector(store("first", true), store("second", false), store("third", true)))
     }
     failed.getMessage shouldBe "first"
     failed.getSuppressed.toVector.map(_.getMessage) shouldBe Vector("third")

@@ -538,16 +538,10 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val merged = ColumnBatches.concat(Vector(head, twin, twinWithNull, odd))
 
     NullableCodec.decodeNullableStrings(merged) shouldBe Seq(
-      Some("a"),
-      Some("b"),
-      Some("a"),
-      Some("a"),
-      Some("b"),
-      Some("a"),
-      None,
-      Some("b"),
-      Some("c"),
-      Some("a"),
+      Some("a"), Some("b"), Some("a"),
+      Some("a"), Some("b"),
+      Some("a"), None, Some("b"),
+      Some("c"), Some("a"),
     )
     utf8(merged).dictionary.toSeq shouldBe Seq("a", "b", "c")
     utf8(merged).isValid(6) shouldBe false

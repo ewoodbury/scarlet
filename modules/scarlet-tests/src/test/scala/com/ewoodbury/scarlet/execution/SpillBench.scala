@@ -27,10 +27,10 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * budget, must publish no file. The matching `resetForTest` runs before every attempt. A run that
  * misses its batch count or its file count fails, and no time is printed.
  *
- * Before any sample, the stress result is compared with the in-memory columnar result and with the
- * row path (`columnarExecution` false). Grouped sum compares the folded total. Sort-merge checks
- * every joined row against the generators and compares the order-independent multiset digest. Each
- * measured result is compared again, outside the timer. A mismatch fails the run.
+ * Before any sample, the stress result is compared with the in-memory columnar result and with
+ * the row path (`columnarExecution` false). Grouped sum compares the folded total. Sort-merge
+ * checks every joined row against the generators and compares the order-independent multiset
+ * digest. Each measured result is compared again, outside the timer. A mismatch fails the run.
  *
  * Grouped sum is 1e6 rows in two source partitions. Keys are `row % groupedKeys`. The partial sum
  * folds a source partition before the spill check, so the exchanged bucket is what has to exceed
@@ -222,10 +222,7 @@ object SpillBench:
       "grouped bucket rows drifted",
     )
     val groupedEstimate = SumSpill.retainedBytes(groupedBucketRows)
-    require(
-      groupedEstimate > stressBudgetBytes,
-      s"grouped bucket of $groupedBucketRows does not exceed the stress budget",
-    )
+    require(groupedEstimate > stressBudgetBytes, s"grouped bucket of $groupedBucketRows does not exceed the stress budget")
     require(groupedEstimate <= defaultBudgetBytes, "grouped bucket exceeds the default budget")
     val grouped = groupedSpill(stressBudgetBytes)
     require(grouped.pieces >= 2, s"grouped split is ${grouped.pieces}")
@@ -243,10 +240,7 @@ object SpillBench:
     require(sideRows % batchSize == 0, "sort-merge side is not a whole number of morsels")
     require(sideRows / batchSize == fanIn + 1, "sort-merge does not pass the fan-in by one")
     val pairBytes = SortMergeRuns.retainedBytes(sideRows) + SortMergeRuns.retainedBytes(sideRows)
-    require(
-      pairBytes > stressBudgetBytes,
-      s"sort-merge pair of $pairBytes bytes does not exceed the stress budget",
-    )
+    require(pairBytes > stressBudgetBytes, s"sort-merge pair of $pairBytes bytes does not exceed the stress budget")
     require(pairBytes <= defaultBudgetBytes, "sort-merge pair exceeds the default budget")
     val merge = sortMergeSpill()
     require(merge.depth == 2, s"merge depth ${merge.depth}")
@@ -298,12 +292,9 @@ object SpillBench:
     val maxPieceRows = counts.foldLeft(0) { (highest, part) =>
       part.foldLeft(highest)((soFar, rows) => if (rows > soFar) then rows else soFar)
     }
-    val files = counts
-      .map { part =>
-        part.map(rows => morselCount(rows)).sum
-      }
-      .sum
-      .toLong
+    val files = counts.map { part =>
+      part.map(rows => morselCount(rows)).sum
+    }.sum.toLong
     GroupedSpill(pieces, files, maxPieceRows)
 
   private def morselCount(rows: Int): Int =
@@ -403,8 +394,7 @@ object SpillBench:
     val memoryDigest = JoinDigest.from(memoryJoin)
     val rowDigest = JoinDigest.from(rowJoin)
     require(
-      JoinDigest.agrees(spilledDigest, memoryDigest) && JoinDigest
-        .agrees(spilledDigest, rowDigest),
+      JoinDigest.agrees(spilledDigest, memoryDigest) && JoinDigest.agrees(spilledDigest, rowDigest),
       "sort-merge digest disagreed: " +
         s"spilled/memory ${JoinDigest.difference(spilledDigest, memoryDigest)}, " +
         s"spilled/row ${JoinDigest.difference(spilledDigest, rowDigest)}",
@@ -445,16 +435,7 @@ object SpillBench:
       source: DistCollection[(Int, Int)],
   ): Long =
     val attempt =
-      runGrouped(
-        baseline,
-        runtime,
-        schedulers,
-        directory,
-        source,
-        threads = 1,
-        Off,
-        columnar = false,
-      )
+      runGrouped(baseline, runtime, schedulers, directory, source, threads = 1, Off, columnar = false)
     require(attempt.batches == 0L, s"row grouped sum published ${attempt.batches} column batches")
     require(attempt.counts.files == 0L && attempt.counts.passes == 0L, "row grouped sum spilled")
     attempt.total
@@ -754,10 +735,7 @@ object SpillBench:
       threads: Int,
   ): (Long, Long, Long) =
     val taken = samples.elapsed(caseIndex(work))(modeIndex(mode))(widthIndex(threads)).clone()
-    require(
-      taken.forall(sample => sample >= 0L),
-      s"${nameOf(work)} ${modeName(mode)} t$threads missing",
-    )
+    require(taken.forall(sample => sample >= 0L), s"${nameOf(work)} ${modeName(mode)} t$threads missing")
     java.util.Arrays.sort(taken)
     (
       taken(rankIndex(taken.length, 50)),

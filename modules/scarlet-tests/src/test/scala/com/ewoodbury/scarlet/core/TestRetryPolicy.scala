@@ -73,7 +73,7 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
       maxRetries = 3,
       baseDelay = 1.second,
       maxDelay = 10.seconds,
-      retryableExceptions = Set(classOf[IllegalArgumentException]),
+      retryableExceptions = Set(classOf[IllegalArgumentException])
     )
 
     // Should retry IllegalArgumentException
@@ -144,7 +144,7 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
       maxRetries = 3,
       baseDelay = 1.second,
       maxDelay = 10.seconds,
-      retryableExceptions = Set(classOf[RuntimeException]),
+      retryableExceptions = Set(classOf[RuntimeException])
     )
 
     // Should retry RuntimeException
@@ -178,7 +178,7 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
   "RetryPolicy.forExceptions" should "create policy with specific exceptions" in {
     val policy = RetryPolicy.forExceptions(2, 500.millis, 5.seconds)(
       classOf[IllegalArgumentException],
-      classOf[IllegalStateException],
+      classOf[IllegalStateException]
     )
 
     policy.maxRetries shouldBe 2

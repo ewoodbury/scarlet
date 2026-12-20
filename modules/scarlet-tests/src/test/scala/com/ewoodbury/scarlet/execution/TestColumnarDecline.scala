@@ -6,7 +6,10 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ClosedKernelRefusal, ColumnarFallback}
+import com.ewoodbury.scarlet.columnar.{
+  ClosedKernelRefusal,
+  ColumnarFallback,
+}
 import com.ewoodbury.scarlet.core.{ScarletConf, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

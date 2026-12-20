@@ -14,8 +14,7 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
 
-  class FailingTask(var attempts: Int = 0, succeedAfter: Int = 2)
-      extends RunnableTask[String, String]:
+  class FailingTask(var attempts: Int = 0, succeedAfter: Int = 2) extends RunnableTask[String, String]:
     override def run(): Partition[String] = {
       attempts += 1
       if (attempts >= succeedAfter) {
@@ -39,7 +38,7 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
     val result = wrapper.executeWithRetry(failingTask)
 
     // Should have succeeded after retries
-    result.data should contain("Success on attempt 3")
+    result.data should contain ("Success on attempt 3")
     failingTask.attempts shouldBe 3
   }
 
@@ -59,7 +58,7 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
       wrapper.executeWithRetry(failingTask)
     }
 
-    exception.getMessage should include("Failed on attempt 3")
+    exception.getMessage should include ("Failed on attempt 3")
     failingTask.attempts shouldBe 3 // Initial + 2 retries
   }
 
@@ -71,7 +70,7 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
       wrapper.executeWithRetry(failingTask)
     }
 
-    exception.getMessage should include("Failed on attempt 1")
+    exception.getMessage should include ("Failed on attempt 1")
     failingTask.attempts shouldBe 1 // Only initial attempt, no retry
   }
 
@@ -82,14 +81,14 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
     val wrapper = TaskExecutionWrapper.default
     val result = wrapper.executeWithRetry(successfulTask)
 
-    result.data should contain("Immediate success")
+    result.data should contain ("Immediate success")
   }
 
   it should "implement exponential backoff correctly" in {
     val policy = RetryPolicy.ExponentialBackoff(
       maxRetries = 3,
       baseDelay = 100.millis,
-      maxDelay = 1000.millis,
+      maxDelay = 1000.millis
     )
 
     policy.delayBeforeRetry(1) shouldBe 100.millis
@@ -101,7 +100,7 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
     val policy = RetryPolicy.ExponentialBackoff(
       maxRetries = 10,
       baseDelay = 100.millis,
-      maxDelay = 500.millis,
+      maxDelay = 500.millis
     )
 
     policy.delayBeforeRetry(1) shouldBe 100.millis

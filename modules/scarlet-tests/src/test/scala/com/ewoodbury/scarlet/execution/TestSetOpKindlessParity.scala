@@ -129,12 +129,10 @@ class TestSetOpKindlessParity
     sqlPlan(sql)
       .collect()
       .toList
-      .map(row =>
-        row.cells.lift(0) match
-          case Some(Cell.Int32(value)) => value
-          case Some(Cell.Int64(value)) => value.toInt
-          case other => fail(s"expected a numeric cell, got $other"),
-      )
+      .map(row => row.cells.lift(0) match
+        case Some(Cell.Int32(value)) => value
+        case Some(Cell.Int64(value)) => value.toInt
+        case other => fail(s"expected a numeric cell, got $other"))
 
   private def onRows[A](body: => A): A =
     val saved = ScarletConf.get
@@ -142,4 +140,5 @@ class TestSetOpKindlessParity
       ScarletConf.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally ScarletConf.set(saved)
+    finally
+      ScarletConf.set(saved)

@@ -11,17 +11,15 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  *
  * A hash aggregate whose child schema is `[Int32, Int64]` and whose stored tag is
  * [[PhysicalOp.HashAggregateTag.IntHash]] describes as [[KernelChoice.IntHashAggregate]].
- * [[KindTable.isIntLongAggregate]] stays true. Naming the aggregate from that schema test would
- * report [[KernelChoice.IntLongProjectSum]]. [[PhysicalOp.shape]] ignores the tag.
+ * [[KindTable.isIntLongAggregate]] stays true. Naming the aggregate from that schema test
+ * would report [[KernelChoice.IntLongProjectSum]]. [[PhysicalOp.shape]] ignores the tag.
  */
 class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
 
   private val add: (Int, Int) => Int = _ + _
 
   private def intLongChild: PhysicalOp =
-    PhysicalOp.Exchange(
-      PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
-    )
+    PhysicalOp.Exchange(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row))
 
   "a stored IntHash tag" should "describe as IntHashAggregate on an int-long child" in {
     val aggregate =
