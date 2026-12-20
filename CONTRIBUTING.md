@@ -94,3 +94,10 @@ add a new dated section.
   passed.
 - One imperative sentence per commit. Do not amend a commit that has been pushed.
 - One pull request per change, against `main`.
+
+## Binary compatibility
+
+The 0.1.x binary-compatibility policy — what is public, what may change before 1.0, and the rules
+for changing SPI traits, case classes, enums, and sealed traits — is in
+[`docs/BINARY-COMPATIBILITY.md`](docs/BINARY-COMPATIBILITY.md). There is no MiMa gate yet; the doc
+records how to check a change by hand.
