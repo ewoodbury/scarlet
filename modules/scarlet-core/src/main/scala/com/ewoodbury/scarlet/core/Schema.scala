@@ -30,6 +30,8 @@ object Schema:
     case (ColumnKind.Bool, ColumnKind.Bool) => true
     case (ColumnKind.Utf8, ColumnKind.Utf8) => true
     case (ColumnKind.Float32, ColumnKind.Float32) => true
+    case (ColumnKind.Date, ColumnKind.Date) => true
+    case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
     case (
           ColumnKind.Decimal(leftPrecision, leftScale),
           ColumnKind.Decimal(rightPrecision, rightScale),

@@ -491,3 +491,37 @@ private[scarlet] object DecimalColumn:
         throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
       row += 1
     }
+
+/**
+ * Days since 1970-01-01, stored as `Int32`. A null slot stores `0` and is not a value. There is no
+ * absence bitmap: a date is not an outer-join mark.
+ */
+private[scarlet] final class DateColumn private (
+    val values: Array[Int],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Date
+
+private[scarlet] object DateColumn:
+
+  def of(values: Array[Int], validity: Validity, length: Int): DateColumn =
+    Column.check(length, values.length, validity)
+    new DateColumn(values, validity, length)
+
+/**
+ * Microseconds since 1970-01-01T00:00:00, with no zone, stored as `Int64`. A null slot stores `0`
+ * and is not a value. There is no absence bitmap.
+ */
+private[scarlet] final class TimestampColumn private (
+    val values: Array[Long],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Timestamp
+
+private[scarlet] object TimestampColumn:
+
+  def of(values: Array[Long], validity: Validity, length: Int): TimestampColumn =
+    Column.check(length, values.length, validity)
+    new TimestampColumn(values, validity, length)

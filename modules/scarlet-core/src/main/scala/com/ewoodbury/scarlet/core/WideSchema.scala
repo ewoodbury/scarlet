@@ -14,10 +14,12 @@ package com.ewoodbury.scarlet.core
  * which keeps the null. A Float32 column compares with a Float32 literal, and equality also
  * accepts a list of them. A NaN does not pass an ordered compare or an equality compare. A null
  * string literal is refused. Equality against a list of the same kind keeps a present value that
- * the list contains. A null literal is omitted, and it does not change the other literals.
+ * the list contains. A null literal is omitted, and it does not change the other literals. `Date`
+ * stores days since 1970-01-01. `Timestamp` stores microseconds since 1970-01-01T00:00:00 and has
+ * no zone. Both sit outside this compare set.
  */
 enum ColumnKind:
-  case Int32, Int64, Float64, Bool, Utf8, Float32
+  case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp
   case Decimal(precision: Int, scale: Int)
 
 final case class ColumnField(name: String, kind: ColumnKind):
@@ -239,6 +241,8 @@ enum Cell:
   case Bool(value: Boolean)
   case Utf8(value: String)
   case Float32(value: Float)
+  case Date(days: Int)
+  case Timestamp(micros: Long)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Null
 

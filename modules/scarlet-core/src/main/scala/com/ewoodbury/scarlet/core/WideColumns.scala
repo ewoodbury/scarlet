@@ -121,6 +121,10 @@ object WideInput:
         WideInput.nullableStrings(field.name, fill(textCell, ""), present)
       case ColumnKind.Decimal(precision, scale) =>
         WideInput.nullableDecimals(field.name, precision, scale, fill(decimalCell, 0L), present)
+      case ColumnKind.Date =>
+        WideInput.nullableDates(field.name, fill(dateCell, 0), present)
+      case ColumnKind.Timestamp =>
+        WideInput.nullableTimestamps(field.name, fill(timestampCell, 0L), present)
 
   private def intCell(cell: Cell): Option[Int] = cell match
     case Cell.Int32(value) => Some(value)
@@ -148,6 +152,14 @@ object WideInput:
 
   private def decimalCell(cell: Cell): Option[Long] = cell match
     case Cell.Decimal(_, _, value) => Some(value)
+    case _ => None
+
+  private def dateCell(cell: Cell): Option[Int] = cell match
+    case Cell.Date(days) => Some(days)
+    case _ => None
+
+  private def timestampCell(cell: Cell): Option[Long] = cell match
+    case Cell.Timestamp(micros) => Some(micros)
     case _ => None
 
   private def refuse(field: ColumnField, cell: Cell): Nothing =
@@ -237,6 +249,27 @@ object WideInput:
   def nullableFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
     requireLength(name, values.length, present.length)
     new FloatInput(name, values.clone(), present.clone())
+
+  /** Days since 1970-01-01. Copies `values`. */
+  def dates(name: String, values: Array[Int]): WideInput =
+    nullableDates(name, values, allPresent(values.length))
+
+  /** Days since 1970-01-01. A clear presence bit is null and stores `0`. Copies both arrays. */
+  def nullableDates(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
+    requireLength(name, values.length, present.length)
+    new DateInput(name, values.clone(), present.clone())
+
+  /** Microseconds since 1970-01-01T00:00:00, with no zone. Copies `values`. */
+  def timestamps(name: String, values: Array[Long]): WideInput =
+    nullableTimestamps(name, values, allPresent(values.length))
+
+  /**
+   * Microseconds since 1970-01-01T00:00:00, with no zone. A clear presence bit is null and stores
+   * `0`. Copies both arrays.
+   */
+  def nullableTimestamps(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
+    requireLength(name, values.length, present.length)
+    new TimestampInput(name, values.clone(), present.clone())
 
   /**
    * Owned dense `Int32` column. Takes `values` without copying. The caller must not modify
@@ -502,6 +535,21 @@ object WideInput:
     private[scarlet] def toColumn: WideColumn =
       new WideFloat32(ColumnField(name, ColumnKind.Float32), values, present)
 
+  private final class DateInput(val name: String, values: Array[Int], present: Array[Boolean])
+      extends WideInput:
+    def length: Int = values.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideDate(ColumnField(name, ColumnKind.Date), values, present)
+
+  private final class TimestampInput(
+      val name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ) extends WideInput:
+    def length: Int = values.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideTimestamp(ColumnField(name, ColumnKind.Timestamp), values, present)
+
   private final class DecimalInput(
       val name: String,
       precision: Int,
@@ -670,3 +718,56 @@ private[scarlet] final class WideFloat32 private[scarlet] (
       index += 1
     }
     new WideFloat32(field, out, bits)
+
+/** Days since 1970-01-01. A clear presence bit stores `0` and is null. */
+private[scarlet] final class WideDate private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val values: Array[Int],
+    private[scarlet] val present: Array[Boolean],
+) extends WideColumn:
+  def length: Int = values.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell = if (present(row)) then Cell.Date(values(row)) else Cell.Null
+  def renamed(name: String): WideColumn = new WideDate(field.copy(name = name), values, present)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val out = new Array[Int](count)
+    val bits = new Array[Boolean](count)
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      bits(index) = present(row)
+      if (present(row)) then out(index) = values(row)
+      index += 1
+    }
+    new WideDate(field, out, bits)
+
+/**
+ * Microseconds since 1970-01-01T00:00:00, with no zone. A clear presence bit stores `0` and is
+ * null.
+ */
+private[scarlet] final class WideTimestamp private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val values: Array[Long],
+    private[scarlet] val present: Array[Boolean],
+) extends WideColumn:
+  def length: Int = values.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell =
+    if (present(row)) then Cell.Timestamp(values(row)) else Cell.Null
+  def renamed(name: String): WideColumn =
+    new WideTimestamp(field.copy(name = name), values, present)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val out = new Array[Long](count)
+    val bits = new Array[Boolean](count)
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      bits(index) = present(row)
+      if (present(row)) then out(index) = values(row)
+      index += 1
+    }
+    new WideTimestamp(field, out, bits)

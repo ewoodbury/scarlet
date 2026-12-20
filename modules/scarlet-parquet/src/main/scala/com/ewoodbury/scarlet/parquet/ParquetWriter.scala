@@ -129,6 +129,10 @@ object ParquetWriter:
         val bounds = textBounds(values)
         minBytes = bounds._1
         maxBytes = bounds._2
+      case ColumnKind.Date =>
+        throw new IllegalArgumentException("Date is not supported")
+      case ColumnKind.Timestamp =>
+        throw new IllegalArgumentException("Timestamp is not supported")
       case ColumnKind.Decimal(precision, _) =>
         val values =
           gather(where, s"Decimal($precision)", groupRows, column, levels, decimalPick(precision))
@@ -376,6 +380,10 @@ object ParquetWriter:
     case ColumnKind.Bool => ParquetFormat.TypeBoolean
     case ColumnKind.Utf8 => ParquetFormat.TypeByteArray
     case ColumnKind.Decimal(precision, _) => ParquetFormat.decimalPhysical(precision)
+    case ColumnKind.Date =>
+      throw new IllegalArgumentException("Date is not supported")
+    case ColumnKind.Timestamp =>
+      throw new IllegalArgumentException("Timestamp is not supported")
 
   private def checkCell(field: ColumnField, cell: Cell): Unit =
     (field.kind, cell) match
@@ -392,6 +400,10 @@ object ParquetWriter:
             s"Decimal($precision, $scale)",
         )
       case (ColumnKind.Decimal(_, _), Cell.Null) => ()
+      case (ColumnKind.Date, _) =>
+        throw new IllegalArgumentException("Date is not supported")
+      case (ColumnKind.Timestamp, _) =>
+        throw new IllegalArgumentException("Timestamp is not supported")
       case _ =>
         throw new IllegalArgumentException(s"${field.name} stores $cell, expected ${field.kind}")
 

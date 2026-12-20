@@ -620,6 +620,8 @@ private[scarlet] object WideWindow:
           Validity.pack(length, row => present(row)),
           length,
         )
+      case other =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def intDefault(default: Option[ColumnLiteral]): Option[Int] = default match
     case Some(ColumnLiteral.Int32(value)) => Some(value)

@@ -412,6 +412,8 @@ private[scarlet] object SpillStore:
     case _: Float32Column => ()
     case _: BoolColumn => ()
     case _: DecimalColumn => ()
+    case other =>
+      throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
     val trimmed = if (name.endsWith(".tmp")) then name.dropRight(4) else name
@@ -533,6 +535,8 @@ private[columnar] object SpillLayout:
     case LogicalType.Decimal(precision, scale) =>
       DecimalRules.check(precision, scale)
       DecimalTag | (precision << 8) | (scale << 16)
+    case LogicalType.Date | LogicalType.Timestamp =>
+      throw new IllegalArgumentException(s"$logicalType is not supported")
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag
@@ -652,6 +656,8 @@ private[columnar] object SpillCodec:
       case decimal: DecimalColumn =>
         writeValidity(channel, crc, decimal.validity, decimal.length) +
           writeLongs(channel, crc, decimal.values, decimal.length)
+      case other =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every

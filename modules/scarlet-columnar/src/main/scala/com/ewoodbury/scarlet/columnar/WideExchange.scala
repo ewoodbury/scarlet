@@ -131,4 +131,5 @@ private[scarlet] object WideExchange:
           LogicalType.Float32 | LogicalType.Bool =>
         true
       case LogicalType.Decimal(_, _) => true
+      case LogicalType.Date | LogicalType.Timestamp => false
     }

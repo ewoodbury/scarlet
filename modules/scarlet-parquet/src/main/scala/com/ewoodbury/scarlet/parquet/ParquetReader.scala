@@ -133,6 +133,8 @@ object ParquetReader:
     case ColumnKind.Bool => "Bool"
     case ColumnKind.Utf8 => "Utf8"
     case ColumnKind.Float32 => "Float32"
+    case ColumnKind.Date => "Date"
+    case ColumnKind.Timestamp => "Timestamp"
 
   /** The leaf indices to read, in projection order; names must exist and not repeat. */
   private def projected(

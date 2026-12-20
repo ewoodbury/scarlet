@@ -104,6 +104,10 @@ private[io] object FieldConverter:
               builder.add(NumberCodecs.decimal(bytes, from, until, precision, scale)),
           ),
         )
+      case ColumnKind.Date =>
+        throw new IllegalArgumentException("Date is not supported")
+      case ColumnKind.Timestamp =>
+        throw new IllegalArgumentException("Timestamp is not supported")
 
   private def of(
       name: String,

@@ -442,6 +442,8 @@ private[scarlet] object ColumnBatches:
         )
       case decimal: DecimalColumn =>
         DecimalColumn.slice(decimal, start, length)
+      case other =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def append(columns: Vector[Column], total: Int, memo: DictionaryMemo): Column =
     columns.headOption match
@@ -459,6 +461,8 @@ private[scarlet] object ColumnBatches:
         appendUtf8(columns.collect { case column: DictUtf8Column => column }, total, memo)
       case Some(first: DecimalColumn) =>
         appendDecimal(columns.collect { case column: DecimalColumn => column }, total, first)
+      case Some(other) =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 
@@ -804,3 +808,5 @@ private[scarlet] object ColumnBatches:
         DictUtf8Column.of(source.dictionary, codes, validity, count)
       case source: DecimalColumn =>
         DecimalColumn.gather(source, rows, count, capacity)
+      case other =>
+        throw new IllegalArgumentException(s"${other.logicalType} is not supported")

@@ -116,6 +116,8 @@ private[sql] object SqlScalar:
     case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, 0L)
+    case ColumnKind.Date | ColumnKind.Timestamp =>
+      throw ScarletFailure.classified(s"$kind is not supported")
 
   private def native(row: WideRow): ColumnLiteral = row.cells match
     case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
