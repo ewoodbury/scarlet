@@ -20,6 +20,15 @@ import scala.concurrent.duration.FiniteDuration
  *   - `columnarPath` is the path the planner chose for the plan the action ran: `true` when the
  *     columnar lowering accepted it, `false` when the plan runs on rows. It is the same decision
  *     `explain` reports, not a trace of kernels that ran after a mid-execution fallback.
+ *   - `queryId` identifies the run: the query context's job id, in decimal. It is the id the
+ *     public [[QueryMetricsListener]] events report for the same run. `""` when a metrics value
+ *     was built without a query context.
+ *   - `inputRows` is the rows present in the plan's source partitions when the run started: the
+ *     sum across every leaf source, so a join counts both sides. `-1` when the run did not count
+ *     input rows.
+ *   - `fallbackCount` is the number of columnar kernels that refused at run time and the run fell
+ *     back to rows — the mid-execution fallbacks `columnarPath` does not trace. A plan the planner
+ *     routed to rows from the start contributes zero here; `columnarPath` is `false` for it.
  */
 final case class ExecutionMetrics(
     wallTime: FiniteDuration,
@@ -29,4 +38,7 @@ final case class ExecutionMetrics(
     spillByteCount: Long,
     publishedBatches: Long,
     columnarPath: Boolean,
+    queryId: String = "",
+    inputRows: Long = -1L,
+    fallbackCount: Int = 0,
 )

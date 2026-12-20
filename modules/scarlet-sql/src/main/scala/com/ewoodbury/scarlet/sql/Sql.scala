@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.api.{DistCollection, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.{Plan, QueryOptions, WideRow}
 
 /** A converted statement. A scalar carries the plan the aggregate read. */
@@ -35,8 +35,11 @@ object Sql:
   /**
    * Like [[run]], but the binding runs under per-query `options` — a memory limit, spill caps, a
    * timeout, and a cooperative cancellation token. A scalar aggregate this computes sees the
-   * options; a row result's later action must carry its own options, since the binding ends when
-   * this returns.
+   * options. The returned row result retains them: its later no-options actions — `collect()`,
+   * `count()`, `collectMeasured()`, `countMeasured()`, and the other actions on that collection —
+   * run under the same options, unless the action is given explicit options, which override.
+   * Retention follows the plan instance: a later transformation returns a new collection over a
+   * new plan and does not retain, and [[explain]] runs nothing, so options never change it.
    */
   def run(
       statement: String,
@@ -44,10 +47,16 @@ object Sql:
       options: QueryOptions,
   ): SqlResult =
     require(statement.nonEmpty, "sql must not be empty")
-    QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
+    val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
+    result match
+      case SqlResult.Rows(rows) =>
+        RetainedQueryOptions.attach(rows.plan, options)
+        result
+      case scalar => scalar
 
   /**
-   * Like [[run]] with per-query `options`, under `engine`'s conf and runtime.
+   * Like [[run]] with per-query `options`, under `engine`'s conf and runtime. The row result
+   * retains `options` as the options-taking [[run]] does.
    */
   def run(
       engine: ScarletEngine,

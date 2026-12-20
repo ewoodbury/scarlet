@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
@@ -151,6 +151,23 @@ private[scarlet] final class QueryContext private (
 
   /** Dedicated sink for an explicit context, if this query has one. */
   private[execution] def dedicatedMetrics: Option[MetricsSink] = dedicated
+
+  /** This query's id as a decimal string — the id the public metrics listeners report. */
+  val queryId: String = jobId.toLong.toString
+
+  private val fallbacks = new AtomicInteger(0)
+
+  /**
+   * Columnar kernels this query's run refused at run time and fell back to rows. A plan the
+   * planner routed to rows from the start is not counted here; the metrics report the planner's
+   * choice separately.
+   */
+  def fallbackCount: Int = fallbacks.get()
+
+  /** Records one runtime fallback to the row path and tells the public listeners. */
+  private[execution] def noteFallback(reason: String): Unit =
+    val _ = fallbacks.incrementAndGet()
+    QueryMetricsListeners.notifyFallback(queryId, reason)
 
   /** Policy from the current [[conf]]. Used for row-scheduler submissions from this context. */
   def retryPolicy: RetryPolicy = conf.retryPolicy
