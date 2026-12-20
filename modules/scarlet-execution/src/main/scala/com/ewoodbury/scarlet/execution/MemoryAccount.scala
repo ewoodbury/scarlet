@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.MemoryLimitExceededException
 
 /**
@@ -40,16 +42,24 @@ private[scarlet] final class MemoryAccount(
 
   /** True when spill is on and adding `estimate` would pass the budget. */
   def shouldSpill(estimate: Long): Boolean =
-    enabled && usedBytes + math.max(estimate, 0L) > budgetBytes
+    enabled && saturatingAdd(usedBytes, math.max(estimate, 0L)) > budgetBytes
 
   def reserve(bytes: Long): Long =
     val add = math.max(bytes, 0L)
-    val now = used.addAndGet(add)
-    val _ = high.updateAndGet(current => if now > current then now else current)
+    val next = reserveLoop(used.get(), add)
+    val _ = high.updateAndGet(water => if next > water then next else water)
+    next
+
+  // A reservation refused by the limit leaves `used` and `highWater` exactly as they were: the
+  // limit check runs before the compare-and-set, and the exception still names the would-be total.
+  @tailrec
+  private def reserveLoop(current: Long, add: Long): Long =
+    val next = saturatingAdd(current, add)
     limitOf() match
-      case Some(limit) if now > limit =>
-        throw new MemoryLimitExceededException(limit, now)
-      case _ => now
+      case Some(limit) if next > limit => throw new MemoryLimitExceededException(limit, next)
+      case _ =>
+        if used.compareAndSet(current, next) then next
+        else reserveLoop(used.get(), add)
 
   def release(bytes: Long): Long =
     val sub = math.max(bytes, 0L)
@@ -58,6 +68,11 @@ private[scarlet] final class MemoryAccount(
   def reset(): Unit =
     used.set(0L)
     high.set(0L)
+
+  /** Sums two non-negative byte counts, clamping at Long.MaxValue instead of wrapping. */
+  private def saturatingAdd(left: Long, right: Long): Long =
+    val sum = left + right
+    if sum < 0 then Long.MaxValue else sum
 
   def withReservation[A](bytes: Long)(body: => A): A =
     val _ = reserve(bytes)

@@ -72,8 +72,9 @@ class TestMemoryAccount extends AnyFlatSpec with Matchers:
     failed.getMessage should include("120")
     failed.getMessage should include("100")
     failed shouldBe a[NonRetryable]
-    // The failing reservation stands in the account; release clears it like any other state.
-    limited.usedBytes shouldBe 120L
+    // A refused reservation leaves the account exactly as it was; the exception still names the
+    // would-be total (120) even though nothing was added.
+    limited.usedBytes shouldBe 60L
     limited.reset()
     limited.usedBytes shouldBe 0L
   }
@@ -81,4 +82,40 @@ class TestMemoryAccount extends AnyFlatSpec with Matchers:
   it should "let a reservation down to exactly the limit through" in {
     val limited = MemoryAccount(() => 10L, () => false, () => Some(100L))
     limited.reserve(100L) shouldBe 100L
+  }
+
+  it should "leave the account unchanged after a refusal, including through withReservation" in {
+    val limited = MemoryAccount(() => 10L, () => false, () => Some(100L))
+    limited.reserve(60L)
+    val _ = intercept[MemoryLimitExceededException] {
+      limited.withReservation(60L)(42)
+    }
+    limited.usedBytes shouldBe 60L
+    limited.highWaterBytes shouldBe 60L
+    // A later reservation on the same account still works after the refusal.
+    limited.reserve(40L) shouldBe 100L
+    limited.usedBytes shouldBe 100L
+    limited.highWaterBytes shouldBe 100L
+  }
+
+  it should "treat a negative reservation as zero and saturate near Long.MaxValue" in {
+    val account = MemoryAccount(() => 10L, () => true, () => None)
+    account.reserve(-5L) shouldBe 0L
+    account.usedBytes shouldBe 0L
+    account.reserve(Long.MaxValue - 5L) shouldBe Long.MaxValue - 5L
+    // The next add saturates at Long.MaxValue instead of wrapping negative.
+    account.reserve(10L) shouldBe Long.MaxValue
+    account.usedBytes shouldBe Long.MaxValue
+    account.highWaterBytes shouldBe Long.MaxValue
+    account.shouldSpill(1L) shouldBe true
+  }
+
+  it should "saturate the whole account at Long.MaxValue without a limit" in {
+    val account = MemoryAccount(() => 10L, () => true, () => None)
+    account.reserve(Long.MaxValue) shouldBe Long.MaxValue
+    account.reserve(1L) shouldBe Long.MaxValue
+    account.usedBytes shouldBe Long.MaxValue
+    account.highWaterBytes shouldBe Long.MaxValue
+    account.release(Long.MaxValue)
+    account.usedBytes shouldBe 0L
   }

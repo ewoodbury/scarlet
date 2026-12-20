@@ -262,7 +262,9 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val batches = Vector(empty, empty)
     val memory = StringRankSplit.sortAndSplit(batches, partitions = 3, parallelism = 1)
 
-    withConf(-1L, batchSize = 1) { dir =>
+    // A negative spill budget is now rejected at ScarletConf construction; for empty input the
+    // rows == 0 guard takes the in-memory path at any budget, so the pinned behavior is unchanged.
+    withConf(0L, batchSize = 1) { dir =>
       val spilled =
         StringRankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
       val absent =
@@ -395,17 +397,15 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   }
 
   "a store that fails to open" should "not record a directory" in {
-    val rows = Vector(BatchCodec.stringIntPairs(Seq("a" -> 1)))
-
-    withConf(0L, batchSize = 1, fanIn = 2, maxFiles = 0) { dir =>
+    // `spillMaxFiles = 0` is now rejected at ScarletConf construction, and `QueryOptions` always
+    // rejected it, so no valid configuration can fail the query's own store open; the store's
+    // guard, its message, and its no-record behavior are pinned directly instead.
+    withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val caught = intercept[IllegalArgumentException] {
-        val _ =
-          StringRankSplitRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, ScarletConf.get)
+        val _ = SpillStore.open(dir, 0, SpillStore.DefaultMaxBytes)
       }
 
       caught.getMessage should include("maxFiles must be > 0")
-      StringRankSplitRuns.lastDirectoryForTest shouldBe ""
-      StringRankSplitRuns.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     }
   }

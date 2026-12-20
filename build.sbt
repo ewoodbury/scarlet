@@ -135,6 +135,9 @@ lazy val `scarlet-api` = (project in file("modules/scarlet-api"))
   .settings(
     name := "scarlet-api",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.api"
+    ),
   )
   .dependsOn(`scarlet-core`)
 
@@ -143,6 +146,9 @@ lazy val `scarlet-core` = (project in file("modules/scarlet-core"))
   .settings(
     name := "scarlet-core",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.core"
+    ),
   )
 
 // Runtime SPI (RunnableTask, TaskScheduler, ExecutorBackend, Partitioner, ShuffleService)
@@ -150,6 +156,9 @@ lazy val `scarlet-runtime` = (project in file("modules/scarlet-runtime"))
   .settings(
     name := "scarlet-runtime",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.runtime"
+    ),
   )
   .dependsOn(`scarlet-core`)
 
@@ -158,6 +167,9 @@ lazy val `scarlet-execution` = (project in file("modules/scarlet-execution"))
   .settings(
     name := "scarlet-execution",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.execution"
+    ),
   )
   .dependsOn(`scarlet-api`, `scarlet-core`, `scarlet-runtime`, `scarlet-columnar`)
 
@@ -167,6 +179,9 @@ lazy val `scarlet-columnar` = (project in file("modules/scarlet-columnar"))
   .settings(
     name := "scarlet-columnar",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.columnar"
+    ),
   )
   .dependsOn(`scarlet-core`)
 
@@ -175,6 +190,9 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
   .settings(
     name := "scarlet-sql",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.sql"
+    ),
     libraryDependencies += "com.github.jsqlparser" % "jsqlparser" % "5.3",
   )
   .dependsOn(`scarlet-api`, `scarlet-columnar`)
@@ -185,6 +203,9 @@ lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
   .settings(
     name := "scarlet-io",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.io"
+    ),
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
@@ -196,6 +217,9 @@ lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
   .settings(
     name := "scarlet-parquet",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.parquet"
+    ),
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
@@ -280,6 +304,9 @@ lazy val scarlet = (project in file("modules/scarlet"))
   .settings(
     name := "scarlet",
     commonSettings,
+    Compile / packageBin / packageOptions += Package.ManifestAttributes(
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet"
+    ),
   )
   .dependsOn(`scarlet-api`, `scarlet-sql`, `scarlet-execution`)
 

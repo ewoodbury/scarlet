@@ -35,6 +35,70 @@ class TestScarletConf extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     caught.getMessage should include("spillFanIn must be >= 2, got 1")
   }
 
+  it should "reject non-positive sizes at construction" in {
+    rejectsConf("defaultShufflePartitions must be > 0, got 0") {
+      ScarletConf(defaultShufflePartitions = 0)
+    }
+    rejectsConf("threadPoolSize must be > 0, got 0") {
+      ScarletConf(threadPoolSize = 0)
+    }
+    rejectsConf("sortSamplePerPartition must be > 0, got 0") {
+      ScarletConf(sortSamplePerPartition = 0)
+    }
+    rejectsConf("sortMaxSample must be > 0, got 0") {
+      ScarletConf(sortMaxSample = 0)
+    }
+    rejectsConf("columnarBatchSize must be > 0, got 0") {
+      ScarletConf(columnarBatchSize = 0)
+    }
+    rejectsConf("spillMaxFiles must be > 0, got 0") {
+      ScarletConf(spillMaxFiles = 0)
+    }
+    rejectsConf("spillMaxBytes must be > 0, got 0") {
+      ScarletConf(spillMaxBytes = 0L)
+    }
+  }
+
+  it should "reject negative budgets and retry settings" in {
+    rejectsConf("broadcastJoinThreshold must be >= 0, got -1") {
+      ScarletConf(broadcastJoinThreshold = -1L)
+    }
+    rejectsConf("broadcastBuildBudgetBytes must be >= 0, got -1") {
+      ScarletConf(broadcastBuildBudgetBytes = -1L)
+    }
+    rejectsConf("maxTaskRetries must be >= 0, got -1") {
+      ScarletConf(maxTaskRetries = -1)
+    }
+    rejectsConf("baseRetryDelayMs must be >= 0, got -1") {
+      ScarletConf(baseRetryDelayMs = -1L)
+    }
+    rejectsConf("maxRetryDelayMs must be >= 0, got -1") {
+      ScarletConf(maxRetryDelayMs = -1L)
+    }
+    rejectsConf("spillBudgetBytes must be >= 0, got -1") {
+      ScarletConf(spillBudgetBytes = -1L)
+    }
+  }
+
+  it should "accept the zero values existing tests rely on" in {
+    val zeroed = ScarletConf(
+      spillBudgetBytes = 0L,
+      broadcastJoinThreshold = 0L,
+      maxTaskRetries = 0,
+    )
+
+    zeroed.spillBudgetBytes shouldBe 0L
+    zeroed.broadcastJoinThreshold shouldBe 0L
+    zeroed.maxTaskRetries shouldBe 0
+  }
+
+  it should "re-run validation when a copy changes a field" in {
+    val caught = intercept[IllegalArgumentException] {
+      val _ = ScarletConf().copy(threadPoolSize = 0)
+    }
+    caught.getMessage should include("threadPoolSize must be > 0, got 0")
+  }
+
   it should "keep the lowering trace off unless the value is 1" in {
     ScarletConf().traceLowering shouldBe false
     ScarletConf.traceEnabled(None) shouldBe false
@@ -93,5 +157,12 @@ class TestScarletConf extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
     defaultConf.baseRetryDelayMs should be > 0L
     defaultConf.maxRetryDelayMs should be >= defaultConf.baseRetryDelayMs
+  }
+
+  private def rejectsConf(message: String)(body: => ScarletConf): Unit = {
+    val caught = intercept[IllegalArgumentException] {
+      val _ = body
+    }
+    caught.getMessage should include(message)
   }
 }
