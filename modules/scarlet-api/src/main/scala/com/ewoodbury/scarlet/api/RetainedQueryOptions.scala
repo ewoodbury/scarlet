@@ -1,7 +1,9 @@
 package com.ewoodbury.scarlet.api
 
-import java.lang.ref.WeakReference
-import java.util.{Collections, WeakHashMap}
+import java.lang.ref.{ReferenceQueue, WeakReference}
+import java.util.concurrent.ConcurrentHashMap
+
+import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.{Plan, QueryOptions}
 
@@ -12,34 +14,60 @@ import com.ewoodbury.scarlet.core.{Plan, QueryOptions}
  * `Sql.run` with options attaches them to the plan of the row result it returns, so that
  * collection's later no-options actions run under the same options. The attachment is keyed by the
  * plan instance's identity — two structurally equal plans from two runs keep separate attachments
- * — and it holds the plan weakly: an attachment dies with the plan it keys. A plan's
- * transformations build new plans and do not retain; options passed to an action override.
+ * — and it holds the plan weakly: an attachment dies when the plan is collected, never while the
+ * plan is still reachable. A plan's transformations build new plans and do not retain; options
+ * passed to an action override.
  */
 private[scarlet] object RetainedQueryOptions:
 
-  private val retained: java.util.Map[IdentityKey, QueryOptions] =
-    Collections.synchronizedMap(new WeakHashMap[IdentityKey, QueryOptions]())
+  private val queue = new ReferenceQueue[Plan[?]]()
+  private val retained = new ConcurrentHashMap[IdentityKey, QueryOptions]()
 
   /** Attaches `options` to this exact plan instance, replacing any earlier attachment of it. */
   def attach(plan: Plan[?], options: QueryOptions): Unit =
-    val _ = retained.put(new IdentityKey(plan), options)
+    expunge()
+    val _ = retained.put(new StoredKey(plan, queue), options)
 
   /** The options retained for this exact plan instance, when there are any. */
   def find(plan: Plan[?]): Option[QueryOptions] =
-    Option(retained.get(new IdentityKey(plan)))
+    expunge()
+    Option(retained.get(new LookupKey(plan)))
+
+  @tailrec
+  private def expunge(): Unit =
+    Option(queue.poll()) match
+      case Some(stale) =>
+        val _ = retained.remove(stale)
+        expunge()
+      case None => ()
 
   /**
-   * A weak map key that follows its referent's identity: a cleared key matches nothing, and the
-   * weak map purges it lazily like any weak entry. The two warts are suppressed because the
-   * identity contract needs this exact `equals`/`hashCode` shape; `GroupList.Key` does the same.
+   * Identity-keyed map key with a cached hash code so expunging a cleared `StoredKey` still finds
+   * its bucket and matches via `this eq that`. The two warts are suppressed because the identity
+   * contract needs this exact `equals`/`hashCode` shape; `GroupList.Key` does the same.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Any"))
-  private final class IdentityKey(plan: Plan[?]) extends WeakReference[Plan[?]](plan):
+  private sealed trait IdentityKey:
+    def referentOption: Option[Plan[?]]
+    val identityHash: Int
 
     override def equals(other: Any): Boolean =
       other match
-        case that: IdentityKey => Option(this.get()).exists(here => here eq that.get())
+        case that: IdentityKey =>
+          (this eq that) || (for
+            here <- this.referentOption
+            there <- that.referentOption
+          yield here eq there).getOrElse(false)
         case _ => false
 
-    override def hashCode(): Int =
-      Option(this.get()).fold(0)(referent => System.identityHashCode(referent))
+    override def hashCode(): Int = identityHash
+
+  private final class StoredKey(plan: Plan[?], refQueue: ReferenceQueue[Plan[?]])
+      extends WeakReference[Plan[?]](plan, refQueue)
+      with IdentityKey:
+    val identityHash: Int = System.identityHashCode(plan)
+    def referentOption: Option[Plan[?]] = Option(get())
+
+  private final class LookupKey(plan: Plan[?]) extends IdentityKey:
+    val identityHash: Int = System.identityHashCode(plan)
+    def referentOption: Option[Plan[?]] = Some(plan)

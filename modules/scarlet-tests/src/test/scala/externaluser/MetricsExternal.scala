@@ -200,3 +200,9 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     val _ = sales.collectMeasured()
     listener.events.isEmpty shouldBe true
   }
+
+  test("retained SQL options survive garbage collection while the collection is reachable") {
+    val rows = cancelledRows
+    System.gc()
+    an[CancellationException] should be thrownBy rows.collect()
+  }
