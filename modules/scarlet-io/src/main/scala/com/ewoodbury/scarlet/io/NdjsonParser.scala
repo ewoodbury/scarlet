@@ -1,0 +1,246 @@
+package com.ewoodbury.scarlet.io
+
+import com.ewoodbury.scarlet.core.ColumnField
+
+/**
+ * One NDJSON line's worth of parsing. A line must be exactly one JSON object; each key is looked
+ * up in the schema once, a projected key's scalar value is parsed straight into its column
+ * builder, an unprojected or unknown key's value is skipped (nested objects and arrays included),
+ * and a projected key that never appears is a null. A nested value under a projected key is
+ * refused with a clear message, as is a scalar of the wrong kind, a duplicate projected key, or
+ * trailing text.
+ *
+ * Strings unescape `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX` (two of the latter
+ * form a surrogate pair). Numbers follow the strict JSON shape: no leading `+`, no leading zeros,
+ * digits on both sides of a point, an exponent with digits. A raw control character inside a
+ * string is refused.
+ *
+ * The mutable state is the scan itself: the current line, its position, and the record number for
+ * error text.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private[io] final class NdjsonParser(
+    schema: Vector[ColumnField],
+    builders: Array[Option[ColumnBuilder]],
+):
+  private val ordinals: Map[String, Int] =
+    schema.zipWithIndex.map { (field, index) => (field.name, index) }.toMap
+
+  private var line: String = ""
+  private var at = 0
+  private var lineNo = 0
+  private val seen = new Array[Boolean](schema.size)
+
+  def parse(next: String, number: Int): Unit =
+    line = next
+    lineNo = number
+    java.util.Arrays.fill(seen, false)
+    at = 0
+    skipSpaces()
+    if charAt() != '{' then fail("a record must be one JSON object")
+    at += 1
+    var done = false
+    var afterValue = false
+    while !done do
+      skipSpaces()
+      charAt() match
+        case '}' =>
+          at += 1
+          done = true
+        case ',' if afterValue =>
+          at += 1
+          afterValue = false
+        case '"' if !afterValue =>
+          val key = parseString()
+          skipSpaces()
+          if charAt() != ':' then fail(s"expected ':' after key '$key'")
+          at += 1
+          valueOf(key)
+          afterValue = true
+        case other => fail(s"expected a key or the end of the object, found '$other'")
+    skipSpaces()
+    if at < line.length then fail("trailing text after the JSON object")
+    schema.indices.foreach { index =>
+      builders(index) match
+        case Some(builder) if !seen(index) => builder.addAbsent()
+        case _ => ()
+    }
+
+  private def valueOf(key: String): Unit =
+    ordinals.get(key) match
+      case None => skipValue()
+      case Some(ordinal) =>
+        builders(ordinal) match
+          case None => skipValue()
+          case Some(builder) =>
+            if seen(ordinal) then fail(s"duplicate key '$key'")
+            seen(ordinal) = true
+            scalarValue(key, builder)
+
+  /** The value of a projected key, parsed into its builder for the column's kind. */
+  private def scalarValue(key: String, builder: ColumnBuilder): Unit =
+    charAt() match
+      case 'n' =>
+        word("null")
+        builder.addAbsent()
+      case 't' =>
+        word("true")
+        boolValue(key, builder, true)
+      case 'f' =>
+        word("false")
+        boolValue(key, builder, false)
+      case '"' =>
+        val text = parseString()
+        builder match
+          case utf8: Utf8Builder => utf8.add(text)
+          case _ => refuse(key, "a string", builder)
+      case '{' | '[' =>
+        fail(s"column '$key' is nested JSON, which Scarlet does not read")
+      case c if c == '-' || c.isDigit =>
+        val start = at
+        while at < line.length && isNumberChar(line.charAt(at)) do at += 1
+        val stop = at
+        if !NumberCodecs.jsonNumberShape(line, start, stop) then
+          fail(s"column '$key' is not a JSON number: ${line.substring(start, stop)}")
+        numberValue(key, builder, start, stop)
+      case other => fail(s"unexpected value '${escapeFor(other)}' for key '$key'")
+
+  private def boolValue(key: String, builder: ColumnBuilder, value: Boolean): Unit =
+    builder match
+      case typed: BoolBuilder => typed.add(value)
+      case _ => refuse(key, "a boolean", builder)
+
+  private def numberValue(
+      key: String,
+      builder: ColumnBuilder,
+      start: Int,
+      stop: Int,
+  ): Unit =
+    builder match
+      case typed: Int32Builder =>
+        typed.add(NumberCodecs.int32(line, start, stop))
+      case typed: Int64Builder =>
+        typed.add(NumberCodecs.int64(line, start, stop))
+      case typed: Float64Builder =>
+        typed.add(NumberCodecs.double(line, start, stop))
+      case typed: Float32Builder =>
+        typed.add(NumberCodecs.float(line, start, stop))
+      case typed: DecimalBuilder =>
+        typed.add(NumberCodecs.decimal(line, start, stop, typed.precision, typed.scale))
+      case _ => refuse(key, "a number", builder)
+
+  private def refuse(key: String, found: String, builder: ColumnBuilder): Unit =
+    fail(s"column '$key' is ${builder.field.kind}, found $found")
+
+  /** Skips one value of any shape, including nested objects and arrays. */
+  private def skipValue(): Unit =
+    charAt() match
+      case '"' =>
+        at += 1
+        var done = false
+        while !done do
+          val c = charAt()
+          at += 1
+          c match
+            case '"' => done = true
+            case '\\' => at += 1
+            case _ => ()
+      case '{' | '[' =>
+        var depth = 1
+        at += 1
+        while depth > 0 do
+          val c = charAt()
+          at += 1
+          c match
+            case '{' | '[' => depth += 1
+            case '}' | ']' => depth -= 1
+            case '"' =>
+              var done = false
+              while !done do
+                val inner = charAt()
+                at += 1
+                inner match
+                  case '"' => done = true
+                  case '\\' => at += 1
+                  case _ => ()
+            case _ => ()
+      case 't' => word("true")
+      case 'f' => word("false")
+      case 'n' => word("null")
+      case c if c.isDigit || c == '-' || c == '+' =>
+        while at < line.length && isNumberChar(line.charAt(at)) do at += 1
+      case other => fail(s"unexpected value '${escapeFor(other)}'")
+
+  private def word(expected: String): Unit =
+    if line.startsWith(expected, at) then at += expected.length
+    else fail(s"expected '$expected'")
+
+  // Unescaping needs one growable buffer per string; the result is copied out at the end.
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def parseString(): String =
+    if charAt() != '"' then fail("expected a quoted string")
+    at += 1
+    val out = StringBuilder()
+    var done = false
+    while !done do
+      val c = charAt()
+      at += 1
+      c match
+        case '"' => done = true
+        case '\\' => unescape(out)
+        case other =>
+          if other < ' ' then fail(s"control character ${other.toInt} inside a string")
+          out += other
+    out.toString
+
+  // The unescaped characters go into the caller's buffer, built under parseString's suppression.
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  private def unescape(out: StringBuilder): Unit =
+    val c = charAt()
+    at += 1
+    c match
+      case '"' => out += '"'
+      case '\\' => out += '\\'
+      case '/' => out += '/'
+      case 'b' => out += '\b'
+      case 'f' => out += '\f'
+      case 'n' => out += '\n'
+      case 'r' => out += '\r'
+      case 't' => out += '\t'
+      case 'u' =>
+        var code = 0
+        var index = 0
+        while index < 4 do
+          val digit = charAt()
+          at += 1
+          if !isHexDigit(digit) then fail(s"invalid unicode escape '$digit'")
+          code = code * 16 + Character.digit(digit, 16)
+          index += 1
+        out += code.toChar
+      case other => fail(s"invalid escape '\\$other'")
+
+  private def isHexDigit(c: Char): Boolean =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+  private def isNumberChar(c: Char): Boolean =
+    c.isDigit || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E'
+
+  private def skipSpaces(): Unit =
+    while at < line.length && isSpace(line.charAt(at)) do at += 1
+
+  private def isSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+  private def charAt(): Char =
+    if at >= line.length then fail("unexpected end of the record")
+    line.charAt(at)
+
+  private def escapeFor(c: Char): String =
+    if c == '"' || c == '\\' || c < ' ' then
+      val code = c.toInt
+      val high = Character.forDigit((code >> 4) & 0x0f, 16)
+      val low = Character.forDigit(code & 0x0f, 16)
+      "\\u00" + high + low
+    else c.toString
+
+  private def fail(message: String): Nothing =
+    throw new IllegalArgumentException(s"line $lineNo: $message")
