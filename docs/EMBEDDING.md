@@ -21,7 +21,7 @@ transforms are on the collection:
 
 ```scala
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.WideRow
+import com.ewoodbury.scarlet.core.{WideInput, WideRow}
 
 val numbers: DistCollection[WideRow] = DistCollection.ofColumns(
   Vector(
@@ -104,8 +104,9 @@ QueryOptions.using(options) {
 }
 ```
 
-The same options object is accepted by `collect`, `count`, `collectColumns`, `openColumns`, and
-`Sql.run`.
+The same options object is accepted by `collect`, `count`, `openColumns`, and
+`Sql.run`. `collectColumns` has no options overload; `QueryOptions.using(options)`
+around it applies the options instead.
 
 ## Memory limits and configuration
 
@@ -129,8 +130,8 @@ directory is `ScarletConf.spillDirectory` when set, otherwise
 ## Custom runtime
 
 `ScarletRuntime` is the process-default runtime facade: `ScarletRuntime.get` reads the active
-components and `ScarletRuntime.set` installs new ones (`modules/scarlet-runtime/src/main/scala/com/
-ewoodbury/scarlet/runtime/ScarletRuntime.scala:73`, `:78`). The components are a
+components and `ScarletRuntime.set` installs new ones (`modules/scarlet-runtime/src/main/scala/com/ewoodbury/scarlet/runtime/ScarletRuntime.scala:73`,
+`:78`). The components are a
 `TaskScheduler`, a `ShuffleService`, a `Partitioner`, a `BroadcastService`, and a
 `MorselExecutor` — SPI traits an embedder may implement
 (`RuntimeComponents`, `ScarletRuntime.scala:54`).
