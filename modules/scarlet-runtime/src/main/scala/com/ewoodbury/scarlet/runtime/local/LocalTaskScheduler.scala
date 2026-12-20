@@ -21,28 +21,29 @@ import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
  * that task, then restored. [[shutdown]] stops accepting work and waits for the workers to exit.
  * After the wait times out, leftover queued tasks are cancelled so a blocked [[submit]] fails
  * instead of hanging. A worker that shuts the same pool down does not wait for itself.
+ *
+ * [[LocalTaskScheduler.wrap]] builds the same scheduler over a pool the caller provides and keeps:
+ * that scheduler never shuts the caller's pool down.
  */
-final class LocalTaskScheduler(
+final class LocalTaskScheduler private (
     parallelism: Int,
-    daemon: Boolean = true,
-    namePrefix: String = "scarlet-task-",
+    pool: ExecutorService,
+    ownsPool: Boolean,
 ) extends TaskScheduler:
+
+  /**
+   * Builds the owned fixed pool. Daemon workers by default, so a missed [[shutdown]] cannot pin
+   * the host JVM.
+   */
+  def this(parallelism: Int, daemon: Boolean = true, namePrefix: String = "scarlet-task-") =
+    this(
+      parallelism,
+      LocalTaskScheduler.fixedPool(parallelism, daemon, namePrefix),
+      ownsPool = true,
+    )
 
   private val logger =
     ScarletLogger.named("com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler")
-
-  // The process-wide compatibility scheduler uses daemon workers so they do not keep the JVM
-  // alive. An owned instance may use non-daemon workers so a missed [[shutdown]] is visible.
-  private val pool: ExecutorService =
-    Executors.newFixedThreadPool(
-      parallelism,
-      (runnable: Runnable) => {
-        val thread =
-          new Thread(runnable, s"$namePrefix${LocalTaskScheduler.threadIds.incrementAndGet()}")
-        thread.setDaemon(daemon)
-        thread
-      },
-    )
 
   private val onPool = new ThreadLocal[java.lang.Boolean]:
     override def initialValue(): java.lang.Boolean = java.lang.Boolean.FALSE
@@ -99,34 +100,63 @@ final class LocalTaskScheduler(
     futures.map(future => LocalTaskScheduler.await(future))
   }
 
-  /** Stops accepting tasks and waits for workers to exit. */
+  /**
+   * Stops accepting tasks and waits for workers to exit. A scheduler wrapped around a
+   * caller-provided pool leaves that pool running.
+   */
   def shutdown(): Unit = shutdown(30, TimeUnit.SECONDS)
 
   /**
    * Stops accepting tasks and waits up to `timeout` for workers to exit. After that, queued work
    * is cancelled so a blocked [[submit]] fails rather than hanging. A call from a worker of this
-   * pool shuts the pool down and returns without waiting for itself.
+   * pool shuts the pool down and returns without waiting for itself. A scheduler wrapped around a
+   * caller-provided pool ([[LocalTaskScheduler.wrap]]) never touches that pool.
    */
-  private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit = {
-    if onPool.get().booleanValue then pool.shutdown()
-    else
-      pool.shutdown()
-      val finished =
-        try pool.awaitTermination(timeout, unit)
-        catch
-          case _: InterruptedException =>
-            Thread.currentThread().interrupt()
-            false
-      if !finished then
-        pool.shutdownNow().asScala.foreach {
-          case future: RunnableFuture[?] =>
-            val _ = future.cancel(false)
-          case _ => ()
-        }
-  }
+  private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit =
+    if ownsPool then
+      if onPool.get().booleanValue then pool.shutdown()
+      else
+        pool.shutdown()
+        val finished =
+          try pool.awaitTermination(timeout, unit)
+          catch
+            case _: InterruptedException =>
+              Thread.currentThread().interrupt()
+              false
+        if !finished then
+          pool.shutdownNow().asScala.foreach {
+            case future: RunnableFuture[?] =>
+              val _ = future.cancel(false)
+            case _ => ()
+          }
 
 object LocalTaskScheduler:
   private val threadIds = new AtomicInteger(0)
+
+  // The process-wide compatibility scheduler uses daemon workers so they do not keep the JVM
+  // alive. An owned instance may use non-daemon workers so a missed [[shutdown]] is visible.
+  private def fixedPool(parallelism: Int, daemon: Boolean, namePrefix: String): ExecutorService =
+    Executors.newFixedThreadPool(
+      parallelism,
+      (runnable: Runnable) => {
+        val thread =
+          new Thread(runnable, s"$namePrefix${LocalTaskScheduler.threadIds.incrementAndGet()}")
+        thread.setDaemon(daemon)
+        thread
+      },
+    )
+
+  /**
+   * Builds a scheduler over a pool the caller provides and keeps. The scheduler never shuts that
+   * pool down, so closing the [[com.ewoodbury.scarlet.runtime.ScarletRuntime.RuntimeComponents]]
+   * around it leaves the host's pool running. `parallelism` appears in log lines only.
+   */
+  private[scarlet] def wrap(pool: ExecutorService): LocalTaskScheduler =
+    new LocalTaskScheduler(
+      Runtime.getRuntime.availableProcessors,
+      pool,
+      ownsPool = false,
+    )
 
   private def await[B](future: Future[Partition[B]]): Partition[B] =
     try future.get()
