@@ -10,10 +10,14 @@ tagged or published.
 - Scarlet is a single-node data processing engine for Scala 3, inspired by Spark's execution
   model: lazy immutable datasets, shuffle-based wide transformations, vectorized column
   kernels, and SQL over the same plans. (PR #955, merged as `03dec9fc`.)
-- One relational tree (`Rel`), one planner, one runner: the typed and wide Scala API and the
-  SQL frontend all build `Plan` trees that go through the one rewrite engine, and plans the
-  columnar path does not accept run on the row path instead of failing. (PR #953, merged;
-  described in PR #955, merged as `03dec9fc`.)
+- One relational tree (`Rel`), one physical columnar planner/executor for the shapes it accepts,
+  and a row fallback (`RowBoundary` and the row stage engine) for plans it refuses, including
+  arbitrary Scala lambdas: the typed and wide Scala API and the SQL frontend all build `Plan`
+  trees that go through the one rewrite engine, and refused plans run on rows instead of failing.
+  (PR #953, merged; described in PR #955, merged as `03dec9fc`.)
+- JVM good-citizen lifecycle and spill cleanup: caller-owned pools can wrap the local task
+  scheduler, worker and shutdown behavior is pinned, and spill files are cleaned up after success
+  and failure. (PR #974, merged as `a1c1a9b3`.)
 
 ### Public API
 
@@ -32,6 +36,18 @@ tagged or published.
   compare, one join, and a short group (PR #450), int/long sort with limit (PR #451),
   string-key groups (PR #452), and distinct counts (PR #453), all merged; the group-by and
   `count(*)` quickstarts are documented by PR #955, merged as `03dec9fc`.
+- `QueryOptions` bounds one query with memory limits, spill caps, a timeout, and cooperative
+  cancellation on `collect`, `count`, and the SQL entry points without changing process
+  defaults. (PR #977, merged as `7f02bda1`.)
+- Public `explain()` for typed, wide, and SQL plans plus measured `collectMeasured` and
+  `countMeasured` actions returning per-run `ExecutionMetrics`. (PR #978, merged as `3308a34f`.)
+- Public API surface narrowed to the documented and SPI closure: public top-level declarations
+  went from 315 to 91, with `ShuffleId`, `PartitionId`, and `BroadcastId` kept public for the SPI
+  traits. (PR #976, merged as `876a731d`.)
+- Optional `scarlet-io` module (not in the umbrella artifact) adds streaming CSV and NDJSON
+  readers and writers with projection, schema inference, and `AutoCloseable` batches. (PR #979,
+  merged as `0976b791`.)
+- Optional streaming Parquet (`scarlet-parquet`) is upcoming work and is not yet on `main`.
 
 ### Performance
 
@@ -69,6 +85,10 @@ tagged or published.
   modules. (PR #956, merged as `13d4563c`.)
 - JDK 17 bytecode: `-release:17` in the common settings, so jars built on CI's JDK 25 carry
   JDK 17 classfiles (major version 61). (PR #956, merged as `13d4563c`.)
+- `CONTRIBUTING.md` and `SECURITY.md` added, the README gained a sourced performance section,
+  and the stale `AGENTS.md` wart line was fixed. (PR #975, merged as `28659b35`.)
+- `DistCollection.scala` split into package-private traits and helpers to bring it under the
+  1,200-line cap with no public API change. (PR #980, merged as `db398def`.)
 
 ### Known limitations
 
