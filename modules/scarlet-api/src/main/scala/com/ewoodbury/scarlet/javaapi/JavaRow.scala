@@ -1,0 +1,40 @@
+package com.ewoodbury.scarlet.javaapi
+
+import com.ewoodbury.scarlet.core.{Cell, WideRow}
+
+/**
+ * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
+ * Java type — `Integer` (Int32), `Long` (Int64), `Double` (Float64), `Float` (Float32), `Boolean`
+ * (Bool), `String` (Utf8), `Long` (Decimal, unscaled), and `null` for a null cell.
+ */
+final class JavaRow private[javaapi] (row: WideRow):
+
+  /** The number of columns in this row. */
+  def columnCount(): Int =
+    row.cells.length
+
+  /**
+   * The cells in column order, boxed as described in the class comment. A decimal value is its
+   * unscaled `Long`. The array is a fresh copy; modifying it does not affect this row.
+   */
+  // The Null suppression is the boundary itself: a null cell is Java null in an Object[].
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def values(): Array[Object] =
+    val cells = row.cells
+    val out = new Array[Object](cells.length)
+    cells.iterator.zipWithIndex.foreach { (cell, index) =>
+      out(index) = box(cell)
+    }
+    out
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def box(cell: Cell): Object =
+    cell match
+      case Cell.Int32(value) => Integer.valueOf(value)
+      case Cell.Int64(value) => java.lang.Long.valueOf(value)
+      case Cell.Float64(value) => java.lang.Double.valueOf(value)
+      case Cell.Float32(value) => java.lang.Float.valueOf(value)
+      case Cell.Bool(value) => java.lang.Boolean.valueOf(value)
+      case Cell.Utf8(value) => value
+      case Cell.Decimal(_, _, value) => java.lang.Long.valueOf(value)
+      case Cell.Null => null
