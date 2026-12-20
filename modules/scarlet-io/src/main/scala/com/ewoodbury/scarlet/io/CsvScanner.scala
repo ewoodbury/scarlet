@@ -77,6 +77,7 @@ private[io] final class CsvScanner(
   private def parseRecord(sink: Int => Unit): Boolean =
     fieldLen = 0
     var quoted = false
+    var afterQuote = false
     var fieldPending = false
     var anyContent = false
     var recordDone = false
@@ -99,13 +100,16 @@ private[io] final class CsvScanner(
             if peekByte() == '"' then
               val _ = nextByte()
               append('"'.toInt)
-            else quoted = false
+            else
+              quoted = false
+              afterQuote = true
           else
             append(b)
             anyContent = true
         else if b == delimiter then
           endField(sink)
           fieldPending = false
+          afterQuote = false
           anyContent = true
         else if b == '\n' then
           if anyContent then
@@ -122,6 +126,12 @@ private[io] final class CsvScanner(
             fieldPending = false
             line += 1
             recordDone = true
+        else if afterQuote then
+          // Only a delimiter, CR, LF, or end of input may follow a closing quote; anything
+          // else — text, whitespace, another quote — is a parse error, not field content.
+          throw new IllegalArgumentException(
+            s"line $currentLine: unexpected text after the closing quote",
+          )
         else if b == '"' && fieldLen == 0 && !fieldPending then
           quoted = true
           fieldPending = true

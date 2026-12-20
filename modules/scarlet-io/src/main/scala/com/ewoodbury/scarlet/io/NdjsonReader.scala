@@ -90,7 +90,13 @@ object NdjsonReader:
     new NdjsonBatches(open(in), parser, plan, chunkRows)
 
   private def open(in: InputStream): BufferedReader =
-    new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+    val reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+    // One leading UTF-8 BOM is stripped, matching CsvScanner's byte-level BOM skip; a BOM
+    // elsewhere stays data. mark/reset puts a non-BOM first character back.
+    reader.mark(2)
+    val first = reader.read()
+    if first != -1 && first != '\uFEFF' then reader.reset()
+    reader
 
   private[io] def inputsOf(plan: NdjsonSchema.Plan): Vector[WideInput] =
     plan.order.map { index =>

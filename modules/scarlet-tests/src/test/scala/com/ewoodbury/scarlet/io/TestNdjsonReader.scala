@@ -244,6 +244,49 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     thrown.getMessage should include("does not fit precision 18")
   }
 
+  it should "report a numeric conversion failure with the line and the column" in {
+    val text = "{\"id\":1}\n{\"id\":2}\n{\"id\":2147483648}\n"
+    val thrown = the[IllegalArgumentException] thrownBy read(text, schema)
+    thrown.getMessage shouldBe "line 3, column 'id': 2147483648: outside the Int32 range"
+  }
+
+  it should "report Int64 overflow and too many digits with the line and the column" in {
+    val longs = Vector(ColumnField("big", ColumnKind.Int64))
+    val overflow = the[IllegalArgumentException] thrownBy
+      read("{\"big\":9223372036854775808}\n", longs)
+    overflow.getMessage shouldBe "line 1, column 'big': 9223372036854775808: outside the Int64 range"
+    val digits = the[IllegalArgumentException] thrownBy
+      read("{\"big\":12345678901234567890}\n", longs)
+    digits.getMessage shouldBe "line 1, column 'big': 12345678901234567890: too many digits"
+  }
+
+  it should "report a decimal precision failure with the line and the column" in {
+    val decimals = Vector(ColumnField("d", ColumnKind.Decimal(6, 2)))
+    val thrown = the[IllegalArgumentException] thrownBy read("{\"d\":123456.78}\n", decimals)
+    thrown.getMessage shouldBe "line 1, column 'd': 123456.78: does not fit precision 6"
+  }
+
+  it should "strip one leading UTF-8 BOM for read and batches, and keep a BOM elsewhere as data" in {
+    val bytes = Array[Byte](0xef.toByte, 0xbb.toByte, 0xbf.toByte) ++
+      basic.getBytes(StandardCharsets.UTF_8)
+    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bytes), schema, 1, None)) shouldBe Vector(
+      Vector(Cell.Int32(1), Cell.Float64(1.5), Cell.Utf8("ada"), Cell.Bool(true)),
+      Vector(Cell.Int32(2), Cell.Float64(2.5), Cell.Utf8("bob"), Cell.Bool(false)),
+    )
+    val iterator = NdjsonReader.batches(new ByteArrayInputStream(bytes), schema, 1, None)
+    iterator.next().size shouldBe schema.size
+    iterator.hasNext shouldBe true
+    iterator.next().size shouldBe schema.size
+    iterator.hasNext shouldBe false
+    val bomOnly = Array[Byte](0xef.toByte, 0xbb.toByte, 0xbf.toByte)
+    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bomOnly), schema, 1, None)) shouldBe
+      Vector.empty[Vector[Cell]]
+    NdjsonReader.batches(new ByteArrayInputStream(bomOnly), schema, 4, None).hasNext shouldBe false
+    // A BOM elsewhere stays data: after the opening brace it is not a key, so the record fails.
+    val embedded = the[IllegalArgumentException] thrownBy read("{\uFEFF\"id\":1}\n", schema)
+    embedded.getMessage should include("line 1")
+  }
+
   private def read(
       text: String,
       table: Vector[ColumnField],
