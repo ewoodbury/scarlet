@@ -242,7 +242,8 @@ private[sql] object SqlIn:
       case _: NullValue => None
       case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
       case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
-      case number: DoubleValue if kind != ColumnKind.Float64 => SqlConvert.unsupported(number)
+      case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
+        SqlConvert.unsupported(number)
       case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) =>
         SqlConvert.unsupported(text)
       case _ =>
@@ -251,9 +252,10 @@ private[sql] object SqlIn:
           case _ => SqlConvert.unsupported(item)
 
   private def refusedNumber(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Decimal(_, _) =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Decimal(_, _) =>
       false
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Float32 => true
+    case ColumnKind.Bool | ColumnKind.Utf8 => true
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
@@ -268,12 +270,11 @@ private[sql] object SqlIn:
       case ColumnKind.Int32 => ColumnLiteral.Int32s(values.map(int32Of))
       case ColumnKind.Int64 => ColumnLiteral.Int64s(values.map(int64Of))
       case ColumnKind.Float64 => ColumnLiteral.Float64s(values.map(doubleOf))
+      case ColumnKind.Float32 => ColumnLiteral.Float32s(values.map(float32Of))
       case ColumnKind.Bool => ColumnLiteral.Bools(values.map(boolOf))
       case ColumnKind.Utf8 => ColumnLiteral.Utf8s(values.map(textOf))
       case ColumnKind.Decimal(precision, scale) =>
         ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
-      case ColumnKind.Float32 =>
-        throw ScarletFailure.classified("Eq on Float32 is not supported")
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value
@@ -286,6 +287,10 @@ private[sql] object SqlIn:
   private def doubleOf(literal: ColumnLiteral): Double = literal match
     case ColumnLiteral.Float64(value) => value
     case other => throw ScarletFailure.classified(s"$other is not a double")
+
+  private def float32Of(literal: ColumnLiteral): Float = literal match
+    case ColumnLiteral.Float32(value) => value
+    case other => throw ScarletFailure.classified(s"$other is not a float32")
 
   private def boolOf(literal: ColumnLiteral): Boolean = literal match
     case ColumnLiteral.Bool(value) => value

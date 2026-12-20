@@ -70,7 +70,8 @@ private[scarlet] object BatchFold:
 
   private def scalar(value: ColumnLiteral): Option[ColumnLiteral] = value match
     case _: ColumnLiteral.Int32s | _: ColumnLiteral.Int64s | _: ColumnLiteral.Float64s |
-        _: ColumnLiteral.Bools | _: ColumnLiteral.Utf8s | _: ColumnLiteral.Decimals =>
+        _: ColumnLiteral.Float32s | _: ColumnLiteral.Bools | _: ColumnLiteral.Utf8s |
+        _: ColumnLiteral.Decimals =>
       None
     case other => Some(other)
 
@@ -86,6 +87,7 @@ private[scarlet] object BatchFold:
       case ColumnLiteral.Int32(number) => Int32Column.of(Array(number), valid, 1)
       case ColumnLiteral.Int64(number) => Int64Column.of(Array(number), valid, 1)
       case ColumnLiteral.Float64(number) => Float64Column.of(Array(number), valid, 1)
+      case ColumnLiteral.Float32(number) => Float32Column.of(Array(number), valid, 1)
       case ColumnLiteral.Bool(flag) =>
         val byte: Byte = if flag then 1.toByte else 0.toByte
         BoolColumn.of(Array(byte), valid, 1)
@@ -95,15 +97,17 @@ private[scarlet] object BatchFold:
         require(text != null, "a string literal must not be null")
         DictUtf8Column.allValid(Array(text))
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
-          ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
+          ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   private def literalOf(cell: Cell): Option[ColumnLiteral] = cell match
     case Cell.Int32(value) => Some(ColumnLiteral.Int32(value))
     case Cell.Int64(value) => Some(ColumnLiteral.Int64(value))
     case Cell.Float64(value) => Some(ColumnLiteral.Float64(value))
+    case Cell.Float32(value) => Some(ColumnLiteral.Float32(value))
     case Cell.Bool(value) => Some(ColumnLiteral.Bool(value))
     case Cell.Decimal(precision, scale, value) =>
       Some(ColumnLiteral.Decimal(precision, scale, value))
     case Cell.Utf8(value) => Some(ColumnLiteral.Utf8(value))
-    case Cell.Null | Cell.Float32(_) => None
+    case Cell.Null => None
