@@ -665,7 +665,11 @@ private[sql] object SqlGroup:
   ): (SqlConvert.Frame, Int) =
     relation(expr) match
       case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
-      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+      case None =>
+        SqlConvert.unwrap(expr) match
+          case _: net.sf.jsqlparser.expression.JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+          case other => SqlConvert.unsupported(other)
 
   private def oneBool(
       op: CompareOp,
@@ -717,7 +721,11 @@ private[sql] object SqlGroup:
   ): SqlConvert.Frame =
     relation(expr) match
       case Some((op, left, right)) => oneCompare(op, left, right, frame, pre, at, expr)
-      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+      case None =>
+        SqlConvert.unwrap(expr) match
+          case _: net.sf.jsqlparser.expression.JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+          case other => SqlConvert.unsupported(other)
 
   private def relation(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match

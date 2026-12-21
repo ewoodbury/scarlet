@@ -456,6 +456,8 @@ private object SqlConvert:
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
+          case _: JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in GROUP BY")
           case extract: ExtractExpression => SqlExpr.extractOf(extract, frame)
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
@@ -489,6 +491,8 @@ private object SqlConvert:
     rightFrame.bind(op(left, right))
 
   private def keyLeaf(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
+    case _: JdbcParameter =>
+      throw ScarletFailure.unsupported("a sql parameter is not supported in a GROUP BY key")
     case column: Column =>
       val ordinal = columnOrdinal(frame, column)
       kindAt(frame, ordinal) match
@@ -732,7 +736,11 @@ private object SqlConvert:
       .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
 
   private[sql] def unsupported(node: AnyRef): Nothing =
-    throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
+    node match
+      case _: JdbcParameter =>
+        throw ScarletFailure.unsupported("a sql parameter is not supported in this position")
+      case _ =>
+        throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:

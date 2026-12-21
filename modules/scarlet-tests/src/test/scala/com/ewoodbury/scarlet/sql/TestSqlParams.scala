@@ -113,6 +113,16 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
     }
 
+  private def unsupportedError(sql: String, params: Seq[SqlParam], message: String): Unit =
+    paths.foreach { (optimize, columnar) =>
+      EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
+      val thrown = the[IllegalArgumentException] thrownBy runRows(sql, params)
+      withClue(s"optimize=$optimize columnar=$columnar $sql") {
+        thrown.getMessage shouldBe message
+        thrown shouldBe a[ScarletUnsupportedFailure]
+      }
+    }
+
   "a bound parameter" should "filter every supported kind" in {
     agree("select id from items where id = ?", Seq(SqlParam.Int(2)), ids(2))
     agree("select id from items where n = ?", Seq(SqlParam.Int(20)), ids(2))
@@ -300,6 +310,209 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
+  "LIMIT and OFFSET parameters" should "bind integer values and fixed indexes" in {
+    agree("select id from items order by id limit ?", Seq(SqlParam.Int(2)), ids(1, 2))
+    agree("select id from items order by id offset ?", Seq(SqlParam.Int(2)), ids(3, 4, 5))
+    agree(
+      "select id from items order by id limit ? offset ?",
+      Seq(SqlParam.Int(2), SqlParam.Int(1)),
+      ids(2, 3),
+    )
+    agree(
+      "select id from items order by id limit ?1 offset ?2",
+      Seq(SqlParam.Int(2), SqlParam.Int(1)),
+      ids(2, 3),
+    )
+    agree(
+      "select id from items order by id limit ?2 offset ?1",
+      Seq(SqlParam.Int(1), SqlParam.Int(2)),
+      ids(2, 3),
+    )
+    agree(
+      "select id from items order by id fetch first ? rows only",
+      Seq(SqlParam.Int(2)),
+      ids(1, 2),
+    )
+    agree(
+      "select id from items where id <= 3 union all select id from items where id >= 4 " +
+        "order by id limit ? offset ?",
+      Seq(SqlParam.Int(2), SqlParam.Int(1)),
+      ids(2, 3),
+    )
+  }
+
+  "bad LIMIT and OFFSET parameters" should "be user errors" in {
+    userError(
+      "select id from items limit ?",
+      Seq(SqlParam.Int(-1)),
+      "limit must not be negative",
+    )
+    userError(
+      "select id from items offset ?",
+      Seq(SqlParam.Int(-1)),
+      "offset must not be negative",
+    )
+    userError("select id from items limit ?", Seq(SqlParam.Null), "limit must not be null")
+    userError("select id from items offset ?", Seq(SqlParam.Null), "offset must not be null")
+    userError(
+      "select id from items limit ?",
+      Seq(SqlParam.Text("2")),
+      "limit must be an integer",
+    )
+    userError(
+      "select id from items limit ?",
+      Seq(SqlParam.Fractional(2.0)),
+      "limit must be an integer",
+    )
+    userError(
+      "select id from items offset ?",
+      Seq(SqlParam.Bool(true)),
+      "offset must be an integer",
+    )
+    userError(
+      "select id from items fetch first ? rows only",
+      Seq(SqlParam.Int(-1)),
+      "limit must not be negative",
+    )
+    unsupportedError(
+      "select id from items limit ?",
+      Seq(SqlParam.Int(Long.MaxValue)),
+      "Limit is not supported",
+    )
+  }
+
+  "unary minus parameters" should "bind integers, fractions, and nulls" in {
+    agree("select id from items where id = -?", Seq(SqlParam.Int(-3)), ids(3))
+    agree(
+      "select id, -? as neg from items where id <= 2 order by id",
+      Seq(SqlParam.Int(5)),
+      List(Vector(Cell.Int32(1), Cell.Int32(-5)), Vector(Cell.Int32(2), Cell.Int32(-5))),
+    )
+    agree("select id from items where f = -?", Seq(SqlParam.Fractional(-1.5)), ids(1, 3))
+    agree(
+      "select id from amounts where amount = -?",
+      Seq(SqlParam.Fractional(-1.5)),
+      ids(1, 3),
+      amountTables,
+    )
+    agree("select id from items where id = -?", Seq(SqlParam.Null), Nil)
+    agree(
+      "select id, -? as neg from items where id = 1",
+      Seq(SqlParam.Null),
+      List(Vector(Cell.Int32(1), Cell.Null)),
+    )
+    unsupportedError(
+      "select -? from items where id = 1",
+      Seq(SqlParam.Text("x")),
+      "unary - of a text parameter is not supported",
+    )
+  }
+
+  "COALESCE and NULLIF parameters" should "bind present, missing, and null values" in {
+    agree(
+      "select id, coalesce(label, ?) as x from items where id in (1, 5) order by id",
+      Seq(SqlParam.Text("fallback")),
+      List(Vector(Cell.Int32(1), Cell.Utf8("alice")), Vector(Cell.Int32(5), Cell.Utf8("fallback"))),
+    )
+    agree(
+      "select id, coalesce(?, label) as x from items where id in (1, 5) order by id",
+      Seq(SqlParam.Text("first")),
+      List(Vector(Cell.Int32(1), Cell.Utf8("first")), Vector(Cell.Int32(5), Cell.Utf8("first"))),
+    )
+    agree(
+      "select id, coalesce(label, ?) as x from items where id in (1, 5) order by id",
+      Seq(SqlParam.Null),
+      List(Vector(Cell.Int32(1), Cell.Utf8("alice")), Vector(Cell.Int32(5), Cell.Null)),
+    )
+    agree(
+      "select id, coalesce(?, label) as x from items where id in (1, 5) order by id",
+      Seq(SqlParam.Null),
+      List(Vector(Cell.Int32(1), Cell.Utf8("alice")), Vector(Cell.Int32(5), Cell.Null)),
+    )
+    agree(
+      "select id, coalesce(?, ?) as x from items where id = 1",
+      Seq(SqlParam.Null, SqlParam.Text("b")),
+      List(Vector(Cell.Int32(1), Cell.Utf8("b"))),
+    )
+    agree(
+      "select id, nullif(label, ?) as x from items where id in (1, 2) order by id",
+      Seq(SqlParam.Text("alice")),
+      List(Vector(Cell.Int32(1), Cell.Null), Vector(Cell.Int32(2), Cell.Utf8("bob"))),
+    )
+    agree(
+      "select id, nullif(label, ?) as x from items where id in (1, 2) order by id",
+      Seq(SqlParam.Null),
+      List(Vector(Cell.Int32(1), Cell.Utf8("alice")), Vector(Cell.Int32(2), Cell.Utf8("bob"))),
+    )
+    agree(
+      "select id, nullif(?, name) as x from items where id in (1, 2) order by id",
+      Seq(SqlParam.Text("alice")),
+      List(Vector(Cell.Int32(1), Cell.Null), Vector(Cell.Int32(2), Cell.Utf8("alice"))),
+    )
+    agree(
+      "select id, nullif(?, name) as x from items where id = 1",
+      Seq(SqlParam.Null),
+      List(Vector(Cell.Int32(1), Cell.Null)),
+    )
+    agree(
+      "select id, nullif(?, ?) as x from items where id = 1",
+      Seq(SqlParam.Text("a"), SqlParam.Text("b")),
+      List(Vector(Cell.Int32(1), Cell.Utf8("a"))),
+    )
+    agree(
+      "select id, nullif(id, ?) as x from items where id in (1, 2) order by id",
+      Seq(SqlParam.Int(1)),
+      List(Vector(Cell.Int32(1), Cell.Null), Vector(Cell.Int32(2), Cell.Int32(2))),
+    )
+    unsupportedError(
+      "select id, coalesce(?, ?) as x from items where id = 1",
+      Seq(SqlParam.Null, SqlParam.Null),
+      "Function is not supported",
+    )
+  }
+
+  "mixed placeholders" should "be rejected in either order" in {
+    val message = "a sql statement cannot mix ? and ?n parameters"
+    userError(
+      "select id from items where name = ? and id = ?2",
+      Seq(SqlParam.Text("alice"), SqlParam.Int(1)),
+      message,
+    )
+    userError(
+      "select id from items where id = ?2 and name = ?",
+      Seq(SqlParam.Text("alice"), SqlParam.Int(1)),
+      message,
+    )
+    agree(
+      "select id from items where name = ?1 and id = ?2",
+      Seq(SqlParam.Text("alice"), SqlParam.Int(1)),
+      ids(1),
+    )
+  }
+
+  "unsupported placeholder positions" should "name the construct" in {
+    unsupportedError(
+      "select id from items group by ?",
+      Seq(SqlParam.Int(1)),
+      "a sql parameter is not supported in GROUP BY",
+    )
+    unsupportedError(
+      "select id from items where ?",
+      Seq(SqlParam.Bool(true)),
+      "a sql parameter is not supported in a WHERE condition",
+    )
+    unsupportedError(
+      "select id from items where id = 1 or ?",
+      Seq(SqlParam.Bool(true)),
+      "a sql parameter is not supported as a boolean condition",
+    )
+    unsupportedError(
+      "select name, count(*) as c from items group by name having ?",
+      Seq(SqlParam.Bool(true)),
+      "a sql parameter is not supported in HAVING",
+    )
+  }
+
   "Sql.explain" should "show the same bound value on every call" in {
     val sql = "select id from items where name = ?"
     val params = Seq(SqlParam.Text(injection))
@@ -391,6 +604,22 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     }
     missing.getMessage shouldBe "sql parameters must not be null"
     missing shouldBe a[ScarletUserFailure]
+
+    params.clear()
+    val _ = params.add(Integer.valueOf(2))
+    val limited = JavaSql.run("select id from items order by id limit ?", javaTables, params)
+    limited.rows().toList.map(row => row.values().toList) shouldBe List(
+      List(Integer.valueOf(1)),
+      List(Integer.valueOf(2)),
+    )
+
+    params.clear()
+    val _ = params.add(null)
+    val badLimit = the[IllegalArgumentException] thrownBy {
+      JavaSql.run("select id from items limit ?", javaTables, params)
+    }
+    badLimit.getMessage shouldBe "limit must not be null"
+    badLimit shouldBe a[ScarletUserFailure]
 
     val described = JavaSql.explain(
       "select name from items where name = ?",
