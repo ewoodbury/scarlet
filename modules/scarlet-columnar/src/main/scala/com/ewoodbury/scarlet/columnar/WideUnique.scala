@@ -325,7 +325,10 @@ private[scarlet] object WideUnique:
 
   private def hashTyped(column: Column, row: Int): Int = column match
     case ints: Int32Column => ints.values(row)
+    case dates: DateColumn => dates.values(row)
     case longs: Int64Column => java.lang.Long.hashCode(longs.values(row))
+    case stamps: TimestampColumn => java.lang.Long.hashCode(stamps.values(row))
+    case times: TimeColumn => java.lang.Long.hashCode(times.values(row))
     case doubles: Float64Column =>
       java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(doubles.values(row)))
     case floats: Float32Column =>
@@ -353,7 +356,10 @@ private[scarlet] object WideUnique:
     else
       (a, b) match
         case (l: Int32Column, r: Int32Column) => l.values(leftRow) == r.values(rightRow)
+        case (l: DateColumn, r: DateColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: Int64Column, r: Int64Column) => l.values(leftRow) == r.values(rightRow)
+        case (l: TimestampColumn, r: TimestampColumn) => l.values(leftRow) == r.values(rightRow)
+        case (l: TimeColumn, r: TimeColumn) => l.values(leftRow) == r.values(rightRow)
         case (l: Float64Column, r: Float64Column) =>
           java.lang.Double.doubleToLongBits(l.values(leftRow)) ==
             java.lang.Double.doubleToLongBits(r.values(rightRow))

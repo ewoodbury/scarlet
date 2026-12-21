@@ -6,9 +6,10 @@ import com.ewoodbury.scarlet.core.*
  * Ranking and running-aggregate window over already-encoded wide batches, then one batch.
  *
  * Rows are ordered by the partition keys ascending, then the window keys, then the input index. A
- * null in a key orders after every present value, in both directions. `row_number` is the 1-based
- * offset in that partition. `rank` shares a number when the window keys compare equal and then
- * skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
+ * null in a key orders after every present value, in both directions. Date, timestamp, and time
+ * keys compare as their stored days or microseconds. `row_number` is the 1-based offset in that
+ * partition. `rank` shares a number when the window keys compare equal and then skips.
+ * `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
  * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
  * with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
  * preceding or following. A RANGE literal offset is a value distance on a single numeric ORDER BY
@@ -766,7 +767,11 @@ private[scarlet] object WideWindow:
     else
       val compared = column match
         case ints: Int32Column => Integer.compare(ints.values(left), ints.values(right))
+        case dates: DateColumn => Integer.compare(dates.values(left), dates.values(right))
         case longs: Int64Column => java.lang.Long.compare(longs.values(left), longs.values(right))
+        case stamps: TimestampColumn =>
+          java.lang.Long.compare(stamps.values(left), stamps.values(right))
+        case times: TimeColumn => java.lang.Long.compare(times.values(left), times.values(right))
         case reals: Float64Column =>
           java.lang.Double.compare(reals.values(left), reals.values(right))
         case texts: DictUtf8Column =>

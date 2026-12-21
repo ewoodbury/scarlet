@@ -18,9 +18,10 @@ import com.ewoodbury.scarlet.core.*
  * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
  * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
  * multiplicity, in left order. An ORDER BY expression is computed, then dropped from the output; a
- * bare integer is a 1-based output position. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH
- * TIES and a FETCH together with LIMIT are refused. A non-recursive `WITH` binds named selects
- * first. A scalar arm is one row of that long; names come from an alias or `count`.
+ * bare integer is a 1-based output position. Date, timestamp, and time columns order with the
+ * other comparable kinds. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH
+ * together with LIMIT are refused. A non-recursive `WITH` binds named selects first. A scalar arm
+ * is one row of that long; names come from an alias or `count`.
  */
 private[sql] object SqlUnion:
 
@@ -173,7 +174,7 @@ private[sql] object SqlUnion:
     SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
       case Some(
             ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-            ColumnKind.Decimal(_, _),
+            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time,
           ) =>
         (next, (ordinal, !element.isAsc))
       case _ => SqlConvert.unsupported(element)
