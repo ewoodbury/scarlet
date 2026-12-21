@@ -247,7 +247,7 @@ private[sql] object SqlIn:
       case text: StringValue
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
-        SqlConvert.unsupported(text)
+        throw ScarletFailure.classified(s"${text.getValue} is not ${kindPhrase(kind)}")
       case _ =>
         SqlExpr.typedLiteral(item, kind) match
           case Some(value) if value.kind == kind => Some(value)
@@ -260,6 +260,20 @@ private[sql] object SqlIn:
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
+
+  private def kindPhrase(kind: ColumnKind): String = kind match
+    case ColumnKind.Int32 => "an int"
+    case ColumnKind.Int64 => "a long"
+    case ColumnKind.Float64 => "a double"
+    case ColumnKind.Float32 => "a float32"
+    case ColumnKind.Bool => "a bool"
+    case ColumnKind.Utf8 => "a string"
+    case ColumnKind.Decimal(_, _) => "a decimal"
+    case ColumnKind.Date => "a date"
+    case ColumnKind.Timestamp => "a timestamp"
+    case ColumnKind.Time => "a time"
+    case ColumnKind.Binary => "a binary"
+    case ColumnKind.Uuid => "a uuid"
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
