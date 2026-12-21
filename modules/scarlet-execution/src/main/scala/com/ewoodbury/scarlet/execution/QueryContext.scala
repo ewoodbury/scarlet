@@ -206,9 +206,12 @@ private[scarlet] final class QueryContext private (
    * handle in `finally`.
    */
   private[execution] def startWatchdog(): Option[() => Unit] =
-    (options.timeout, token) match
-      case (Some(after), Some(fireToken)) => Some(QueryWatchdog.schedule(fireToken, after))
-      case _ => None
+    options.timeout match
+      case Some(after) =>
+        token match
+          case Some(fireToken) => Some(QueryWatchdog.schedule(fireToken, after))
+          case None => None
+      case None => None
 
 private[scarlet] object QueryContext:
 
@@ -308,54 +311,65 @@ private[scarlet] object QueryContext:
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
-    val started = System.nanoTime()
-    ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
+    val recordEnd = ScarletJfr.queryEndEnabled
+    val started = if recordEnd then System.nanoTime() else 0L
+    if ScarletJfr.queryStartEnabled then ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
     val result =
       try
         val watchdog = query.startWatchdog()
         try
-          QueryOptions.using(query.effectiveOptions) {
+          withOptions(query) {
             JobScope.using(query.jobId.toLong) {
               withMetrics(query) {
-                query.token.foreach(_.throwIfCancelled())
-                val outcome: Either[Throwable, A] =
-                  try Right[Throwable, A](body(query))
-                  catch case failed: Throwable => Left[Throwable, A](failed)
-                try query.release()
-                catch
-                  case released: Throwable =>
-                    outcome match
-                      case Left(failed) =>
-                        failed.addSuppressed(released)
-                      case Right(_) =>
-                        throw released
-                outcome match
-                  case Right(value) =>
-                    query.token.foreach(_.throwIfCancelled())
-                    value
-                  case Left(failed) => throw failed
+                checkToken(query)
+                val value =
+                  try body(query)
+                  catch
+                    case failed: Throwable =>
+                      try query.release()
+                      catch case released: Throwable => failed.addSuppressed(released)
+                      throw failed
+                query.release()
+                checkToken(query)
+                value
               }
             }
           }
-        finally watchdog.foreach(_.apply())
+        finally
+          watchdog match
+            case Some(cancel) => cancel()
+            case None => ()
       catch
         case failed: Throwable =>
-          ScarletJfr.queryEnd(
-            query.queryId,
-            query.jobId.toLong,
-            "failure",
-            System.nanoTime() - started,
-            query.fallbackCount,
-          )
+          if recordEnd then
+            ScarletJfr.queryEnd(
+              query.queryId,
+              query.jobId.toLong,
+              "failure",
+              System.nanoTime() - started,
+              query.fallbackCount,
+            )
           throw failed
-    ScarletJfr.queryEnd(
-      query.queryId,
-      query.jobId.toLong,
-      "success",
-      System.nanoTime() - started,
-      query.fallbackCount,
-    )
+    if recordEnd then
+      ScarletJfr.queryEnd(
+        query.queryId,
+        query.jobId.toLong,
+        "success",
+        System.nanoTime() - started,
+        query.fallbackCount,
+      )
     result
+
+  /** Binds the effective options unless the thread already holds that same instance. */
+  private def withOptions[A](query: QueryContext)(body: => A): A =
+    val effective = query.effectiveOptions
+    if QueryOptions.current eq effective then body
+    else QueryOptions.using(effective)(body)
+
+  private def checkToken(query: QueryContext): Unit =
+    query.token match
+      case Some(active) => active.throwIfCancelled()
+      case None => ()
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job
