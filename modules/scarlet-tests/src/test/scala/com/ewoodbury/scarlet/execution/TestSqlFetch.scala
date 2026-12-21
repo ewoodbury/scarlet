@@ -36,11 +36,11 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   }
 
   it should "name with ties" in {
-    refused("select id from ids order by id fetch first 3 rows with ties", "Fetch", tables)
+    refused("select id from ids order by id fetch first 3 rows with ties", "FETCH", tables)
   }
 
   it should "name a fetch together with a limit" in {
-    refused("select id from ids order by id limit 2 fetch first 3 rows only", "Fetch", tables)
+    refused("select id from ids order by id limit 2 fetch first 3 rows only", "FETCH", tables)
   }
 
   "a fetch after a union all" should "keep the first ordered rows" in {
@@ -64,7 +64,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   it should "name with ties" in {
     refused(
       "select id from ids union all select id from ids order by id fetch first 3 rows with ties",
-      "Fetch",
+      "FETCH",
       tables,
     )
   }
@@ -72,7 +72,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   it should "name a fetch together with a limit" in {
     refused(
       "select id from ids union all select id from ids order by id limit 2 fetch first 3 rows only",
-      "Fetch",
+      "FETCH",
       tables,
     )
   }

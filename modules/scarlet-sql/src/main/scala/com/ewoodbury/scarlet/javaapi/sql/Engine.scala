@@ -19,6 +19,16 @@ import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
  */
 final class Engine private (private val engine: ScarletEngine) extends AutoCloseable:
 
+  /**
+   * Parses `sql` once. Later [[PreparedQuery.run]] calls bind parameters without parsing again.
+   * Row actions on a result use this engine.
+   */
+  def prepare(sql: String): PreparedQuery =
+    new PreparedQuery(
+      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(engine.engine, sql),
+      Some(engine.engine),
+    )
+
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
   def sql(sql: String, tables: java.util.Map[String, Table]): QueryResult =
     Sql.run(engine, sql, tables)

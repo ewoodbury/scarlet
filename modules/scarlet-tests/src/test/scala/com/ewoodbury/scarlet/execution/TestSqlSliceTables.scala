@@ -57,7 +57,7 @@ class TestSqlSliceTables extends SqlStringFixture:
     )
     refusedAtCollect(
       "select ascii(w, 1) from codes",
-      "Function is not supported",
+      "that function is not supported",
       asciiCodes ++ asciiLongs,
     )
     refusedAtCollect(
@@ -142,7 +142,7 @@ class TestSqlSliceTables extends SqlStringFixture:
   "left a bad argument" should "name the kind or the function" in {
     refused("select left(k, 2) from ends", "left of Int32 is not supported", leftEnds)
     refused("select right(w, w) from ends", "right count of Utf8 is not supported", leftEnds)
-    refused("select left(w) from ends", "Function is not supported", leftEnds)
+    refused("select left(w) from ends", "that function is not supported", leftEnds)
   }
 
   private def leftEnds: Map[String, Dataset[Row]] =
@@ -228,7 +228,7 @@ class TestSqlSliceTables extends SqlStringFixture:
     )
     refusedAtCollect(
       "select lpad(w, n) from pads",
-      "Function is not supported",
+      "that function is not supported",
       padPads ++ padLongPads,
     )
     refusedAtCollect(
@@ -343,7 +343,11 @@ class TestSqlSliceTables extends SqlStringFixture:
       "repeat count of Utf8 is not supported",
       repeatRepeats,
     )
-    refusedAtCollect("select repeat(w) from repeats", "Function is not supported", repeatRepeats)
+    refusedAtCollect(
+      "select repeat(w) from repeats",
+      "that function is not supported",
+      repeatRepeats,
+    )
     refusedAtCollect(
       "select repeat('ab', 2147483647) from repeats",
       "repeat count of 2147483647",
@@ -466,7 +470,11 @@ class TestSqlSliceTables extends SqlStringFixture:
       splitParts,
     )
     refusedAtCollect("select split_part(w, d, 1.0) from parts", "split_part count of", splitParts)
-    refusedAtCollect("select split_part(w, d) from parts", "Function is not supported", splitParts)
+    refusedAtCollect(
+      "select split_part(w, d) from parts",
+      "that function is not supported",
+      splitParts,
+    )
   }
 
   private def splitParts: Map[String, Dataset[Row]] =
@@ -657,19 +665,19 @@ class TestSqlSliceTables extends SqlStringFixture:
   }
 
   "a missing from" should "name the function" in {
-    substringRefused("select substring(phone for 2) from customer", "Function")
+    substringRefused("select substring(phone for 2) from customer", "substring")
   }
 
   "a column bound" should "name the column" in {
-    substringRefused("select substring(phone from id for 2) from customer", "Column")
+    substringRefused("select substring(phone from id for 2) from customer", "a column")
   }
 
   "a start below 1" should "name the literal" in {
-    substringRefused("select substring(phone from 0 for 2) from customer", "LongValue")
+    substringRefused("select substring(phone from 0 for 2) from customer", "an integer")
   }
 
   "a negative length" should "name the sign" in {
-    substringRefused("select substring(phone from 1 for -1) from customer", "SignedExpression")
+    substringRefused("select substring(phone from 1 for -1) from customer", "a signed value")
   }
 
   "an int column" should "name the kind" in {

@@ -79,7 +79,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   it should "keep the refusal for a name that is not a key or aggregate" in {
     refused(
       "select dept, count(*) as c from dept group by dept having missing > 1",
-      "GreaterThan",
+      "that SQL syntax",
       Map("dept" -> departments),
     )
   }
@@ -174,7 +174,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "an aggregate alias" should "be refused" in {
-    refused("select count(*) as c from hits group by c", "Function", Map("hits" -> hits()))
+    refused("select count(*) as c from hits group by c", "that function", Map("hits" -> hits()))
   }
 
   "an ordinal" should "stay the select item" in {

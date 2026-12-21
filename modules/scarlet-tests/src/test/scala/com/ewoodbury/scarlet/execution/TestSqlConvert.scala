@@ -283,11 +283,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a decade extract" should "name the node" in {
-    named("select extract(decade from id) from tiny", "ExtractExpression")
+    named("select extract(decade from id) from tiny", "EXTRACT")
   }
 
   "a day truncation" should "name the node" in {
-    named("select date_trunc('day', id) from tiny", "StringValue")
+    named("select date_trunc('day', id) from tiny", "a string")
   }
 
   "a minute of an int" should "stay out" in {
@@ -336,7 +336,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a plain string" should "name the node" in {
-    named("select count(*) from tiny where id >= 'noon'", "StringValue")
+    named("select count(*) from tiny where id >= 'noon'", "a string")
   }
 
   "a date group key" should "compute one constant" in {
@@ -525,11 +525,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "distinct on" should "name the node" in {
-    named("select distinct on (id) id from tiny", "Distinct")
+    named("select distinct on (id) id from tiny", "DISTINCT")
   }
 
   "a scalar distinct" should "name the node" in {
-    named("select distinct count(*) from tiny", "Distinct")
+    named("select distinct count(*) from tiny", "DISTINCT")
   }
 
   "an offset" should "skip the first row" in {
@@ -545,11 +545,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a fetch" should "name the node" in {
-    named("select count(*) from tiny fetch first 1 row only", "Fetch")
+    named("select count(*) from tiny fetch first 1 row only", "FETCH")
   }
 
   "a top" should "name the node" in {
-    named("select top 1 count(*) from tiny", "Top")
+    named("select top 1 count(*) from tiny", "TOP")
   }
 
   "a left join" should "keep an unmatched row" in {
@@ -588,11 +588,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a right join" should "name the node" in {
-    named("select count(*) from tiny right join tiny on id = id", "Join")
+    named("select count(*) from tiny right join tiny on id = id", "JOIN")
   }
 
   "a full join" should "name the node" in {
-    named("select count(*) from tiny full join tiny on id = id", "Join")
+    named("select count(*) from tiny full join tiny on id = id", "JOIN")
   }
 
   "an exists" should "keep an order that has a late line" in {
@@ -764,11 +764,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "an ordered value" should "name the node" in {
-    named("select count(*) from tiny order by id", "OrderByElement")
+    named("select count(*) from tiny order by id", "ORDER BY")
   }
 
   "a limited value" should "name the node" in {
-    named("select count(*) from tiny limit 1", "Limit")
+    named("select count(*) from tiny limit 1", "LIMIT")
   }
 
   "a string order" should "count the rows below the literal" in {
@@ -865,7 +865,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a regex replace" should "name the node" in {
     refused(
       "select regexp_replace(SearchPhrase, 'a', 'b') from hits",
-      "Function",
+      "that function",
       Map("hits" -> phraseHits()),
     )
   }
@@ -927,11 +927,11 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "sum distinct" should "name the node" in {
-    named("select sum(distinct id) from tiny", "Function")
+    named("select sum(distinct id) from tiny", "that function")
   }
 
   "count distinct star" should "name the node" in {
-    named("select count(distinct *) from tiny", "Function")
+    named("select count(distinct *) from tiny", "that function")
   }
 
   "two distinct counts" should "be refused" in {

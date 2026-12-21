@@ -247,7 +247,7 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
         books,
       )
     }
-    thrown.getMessage should include("Between")
+    thrown.getMessage should include("BETWEEN")
   }
 
   private final case class Counted(result: Long, shape: String)
@@ -297,7 +297,7 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(sql, Map("tiny" -> scan(WideInput.ints("id", Array(0, 1, 2, 3, 4)))))
     }
-    thrown.getMessage should include("Between")
+    thrown.getMessage should include("BETWEEN")
 
   private def scan(columns: WideInput*): Dataset[Row] =
     Dataset.ofColumns(columns.toVector, 2)

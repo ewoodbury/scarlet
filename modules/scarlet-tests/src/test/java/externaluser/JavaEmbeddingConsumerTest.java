@@ -247,7 +247,7 @@ public final class JavaEmbeddingConsumerTest {
             } catch (IllegalArgumentException failed) {
                 check(failed instanceof ScarletUnsupportedException,
                         "an unsupported statement is a ScarletUnsupportedException");
-                checkEquals("Delete is not supported", failed.getMessage(),
+                checkEquals("DELETE is not supported", failed.getMessage(),
                         "unsupported-statement message");
             }
             QueryOptions tight = QueryOptions.builder()

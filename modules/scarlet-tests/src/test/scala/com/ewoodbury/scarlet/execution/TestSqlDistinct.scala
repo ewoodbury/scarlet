@@ -86,11 +86,11 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "distinct on" should "name the node" in {
-    refused("select distinct on (id) id from dups", "Distinct", tables)
+    refused("select distinct on (id) id from dups", "DISTINCT", tables)
   }
 
   "a select distinct ordered by a dropped column" should "name the node" in {
-    refused("select distinct id from pairs order by name", "OrderByElement", tables)
+    refused("select distinct id from pairs order by name", "ORDER BY", tables)
   }
 
   private def counted(

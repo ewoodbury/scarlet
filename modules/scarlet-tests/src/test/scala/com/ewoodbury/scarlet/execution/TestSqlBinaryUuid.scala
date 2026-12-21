@@ -167,22 +167,22 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     refused(
       "select k, cast(b as varchar) as txt from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       "select k, cast(u as varchar) as txt from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       "select k, cast(k as binary) as x from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       s"select k, cast('$uuid1' as uuid) as x from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
   }

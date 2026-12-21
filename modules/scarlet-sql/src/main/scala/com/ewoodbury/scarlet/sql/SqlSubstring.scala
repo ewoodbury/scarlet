@@ -4,7 +4,6 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
-import net.sf.jsqlparser.parser.CCJSqlParserUtil
 import net.sf.jsqlparser.statement.Statement
 
 import com.ewoodbury.scarlet.core.*
@@ -15,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
  * The FROM / FOR form, the comma form, and a missing length (FROM without FOR, or one start
  * argument) share [[ColumnExpr.Substr]]. Start is a 1-based literal at least 1. Length, when
  * present, is a non-negative literal. Both count UTF-16 code units. A missing length returns the
- * rest of the string. A start below 1, a negative length, a non-literal bound, or `substring(s FOR
- * n)` without FROM still names that node.
+ * rest of the string. A start below 1, a negative length, or a non-literal bound names that value.
+ * `substring(s FOR n)` without FROM says that substring has no FROM.
  */
 private[sql] object SqlSubstring:
 
@@ -35,11 +34,11 @@ private[sql] object SqlSubstring:
     if named == null then bindArgs(function, frame) else bindNamed(function, named, frame)
 
   def parse(statement: String): Statement =
-    try CCJSqlParserUtil.parse(statement)
+    try SqlParse.load(statement)
     catch
       case failed: net.sf.jsqlparser.JSQLParserException =>
         if fromMissing(statement) then
-          throw ScarletFailure.unsupported("Function is not supported", failed)
+          throw ScarletFailure.unsupported("substring without FROM is not supported", failed)
         else throw ScarletFailure.user(failed.getMessage, failed)
 
   private def bindNamed(
