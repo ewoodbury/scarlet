@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.IOException
+import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.WideInput
 
@@ -25,11 +25,14 @@ private[io] final class CsvBatches private[io] (
 
   private var pending: Option[Vector[WideInput]] = None
   private var closed = false
+  private var exhausted = false
 
   def hasNext: Boolean =
-    if closed then throw new IllegalStateException("the batch iterator is closed")
-    if pending.isEmpty then fill()
-    pending.isDefined
+    if exhausted then false
+    else if closed then throw new IllegalStateException("the batch iterator is closed")
+    else
+      if pending.isEmpty then fill()
+      pending.isDefined
 
   def next(): Vector[WideInput] =
     if !hasNext then throw new NoSuchElementException("no more batches")
@@ -50,11 +53,10 @@ private[io] final class CsvBatches private[io] (
     var rows = 0
     try while rows < chunkRows && scanner.readRecord() do rows += 1
     catch
-      case error: IOException =>
+      case NonFatal(error) =>
         close()
         throw error
-      case error: IllegalArgumentException =>
-        close()
-        throw error
-    if rows == 0 then close()
+    if rows == 0 then
+      exhausted = true
+      close()
     else pending = Some(builders.map(_.input).toVector)

@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
 import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 
 /**
  * PLAIN value encoding and decoding for the physical types this module maps: little-endian
@@ -88,23 +87,6 @@ private[parquet] object PlainCodecs:
     val out = ByteArrayOutputStream()
     int64(out, Array(value))
     out.toByteArray
-
-  def statDouble(value: Double): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    double(out, Array(value))
-    out.toByteArray
-
-  def statFloat(value: Float): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    float(out, Array(value))
-    out.toByteArray
-
-  def statBool(value: Boolean): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    bool(out, Array(value))
-    out.toByteArray
-
-  def statText(text: String): Array[Byte] = text.getBytes(StandardCharsets.UTF_8)
 
   // ----- decoding (reader side) -----
 

@@ -164,6 +164,8 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     control.getMessage should include("control character")
     val duplicate = the[IllegalArgumentException] thrownBy read("{\"id\":1,\"id\":2}\n", schema)
     duplicate.getMessage should include("duplicate key 'id'")
+    val trailingComma = the[IllegalArgumentException] thrownBy read("{\"id\":1,}\n", schema)
+    trailingComma.getMessage should include("trailing comma")
   }
 
   it should "project the selected columns in their own order" in {
@@ -205,6 +207,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val iterator = NdjsonReader.batches(stream, schema, 1, None)
     val chunks = Vector(iterator.next(), iterator.next())
     chunks.map(_.size) shouldBe Vector(4, 4)
+    iterator.hasNext shouldBe false
     iterator.hasNext shouldBe false
     stream.closes.get() shouldBe 1
   }

@@ -270,6 +270,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val chunks = Vector(iterator.next(), iterator.next())
     chunks.map(_.size) shouldBe Vector(4, 4)
     iterator.hasNext shouldBe false
+    iterator.hasNext shouldBe false
     stream.closes.get() shouldBe 1
     iterator.close()
     stream.closes.get() shouldBe 1
@@ -302,6 +303,20 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val stream = tracking("")
     val iterator = CsvReader.batches(stream, schema, 4, ',', hasHeader = true, None)
     iterator.hasNext shouldBe false
+    stream.closes.get() shouldBe 1
+  }
+
+  "the reader" should "close the stream when the buffer size is too small" in {
+    val stream = tracking(basic)
+    the[IllegalArgumentException] thrownBy CsvReader.readWithBuffer(
+      stream,
+      schema,
+      1,
+      ',',
+      hasHeader = true,
+      None,
+      bufferBytes = 8,
+    )
     stream.closes.get() shouldBe 1
   }
 

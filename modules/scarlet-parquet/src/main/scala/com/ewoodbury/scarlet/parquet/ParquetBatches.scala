@@ -51,12 +51,6 @@ private[parquet] final class ParquetBatches private[parquet] (
       val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
       try reader.readRowGroup(nextGroup, indices, buffers)
       catch
-        case error: java.io.IOException =>
-          close()
-          throw error
-        case error: IllegalArgumentException =>
-          close()
-          throw error
         case scala.util.control.NonFatal(error) =>
           // A malformed page can surface as a bounds or buffer error; still release the file.
           close()

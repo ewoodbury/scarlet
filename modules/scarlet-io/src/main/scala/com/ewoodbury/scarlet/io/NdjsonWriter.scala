@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, Row, UuidRule}
+import com.ewoodbury.scarlet.core.Row
 
 /**
  * Streaming NDJSON writer: the collection is collected in partition order and written one JSON
@@ -34,64 +34,25 @@ object NdjsonWriter:
       out: OutputStream,
   ): Unit =
     val writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))
+    val style = CellStyle(
+      nullText = "null",
+      plain = identity,
+      text = TextCodec.jsonString,
+      temporal = TextCodec.jsonString,
+      binary = TextCodec.jsonString,
+      uuid = TextCodec.jsonString,
+    )
     collection.collect().zipWithIndex.foreach { (row, index) =>
       writer.write("{")
       row.fields.zip(row.cells).zipWithIndex.foreach { case ((field, cell), column) =>
         if column > 0 then writer.write(",")
         writer.write(TextCodec.jsonString(field.name))
         writer.write(":")
-        writer.write(jsonCell(cell, index, column))
+        writer.write(CellText.format(cell, index, column, style, "JSON"))
       }
       writer.write("}")
       writer.write("\n")
     }
     writer.flush()
-
-  private def jsonCell(cell: Cell, row: Int, column: Int): String =
-    cell match
-      case Cell.Null => "null"
-      case Cell.Int32(value) => value.toString
-      case Cell.Int64(value) => value.toString
-      case Cell.Bool(value) => value.toString
-      case Cell.Float64(value) =>
-        requireFinite(value, "Float64", row, column)
-        value.toString
-      case Cell.Float32(value) =>
-        requireFinite(value, "Float32", row, column)
-        value.toString
-      case Cell.Utf8(value) => TextCodec.jsonString(value)
-      case Cell.Decimal(_, scale, value) => NumberCodecs.decimalString(scale, value)
-      case Cell.Date(days) =>
-        TextCodec.jsonString(temporalText("Date", row, column)(TemporalCodec.dayText(days)))
-      case Cell.Timestamp(micros) =>
-        TextCodec.jsonString(
-          temporalText("Timestamp", row, column)(TemporalCodec.microsText(micros)),
-        )
-      case Cell.Time(micros) =>
-        TextCodec.jsonString(temporalText("Time", row, column)(TemporalCodec.timeText(micros)))
-      case Cell.Binary(value) => TextCodec.jsonString(BinaryCodec.encode(value))
-      case Cell.Uuid(msb, lsb) => TextCodec.jsonString(UuidRule.format(msb, lsb))
-
-  private def temporalText(kind: String, row: Int, column: Int)(text: => String): String =
-    try text
-    catch
-      case error: IllegalArgumentException =>
-        throw new IllegalArgumentException(
-          s"row ${row + 1}, column ${column + 1}: a $kind value has no JSON form: " +
-            error.getMessage,
-          error,
-        )
-
-  private def requireFinite(value: Double, kind: String, row: Int, column: Int): Unit =
-    if value.isNaN || value.isInfinite then
-      throw new IllegalArgumentException(
-        s"row ${row + 1}, column ${column + 1}: a $kind value of $value has no JSON form",
-      )
-
-  private def requireFinite(value: Float, kind: String, row: Int, column: Int): Unit =
-    if value.isNaN || value.isInfinite then
-      throw new IllegalArgumentException(
-        s"row ${row + 1}, column ${column + 1}: a $kind value of $value has no JSON form",
-      )
 
 end NdjsonWriter

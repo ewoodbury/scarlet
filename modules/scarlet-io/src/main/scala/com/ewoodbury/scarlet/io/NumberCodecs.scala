@@ -85,27 +85,33 @@ private[io] object NumberCodecs:
 
   /** Parses an `Int32` from a byte span. `-` is the only sign; whitespace and `+` are refused. */
   def int32(bytes: Array[Byte], from: Int, until: Int): Int =
-    val value = signed(bytes, from, until, 19)
+    val value = signed(i => bytes(i) & 0xff, from, until, 19)
     if value < Int.MinValue.toLong || value > Int.MaxValue.toLong then
       throw new IllegalArgumentException("outside the Int32 range")
     value.toInt
 
   /** Parses an `Int64` from a byte span. `-` is the only sign; whitespace and `+` are refused. */
   def int64(bytes: Array[Byte], from: Int, until: Int): Long =
-    signed(bytes, from, until, 19)
+    signed(i => bytes(i) & 0xff, from, until, 19)
 
-  private def signed(bytes: Array[Byte], from: Int, until: Int, maxDigits: Int): Long =
+  private def signed(
+      at: Int => Int,
+      from: Int,
+      until: Int,
+      maxDigits: Int,
+  ): Long =
     var index = from
     var negative = false
-    if index < until && bytes(index) == '-' then
+    if index < until && at(index) == '-' then
       negative = true
       index += 1
     if index == until then throw new IllegalArgumentException("no digits")
     if until - index > maxDigits then throw new IllegalArgumentException("too many digits")
     var value = 0L
     while index < until do
-      val digit = bytes(index) - '0'
-      if digit < 0 || digit > 9 then throw new IllegalArgumentException("not a decimal digit")
+      val code = at(index)
+      if code < '0' || code > '9' then throw new IllegalArgumentException("not a decimal digit")
+      val digit = code - '0'
       if negative then
         // Negatives accumulate toward Long.MinValue, whose absolute value is not a Long.
         if value < (Long.MinValue + digit) / 10 then
@@ -123,28 +129,37 @@ private[io] object NumberCodecs:
    * scale (zero-padded on the right) but never longer; the result must fit the precision.
    */
   def decimal(bytes: Array[Byte], from: Int, until: Int, precision: Int, scale: Int): Long =
+    decimalSpan(i => bytes(i) & 0xff, from, until, precision, scale)
+
+  private def decimalSpan(
+      at: Int => Int,
+      from: Int,
+      until: Int,
+      precision: Int,
+      scale: Int,
+  ): Long =
     DecimalRules.check(precision, scale)
     var index = from
     var negative = false
-    if index < until && bytes(index) == '-' then
+    if index < until && at(index) == '-' then
       negative = true
       index += 1
     var whole = 0L
     var wholeDigits = 0
     try
-      while index < until && isDigit(bytes(index)) do
-        whole = Math.multiplyExact(whole, 10L) + (bytes(index) - '0')
+      while index < until && at(index) >= '0' && at(index) <= '9' do
+        whole = Math.multiplyExact(whole, 10L) + (at(index) - '0')
         wholeDigits += 1
         index += 1
       if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
       var value = Math.multiplyExact(whole, DecimalRules.pow10(scale))
-      if index < until && bytes(index) == '.' then
+      if index < until && at(index) == '.' then
         index += 1
         var fraction = 0L
         var fractionDigits = 0
-        while index < until && isDigit(bytes(index)) do
+        while index < until && at(index) >= '0' && at(index) <= '9' do
           if fractionDigits < scale then
-            fraction = fraction * 10 + (bytes(index) - '0')
+            fraction = fraction * 10 + (at(index) - '0')
             fractionDigits += 1
           else throw new IllegalArgumentException(s"more than $scale fractional digits")
           index += 1
@@ -170,37 +185,13 @@ private[io] object NumberCodecs:
 
   /** The char-span variants the NDJSON reader uses; the grammar is the same as the byte spans. */
   def int32(line: String, from: Int, until: Int): Int =
-    val value = signed(line, from, until, 19)
+    val value = signed(line.charAt, from, until, 19)
     if value < Int.MinValue.toLong || value > Int.MaxValue.toLong then
       throw new IllegalArgumentException("outside the Int32 range")
     value.toInt
 
   def int64(line: String, from: Int, until: Int): Long =
-    signed(line, from, until, 19)
-
-  private def signed(line: String, from: Int, until: Int, maxDigits: Int): Long =
-    var index = from
-    var negative = false
-    if index < until && line.charAt(index) == '-' then
-      negative = true
-      index += 1
-    if index == until then throw new IllegalArgumentException("no digits")
-    if until - index > maxDigits then throw new IllegalArgumentException("too many digits")
-    var value = 0L
-    while index < until do
-      val char = line.charAt(index)
-      if char < '0' || char > '9' then throw new IllegalArgumentException("not a decimal digit")
-      val digit = char - '0'
-      if negative then
-        if value < (Long.MinValue + digit) / 10 then
-          throw new IllegalArgumentException("outside the Int64 range")
-        value = value * 10 - digit
-      else
-        if value > (Long.MaxValue - digit) / 10 then
-          throw new IllegalArgumentException("outside the Int64 range")
-        value = value * 10 + digit
-      index += 1
-    value
+    signed(line.charAt, from, until, 19)
 
   def decimal(
       line: String,
@@ -209,42 +200,7 @@ private[io] object NumberCodecs:
       precision: Int,
       scale: Int,
   ): Long =
-    DecimalRules.check(precision, scale)
-    var index = from
-    var negative = false
-    if index < until && line.charAt(index) == '-' then
-      negative = true
-      index += 1
-    var whole = 0L
-    var wholeDigits = 0
-    try
-      while index < until && isDigit(line.charAt(index)) do
-        whole = Math.multiplyExact(whole, 10L) + (line.charAt(index) - '0')
-        wholeDigits += 1
-        index += 1
-      if wholeDigits == 0 then throw new IllegalArgumentException("no integer digits")
-      var value = Math.multiplyExact(whole, DecimalRules.pow10(scale))
-      if index < until && line.charAt(index) == '.' then
-        index += 1
-        var fraction = 0L
-        var fractionDigits = 0
-        while index < until && isDigit(line.charAt(index)) do
-          if fractionDigits < scale then
-            fraction = fraction * 10 + (line.charAt(index) - '0')
-            fractionDigits += 1
-          else throw new IllegalArgumentException(s"more than $scale fractional digits")
-          index += 1
-        while fractionDigits < scale do
-          fraction *= 10
-          fractionDigits += 1
-        value = Math.addExact(value, fraction)
-      if index != until then throw new IllegalArgumentException("trailing text")
-      if !DecimalRules.fits(value, precision) then
-        throw new IllegalArgumentException(s"does not fit precision $precision")
-      if negative then -value else value
-    catch
-      case _: ArithmeticException =>
-        throw new IllegalArgumentException("does not fit precision " + precision)
+    decimalSpan(line.charAt, from, until, precision, scale)
 
   /** Parses a `Float64` from a char span after [[jsonNumberShape]] accepted it. */
   def double(line: String, from: Int, until: Int): Double =

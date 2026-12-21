@@ -20,17 +20,7 @@ private[io] object NdjsonSchema:
     require(schema.nonEmpty, "a schema needs at least one column")
     val names = schema.map(_.name)
     require(names.distinct.size == names.size, "schema column names must be unique")
-    val order = projection match
-      case None => schema.indices.toVector
-      case Some(selected) =>
-        require(selected.nonEmpty, "a projection needs a column")
-        require(selected.distinct.size == selected.size, "projection names must be unique")
-        selected.map { name =>
-          names.indexOf(name) match
-            case -1 =>
-              throw new IllegalArgumentException(s"projection column '$name' is not in the schema")
-            case index => index
-        }
+    val order = Projection.order(schema, projection)
     val projected = order.toSet
     val fields = schema.toArray
     val builders = schema.indices.map { index =>
