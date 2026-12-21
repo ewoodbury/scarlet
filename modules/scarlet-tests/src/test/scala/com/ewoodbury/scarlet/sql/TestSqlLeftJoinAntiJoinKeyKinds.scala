@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -21,21 +21,21 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
   private final case class KeyFixture(
       name: String,
       duckOracle: Boolean,
-      left: DistCollection[WideRow],
-      right: DistCollection[WideRow],
-      rightClean: DistCollection[WideRow],
-      emptyRight: DistCollection[WideRow],
+      left: Dataset[Row],
+      right: Dataset[Row],
+      rightClean: Dataset[Row],
+      emptyRight: Dataset[Row],
       keyA: Cell,
       keyB: Cell,
       keyC: Cell,
   ):
-    def tables: Map[String, DistCollection[WideRow]] =
+    def tables: Map[String, Dataset[Row]] =
       Map("l" -> left, "r" -> right)
 
-    def cleanTables: Map[String, DistCollection[WideRow]] =
+    def cleanTables: Map[String, Dataset[Row]] =
       Map("l" -> left, "r" -> rightClean)
 
-    def emptyTables: Map[String, DistCollection[WideRow]] =
+    def emptyTables: Map[String, Dataset[Row]] =
       Map("l" -> left, "r" -> emptyRight)
 
   private def fixture(
@@ -49,7 +49,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       keyB: Cell,
       keyC: Cell,
   ): KeyFixture =
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(
         WideInput.ints("lid", Array(1, 2, 3, 4, 5)),
         leftKey,
@@ -57,7 +57,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       3,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(
         WideInput.ints("rn", Array(1, 2, 3, 4)),
         rightKey,
@@ -65,7 +65,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       2,
     )
-    val rightClean = DistCollection.ofColumns(
+    val rightClean = Dataset.ofColumns(
       Vector(
         WideInput.ints("rn", Array(1, 2, 3)),
         cleanKey,
@@ -73,7 +73,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       2,
     )
-    val emptyRight = DistCollection.ofColumns(
+    val emptyRight = Dataset.ofColumns(
       Vector(
         WideInput.ints("rn", Array.empty[Int]),
         emptyKey,
@@ -230,7 +230,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
   private def checked(
       f: KeyFixture,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       expected: List[Vector[Cell]],
       oracle: Boolean = true,
   ): Unit =
@@ -298,10 +298,8 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  /*
-   * Scarlet documents that a null left key drops the row on a left join; DuckDB keeps it unmatched,
-   * so the null-key cases are pinned without the oracle.
-   */
+  /* Scarlet documents that a null left key drops the row on a left join; DuckDB keeps it
+   * unmatched, so the null-key cases are pinned without the oracle. */
   "a left join on null keys" should "drop a null left key and never match a null right key" in {
     fixtures.foreach { f =>
       checked(
@@ -514,7 +512,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     )
   }
 
-  private def refusedKey(table: DistCollection[WideRow], found: String): Unit =
+  private def refusedKey(table: Dataset[Row], found: String): Unit =
     val tables = Map("l" -> table, "r" -> table)
     refused(
       "select l.k from l left join r on l.k = r.k",
@@ -525,15 +523,15 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
 
   "a left join on an unsupported key kind" should "refuse Bool, Utf8, Binary, and Uuid by name" in {
     refusedKey(
-      DistCollection.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
+      Dataset.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
       "found Bool and Bool",
     )
     refusedKey(
-      DistCollection.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
+      Dataset.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
       "found Utf8 and Utf8",
     )
     refusedKey(
-      DistCollection.ofColumns(
+      Dataset.ofColumns(
         Vector(
           WideInput.binaries(
             "k",
@@ -545,7 +543,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       "found Binary and Binary",
     )
     refusedKey(
-      DistCollection.ofColumns(
+      Dataset.ofColumns(
         Vector(WideInput.uuids("k", Array(1L, 2L), Array(3L, 4L))),
         2,
       ),

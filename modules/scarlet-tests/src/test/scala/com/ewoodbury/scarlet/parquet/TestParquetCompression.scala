@@ -263,7 +263,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a mismatched uncompressed page" should "refuse truncated and oversized payloads by row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
-    val singleTable = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     val validRows = Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
