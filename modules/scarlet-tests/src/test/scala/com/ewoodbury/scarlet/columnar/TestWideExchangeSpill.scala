@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.support.Check
  * A wide scan exchanged through the existing spill store.
  *
  * Spill on writes each over-budget bucket and reads it back, including a clear validity bit. The
- * default configuration writes nothing. Float, float32, bool, and decimal columns use the same
- * store.
+ * default configuration writes nothing. Float, float32, bool, decimal, date, and timestamp columns
+ * use the same store.
  */
 class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
@@ -219,6 +219,45 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     }
   }
 
+  "a date and a timestamp payload" should "spill when the exchange is over budget" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2)),
+        WideInput.nullableDates("d", Array(19000, 0), Array(true, false)),
+        WideInput.nullableTimestamps("t", Array(1700000000000000L, 0L), Array(true, false)),
+      ),
+    )
+    withConf(1L, enabled = true) { dir =>
+      val exchanged =
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+      rows(exchanged, table.fields) shouldBe Vector(
+        Vector(Cell.Int32(1), Cell.Date(19000), Cell.Timestamp(1700000000000000L)),
+        Vector(Cell.Int32(2), Cell.Null, Cell.Null),
+      )
+      WideExchange.filesWrittenForTest shouldBe 1L
+      SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
+    }
+  }
+
+  "a date payload" should "stay in memory when spill is off" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2)),
+        WideInput.dates("d", Array(19000, 19001)),
+      ),
+    )
+    withConf(1L, enabled = false) { dir =>
+      val exchanged =
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+      rows(exchanged, table.fields) shouldBe Vector(
+        Vector(Cell.Int32(1), Cell.Date(19000)),
+        Vector(Cell.Int32(2), Cell.Date(19001)),
+      )
+      WideExchange.filesWrittenForTest shouldBe 0L
+      SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
+    }
+  }
+
   "a wide hash join" should "match the in-memory join when a side spills" in {
     val left = WideColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.longs("v", Array(10L, 20L))),
@@ -230,6 +269,19 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     val spilled = join(left, right, enabled = true, budget = 1L)
     spilled shouldBe memory
     spilled.map(_.cells) shouldBe Vector(Vector(Cell.Int32(2), Cell.Int64(20L), Cell.Int64(7L)))
+  }
+
+  "a wide hash join on a date key" should "match the in-memory join when a side spills" in {
+    val left = WideColumns(
+      Vector(WideInput.dates("k", Array(100, 200)), WideInput.longs("v", Array(10L, 20L))),
+    )
+    val right = WideColumns(
+      Vector(WideInput.dates("k", Array(200, 300)), WideInput.longs("p", Array(7L, 8L))),
+    )
+    val memory = join(left, right, enabled = false, budget = 1L)
+    val spilled = join(left, right, enabled = true, budget = 1L)
+    spilled shouldBe memory
+    spilled.map(_.cells) shouldBe Vector(Vector(Cell.Date(200), Cell.Int64(20L), Cell.Int64(7L)))
   }
 
   it should "take the supplied spill conf and ignore the process global" in {

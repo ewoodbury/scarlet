@@ -437,7 +437,7 @@ private[scarlet] object WideJoin:
           s"wide join key must be int, long, decimal, date, or timestamp, found $kind and $other",
         )
 
-  /** Timestamp hashes as a long. Date hashes as an int. Spill still refuses both. */
+  /** Timestamp hashes as a long. Date hashes as an int. Both spill with the exchange. */
   private def hashedLong(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int64 | ColumnKind.Timestamp => true
     case _ => false

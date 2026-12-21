@@ -104,6 +104,26 @@ class TestWideStageSpill
     }
   }
 
+  "a wide sort with a date key and nulls" should "spill and match the oracle" in {
+    withConf(enabled = true, budget = 64L) { dir =>
+      val planned = dated.sortColumn(0, descending = false)
+      checksum(planned, WideOrderRows.sort(planned.plan), ordered = true)
+      ColumnMetrics.spillFileCount should be > 0L
+      listed(dir).isEmpty shouldBe true
+      storedCount shouldBe 0
+    }
+  }
+
+  "a wide group with a date key over morsel boundaries" should "match the oracle" in {
+    withConf(enabled = true, budget = 64L, batchSize = 1024) { dir =>
+      val planned = repeatedDates(20000).groupColumns(0, 1)
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
+      ColumnMetrics.spillFileCount should be > 0L
+      listed(dir).isEmpty shouldBe true
+      storedCount shouldBe 0
+    }
+  }
+
   "a wide group of repeated keys over morsel boundaries" should
     "match the oracle with a 1024-row batch" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
@@ -231,6 +251,27 @@ class TestWideStageSpill
     val values = Array.tabulate(rows)(i => i)
     DistCollection.ofColumns(
       Vector(WideInput.nullableInts("k", keys, present), WideInput.ints("q", values)),
+      4,
+    )
+
+  private def repeatedDates(rows: Int): DistCollection[WideRow] =
+    val keys = Array.tabulate(rows)(i => i % 97)
+    val values = Array.tabulate(rows)(i => i)
+    DistCollection.ofColumns(
+      Vector(WideInput.dates("d", keys), WideInput.ints("q", values)),
+      4,
+    )
+
+  private def dated: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates(
+          "d",
+          Array(19000, 18000, 0, 19500, 17000, 19000, 0, 16000),
+          Array(true, true, false, true, true, true, false, true),
+        ),
+        WideInput.ints("q", Array(10, 0, 7, 4, 8, 1, 9, 5)),
+      ),
       4,
     )
 

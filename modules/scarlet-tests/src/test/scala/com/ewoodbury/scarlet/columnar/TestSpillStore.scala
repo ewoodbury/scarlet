@@ -287,7 +287,7 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
         val file = store.write(batches)
         val raw = Files.readAllBytes(file.location)
         val header = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-        SpillLayout.Version shouldBe 4
+        SpillLayout.Version shouldBe 5
         SpillLayout.Utf8Tag shouldBe 3
         header.position(8)
         header.getInt shouldBe SpillLayout.Version
@@ -399,6 +399,99 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
             values.values(0) shouldBe 150L
             values.isValid(1) shouldBe false
           case other => fail(s"expected a decimal, got ${other.logicalType}")
+      finally store.close()
+    }
+  }
+
+  test("round-trips Date and Timestamp columns, including a clear bit") {
+    withDir { dir =>
+      val present = Validity.pack(2, row => row == 0)
+      val dates = DateColumn.of(Array(19000, 0), present, 2)
+      val stamps = TimestampColumn.of(Array(1700000000000000L, 0L), present, 2)
+      val batch = new ColumnBatch(
+        Vector(LogicalType.Date, LogicalType.Timestamp),
+        Vector(dates, stamps),
+        2,
+      )
+      val store = SpillStore.open(dir)
+      try
+        SpillLayout.DateTag shouldBe 9
+        SpillLayout.TimestampTag shouldBe 10
+        val read = store.write(Vector(batch)).read()
+        read should have length 1
+        val columns = Check.first(read).columns
+        columns.length shouldBe 2
+        Check.at(columns, 0) match
+          case column: DateColumn =>
+            column.values(0) shouldBe 19000
+            column.isValid(1) shouldBe false
+          case other => fail(s"expected Date, got ${other.logicalType}")
+        Check.at(columns, 1) match
+          case column: TimestampColumn =>
+            column.values(0) shouldBe 1700000000000000L
+            column.isValid(1) shouldBe false
+          case other => fail(s"expected Timestamp, got ${other.logicalType}")
+      finally store.close()
+    }
+  }
+
+  test("a version-3 float file still reads") {
+    withDir { dir =>
+      val store = SpillStore.open(dir)
+      try
+        val floats = Float64Column.of(Array(1.5, 2.5), Validity.allValid(2), 2)
+        val batch = new ColumnBatch(Vector(LogicalType.Float64), Vector(floats), 2)
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 3)
+        val read = file.read()
+        Check.at(Check.first(read).columns, 0) match
+          case column: Float64Column => column.values(0) shouldBe 1.5
+          case other => fail(s"expected Float64, got ${other.logicalType}")
+      finally store.close()
+    }
+  }
+
+  test("a version-4 decimal file still reads") {
+    withDir { dir =>
+      val column = DecimalColumn.of(4, 2, Array(150L), Validity.allValid(1), 1)
+      val batch = new ColumnBatch(Vector(LogicalType.Decimal(4, 2)), Vector(column), 1)
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 4)
+        file.read().map(_.length) shouldBe Vector(1)
+      finally store.close()
+    }
+  }
+
+  test("a version-4 file refuses a date tag") {
+    withDir { dir =>
+      val column = DateColumn.of(Array(19000), Validity.allValid(1), 1)
+      val batch = new ColumnBatch(Vector(LogicalType.Date), Vector(column), 1)
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 4)
+        val refused = intercept[IllegalArgumentException] {
+          val _ = file.read()
+        }
+        refused.getMessage should include("unknown spill column tag")
+      finally store.close()
+    }
+  }
+
+  test("a version-4 file refuses a timestamp tag") {
+    withDir { dir =>
+      val column = TimestampColumn.of(Array(1700000000000000L), Validity.allValid(1), 1)
+      val batch = new ColumnBatch(Vector(LogicalType.Timestamp), Vector(column), 1)
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 4)
+        val refused = intercept[IllegalArgumentException] {
+          val _ = file.read()
+        }
+        refused.getMessage should include("unknown spill column tag")
       finally store.close()
     }
   }
