@@ -60,6 +60,10 @@ private[scarlet] object WideBatch:
             ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
       case (ColumnKind.Float32, _: ColumnLiteral.Float32) =>
         WideMembers.filterFloat(batch, ordinal, value => compare.keep(Cell.Float32(value)))
+      case (ColumnKind.Date, _: ColumnLiteral.Date) =>
+        WideMembers.filterDate(batch, ordinal, value => compare.keep(Cell.Date(value)))
+      case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp) =>
+        WideMembers.filterTimestamp(batch, ordinal, value => compare.keep(Cell.Timestamp(value)))
       case _ if WideMembers.accepts(compare.literal) =>
         WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>

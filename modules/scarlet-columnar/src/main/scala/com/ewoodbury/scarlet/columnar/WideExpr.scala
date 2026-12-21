@@ -215,9 +215,13 @@ private[scarlet] object WideExpr:
       case ColumnLiteral.Utf8(text) =>
         require(text != null, "a string literal must not be null")
         DictUtf8Column.allValid(Array.fill(length)(text))
+      case ColumnLiteral.Date(days) =>
+        DateColumn.of(Array.tabulate(length)(_ => days), present, length)
+      case ColumnLiteral.Timestamp(micros) =>
+        TimestampColumn.of(Array.tabulate(length)(_ => micros), present, length)
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
-          ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

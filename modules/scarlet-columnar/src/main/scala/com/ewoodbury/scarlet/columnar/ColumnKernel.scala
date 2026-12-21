@@ -846,8 +846,8 @@ private[scarlet] object ColumnKernel:
       case bool: BoolColumn => compactBool(bool, selection, count, capacity)
       case utf8: DictUtf8Column => compactUtf8(utf8, selection, count, capacity)
       case decimal: DecimalColumn => DecimalColumn.gather(decimal, selection, count, capacity)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case date: DateColumn => ColumnBatches.gather(date, selection, count, capacity)
+      case stamp: TimestampColumn => ColumnBatches.gather(stamp, selection, count, capacity)
 
   private def compactInt32(
       column: Int32Column,

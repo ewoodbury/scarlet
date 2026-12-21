@@ -79,6 +79,44 @@ private[scarlet] object HashExchange:
       }
 
   /**
+   * Partition on a date key. The bucket is `floorMod(days, numPartitions)`, the same rule as
+   * [[partitionInt32]]. The output columns stay dates.
+   */
+  def partitionDate(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = dateAt(batch, keyOrdinal)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val keyValues = keys.values
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(keyValues(row), numPartitions)
+      }
+
+  /**
+   * Partition on a timestamp key. The bucket is `floorMod(Long.hashCode(micros), numPartitions)`,
+   * the same rule as [[partitionInt64]]. The output columns stay timestamps.
+   */
+  def partitionTimestamp(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = timestampAt(batch, keyOrdinal)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val keyValues = keys.values
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
+      }
+
+  /**
    * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
    * `docs/SPILL-AND-NULLS.md`. [[partitionInt64]] is unchanged.
    */
@@ -189,6 +227,34 @@ private[scarlet] object HashExchange:
     require(batches.nonEmpty, "partitionAllInt64 needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt64(batch, keyOrdinal, numPartitions, carryNullKeys)
+    }
+    concatParts(scattered, numPartitions)
+
+  /** [[partitionAll]] for a date key. Bucket assignment is [[partitionDate]]. */
+  def partitionAllDate(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(batches.nonEmpty, "partitionAllDate needs at least one batch")
+    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+      partitionDate(batch, keyOrdinal, numPartitions, carryNullKeys)
+    }
+    concatParts(scattered, numPartitions)
+
+  /** [[partitionAll]] for a timestamp key. Bucket assignment is [[partitionTimestamp]]. */
+  def partitionAllTimestamp(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(batches.nonEmpty, "partitionAllTimestamp needs at least one batch")
+    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+      partitionTimestamp(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
     concatParts(scattered, numPartitions)
 
@@ -478,6 +544,22 @@ private[scarlet] object HashExchange:
   private def hasUtf8(scattered: Vector[Vector[ColumnBatch]]): Boolean =
     scattered.headOption.flatMap(_.headOption).exists(_.schema.contains(LogicalType.Utf8Dict))
 
+  private def dateAt(batch: ColumnBatch, ordinal: Int): DateColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case dates: DateColumn => dates
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Date",
+        )
+
+  private def timestampAt(batch: ColumnBatch, ordinal: Int): TimestampColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case stamps: TimestampColumn => stamps
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Timestamp",
+        )
+
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
@@ -493,8 +575,12 @@ private[scarlet] object HashExchange:
       case bool: BoolColumn => scatterBool(bool, dest, counts)
       case utf8: DictUtf8Column => scatterUtf8(utf8, dest, counts)
       case decimal: DecimalColumn => scatterDecimal(decimal, dest, counts)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case date: DateColumn =>
+        scatterValues(date.values, date.validity, dest, counts, dest.length, s => s)(DateColumn.of)
+      case stamp: TimestampColumn =>
+        scatterValues(stamp.values, stamp.validity, dest, counts, dest.length, s => s)(
+          TimestampColumn.of,
+        )
 
   private def scatterSelected(
       column: Column,

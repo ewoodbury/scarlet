@@ -53,6 +53,7 @@ private[scarlet] object WideGroup:
   ): (Vector[ColumnField], ColumnBatch) =
     val _ = aggregateCalls.incrementAndGet()
     val stringMeasure = textKey(fields, measure)
+    val temporalMeasure = dateOrTimestamp(fields, measure)
     refuseSecond(fields, measure, stringMeasure, textMin)
     val out = WideAggregate.output(fields, key, measure, key2, None, textMin).getOrElse {
       throw new IllegalArgumentException(
@@ -61,6 +62,7 @@ private[scarlet] object WideGroup:
     }
     val picks =
       if stringMeasure then Vector((0, 2), (0, 3)) ++ textMin.map(_ => (1, 2))
+      else if temporalMeasure then Vector((0, 2), (0, 3))
       else Vector.empty[(Int, Int)]
     val built =
       (out, table(batches, fields, key +: key2.toVector, Vector(measure) ++ textMin, false, picks))
@@ -76,6 +78,11 @@ private[scarlet] object WideGroup:
 
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)
+
+  private def dateOrTimestamp(fields: Vector[ColumnField], ordinal: Int): Boolean =
+    fields.lift(ordinal).exists { field =>
+      field.kind == ColumnKind.Date || field.kind == ColumnKind.Timestamp
+    }
 
   private def refuseSecond(
       fields: Vector[ColumnField],
@@ -106,7 +113,13 @@ private[scarlet] object WideGroup:
     val text = keys.exists(textKey(fields, _))
     keys match
       case Vector(at) if !text =>
-        val table = new Keys(fieldKind(fields, at) == ColumnKind.Int32, kinds, present)
+        val keyKind = fieldKind(fields, at)
+        val table = new Keys(
+          keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
+          kinds,
+          present,
+          temporalKey(keyKind),
+        )
         table.absorb(batches, at, columns)
         table.emit(picks)
       case Vector(at, other) if !text =>
@@ -139,7 +152,12 @@ private[scarlet] object WideGroup:
       case Measure.Distinct(_) => None
     }
     def groups(ordinal: Int) =
-      kindAt(ordinal).exists(Set(ColumnKind.Int32, ColumnKind.Int64, ColumnKind.Utf8))
+      kindAt(ordinal).exists {
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+            ColumnKind.Timestamp =>
+          true
+        case _ => false
+      }
     val keyed =
       if keys.isEmpty then Option.when(distinct.isEmpty)(keys)
       else
@@ -151,7 +169,8 @@ private[scarlet] object WideGroup:
         keys.size >= 2 && body.isEmpty && distinct.isEmpty ||
         keys.size == 1 && body.isEmpty && distinct.isEmpty &&
         keys.headOption.flatMap(kindAt).exists {
-          case ColumnKind.Int32 | ColumnKind.Int64 => true
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+            true
           case _ => false
         }) &&
         picks.forall(_.isDefined) && columns.forall { at =>
@@ -205,13 +224,18 @@ private[scarlet] object WideGroup:
   private enum Family:
     case Ints, Longs, Doubles, Floats, Strings
 
+  /** Date reuses the int accumulators. Timestamp reuses the long accumulators. Neither sums. */
   private def family(kind: ColumnKind): Family = kind match
-    case ColumnKind.Int32 => Family.Ints
-    case ColumnKind.Int64 => Family.Longs
+    case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
+    case ColumnKind.Int64 | ColumnKind.Timestamp => Family.Longs
     case ColumnKind.Float64 => Family.Doubles
     case ColumnKind.Float32 => Family.Floats
     case ColumnKind.Utf8 => Family.Strings
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  private def temporalKey(kind: ColumnKind): Option[ColumnKind] = kind match
+    case ColumnKind.Date | ColumnKind.Timestamp => Some(kind)
+    case _ => None
 
   /**
    * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
@@ -519,10 +543,12 @@ private[scarlet] object WideGroup:
       familyKind match
         case Family.Ints =>
           val values = picked(slots, if (minimum) then intMin else intMax)
-          Int32Column.of(values, validity, rows)
+          if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
+          else Int32Column.of(values, validity, rows)
         case Family.Longs =>
           val values = picked(slots, if (minimum) then longMin else longMax)
-          Int64Column.of(values, validity, rows)
+          if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
+          else Int64Column.of(values, validity, rows)
         case Family.Doubles =>
           val values = picked(slots, if (minimum) then doubleMin else doubleMax)
           Float64Column.of(values, validity, rows)
@@ -608,8 +634,10 @@ private[scarlet] object WideGroup:
       intKey: Boolean,
       measureKinds: Vector[ColumnKind],
       keepPresent: Boolean,
+      temporalKey: Option[ColumnKind] = None,
   ) extends NarrowPipeline.RowSink:
-    def this(intKey: Boolean, measureKind: ColumnKind) = this(intKey, Vector(measureKind), false)
+    def this(intKey: Boolean, measureKind: ColumnKind) =
+      this(intKey, Vector(measureKind), false, None)
     private val sides = measureKinds.map(new Measures(_, keepPresent))
     private val measures = sides.headOption.getOrElse(
       throw new IllegalArgumentException("Keys requires at least one measure"),
@@ -652,9 +680,12 @@ private[scarlet] object WideGroup:
         narrow(at) = wide(at).toInt
         at += 1
       }
-      val keyColumn: Column =
-        if (intKey) then Int32Column.of(narrow, Validity.allValid(rows), rows)
-        else Int64Column.of(wide, Validity.allValid(rows), rows)
+      val presentKeys = Validity.allValid(rows)
+      val keyColumn: Column = temporalKey match
+        case Some(ColumnKind.Date) => DateColumn.of(narrow, presentKeys, rows)
+        case Some(ColumnKind.Timestamp) => TimestampColumn.of(wide, presentKeys, rows)
+        case _ if intKey => Int32Column.of(narrow, presentKeys, rows)
+        case _ => Int64Column.of(wide, presentKeys, rows)
       laid(Vector(keyColumn), sides, slots, picks)
 
     /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
@@ -687,6 +718,8 @@ private[scarlet] object WideGroup:
             val value = column match
               case c: Int32Column => c.values(row).toLong
               case c: Int64Column => c.values(row)
+              case c: DateColumn => c.values(row).toLong
+              case c: TimestampColumn => c.values(row)
               case other => throw new IllegalStateException(s"key ${other.logicalType}")
             low = math.min(low, value)
             high = math.max(high, value)
@@ -754,12 +787,15 @@ private[scarlet] object WideGroup:
   private[columnar] def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
     columnAt(batch, ordinal) match
       case column: Int32Column => column
+      case column: DateColumn => Int32Column.of(column.values, column.validity, column.length)
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int32")
 
   private[columnar] def longColumn(batch: ColumnBatch, ordinal: Int): Int64Column =
     columnAt(batch, ordinal) match
       case column: Int64Column => column
+      case column: TimestampColumn =>
+        Int64Column.of(column.values, column.validity, column.length)
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int64")
 

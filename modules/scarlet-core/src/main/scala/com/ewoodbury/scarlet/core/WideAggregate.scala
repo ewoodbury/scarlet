@@ -3,13 +3,14 @@ package com.ewoodbury.scarlet.core
 /**
  * Output schema of a group over one wide-row column.
  *
- * A key is an int, a long, or a string. A numeric measure emits count, sum, min, and max. Count is
- * a long. Sum is a long for an int or long measure, and a double for a float or double measure.
- * Min and max keep the measure's kind. A string measure emits count, min, and max, and has no sum.
- * Those strings compare with JVM `compareTo`. `textMin` appends the min of one other string column
- * after max. A bool measure is not in this set. A null key is dropped. A null measure is counted
- * and is not a sum, min, or max. `distinct` appends one long column when that source column is an
- * int, a long, or a string.
+ * A key is an int, a long, a string, a date, or a timestamp. A numeric measure emits count, sum,
+ * min, and max. Count is a long. Sum is a long for an int or long measure, and a double for a
+ * float or double measure. Min and max keep the measure's kind. A string, date, or timestamp
+ * measure emits count, min, and max, and has no sum. A date is days and a timestamp is
+ * microseconds; neither is summed. Those strings compare with JVM `compareTo`. `textMin` appends
+ * the min of one other string column after max. A bool measure is not in this set. A null key is
+ * dropped. A null measure is counted and is not a sum, min, or max. `distinct` appends one long
+ * column when that source column is an int, a long, or a string.
  */
 private[scarlet] object WideAggregate:
 
@@ -65,10 +66,10 @@ private[scarlet] object WideAggregate:
       }
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
         ColumnKind.Timestamp =>
-      false
+      true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
     case ColumnKind.Decimal(_, _) => false
 
   private def secondField(
@@ -84,10 +85,10 @@ private[scarlet] object WideAggregate:
     fields.lift(ordinal)
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
         ColumnKind.Timestamp =>
-      false
+      true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
     case ColumnKind.Decimal(_, _) => false
 
   private def body(
@@ -114,6 +115,14 @@ private[scarlet] object WideAggregate:
               ColumnField("max", ColumnKind.Utf8),
             )
             Some(if (second) then columns :+ ColumnField("min2", ColumnKind.Utf8) else columns)
+          case ColumnKind.Date | ColumnKind.Timestamp if !second =>
+            Some(
+              Vector(
+                ColumnField("count", ColumnKind.Int64),
+                ColumnField("min", measure.kind),
+                ColumnField("max", measure.kind),
+              ),
+            )
           case _ => None
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match

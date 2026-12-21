@@ -37,9 +37,7 @@ private[scarlet] object WideJoin:
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = kind match
-      case ColumnKind.Int64 => true
-      case _ => false
+    val longKey = hashedLong(kind)
     val width = math.max(partitions, 1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
@@ -93,9 +91,7 @@ private[scarlet] object WideJoin:
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = kind match
-      case ColumnKind.Int64 => true
-      case _ => false
+    val longKey = hashedLong(kind)
     val width = math.max(partitions, 1)
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
@@ -185,20 +181,20 @@ private[scarlet] object WideJoin:
     val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, kind), 0, 1)
     val buildSide = HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1)
     val joined = kind match
-      case ColumnKind.Int32 =>
+      case ColumnKind.Int32 | ColumnKind.Date =>
         HashJoin.innerInt32(buildSide, probeSide)
-      case ColumnKind.Int64 =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
         LongHashJoin.innerInt64(buildSide, probeSide)
       case ColumnKind.Decimal(_, _) =>
         DecimalHashJoin.inner(buildSide, probeSide)
       case other =>
         throw new IllegalArgumentException(
-          s"wide join key must be int, long, or decimal, found $other",
+          s"wide join key must be int, long, decimal, date, or timestamp, found $other",
         )
     val rows = joined.length
     val buildAt = new Array[Int](rows)
     val probeAt = new Array[Int](rows)
-    if (kind == ColumnKind.Int64 || decimalKind(kind)) then
+    if (hashedLong(kind) || decimalKind(kind)) then
       val buildRows = ColumnHash.int64At(joined, 1).values
       val probeRows = ColumnHash.int64At(joined, 2).values
       var row = 0
@@ -233,14 +229,14 @@ private[scarlet] object WideJoin:
   private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
     kind match
-      case ColumnKind.Int64 =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
         val ids = new Array[Long](rows)
         var row = 0
         while (row < rows) {
           ids(row) = row.toLong
           row += 1
         }
-        val key = ColumnHash.int64At(batch, keyOrdinal)
+        val key = longHashKey(batch, keyOrdinal, kind)
         val index = Int64Column.of(ids, Validity.allValid(rows), rows)
         new ColumnBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(key, index), rows)
       case ColumnKind.Decimal(_, _) =>
@@ -260,7 +256,7 @@ private[scarlet] object WideJoin:
           ids(row) = row
           row += 1
         }
-        val key = ColumnHash.int32At(batch, keyOrdinal)
+        val key = intHashKey(batch, keyOrdinal, kind)
         val index = Int32Column.of(ids, Validity.allValid(rows), rows)
         new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(key, index), rows)
 
@@ -311,13 +307,13 @@ private[scarlet] object WideJoin:
       width: Int,
   ): Int =
     val hash = kind match
-      case ColumnKind.Int64 =>
-        java.lang.Long.hashCode(ColumnHash.int64At(batch, keyOrdinal).values(row))
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+        java.lang.Long.hashCode(longHashKey(batch, keyOrdinal, kind).values(row))
       case ColumnKind.Decimal(_, _) =>
         val column = ColumnHash.decimalAt(batch, keyOrdinal)
         DecimalRules.hash(column.values(row), column.scale)
       case _ =>
-        ColumnHash.int32At(batch, keyOrdinal).values(row)
+        intHashKey(batch, keyOrdinal, kind).values(row)
     Math.floorMod(hash, width)
 
   private def present(batch: ColumnBatch, ordinal: Int, row: Int): Boolean =
@@ -434,10 +430,42 @@ private[scarlet] object WideJoin:
       case (ColumnKind.Int32, ColumnKind.Int32) => kind
       case (ColumnKind.Int64, ColumnKind.Int64) => kind
       case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
+      case (ColumnKind.Date, ColumnKind.Date) => kind
+      case (ColumnKind.Timestamp, ColumnKind.Timestamp) => kind
       case _ =>
         throw new IllegalArgumentException(
-          s"wide join key must be int, long, or decimal, found $kind and $other",
+          s"wide join key must be int, long, decimal, date, or timestamp, found $kind and $other",
         )
+
+  /** Timestamp hashes as a long. Date hashes as an int. Spill still refuses both. */
+  private def hashedLong(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int64 | ColumnKind.Timestamp => true
+    case _ => false
+
+  /** Day counts share the int hash. The view is read-only and is not the output column. */
+  private def intHashKey(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Int32Column =
+    kind match
+      case ColumnKind.Date =>
+        ColumnKernel.columnAt(batch, ordinal) match
+          case dates: DateColumn => Int32Column.of(dates.values, dates.validity, dates.length)
+          case other =>
+            throw new IllegalArgumentException(
+              s"column $ordinal is ${other.logicalType}, expected Date",
+            )
+      case _ => ColumnHash.int32At(batch, ordinal)
+
+  /** Microseconds share the long hash. The view is read-only and is not the output column. */
+  private def longHashKey(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Int64Column =
+    kind match
+      case ColumnKind.Timestamp =>
+        ColumnKernel.columnAt(batch, ordinal) match
+          case stamps: TimestampColumn =>
+            Int64Column.of(stamps.values, stamps.validity, stamps.length)
+          case other =>
+            throw new IllegalArgumentException(
+              s"column $ordinal is ${other.logicalType}, expected Timestamp",
+            )
+      case _ => ColumnHash.int64At(batch, ordinal)
 
   private def decimalKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Decimal(_, _) => true
