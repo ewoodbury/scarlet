@@ -1,7 +1,7 @@
 # Sort and limit
 
 `sortColumn`, the typed `sortBy*` plans, `limitColumns`, and the actions `take` and `first`.
-Checked on `origin/main` (`8b60b151`). The method rows are in
+Checked on `origin/main` (`c93c5a57`). The method rows are in
 [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). `ORDER BY` and `LIMIT` are in
 [SQL-REFERENCE.md](SQL-REFERENCE.md). Spill budgets are in
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
@@ -9,49 +9,53 @@ Checked on `origin/main` (`8b60b151`). The method rows are in
 ## sortColumn
 
 `sortColumn(ordinal, descending, second = None)` sorts one wide column, then an optional second
-(`DistCollectionSorts.scala:12-25`). The plan must already know its fields. Otherwise the call
-throws `IllegalArgumentException("sort needs a wide schema")` (`:16`). `acceptSort` (`:27-34`)
-refuses an ordinal past the width with `column $ordinal outside width ${fields.size}` (`:29`).
-The only accepted kinds are `Int32`, `Int64`, and `Utf8`. Anything else throws
-`sort column ${field.name} is $other` (`:34`), naming the field. `Float64`, `Decimal`, `Bool`,
-and `Float32` take that path. They never reach the kernel.
+(`DistCollectionSorts.scala:11-27`). The plan must already know its fields. Otherwise the call
+throws `IllegalArgumentException("sort needs a wide schema")` (`:17-19`). `acceptSort` (`:29-38`)
+refuses an ordinal past the width with `column $ordinal outside width ${fields.size}` (`:31`).
+The accepted kinds are `Int32`, `Int64`, `Utf8`, `Date`, and `Timestamp` (`:33-36`). Anything
+else throws `sort column ${field.name} is $other` (`:37-38`), naming the field. `Float64`,
+`Decimal`, `Bool`, and `Float32` take that path. They never reach the kernel.
 
 The optional second key is always ascending. The stored keys are
-`SortKey(ordinal, descending)` and, when `second` is set, `SortKey(next, false)` (`:20-22`).
+`SortKey(ordinal, descending)` and, when `second` is set, `SortKey(next, false)` (`:22-24`).
 There is no flag for a descending second key on this method. One key stores only the first.
-The plan is `Rel.Sort` wrapped by `WideRel.map` (`:23-24`). The kind stays unset
+The plan is `Rel.Sort` wrapped by `WideRel.map` (`:25-27`). The kind stays unset
 (`Rel.scala:60`). That is a wide column sort, not a typed `SortKind`.
 
 A null sorts after every present value, in both directions, and stays null
 (`SortKey.scala:4-5`, `WideOrder.scala:8-10`). `placed` returns the present side first, and
-flips the comparison only when both sides are present (`WideOrder.scala:559-568`). A null does
+flips the comparison only when both sides are present (`WideOrder.scala:575-584`). A null does
 not order as zero or as `""`.
 
 Ties keep input order. The comparison sort breaks a tie by the input index, and a descending
-key does not reverse that index (`WideOrder.scala:12-13`, `:463-469`). A string key uses
+key does not reverse that index (`WideOrder.scala:12-13`, `:479-486`). A string key uses
 `TextRule.compare`, which is `String.compareTo` (`TextRule.scala:41`), not dictionary code
 order (`WideOrder.scala:13-15`). The result is one batch and one partition
-(`ColumnSort.scala:7-14`, `PhysicalOp.scala:243-248`).
+(`ColumnSort.scala:6-14`, `PhysicalOp.scala:243-248`).
 
-`WideOrder` itself also accepts `Float64` and `Decimal` (`WideOrder.scala:606-612`). A refusal
-there says `sort column $ordinal is $other`, with the ordinal, not the field name.
-`sortColumn` has already refused those kinds.
+The `WideOrder` class comment still lists int, long, double, decimal, or string keys
+(`WideOrder.scala:8-9`), but `sortKey` maps `Date` and `Timestamp` to the same numeric key as
+int and long (`:502-505`), and `requireSortable` accepts them alongside `Int32`, `Int64`,
+`Float64`, `Utf8`, and `Decimal` (`:622-626`). A refusal there says
+`sort column $ordinal is $other`, with the ordinal, not the field name (`:627-628`).
+`sortColumn` still refuses `Float64`, `Decimal`, `Bool`, and `Float32` before this point.
 
 ## What a wide sort runs
 
 A `Rel.Sort` whose kind is set does not lower as a wide column tree
 (`PhysicalPlanner.scala:150`). A kindless sort lowers to `PhysicalOp.WideSort` when every key
-is in range and the kind is `Int32`, `Int64`, `Float64`, `Utf8`, or `Decimal`
-(`:151-153`, `:455-459`, `:481-488`). The executor compiles that node to `Piece.Sort`
-(`Executor.scala:368-369`). `ColumnSort.run` sorts the gathered batches with `WideOrder.sort`
-(`ColumnSort.scala:17-33`).
+is in range and the kind is `Int32`, `Int64`, `Float64`, `Utf8`, `Decimal`, `Date`, or
+`Timestamp` (`:151-153`, `:455-459`, `:481-488`). The executor compiles that node to
+`Piece.Sort` (`Executor.scala:368-369`). `ColumnSort.run` sorts the gathered batches with
+`WideOrder.sort` (`ColumnSort.scala:17-34`).
 
 A `limitColumns` directly above that sort asks only for the first `skip + count` rows when
 `count.toLong + skip` is below `Int.MaxValue`. `Executor.topped` rewrites `Sort` then `Limit`
 into `Top(keys, count + skip)` and then the same `Limit` (`Executor.scala:583-591`).
 `ColumnSort.top` keeps a bounded heap of that many rows (`ColumnSort.scala:41-57`). When that
-count already covers every row, or the key estimate would spill, `top` is the full sort. The
-`Limit` then drops `skip` and keeps `count` (`Executor.scala:649-652`, `WideOrder.scala:271-288`).
+count already covers every row, or the key estimate would spill, `top` is the full sort
+(`ColumnSort.scala:49-51`). The `Limit` then drops `skip` and keeps `count`
+(`Executor.scala:649-652`, `WideOrder.scala:271-288`).
 `WideOrder.top` uses the same compare, input index last, so a tie still keeps input order
 (`:65-84`). A count that covers every row is `sort`. A negative count throws
 `limit must not be negative` (`:79`).
@@ -63,39 +67,40 @@ order (`:271-288`).
 
 Each typed method stores `TypedSort.plan` (`TypedSort.scala:12-16`): `Rel.Sort` of
 `Rel.ElemScan` with an empty key list and `Some(kind)`. The child plan is the rel source.
-There is no second plan node. Wide SQL sorts leave the kind unset (`SortKind.scala:3-6`).
-Generic `sortBy` does not use this. It stores `Plan.SortByOp` (`DistCollectionSorts.scala:41-42`,
+There is no second plan node. Wide SQL sorts leave the kind unset (`SortKind.scala:3-7`).
+Generic `sortBy` does not use this. It stores `Plan.SortByOp` (`DistCollectionSorts.scala:45-46`,
 `Plan.scala:170`) and stays on the row path.
 
 | Method | Kind | Order |
 | --- | --- | --- |
-| `sortByIntKey` | `IntKey` (`:60-61`) | key ascending |
-| `sortByIntValueDesc` | `IntValueDesc` (`:77-78`) | value descending, then key ascending |
-| `sortByLongKey` | `LongKey` (`:97-98`) | key ascending |
-| `sortByStringKey` | `StringKey` (`:116-117`) | key ascending, `String.compareTo` |
-| `sortByLongValueDesc` | `LongValueDesc` (`:128-129`) | value descending, then key ascending |
-| `sortByStringValueDesc` | `StringValueDesc` (`:141-142`) | value descending, then key ascending |
-| `sortByIntLongKey` | `IntLongKey` (`:149-150`) | int key ascending |
-| `sortByIntLongValueDesc` | `IntLongValueDesc` (`:157-158`) | long desc, then int key |
+| `sortByIntKey` | `IntKey` (`:64-65`) | key ascending |
+| `sortByIntValueDesc` | `IntValueDesc` (`:81-82`) | value descending, then key ascending |
+| `sortByLongKey` | `LongKey` (`:101-102`) | key ascending |
+| `sortByStringKey` | `StringKey` (`:120-121`) | key ascending, `String.compareTo` |
+| `sortByLongValueDesc` | `LongValueDesc` (`:132-133`) | value descending, then key ascending |
+| `sortByStringValueDesc` | `StringValueDesc` (`:145-146`) | value descending, then key ascending |
+| `sortByIntLongKey` | `IntLongKey` (`:153-154`) | int key ascending |
+| `sortByIntLongValueDesc` | `IntLongValueDesc` (`:161-162`) | long desc, then int key |
 
 A null int or long orders as zero and stays null. A null string key orders as `""` and stays
-null. On `sortByIntLongKey` a null long stays null and does not order as zero (`:145-146`).
-On `sortByStringValueDesc` a null value orders as zero (`:138-139`). That zero / empty rule is
+null. On `sortByIntLongKey` a null long stays null and does not order as zero (`:149-150`).
+On `sortByStringValueDesc` a null value orders as zero (`:142-143`). That zero / empty rule is
 the typed pair rule. It is not the wide `sortColumn` rule above.
-`sortByIntKey` matches `sortBy(_._1)` and is not a null-safe ordering (`:53-54`). The same
-sentence is on `sortByLongKey` (`:91-92`). `sortByStringKey` matches
-`sortBy(pair => if (pair._1 == null) "" else pair._1)` (`:109-110`). Ties keep input order on
-the value-desc forms and on `sortByStringKey` (`:75`, `:109`, `:126`, `:139`, `SortForm.scala:96`).
+`sortByIntKey` matches `sortBy(_._1)` and is not a null-safe ordering (`:58`). The same
+sentence is on `sortByLongKey` (`:95-96`). `sortByStringKey` matches
+`sortBy(pair => if (pair._1 == null) "" else pair._1)` (`:113-114`). Ties keep input order on
+the value-desc forms and on `sortByStringKey` (`:79`, `:113`, `:130`, `:143`,
+`SortForm.scala:96-97`).
 
 A scan of that pair type lowers, and so does the short filter, project, or map stack named in
-each scaladoc (`:47-52`, `:67-73`, `:84-90`, `:104-108`, `:123-126`, `:135-138`, `:145-146`,
-`:153-155`). A second map stays on the row path. The longer scaladocs also leave an aggregate
+each scaladoc (`:51-56`, `:71-78`, `:88-94`, `:108-112`, `:127-131`, `:139-144`, `:149-152`,
+`:157-160`). A second map stays on the row path. The longer scaladocs also leave an aggregate
 or a join there. Those scaladocs say the map function is not read. A null input is not passed
-to `mapIntKey`, `mapValues`, or a key predicate (`:50-52`, `:70-71`).
+to `mapIntKey`, `mapValues`, or a key predicate (`:55-57`, `:74-75`, `:112-114`, `:140-143`).
 
 `sortByIntKey`, `sortByLongKey`, and `sortByStringKey` spill a survivor index when the input is
 over the budget and spill is on. Dropped rows are not written. At or under the budget, and
-whenever spill is off, the in-memory split writes nothing (`:56-58`, `:92-95`, `:110-114`).
+whenever spill is off, the in-memory split writes nothing (`:60-62`, `:96-99`, `:114-118`).
 A dense long or string input still writes one sorted run per partition and merges `spillFanIn`
 runs at a time. One input partition stays in memory.
 
@@ -112,8 +117,8 @@ nulls. This is not wide nulls-last.
 `NoSuchElementException("Collection is empty")` (`:143-144`).
 
 Only `sortByIntValueDesc` has a bounded top-N for `take`. When `n` is below the live row count,
-`take` is a heap of `n` (`DistCollectionSorts.scala:71-73`, `SortForm.scala:29-31`,
-`RunAction.scala:91-101`, `RunSort.scala:12-22`). When `n` covers every live row, `take` is the
+`take` is a heap of `n` (`DistCollectionSorts.scala:75-76`, `SortForm.scala:29-31`,
+`RunAction.scala:91-104`, `RunSort.scala:12-22`). When `n` covers every live row, `take` is the
 full sort. The other typed sorts decode a prefix of that full order (`RunAction.scala:84-90`).
 `SortByLongValueDesc` says so (`SortForm.scala:70`). `SortByIntLongValueDesc` is not a separate
 heap (`SortForm.scala:98`).
@@ -121,18 +126,18 @@ heap (`SortForm.scala:98`).
 `IntTopN` is that int-pair path, not a wide-row top-N. It orders by effective value descending,
 then effective key ascending. A null orders as zero and stays null. A tie keeps the earlier
 source batch, then the smaller row id (`IntTopN.scala:7-12`). `Some(n)` with `n` below the row
-count calls `WideOrder.top`; otherwise it is the full sort (`:157-178`). A null is not ranked
+count calls `WideOrder.top`; otherwise it is the full sort (`:177-179`). A null is not ranked
 on the present-only heap (`:112-127`). The caller then sorts a copy that reads nulls as zero.
 `takeOwned` refuses a negative limit with `top-N limit must be non-negative, got $limit`
 (`:64`). More than `Int.MaxValue` rows throws `int top-N input reached $total rows` (`:164`).
 
 ## limitColumns
 
-`limitColumns(count)` is `limitColumns(count, 0)` (`DistCollection.scala:188-189`). The
-two-argument form drops `skip` rows, then keeps `count`, in the child order (`:191-197`). It stores
-`Rel.Limit` (`:195-196`). It is a transformation, not `take`. A negative count throws
-`limit must not be negative` (`:193`). A negative skip throws `offset must not be negative`
-(`:194`). The parameter is `skip`; the message says offset. `PhysicalOp.WideLimit` is that
+`limitColumns(count)` is `limitColumns(count, 0)` (`DistCollection.scala:190-191`). The
+two-argument form drops `skip` rows, then keeps `count`, in the child order (`:193-199`). It stores
+`Rel.Limit` (`:197-199`). It is a transformation, not `take`. A negative count throws
+`limit must not be negative` (`:195`). A negative skip throws `offset must not be negative`
+(`:196`). The parameter is `skip`; the message says offset. `PhysicalOp.WideLimit` is that
 slice, one partition, no sort of its own (`PhysicalOp.scala:250-254`). A negative count or
 skip does not lower (`PhysicalPlanner.scala:461-463`). The row rel runner refuses with
 `limit is negative` (`:292-293`) and then slices `rows.slice(skip, end)` (`:295-298`).
@@ -146,8 +151,9 @@ Put `sortColumn` first when the limit should see sorted rows. The fusion above k
 matrix and the select-shape rules are in [SQL-REFERENCE.md](SQL-REFERENCE.md) (lines 102,
 104-105, 142-153, and 491). This section is only how that finish reaches the methods above.
 
-Sortable SQL kinds are `Int32`, `Int64`, `Float64`, `Utf8`, and `Decimal` (`:133-137`). `Bool`
-and `Float32` are not. `NULLS` ordering and MySQL `WITH ROLLUP` name the element (`:87-88`).
+Sortable SQL kinds are `Int32`, `Int64`, `Float64`, `Utf8`, `Decimal`, `Date`, and
+`Timestamp` (`:133-137`). `Bool` and `Float32` are not. `NULLS` ordering and MySQL `WITH ROLLUP` name the
+element (`:87-88`).
 
 `applySort` (`:167-188`) calls `sortColumn` for one key, and for two keys when the second is
 ascending. Two keys with a descending second key do not call `sortColumn`: the second key of
