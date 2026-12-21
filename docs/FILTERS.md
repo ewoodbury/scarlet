@@ -90,7 +90,8 @@ and the compare stays in that kind. A date literal beside a `Date` column is a d
 beside a `Timestamp` column midnight microseconds; a timestamp literal beside a `Timestamp`
 column is its microseconds (`SqlDate.scala:64-70`, `:76-85`). So `select k from events where
 d > '1970-01-02'` runs and drops the null-date row. A numeric literal beside a temporal column
-is left to the old path, which refuses it with `Date is not supported` (`SqlExpr.scala:259`).
+is left to the old path, which refuses it with `Date is not supported` or
+`Timestamp is not supported` (`SqlExpr.scala:259`).
 A timestamp literal beside a `Date` column is not bound as a date literal, so the compare spans
 kinds and is refused with `$expr does not apply to $kinds`, for example
 `Compare(Gt,1,3) does not apply to [Int32,Date,Timestamp,Int64]`
