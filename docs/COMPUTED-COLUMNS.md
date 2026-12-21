@@ -82,7 +82,7 @@ compare orders days and a timestamp compare orders microseconds in signed order,
 either side leaves the result null (`WideExpr.scala:273-317`, `compareDays` at `:278-296` and
 `compareMicros` at `:299-317`).
 
-`And` and `Or` need two `Bool` inputs and yield `Bool` (`:176-177`, `:542-547`). A present false
+`And` and `Or` need two `Bool` inputs and yield `Bool` (`ColumnExpr.scala:176-177`, `:542-547`). A present false
 decides `And`, and a present true decides `Or`; otherwise a null side yields null
 (`ColumnExpr.scala:7`, `NarrowKernels.scala:324-342`, `BatchFold.scala:42-46`). `Not` of a `Bool`
 is `Bool`, and `Not` of null is null (`ColumnExpr.scala:8`, `NarrowKernels.scala:344-347`).
