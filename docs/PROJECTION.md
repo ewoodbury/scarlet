@@ -3,7 +3,7 @@
 `DistCollection.projectColumns` — how `(ordinal, name)` pairs pick, reorder, rename, and drop
 wide-row columns; what the plan refuses and with which exact messages; what stays unchanged
 through a projection; how the node lowers; and how the SQL select list reaches it. Every claim
-cites the code on `origin/main` (`aed93133`); this document adds no API. Citations without a
+cites the code on `origin/main` (`ae475c65`); this document adds no API. Citations without a
 module prefix are relative to `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/`;
 `NarrowPipeline.scala` and `WideBatch.scala` are in
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/`; `Executor.scala`,
@@ -37,15 +37,15 @@ the `optimize` flag (on by default) and otherwise keeps the plan exactly as prod
 
 ## Refusals
 
-Every refusal below was probed on `origin/main` (`aed93133`) with a three-column source and two
+Every refusal below was probed on `origin/main` (`ae475c65`) with a three-column source and two
 partitions, on the default columnar path and with `columnarExecution = false`; both paths
 produced the same `IllegalArgumentException` message in every case.
 
 | Bad spec | Message (observed) | Checker sources |
 | --- | --- | --- |
 | Out-of-range ordinal, e.g. `(3, "b")` on width 3 | `column 3 outside width 3` | row path `WidePack.scala:69-72` (`fieldAt`), `:74-77` (`cellAt`); the columnar lowering legality check rejects the spec first (`Executor.scala:567-573`), so the row-path message is what surfaces; the columnar kernel's own message is `project column $ordinal outside width ${fields.size}` (`NarrowPipeline.scala:203-213`) |
-| Empty spec | `requirement failed: project needs a column` | `WidePack.scala:50` (row); `WideBatch.scala:70` (columnar kernel) |
-| Repeated ordinal, e.g. `(0, "a"), (0, "b")` | `requirement failed: project ordinals must be unique` | `WidePack.scala:55` (row); `WideBatch.scala:71` (columnar kernel) |
+| Empty spec | `requirement failed: project needs a column` | `WidePack.scala:50` (row); `WideBatch.scala:74` (columnar kernel) |
+| Repeated ordinal, e.g. `(0, "a"), (0, "b")` | `requirement failed: project ordinals must be unique` | `WidePack.scala:55` (row); `WideBatch.scala:75` (columnar kernel) |
 | Repeated output name the input does not repeat at those ordinals | `requirement failed: column names must be unique` | `WidePack.scala:53` (row); the columnar legality check allows a repeated name only when the input already repeats that name at the ordinal (`Executor.scala:571-573`) |
 | Empty output name | `requirement failed: column name must not be empty` | `WidePack.scala:52` (row); `ColumnField`'s own require (`WideSchema.scala:25-26`); the columnar legality check requires a non-empty name (`Executor.scala:569-570`) |
 
@@ -53,7 +53,7 @@ The row-path checker is `WidePack.checked` (`WidePack.scala:49-55`); the columna
 is `Executor.legal` (`Executor.scala:567-573`): non-empty, every name non-empty, every ordinal in
 range, ordinals distinct, and a repeated name only where the input already repeats that name at
 that ordinal. The kernel re-checks at run time: `WideBatch.project` requires a non-empty,
-ordinal-distinct list (`WideBatch.scala:69-73`), and the fused step re-checks the ordinal range
+ordinal-distinct list (`WideBatch.scala:73-77`), and the fused step re-checks the ordinal range
 while renaming (`NarrowPipeline.scala:199-200`, `:203-213`).
 
 ## Kinds and nulls
@@ -62,14 +62,14 @@ A projection changes names, not kinds, values, or nulls:
 
 - The columnar step renames by copying the source `ColumnField` and replacing only its name
   (`NarrowPipeline.scala:203-213`), and gathers the source columns as they are
-  (`WideBatch.scala:69-73`).
+  (`WideBatch.scala:73-77`).
 - The row path copies the source field and cell per pair (`WidePack.scala:63-67`).
 
 Output kinds are therefore the source kinds, one per ordinal, in `spec` order — including
 `Date`, `Timestamp`, `Decimal`, `Float32`, and `Bool` columns (`ColumnKind`,
 `WideSchema.scala:21-23`; DATE and TIMESTAMP exist since 140, `2dd0c113`). Projection is
 kind-agnostic: it gathers any column kind. A null cell stays null (`Cell.Null`,
-`WideSchema.scala:247`).
+`WideSchema.scala:278`).
 
 ## Execution, lowering, and SQL
 
