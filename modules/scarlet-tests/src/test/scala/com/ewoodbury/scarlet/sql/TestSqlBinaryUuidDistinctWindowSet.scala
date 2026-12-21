@@ -12,12 +12,13 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
  * SQL `SELECT DISTINCT`, window functions, set operations, `CASE`, `COALESCE`, and `NULLIF` on
  * Binary and Uuid columns.
  *
- * Equality-based `SELECT DISTINCT`, distinct set operations, Binary/Uuid window keys, Binary/Uuid
- * value windows, and Binary/Uuid `CASE`/`COALESCE`/`NULLIF` are refused by the current engine
- * kernels; each refusal is pinned by substring on optimize on, optimize off, and the row path.
- * `UNION ALL` and window `count` over a Binary/Uuid measure (with integer keys) work and are
- * pinned cell for cell, with DuckDB as the value oracle for the supported shapes. Fixtures use
- * three partitions for `events` and two for `more`.
+ * Equality-based `SELECT DISTINCT`, distinct `UNION`/`INTERSECT`/`EXCEPT`, value windows (`lag`,
+ * `lead`, `first_value`, `last_value`), and `CASE`/`COALESCE`/`NULLIF` on Binary and Uuid return
+ * values. Equality is by bytes, or by both UUID halves. Window keys, `ORDER BY`, group keys, join
+ * keys, `sum`/`avg`, and `count(distinct)` stay refused and are pinned by substring. Each
+ * supported query checks optimize on, optimize off, and the row path. DuckDB is the value oracle
+ * where order is defined or the comparison is a set. Fixtures use three partitions for `events`
+ * and two for `more`.
  */
 class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -130,6 +131,19 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     Vector(Cell.Int32(50), Cell.Null),
   )
 
+  private val binA = Cell.Binary(bytesA)
+  private val binEmpty = Cell.Binary(emptyBytes)
+  private val binB = Cell.Binary(bytesB)
+  private val cellU1 = Cell.Uuid(uuid1._1, uuid1._2)
+  private val cellU2 = Cell.Uuid(uuid2._1, uuid2._2)
+  private val cellU3 = Cell.Uuid(uuid3._1, uuid3._2)
+
+  private val distinctB: List[Vector[Cell]] =
+    List(Vector(binA), Vector(binEmpty), Vector(binB), Vector(Cell.Null))
+
+  private val distinctU: List[Vector[Cell]] =
+    List(Vector(cellU1), Vector(cellU2), Vector(cellU3), Vector(Cell.Null))
+
   private val countExpected: List[Vector[Cell]] = List(
     Vector(Cell.Int32(1), Cell.Int64(4), Cell.Int64(4), Cell.Int64(1), Cell.Int64(1)),
     Vector(Cell.Int32(2), Cell.Int64(4), Cell.Int64(4), Cell.Int64(2), Cell.Int64(2)),
@@ -157,12 +171,46 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
       finally statement.close()
     finally connection.close()
 
-  "SELECT DISTINCT on Binary and Uuid" should "be refused by kind on every path" in {
-    refusedAll("select distinct b from events", "Binary is not supported")
-    refusedAll("select distinct u from events", "Uuid is not supported")
-    refusedAll("select distinct b, tag from events order by tag", "Binary is not supported")
-    refusedAll("select distinct u, tag from events order by tag", "Uuid is not supported")
-    refusedAll("select distinct b from events limit 2", "Binary is not supported")
+  "SELECT DISTINCT on Binary and Uuid" should "keep one copy of each value, including null and empty" in {
+    checked("select distinct b from events", distinctB)
+    checked("select distinct u from events", distinctU)
+    checked(
+      "select distinct b, tag from events order by tag",
+      List(
+        Vector(binA, Cell.Int32(10)),
+        Vector(binEmpty, Cell.Int32(20)),
+        Vector(binA, Cell.Int32(30)),
+        Vector(binB, Cell.Int32(40)),
+        Vector(Cell.Null, Cell.Int32(50)),
+      ),
+    )
+    checked(
+      "select distinct u, tag from events order by tag",
+      List(
+        Vector(cellU1, Cell.Int32(10)),
+        Vector(cellU2, Cell.Int32(20)),
+        Vector(cellU1, Cell.Int32(30)),
+        Vector(cellU3, Cell.Int32(40)),
+        Vector(Cell.Null, Cell.Int32(50)),
+      ),
+    )
+    checked("select distinct b from events limit 2", distinctB.take(2))
+    val duckSql =
+      """WITH d(b, u) AS (VALUES
+        |  (from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (from_hex(''), UUID '123e4567-e89b-12d3-a456-426614174000'),
+        |  (from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (from_hex('FF00'), UUID 'ffffffff-ffff-ffff-ffff-ffffffffffff'),
+        |  (NULL, NULL)
+        |)
+        |SELECT hex(b) AS b, CAST(u AS VARCHAR) AS u FROM (SELECT DISTINCT b, u FROM d)
+        |ORDER BY b NULLS LAST, u NULLS LAST""".stripMargin
+    duckRows(duckSql) shouldBe Vector(
+      Vector(Some(""), Some(uuid2Text)),
+      Vector(Some("010203"), Some(uuid1Text)),
+      Vector(Some("FF00"), Some(uuid3Text)),
+      Vector(None, None),
+    )
   }
 
   "window count over Binary and Uuid" should "count present values with integer keys" in {
@@ -192,7 +240,7 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "window keys and value offsets over Binary and Uuid" should "be refused by kind" in {
+  "window keys and value offsets over Binary and Uuid" should "return lag, lead, and frame edges, and still refuse a Binary or Uuid key" in {
     refusedAll(
       "select id, row_number() over (partition by b order by id) as rn from events order by id",
       "is Binary",
@@ -210,23 +258,69 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
       "select id, count(b) over (partition by b) as c from events order by id",
       "is Binary",
     )
-    refusedAll(
+    checked(
       "select id, lag(b) over (order by id) as p from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), Cell.Null),
+        Vector(Cell.Int32(2), binA),
+        Vector(Cell.Int32(3), binEmpty),
+        Vector(Cell.Int32(4), binA),
+        Vector(Cell.Int32(5), binB),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, lead(b) over (order by id) as n from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binEmpty),
+        Vector(Cell.Int32(2), binA),
+        Vector(Cell.Int32(3), binB),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, first_value(b) over (order by id rows between unbounded preceding " +
         "and unbounded following) as fv from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), binA),
+        Vector(Cell.Int32(3), binA),
+        Vector(Cell.Int32(4), binA),
+        Vector(Cell.Int32(5), binA),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, last_value(b) over (order by id rows between unbounded preceding " +
         "and unbounded following) as lv from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), Cell.Null),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
+    )
+    checked(
+      "select id, first_value(b2 ignore nulls) over (order by id rows between unbounded " +
+        "preceding and unbounded following) as fv from events order by id",
+      List(
+        Vector(Cell.Int32(1), binB),
+        Vector(Cell.Int32(2), binB),
+        Vector(Cell.Int32(3), binB),
+        Vector(Cell.Int32(4), binB),
+        Vector(Cell.Int32(5), binB),
+      ),
+    )
+    checked(
+      "select id, last_value(b ignore nulls) over (order by id rows between unbounded " +
+        "preceding and unbounded following) as lv from events order by id",
+      List(
+        Vector(Cell.Int32(1), binB),
+        Vector(Cell.Int32(2), binB),
+        Vector(Cell.Int32(3), binB),
+        Vector(Cell.Int32(4), binB),
+        Vector(Cell.Int32(5), binB),
+      ),
     )
     refusedAll(
       "select id, row_number() over (partition by u order by id) as rn from events order by id",
@@ -245,23 +339,64 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
       "select id, count(u) over (partition by u) as c from events order by id",
       "is Uuid",
     )
-    refusedAll(
-      "select id, lag(u) over (order by id) as p from events order by id",
-      "Uuid is not supported",
+    checked(
+      s"select id, lag(u, 1, '$uuid1Text') over (order by id) as p from events order by id",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), cellU1),
+        Vector(Cell.Int32(3), cellU2),
+        Vector(Cell.Int32(4), cellU1),
+        Vector(Cell.Int32(5), cellU3),
+      ),
     )
-    refusedAll(
-      "select id, lead(u) over (order by id) as n from events order by id",
-      "Uuid is not supported",
+    checked(
+      s"select id, lead(u, 1, '$uuid2Text') over (order by id) as n from events order by id",
+      List(
+        Vector(Cell.Int32(1), cellU2),
+        Vector(Cell.Int32(2), cellU1),
+        Vector(Cell.Int32(3), cellU3),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), cellU2),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, first_value(u) over (order by id rows between unbounded preceding " +
         "and unbounded following) as fv from events order by id",
-      "Uuid is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), cellU1),
+        Vector(Cell.Int32(3), cellU1),
+        Vector(Cell.Int32(4), cellU1),
+        Vector(Cell.Int32(5), cellU1),
+      ),
     )
-    refusedAll(
-      "select id, last_value(u) over (order by id rows between unbounded preceding " +
-        "and unbounded following) as lv from events order by id",
-      "Uuid is not supported",
+    checked(
+      "select id, last_value(u ignore nulls) over (order by id rows between unbounded " +
+        "preceding and unbounded following) as lv from events order by id",
+      List(
+        Vector(Cell.Int32(1), cellU3),
+        Vector(Cell.Int32(2), cellU3),
+        Vector(Cell.Int32(3), cellU3),
+        Vector(Cell.Int32(4), cellU3),
+        Vector(Cell.Int32(5), cellU3),
+      ),
+    )
+    val duckSql =
+      """WITH d(id, b) AS (VALUES
+        |  (1, from_hex('010203')),
+        |  (2, from_hex('')),
+        |  (3, from_hex('010203')),
+        |  (4, from_hex('FF00')),
+        |  (5, NULL)
+        |)
+        |SELECT id, hex(lag(b) OVER (ORDER BY id)) AS p
+        |FROM d ORDER BY id""".stripMargin
+    duckRows(duckSql) shouldBe Vector(
+      Vector(Some("1"), None),
+      Vector(Some("2"), Some("010203")),
+      Vector(Some("3"), Some("")),
+      Vector(Some("4"), Some("010203")),
+      Vector(Some("5"), Some("FF00")),
     )
   }
 
@@ -324,30 +459,32 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "distinct set operations on Binary and Uuid" should "be refused by kind" in {
-    refusedAll(
-      "select b from events union select b from more",
-      "Binary is not supported",
+  "distinct set operations on Binary and Uuid" should "compare by value, including null and empty" in {
+    checked("select b from events union select b from more", distinctB)
+    checked("select u from events union select u from more", distinctU)
+    checked("select b from events intersect select b from more", distinctB)
+    checked("select u from events intersect select u from more", distinctU)
+    checked("select b from events except select b from more", List.empty)
+    checked("select u from events except select u from more", List.empty)
+    checked(
+      "select b from events except select b from more where tag = 15",
+      List(Vector(binEmpty), Vector(binB), Vector(Cell.Null)),
     )
-    refusedAll(
-      "select u from events union select u from more",
-      "Uuid is not supported",
+    checked(
+      "select u from events except select u from more where tag = 15",
+      List(Vector(cellU2), Vector(cellU3), Vector(Cell.Null)),
     )
-    refusedAll(
-      "select b from events intersect select b from more",
-      "Binary is not supported",
-    )
-    refusedAll(
-      "select u from events intersect select u from more",
-      "Uuid is not supported",
-    )
-    refusedAll(
-      "select b from events except select b from more",
-      "Binary is not supported",
-    )
-    refusedAll(
-      "select u from events except select u from more",
-      "Uuid is not supported",
+    val duckSql =
+      """WITH e(b) AS (VALUES (from_hex('010203')), (from_hex('')), (from_hex('010203')),
+        |  (from_hex('FF00')), (NULL)),
+        |m(b) AS (VALUES (from_hex('010203')), (from_hex('FF00')), (from_hex('')), (NULL))
+        |SELECT hex(b) AS b FROM (SELECT b FROM e UNION SELECT b FROM m)
+        |ORDER BY b NULLS LAST""".stripMargin
+    duckRows(duckSql) shouldBe Vector(
+      Vector(Some("")),
+      Vector(Some("010203")),
+      Vector(Some("FF00")),
+      Vector(None),
     )
   }
 
@@ -393,22 +530,46 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "CASE, COALESCE, and NULLIF producing Binary or Uuid" should "be refused by kind" in {
-    refusedAll(
+  "CASE, COALESCE, and NULLIF producing Binary or Uuid" should "copy the chosen value, including null" in {
+    checked(
       "select id, case when id = 1 then b else b2 end as x from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), binB),
+        Vector(Cell.Int32(3), binA),
+        Vector(Cell.Int32(4), binA),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, case when id = 1 then u else u2 end as x from events order by id",
-      "Uuid is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), cellU3),
+        Vector(Cell.Int32(3), cellU1),
+        Vector(Cell.Int32(4), cellU1),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, case when id = 1 then b else null end as x from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, case when id = 1 then u else null end as x from events order by id",
-      "Uuid is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
     refusedAll(
       "select id, case when id = 1 then b end as x from events order by id",
@@ -422,13 +583,25 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
       "select id, case when id = 1 then b else u end as x from events order by id",
       "CaseExpression is not supported",
     )
-    refusedAll(
+    checked(
       "select id, coalesce(b, b2) as x from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), binEmpty),
+        Vector(Cell.Int32(3), binA),
+        Vector(Cell.Int32(4), binB),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, coalesce(null, u, u2) as x from events order by id",
-      "Uuid is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), cellU2),
+        Vector(Cell.Int32(3), cellU1),
+        Vector(Cell.Int32(4), cellU3),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
     refusedAll(
       "select id, coalesce(b, u) as x from events order by id",
@@ -438,17 +611,35 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
       "select id, coalesce(b, s) as x from events order by id",
       "Function is not supported",
     )
-    refusedAll(
+    checked(
       "select id, nullif(b, b2) as x from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), binEmpty),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), binB),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, nullif(u, u2) as x from events order by id",
-      "Uuid is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), cellU2),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), cellU3),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, nullif(b, null) as x from events order by id",
-      "Binary is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), binEmpty),
+        Vector(Cell.Int32(3), binA),
+        Vector(Cell.Int32(4), binB),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
     refusedAll(
       "select id, nullif(b, u) as x from events order by id",

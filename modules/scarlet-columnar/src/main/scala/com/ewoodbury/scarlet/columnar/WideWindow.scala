@@ -621,6 +621,10 @@ private[scarlet] object WideWindow:
           Validity.pack(length, row => present(row)),
           length,
         )
+      case binary: BinaryColumn =>
+        copyBinary(binary, picked, binaryDefault(default))
+      case uuid: UuidColumn =>
+        copyUuid(uuid, picked, uuidDefault(default))
       case other =>
         throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
@@ -653,6 +657,83 @@ private[scarlet] object WideWindow:
     case Some(ColumnLiteral.Utf8(value)) => Some(value)
     case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a string")
+
+  private def copyBinary(
+      source: BinaryColumn,
+      picked: Array[Int],
+      fallback: Option[BinaryBytes],
+  ): BinaryColumn =
+    val length = picked.length
+    val offsets = new Array[Int](length + 1)
+    val present = new Array[Boolean](length)
+    var total = 0
+    var row = 0
+    while row < length do
+      val from = picked(row)
+      if from >= 0 then
+        if source.isValid(from) then
+          present(row) = true
+          total += source.offsets(from + 1) - source.offsets(from)
+      else
+        fallback.foreach { bytes =>
+          present(row) = true
+          total += bytes.length
+        }
+      row += 1
+      offsets(row) = total
+    val bytes = new Array[Byte](total)
+    var write = 0
+    row = 0
+    while row < length do
+      if present(row) then
+        val from = picked(row)
+        val size = offsets(row + 1) - offsets(row)
+        if from >= 0 then System.arraycopy(source.bytes, source.offsets(from), bytes, write, size)
+        else
+          fallback match
+            case Some(value) => value.copyInto(bytes, write)
+            case None => ()
+        write += size
+      row += 1
+    BinaryColumn.of(offsets, bytes, Validity.pack(length, row => present(row)), length)
+
+  private def copyUuid(
+      source: UuidColumn,
+      picked: Array[Int],
+      fallback: Option[(Long, Long)],
+  ): UuidColumn =
+    val length = picked.length
+    val msbs = new Array[Long](length)
+    val lssbs = new Array[Long](length)
+    val present = new Array[Boolean](length)
+    var row = 0
+    while row < length do
+      val from = picked(row)
+      if from >= 0 then
+        if source.isValid(from) then
+          present(row) = true
+          msbs(row) = source.msbs(from)
+          lssbs(row) = source.lssbs(from)
+      else
+        fallback match
+          case Some((msb, lsb)) =>
+            present(row) = true
+            msbs(row) = msb
+            lssbs(row) = lsb
+          case None => ()
+      row += 1
+    UuidColumn.of(msbs, lssbs, Validity.pack(length, row => present(row)), length)
+
+  private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] = default match
+    case Some(ColumnLiteral.Binary(value)) => Some(value)
+    case None => None
+    case Some(other) =>
+      throw new IllegalArgumentException(s"lag default $other is not a binary")
+
+  private def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] = default match
+    case Some(ColumnLiteral.Uuid(msb, lsb)) => Some((msb, lsb))
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a uuid")
 
   private def decimalDefault(
       default: Option[ColumnLiteral],
