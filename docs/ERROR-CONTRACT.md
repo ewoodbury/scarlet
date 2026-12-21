@@ -177,11 +177,11 @@ Covered above: `private` inside `CancellationToken`
   throws `<SimpleName> is not supported`, naming the parser node
   (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:82-86`,
   `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:93-100`,
-  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:718-719`).
+  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:727-728`).
 - Unsupported aggregates and expressions name themselves — `distinct of X is not supported`,
   `X is not supported`
-  (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:250`,
-  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:258`); subqueries
+  (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:251`,
+  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:259`); subqueries
   are refused — `a nested subquery is not supported`, `a correlated subquery is not supported`
   (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/MinMatch.scala:144`,
   `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/MinMatch.scala:239`); decimal
