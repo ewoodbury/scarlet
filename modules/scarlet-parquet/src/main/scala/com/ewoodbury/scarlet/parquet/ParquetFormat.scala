@@ -55,7 +55,8 @@ private[parquet] object ParquetFormat:
   final val RepetitionRequired: Int = 0
   final val RepetitionOptional: Int = 1
 
-  // Converted types this module refuses by name.
+  // Converted types for the temporal kinds this module maps: DATE rides INT32 days and TIMESTAMP
+  // rides INT64 micros, MILLIS an exact x1000 away from the micros the wide kind stores.
   final val ConvertedDate: Int = 6
   final val ConvertedTimestampMillis: Int = 9
   final val ConvertedTimestampMicros: Int = 10
@@ -66,6 +67,11 @@ private[parquet] object ParquetFormat:
   final val LogicalDate: Int = 6
   final val LogicalTimestamp: Int = 8
   final val LogicalInteger: Int = 10
+
+  // The TIMESTAMP logical type's unit (the TimeUnit enum inside the logical annotation).
+  final val UnitMillis: Int = 0
+  final val UnitMicros: Int = 1
+  final val UnitNanos: Int = 2
 
   /**
    * The physical type a decimal of the given precision rides on; precision above 18 needs FIXED
@@ -85,8 +91,9 @@ private[parquet] object ParquetFormat:
 
 /**
  * One leaf of a file's flattened schema, as far as this module maps it: the physical type, the
- * nullability, and the decimal or UTF8 annotations. [[kind]] is the declared-side check the reader
- * runs against the schema the caller passed.
+ * nullability, and the decimal, UTF8, or temporal annotations. [[kind]] is the declared-side check
+ * the reader runs against the schema the caller passed; [[timestampMillis]] tells the buffer
+ * whether an INT64 TIMESTAMP leaf needs the exact x1000 to micros.
  */
 private[parquet] final case class LeafSchema(
     name: String,
@@ -97,6 +104,7 @@ private[parquet] final case class LeafSchema(
     logical: Option[Int],
     decimalPrecision: Option[Int],
     decimalScale: Option[Int],
+    timestampUnit: Option[Int],
 ):
 
   /** The wide kind this leaf carries, or a refusal naming the leaf and the reason. */
@@ -104,10 +112,19 @@ private[parquet] final case class LeafSchema(
     (physical, converted, logical) match
       case (TypeBoolean, _, _) => ColumnKind.Bool
       case (TypeInt32, Some(ConvertedDate), _) | (TypeInt32, _, Some(LogicalDate)) =>
-        throw refusal(s"column '$name' is a DATE, which this reader does not map")
-      case (TypeInt64, Some(ConvertedTimestampMillis | ConvertedTimestampMicros), _) |
-          (TypeInt64, _, Some(LogicalTimestamp)) =>
-        throw refusal(s"column '$name' is a TIMESTAMP, which this reader does not map")
+        ColumnKind.Date
+      case (TypeInt64, Some(ConvertedTimestampMicros), _) |
+          (TypeInt64, Some(ConvertedTimestampMillis), _) =>
+        ColumnKind.Timestamp
+      case (TypeInt64, _, Some(LogicalTimestamp)) =>
+        timestampUnit match
+          case Some(UnitMicros) | Some(UnitMillis) => ColumnKind.Timestamp
+          case Some(UnitNanos) =>
+            throw refusal(s"column '$name' is a TIMESTAMP(NANOS), which this reader does not map")
+          case _ =>
+            throw refusal(
+              s"column '$name' is a TIMESTAMP without a readable unit, which this reader does not map",
+            )
       case (
             TypeInt32,
             None | Some(ConvertedInt8 | ConvertedInt16 | ConvertedInt32),
@@ -133,6 +150,16 @@ private[parquet] final case class LeafSchema(
       case (TypeInt96, _, _) =>
         throw refusal(s"column '$name' is the deprecated INT96 type")
       case _ => throw refusal(s"column '$name' has unsupported type $physical")
+
+  /**
+   * True when an INT64 TIMESTAMP leaf carries milliseconds and needs the exact x1000 to reach the
+   * micros the wide kind stores. A converted annotation decides first; a logical one decides by
+   * its unit. Only queried on a leaf whose [[kind]] is Timestamp.
+   */
+  def timestampMillis: Boolean = converted match
+    case Some(ConvertedTimestampMillis) => true
+    case Some(ConvertedTimestampMicros) => false
+    case _ => logical.contains(LogicalTimestamp) && timestampUnit.contains(UnitMillis)
 
   private def decimal(column: String, physical: Int, length: Option[Int]): ColumnKind.Decimal =
     val precision = decimalPrecision.getOrElse(

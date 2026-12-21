@@ -43,6 +43,44 @@ private[parquet] final class Int64Buffer(val name: String) extends ColumnBuffer:
   def input: WideInput = WideInput.nullableLongs(name, values.toArray, present.toArray)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[parquet] final class DateBuffer(val name: String) extends ColumnBuffer:
+  private val values = ArrayBuffer.empty[Int]
+  private val present = ArrayBuffer.empty[Boolean]
+  def rows: Int = present.size
+  def addAbsent(): Unit =
+    values += 0
+    present += false
+  def add(value: Int): Unit =
+    values += value
+    present += true
+  def input: WideInput = WideInput.nullableDates(name, values.toArray, present.toArray)
+
+/**
+ * A TIMESTAMP column. A leaf in milliseconds scales by an exact x1000 on the way in; a value whose
+ * x1000 would leave the micros range is a refusal, never a wrap.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[parquet] final class TimestampBuffer(val name: String, millis: Boolean)
+    extends ColumnBuffer:
+  private val values = ArrayBuffer.empty[Long]
+  private val present = ArrayBuffer.empty[Boolean]
+  def rows: Int = present.size
+  def addAbsent(): Unit =
+    values += 0L
+    present += false
+  def add(value: Long): Unit =
+    values += (if millis then scaledToMicros(value) else value)
+    present += true
+  def input: WideInput = WideInput.nullableTimestamps(name, values.toArray, present.toArray)
+
+  private def scaledToMicros(value: Long): Long =
+    if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
+      throw new IllegalArgumentException(
+        s"column '$name' is a TIMESTAMP of $value millis, whose x1000 leaves the micros range",
+      )
+    else value * 1000L
+
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class Float64Buffer(val name: String) extends ColumnBuffer:
   private val values = ArrayBuffer.empty[Double]
   private val present = ArrayBuffer.empty[Boolean]
@@ -113,7 +151,13 @@ private[parquet] final class DecimalBuffer(
     WideInput.nullableDecimals(name, precision, scale, values.toArray, present.toArray)
 
 private[parquet] object ColumnBuffer:
-  def of(field: ColumnField): ColumnBuffer = field.kind match
+
+  /**
+   * The buffer for one declared column, decoded from the file's own leaf: the leaf decides only
+   * the TIMESTAMP unit (MILLIS scales by an exact x1000), since `validate` has already matched
+   * every other part of the two.
+   */
+  def of(field: ColumnField, leaf: LeafSchema): ColumnBuffer = field.kind match
     case ColumnKind.Int32 => Int32Buffer(field.name)
     case ColumnKind.Int64 => Int64Buffer(field.name)
     case ColumnKind.Float64 => Float64Buffer(field.name)
@@ -121,7 +165,5 @@ private[parquet] object ColumnBuffer:
     case ColumnKind.Bool => BoolBuffer(field.name)
     case ColumnKind.Utf8 => Utf8Buffer(field.name)
     case ColumnKind.Decimal(precision, scale) => DecimalBuffer(field.name, precision, scale)
-    case ColumnKind.Date =>
-      throw new IllegalArgumentException("Date is not supported")
-    case ColumnKind.Timestamp =>
-      throw new IllegalArgumentException("Timestamp is not supported")
+    case ColumnKind.Date => DateBuffer(field.name)
+    case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis)

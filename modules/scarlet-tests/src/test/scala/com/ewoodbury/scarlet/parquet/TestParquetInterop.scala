@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.parquet
 
 import java.nio.file.{Files, Path}
 import java.sql.DriverManager
+import java.time.{LocalDate, LocalDateTime, ZoneOffset}
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -12,11 +13,11 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput, Wid
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * The interop surface, both directions, against DuckDB's own Parquet writer and reader: a
- * DuckDB `COPY ... TO` fixture reads back cell for cell through every mapped kind and decimal
- * precision; a Scarlet-written file reads through `read_parquet` with its nulls intact; DATE and
- * TIMESTAMP columns are refused by name; a compressed DuckDB fixture is refused by codec name;
- * and the row-group filter works on DuckDB-written statistics.
+ * The interop surface, both directions, against DuckDB's own Parquet writer and reader: a DuckDB
+ * `COPY ... TO` fixture reads back cell for cell through every mapped kind and decimal precision,
+ * DuckDB-written DATE and TIMESTAMP columns read back as days and micros, and Scarlet-written ones
+ * read through `read_parquet` with their nulls intact; a compressed DuckDB fixture is refused by
+ * codec name; and the row-group filter works on DuckDB-written statistics.
  */
 class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -85,29 +86,71 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
-  it should "refuse a DATE column by name" in {
+  it should "read a DuckDB-written DATE column, nulls and pre-1970 included" in {
     withDuckDb { path =>
       duckExecute(
-        s"""COPY (SELECT DATE '2024-03-07' AS day)
-           |TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
+        s"""COPY (
+           |  SELECT * FROM (VALUES
+           |    (CAST(NULL AS DATE)), (DATE '1900-05-07'), (DATE '1900-05-08'),
+           |    (CAST(NULL AS DATE)), (DATE '1900-05-10'), (DATE '1900-05-11')
+           |  ) t(day)
+           |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
       )
-      val failure = intercept[IllegalArgumentException](
-        ParquetReader.read(path, Vector(ColumnField("day", ColumnKind.Int32))),
-      )
-      failure.getMessage should include("column 'day' is a DATE")
+      val base = LocalDate.of(1900, 5, 6).toEpochDay.toInt
+      cellsOf(ParquetReader.read(path, Vector(ColumnField("day", ColumnKind.Date)))) shouldBe
+        (0 to 5).map { i =>
+          Vector(if i % 3 == 0 then Cell.Null else Cell.Date(base + i))
+        }.toVector
     }
   }
 
-  it should "refuse a TIMESTAMP column by name" in {
+  it should "read a DuckDB-written TIMESTAMP column, nulls and a fraction included" in {
     withDuckDb { path =>
       duckExecute(
-        s"""COPY (SELECT TIMESTAMP '2024-03-07 10:30:00' AS moment)
-           |TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
+        s"""COPY (
+           |  SELECT CASE WHEN i % 3 = 0 THEN NULL
+           |              WHEN i = 1 THEN TIMESTAMP '2024-03-07 10:30:01.123456'
+           |              ELSE TIMESTAMP '2024-03-07 10:30:00' + (i * INTERVAL '1 SECOND')
+           |  END AS moment
+           |  FROM range(6) t(i)
+           |) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'uncompressed')""".stripMargin,
       )
-      val failure = intercept[IllegalArgumentException](
-        ParquetReader.read(path, Vector(ColumnField("moment", ColumnKind.Int64))),
-      )
-      failure.getMessage should include("column 'moment' is a TIMESTAMP")
+      val base = LocalDateTime.of(2024, 3, 7, 10, 30).toInstant(ZoneOffset.UTC).getEpochSecond
+      cellsOf(
+        ParquetReader.read(path, Vector(ColumnField("moment", ColumnKind.Timestamp))),
+      ) shouldBe
+        (0 to 5).map { i =>
+          val micros =
+            if i == 1 then (base + 1) * 1_000_000L + 123456L else (base + i) * 1_000_000L
+          Vector(if i % 3 == 0 then Cell.Null else Cell.Timestamp(micros))
+        }.toVector
+    }
+  }
+
+  it should "write DATE and TIMESTAMP columns DuckDB reads back" in {
+    val data = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("day", Array(19789, 0, 0), Array(true, false, true)),
+        WideInput.nullableTimestamps(
+          "moment",
+          Array(1709807400_000000L, -1_000_000L, 0L),
+          Array(true, true, false),
+        ),
+      ),
+      1,
+    )
+    withDuckDb { path =>
+      ParquetWriter.write(data, path)
+      withQuery(
+        s"""SELECT day, moment FROM read_parquet('${path.toString}')""".stripMargin,
+      ) { rows =>
+        // DuckDB renders the microsecond-precision timestamps it reads back with a `.0` tail.
+        rows shouldBe Vector(
+          Vector(Some("2024-03-07"), Some("2024-03-07 10:30:00.0")),
+          Vector(None, Some("1969-12-31 23:59:59.0")),
+          Vector(Some("1970-01-01"), None),
+        )
+      }
     }
   }
 
@@ -132,10 +175,14 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       )
       val schema = Vector(ColumnField("id", ColumnKind.Int32))
       // DuckDB writes one row group for a small fixture; a range inside it keeps the group.
-      cellsOf(ParquetReader.read(path, schema, filter = Some(RowGroupFilter.IntRange("id", 10, 20)))) shouldBe
+      cellsOf(
+        ParquetReader.read(path, schema, filter = Some(RowGroupFilter.IntRange("id", 10, 20))),
+      ) shouldBe
         (1 to 50).map(i => Vector(Cell.Int32(i))).toVector
       // A range entirely above the group's max skips it, and the read is empty.
-      cellsOf(ParquetReader.read(path, schema, filter = Some(RowGroupFilter.IntRange("id", 51, 60)))) shouldBe
+      cellsOf(
+        ParquetReader.read(path, schema, filter = Some(RowGroupFilter.IntRange("id", 51, 60))),
+      ) shouldBe
         Vector.empty[Vector[Cell]]
     }
   }
@@ -144,10 +191,22 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val data = DistCollection.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3, 4), Array(true, false, true, true)),
-        WideInput.nullableStrings("name", Array("ada", "bob", "ca\"ry", ""), Array(true, true, false, true)),
-        WideInput.nullableDoubles("score", Array(1.5, 2.5, 3.5, 4.5), Array(true, true, true, false)),
-        WideInput.nullableBools("active", Array(true, false, true, false), Array(true, true, true, true)),
-        WideInput.nullableDecimals("small", 9, 2, Array(150L, -250L, 300L, -450L), Array(true, true, true, true)),
+        WideInput.nullableStrings(
+          "name",
+          Array("ada", "bob", "ca\"ry", ""),
+          Array(true, true, false, true),
+        ),
+        WideInput
+          .nullableDoubles("score", Array(1.5, 2.5, 3.5, 4.5), Array(true, true, true, false)),
+        WideInput
+          .nullableBools("active", Array(true, false, true, false), Array(true, true, true, true)),
+        WideInput.nullableDecimals(
+          "small",
+          9,
+          2,
+          Array(150L, -250L, 300L, -450L),
+          Array(true, true, true, true),
+        ),
         WideInput.nullableDecimals(
           "large",
           18,
@@ -166,7 +225,14 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       ) { rows =>
         // ORDER BY id puts the null id (fixture row 2) last; row 4's score is null in the fixture.
         rows shouldBe Vector(
-          Vector(Some("1"), Some("ada"), Some("1.5"), Some("true"), Some("1.50"), Some("150.0000")),
+          Vector(
+            Some("1"),
+            Some("ada"),
+            Some("1.5"),
+            Some("true"),
+            Some("1.50"),
+            Some("150.0000"),
+          ),
           Vector(Some("3"), None, Some("3.5"), Some("true"), Some("3.00"), Some("300.0000")),
           Vector(Some("4"), Some(""), None, Some("false"), Some("-4.50"), Some("-450.0000")),
           Vector(None, Some("bob"), Some("2.5"), Some("false"), Some("-2.50"), Some("-250.0000")),

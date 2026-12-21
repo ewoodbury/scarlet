@@ -15,8 +15,10 @@ import com.ewoodbury.scarlet.core.{Cell, WideRow}
  * carriage return, or a line feed, and an embedded quote doubles. A null writes the empty field,
  * which reads back as a null. Decimals write their plain scaled string; `Float64` and `Float32`
  * write their shortest round-trip form, and a non-finite value is refused (CSV has no token for
- * it). Rows end with LF. An empty collection writes nothing, header included, because the schema
- * is only known from the rows.
+ * it). DATE writes `YYYY-MM-DD` and TIMESTAMP `YYYY-MM-DDTHH:MM:SS[.ffffff]`, the fraction only
+ * when non-zero; a year outside 0001..9999 has no text form and is refused. Rows end with LF. An
+ * empty collection writes nothing, header included, because the schema is only known from the
+ * rows.
  */
 object CsvWriter:
 
@@ -81,13 +83,19 @@ object CsvWriter:
         value.toString
       case Cell.Utf8(value) => TextCodec.csvField(value, delimiter, absent = false)
       case Cell.Decimal(_, scale, value) => NumberCodecs.decimalString(scale, value)
-      case Cell.Date(_) =>
+      case Cell.Date(days) =>
+        temporalText("Date", row, column)(TemporalCodec.dayText(days))
+      case Cell.Timestamp(micros) =>
+        temporalText("Timestamp", row, column)(TemporalCodec.microsText(micros))
+
+  private def temporalText(kind: String, row: Int, column: Int)(text: => String): String =
+    try text
+    catch
+      case error: IllegalArgumentException =>
         throw new IllegalArgumentException(
-          s"row ${row + 1}, column ${column + 1}: Date is not supported",
-        )
-      case Cell.Timestamp(_) =>
-        throw new IllegalArgumentException(
-          s"row ${row + 1}, column ${column + 1}: Timestamp is not supported",
+          s"row ${row + 1}, column ${column + 1}: a $kind value has no CSV form: " +
+            error.getMessage,
+          error,
         )
 
   private def requireFinite(value: Double, kind: String, row: Int, column: Int): Unit =

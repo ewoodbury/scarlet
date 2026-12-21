@@ -61,6 +61,46 @@ private[io] final class Int64Builder(
     WideInput.nullableLongs(field.name, values.toArray, present.toArray)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[io] final class DateBuilder(
+    val field: ColumnField,
+) extends ColumnBuilder:
+  private val values = ArrayBuffer.empty[Int]
+  private val present = ArrayBuffer.empty[Boolean]
+
+  def rows: Int = present.size
+  def reset(): Unit =
+    values.clear()
+    present.clear()
+  def addAbsent(): Unit =
+    values += 0
+    present += false
+  def add(value: Int): Unit =
+    values += value
+    present += true
+  def input: WideInput =
+    WideInput.nullableDates(field.name, values.toArray, present.toArray)
+
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[io] final class TimestampBuilder(
+    val field: ColumnField,
+) extends ColumnBuilder:
+  private val values = ArrayBuffer.empty[Long]
+  private val present = ArrayBuffer.empty[Boolean]
+
+  def rows: Int = present.size
+  def reset(): Unit =
+    values.clear()
+    present.clear()
+  def addAbsent(): Unit =
+    values += 0L
+    present += false
+  def add(value: Long): Unit =
+    values += value
+    present += true
+  def input: WideInput =
+    WideInput.nullableTimestamps(field.name, values.toArray, present.toArray)
+
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[io] final class Float64Builder(
     val field: ColumnField,
 ) extends ColumnBuilder:

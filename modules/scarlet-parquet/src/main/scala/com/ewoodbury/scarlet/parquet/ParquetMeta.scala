@@ -130,6 +130,7 @@ private[parquet] object ParquetMeta:
       scale: Option[Int],
       precision: Option[Int],
       logical: Option[Int],
+      timestampUnit: Option[Int],
   )
 
   /** The flattened schema's leaves in order; a nested group is a refusal, flat or nothing. */
@@ -150,6 +151,7 @@ private[parquet] object ParquetMeta:
         element.logical,
         element.precision,
         element.scale,
+        element.timestampUnit,
       )
     }
 
@@ -168,6 +170,7 @@ private[parquet] object ParquetMeta:
     var scale = Option.empty[Int]
     var precision = Option.empty[Int]
     var logical = Option.empty[Int]
+    var timestampUnit = Option.empty[Int]
     reader.beginStruct()
     var done = false
     while !done do
@@ -183,7 +186,10 @@ private[parquet] object ParquetMeta:
           case 6 => converted = Some(reader.zigZagInt())
           case 7 => scale = Some(reader.zigZagInt())
           case 8 => precision = Some(reader.zigZagInt())
-          case 10 => logical = Some(parseLogicalType(reader))
+          case 10 =>
+            val (member, unit) = parseLogicalType(reader)
+            logical = Some(member)
+            timestampUnit = unit
           case _ => reader.skip(header & 0x0f)
     SchemaEle(
       name,
@@ -195,23 +201,28 @@ private[parquet] object ParquetMeta:
       scale,
       precision,
       logical,
+      timestampUnit,
     )
 
   /**
-   * The LogicalType union's member id. A compact writer encodes the union as a struct whose one
-   * field is the member: the member id sits in the field header's high nibble (every struct starts
-   * its deltas at zero), the member's value struct follows and ends at its own stop, and the union
-   * pseudo-struct ends at one more stop. A writer that keeps the parent's delta state instead
-   * encodes the member as a long-form field header starting with a struct kind; the byte after the
-   * field header tells them apart. The member body is skipped either way, since the SchemaElement
-   * carries precision and scale beside the union.
+   * The LogicalType union's member id, and the TIMESTAMP member's unit when the union's bytes
+   * carry it readably. A compact writer encodes the union as a struct whose one field is the
+   * member: the member id sits in the field header's high nibble (every struct starts its deltas
+   * at zero), the member's value struct follows and ends at its own stop, and the union
+   * pseudo-struct ends at one more stop. The TIMESTAMP member's value struct carries the unit as
+   * its field 1, so a compact TIMESTAMP union keeps it — but only when that field arrives as an
+   * integer; DuckDB writes the member's first field under a boolean header, which carries no unit,
+   * so any other kind skips the field and leaves the unit as none. A writer that keeps the
+   * parent's delta state instead encodes the member as a long-form field header starting with a
+   * struct kind; the byte after the field header tells them apart. That form gives the member id
+   * only, so its unit reads as none and a TIMESTAMP leaf there is refused by name.
    */
-  private def parseLogicalType(reader: ThriftReader): Int =
+  private def parseLogicalType(reader: ThriftReader): (Int, Option[Int]) =
     val header = reader.fieldHeader()
     val kind = header & 0x0f
     if kind != Thrift.StructType then
       reader.skip(kind)
-      -1
+      (-1, None)
     else if reader.peekKind() == Thrift.StructType then
       val saved = reader.lastFieldId
       reader.beginStruct()
@@ -225,17 +236,27 @@ private[parquet] object ParquetMeta:
           if member < 0 then member = id
           reader.skip(b & 0x0f)
       reader.restoreFieldId(saved)
-      member
+      (member, None)
     else
       val member = (header >>> 4) & 0x0f
+      val saved = reader.lastFieldId
+      reader.beginStruct()
+      var unit = Option.empty[Int]
       var done = false
       while !done do
         val b = reader.fieldHeader()
         if b == 0 then done = true
-        else reader.skip(b & 0x0f)
+        else
+          val kind = b & 0x0f
+          val id = reader.fieldId(b)
+          val integer = kind == Thrift.I16 || kind == Thrift.I32 || kind == Thrift.I64
+          if member == ParquetFormat.LogicalTimestamp && id == 1 && integer then
+            unit = Some(reader.zigZagInt())
+          else reader.skip(kind)
+      reader.restoreFieldId(saved)
       // The member's value struct ended at the stop above; the union struct ends at the next one.
       val _ = reader.fieldHeader()
-      member
+      (member, unit)
 
   private def parseRowGroups(reader: ThriftReader): Vector[RowGroupMeta] =
     val (size, kind) = ParquetMeta.listHeader(reader)

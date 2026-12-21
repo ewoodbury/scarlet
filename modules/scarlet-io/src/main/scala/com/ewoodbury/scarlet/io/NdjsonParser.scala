@@ -13,7 +13,8 @@ import com.ewoodbury.scarlet.core.ColumnField
  * Strings unescape `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and `\uXXXX` (two of the latter
  * form a surrogate pair). Numbers follow the strict JSON shape: no leading `+`, no leading zeros,
  * digits on both sides of a point, an exponent with digits. A raw control character inside a
- * string is refused.
+ * string is refused. A DATE or TIMESTAMP column reads its JSON string in the text form the writers
+ * emit; a number there is refused as the wrong kind.
  *
  * The mutable state is the scan itself: the current line, its position, and the record number for
  * error text.
@@ -93,6 +94,9 @@ private[io] final class NdjsonParser(
         val text = parseString()
         builder match
           case utf8: Utf8Builder => utf8.add(text)
+          case typed: DateBuilder => typed.add(decodeTemporal(key, text)(TemporalCodec.day(text)))
+          case typed: TimestampBuilder =>
+            typed.add(decodeTemporal(key, text)(TemporalCodec.micros(text)))
           case _ => refuse(key, "a string", builder)
       case '{' | '[' =>
         fail(s"column '$key' is nested JSON, which Scarlet does not read")
@@ -149,6 +153,22 @@ private[io] final class NdjsonParser(
   private def numberPreview(start: Int, stop: Int): String =
     val text = line.substring(start, stop)
     if text.length <= 64 then text else text.take(64) + "..."
+
+  // TemporalCodec throws bare messages ("not a DATE, expected YYYY-MM-DD"); the CSV reader's
+  // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
+  // report the same shape for a temporal string.
+  private def decodeTemporal[T](key: String, text: String)(thunk: => T): T =
+    try thunk
+    catch
+      case error: IllegalArgumentException =>
+        throw new IllegalArgumentException(
+          s"line $lineNo, column '$key': ${textPreview(text)}: ${error.getMessage}",
+          error,
+        )
+
+  /** The offending string, capped so one huge value cannot bury the message. */
+  private def textPreview(text: String): String =
+    if text.length <= 64 then s"'$text'" else s"'${text.take(64)}...'"
 
   private def refuse(key: String, found: String, builder: ColumnBuilder): Unit =
     fail(s"column '$key' is ${builder.field.kind}, found $found")
