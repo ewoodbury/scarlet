@@ -244,7 +244,8 @@ private object SqlConvert:
           case Some(found) => (frame, found)
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+              ColumnKind.Timestamp =>
             SqlResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
             throw ScarletFailure.classified(s"distinct of $other is not supported")
@@ -276,7 +277,9 @@ private object SqlConvert:
     case other => throw ScarletFailure.classified(s"sum of $other is not supported")
 
   private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
-    if joinPlan(frame.rows.plan) then groupedExtremum(frame, ordinal, least)
+    val stem = if least then "min" else "max"
+    if temporalKind(kind) then throw ScarletFailure.classified(s"$stem of $kind is not supported")
+    else if joinPlan(frame.rows.plan) then groupedExtremum(frame, ordinal, least)
     else
       kind match
         case ColumnKind.Int32 =>
@@ -286,6 +289,10 @@ private object SqlConvert:
         case ColumnKind.Int64 =>
           if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
         case other => throw ScarletFailure.classified(s"min of $other is not supported")
+
+  private def temporalKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Date | ColumnKind.Timestamp => true
+    case _ => false
 
   private def joinPlan(plan: Plan[?]): Boolean = plan match
     case Plan.RelOp(rel, _) => relationalJoin(rel)
@@ -436,7 +443,8 @@ private object SqlConvert:
     plainColumn(expression, frame) match
       case Some(ordinal) =>
         kindAt(frame, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+              ColumnKind.Date | ColumnKind.Timestamp =>
             (frame, ordinal)
           case other => throw ScarletFailure.classified(s"group key $other is not supported")
       case None =>
@@ -453,7 +461,8 @@ private object SqlConvert:
             else if !referencesColumn(bare) then unsupported(bare)
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+              ColumnKind.Date | ColumnKind.Timestamp =>
             (bound, ordinal)
           case other => throw ScarletFailure.classified(s"group key $other is not supported")
 

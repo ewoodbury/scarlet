@@ -308,7 +308,14 @@ object ColumnExpr:
     yield ColumnKind.Bool
 
   private def accepts(left: ColumnKind, right: ColumnKind): Boolean =
-    textPair(left, right) || decimalComparable(left, right) || wider(left, right).nonEmpty
+    textPair(left, right) || decimalComparable(left, right) || temporalPair(left, right) ||
+      wider(left, right).nonEmpty
+
+  /** A date compares with a date and a timestamp with a timestamp. No cross-kind pair. */
+  private def temporalPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
+    case (ColumnKind.Date, ColumnKind.Date) => true
+    case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
+    case _ => false
 
   private def decimalComparable(left: ColumnKind, right: ColumnKind): Boolean =
     (isDecimal(left) && decimalPartner(right)) || (isDecimal(right) && decimalPartner(left))
@@ -330,6 +337,12 @@ object ColumnExpr:
           ColumnKind.Utf8,
         ) =>
       Some(ColumnKind.Utf8)
+    case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp) => Some(to)
+    case (ColumnKind.Date, ColumnKind.Timestamp) => Some(to)
+    case (ColumnKind.Timestamp, ColumnKind.Date) => Some(to)
+    case (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) =>
+      Some(to)
+    case (ColumnKind.Date | ColumnKind.Timestamp, ColumnKind.Utf8) => Some(to)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
 

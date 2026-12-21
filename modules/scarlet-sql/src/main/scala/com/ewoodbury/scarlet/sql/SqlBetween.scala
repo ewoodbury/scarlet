@@ -141,8 +141,22 @@ private[sql] object SqlBetween:
   ): (SqlConvert.Frame, Int) =
     if literalNull(expr) then unknownBool(frame)
     else
-      val (withBound, boundAt) = SqlExpr.side(expr, frame)
+      val (withBound, boundAt) =
+        temporalBound(expr, ordinal, frame).getOrElse(SqlExpr.side(expr, frame))
       withBound.bind(ColumnExpr.Compare(op, ordinal, boundAt))
+
+  /** A date or timestamp literal beside a temporal column stays in that kind. */
+  private def temporalBound(
+      expr: Expression,
+      ordinal: Int,
+      frame: SqlConvert.Frame,
+  ): Option[(SqlConvert.Frame, Int)] =
+    SqlConvert.kindAt(frame, ordinal) match
+      case kind @ (ColumnKind.Date | ColumnKind.Timestamp) if SqlDate.binds(expr) =>
+        SqlExpr
+          .typedLiteral(SqlConvert.unwrap(expr), kind)
+          .map(literal => frame.bind(ColumnExpr.Lit(literal)))
+      case _ => None
 
   /** A false condition with no else arm. Every row is unknown, never true. */
   private def unknownBool(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -302,12 +316,13 @@ private[sql] object SqlBetween:
     else None
 
   private def dateShaped(text: String): Boolean =
-    text.length == 10 || DateRule.parseEpoch(text).isDefined
+    text.length == 10 || DateRule.parseMicros(text).isDefined
 
   private def accepted(bound: Kind, column: ColumnKind): Boolean = (bound, column) match
     case (Kind.Number, ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32) => true
     case (Kind.Text, ColumnKind.Utf8) => true
     case (Kind.Date, ColumnKind.Int32 | ColumnKind.Int64) => true
+    case (Kind.Date, ColumnKind.Date | ColumnKind.Timestamp) => true
     case _ => false
 
   private enum Ends:

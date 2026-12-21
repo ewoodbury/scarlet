@@ -116,8 +116,8 @@ private[sql] object SqlScalar:
     case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, 0L)
-    case ColumnKind.Date | ColumnKind.Timestamp =>
-      throw ScarletFailure.classified(s"$kind is not supported")
+    case ColumnKind.Date => ColumnLiteral.Date(0)
+    case ColumnKind.Timestamp => ColumnLiteral.Timestamp(0L)
 
   private def native(row: WideRow): ColumnLiteral = row.cells match
     case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
@@ -128,6 +128,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Float32(value)) => ColumnLiteral.Float64(value.toDouble)
     case Vector(Cell.Bool(value)) => ColumnLiteral.Bool(value)
     case Vector(Cell.Utf8(value)) => ColumnLiteral.Utf8(value)
+    case Vector(Cell.Date(value)) => ColumnLiteral.Date(value)
+    case Vector(Cell.Timestamp(value)) => ColumnLiteral.Timestamp(value)
     case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
 
   private def tooMany(): Nothing =
@@ -141,6 +143,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Float32(value)) => Found.Kept(ColumnLiteral.Float64(value.toDouble))
     case Vector(Cell.Bool(value)) => Found.Kept(ColumnLiteral.Bool(value))
     case Vector(Cell.Utf8(value)) => Found.Kept(ColumnLiteral.Utf8(value))
+    case Vector(Cell.Date(value)) => Found.Kept(ColumnLiteral.Date(value))
+    case Vector(Cell.Timestamp(value)) => Found.Kept(ColumnLiteral.Timestamp(value))
     case Vector(Cell.Int32(value)) => Found.Kept(SqlExpr.literalFor(value.toLong, kind))
     case Vector(Cell.Int64(value)) => Found.Kept(SqlExpr.literalFor(value, kind))
     case _ => throw ScarletFailure.classified("a scalar subquery must be one column")

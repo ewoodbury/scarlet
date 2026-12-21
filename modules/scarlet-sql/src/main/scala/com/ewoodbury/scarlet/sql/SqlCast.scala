@@ -13,12 +13,16 @@ import com.ewoodbury.scarlet.core.*
  * Numeric conversions that the kernel already runs and that agree with DuckDB: int and long among
  * themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
  * decimal to double. Float or decimal to an integer is refused, because the kernel drops the
- * fraction toward zero and DuckDB rounds. A date or timestamp literal still folds in [[SqlDate]].
- * `CAST` to an unsized varchar (`text`, `string`) runs for int, long, bool, and string: digits,
- * `true`/`false`, identity, and null stays null. Float, decimal, and date to varchar stay refused,
- * because DuckDB prints them differently. A sized varchar, boolean, or a conversion the kernel
- * does not run names the node. A `decimal` target must name precision and scale, at most 18
- * digits.
+ * fraction toward zero and DuckDB rounds. Temporal conversions: a string to DATE or TIMESTAMP
+ * parses `YYYY-MM-DD` and `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`; DATE to TIMESTAMP is midnight;
+ * TIMESTAMP to DATE truncates toward its day, flooring before the epoch; DATE or TIMESTAMP to
+ * varchar formats, and a year outside 0001..9999 has no text; a temporal cast to itself is the
+ * identity. A number beside a temporal kind is refused in both directions. A date or timestamp
+ * literal still folds in [[SqlDate]]. `CAST` to an unsized varchar (`text`, `string`) runs for
+ * int, long, bool, string, date, and timestamp: digits, `true`/`false`, identity, the I/O text
+ * forms, and null stays null. Float and decimal to varchar stay refused, because DuckDB prints
+ * them differently. A sized varchar, boolean, or a conversion the kernel does not run names the
+ * node. A `decimal` target must name precision and scale, at most 18 digits.
  */
 private[sql] object SqlCast:
 
@@ -53,6 +57,8 @@ private[sql] object SqlCast:
         case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
         case "real" | "float4" | "float" => Some(ColumnKind.Float32)
         case "double" | "float8" | "double precision" => Some(ColumnKind.Float64)
+        case "date" => Some(ColumnKind.Date)
+        case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
         case DecimalName(_, precision, scale) if precision != null =>
           decimalKind(precision, Option(scale).getOrElse("0"))
         case _ => None
@@ -79,4 +85,10 @@ private[sql] object SqlCast:
           ColumnKind.Float32 | ColumnKind.Float64,
         ) =>
       true
+    case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp) => true
+    case (ColumnKind.Date, ColumnKind.Timestamp) => true
+    case (ColumnKind.Timestamp, ColumnKind.Date) => true
+    case (ColumnKind.Date, ColumnKind.Date) => true
+    case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
+    case (ColumnKind.Date | ColumnKind.Timestamp, ColumnKind.Utf8) => true
     case _ => false

@@ -251,8 +251,9 @@ private object SqlPred:
     rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
-   * A string beside a string column stays text, including a date-shaped literal. Any other string
-   * keeps the date literal path, so a non-date still names its node.
+   * A string beside a string column stays text, including a date-shaped literal. A date or
+   * timestamp literal beside a temporal column stays in that kind. Any other string keeps the date
+   * literal path, so a non-date still names its node.
    */
   private def compareSide(
       expr: Expression,
@@ -265,7 +266,7 @@ private object SqlPred:
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
       case _ =>
-        typedFloat32(expr, peer, frame) match
+        typedFloat32(expr, peer, frame).orElse(typedTemporal(expr, peer, frame)) match
           case Some(literal) => frame.bind(ColumnExpr.Lit(literal))
           case None => SqlExpr.side(expr, frame)
 
@@ -279,6 +280,22 @@ private object SqlPred:
       case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float32 =>
         SqlExpr.typedLiteral(expr, ColumnKind.Float32).filter(_.kind == ColumnKind.Float32)
       case _ => None
+
+  /**
+   * A date or timestamp literal beside a date or timestamp column. The compare stays in that kind.
+   * A numeric literal beside a temporal column is left to the old path, which refuses it.
+   */
+  private def typedTemporal(
+      expr: Expression,
+      peer: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[ColumnLiteral] =
+    SqlConvert.plainColumn(peer, frame).flatMap { ordinal =>
+      SqlConvert.kindAt(frame, ordinal) match
+        case kind @ (ColumnKind.Date | ColumnKind.Timestamp) if SqlDate.binds(expr) =>
+          SqlExpr.typedLiteral(expr, kind).filter(_.kind == kind)
+        case _ => None
+    }
 
   private def textPeer(peer: Expression, frame: SqlConvert.Frame): Boolean =
     SqlConvert.plainColumn(peer, frame).exists { ordinal =>
