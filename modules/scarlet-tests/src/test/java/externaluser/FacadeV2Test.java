@@ -1,0 +1,282 @@
+package externaluser;
+
+import com.ewoodbury.scarlet.javaapi.Columns;
+import com.ewoodbury.scarlet.javaapi.ExecutionMetrics;
+import com.ewoodbury.scarlet.javaapi.Measured;
+import com.ewoodbury.scarlet.javaapi.MetricsListener;
+import com.ewoodbury.scarlet.javaapi.MetricsListeners;
+import com.ewoodbury.scarlet.javaapi.Row;
+import com.ewoodbury.scarlet.javaapi.ScarletEngine;
+import com.ewoodbury.scarlet.javaapi.Table;
+import com.ewoodbury.scarlet.javaapi.TableSource;
+import com.ewoodbury.scarlet.javaapi.io.Io;
+import com.ewoodbury.scarlet.javaapi.parquet.Compression;
+import com.ewoodbury.scarlet.javaapi.parquet.Parquet;
+import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
+import com.ewoodbury.scarlet.javaapi.sql.Sql;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+/**
+ * Java consumer tests for the facade v2 surface, from outside every scarlet package. The Scala
+ * suite {@code externaluser.TestExternalUserFacadeV2} invokes every method.
+ */
+public final class FacadeV2Test {
+
+    private FacadeV2Test() {
+    }
+
+    /** CSV and NDJSON round-trip through the Java facade, including a null and a custom delimiter. */
+    public static void textRoundTrip() throws Exception {
+        Table people = Table.builder()
+                .int32("id", new int[] {1, 2})
+                .nullableUtf8("name", new String[] {"ada", "ignored"}, new boolean[] {true, false})
+                .build();
+        Columns columns = Columns.builder().int32("id").utf8("name").build();
+        Path directory = Files.createTempDirectory("scarlet-facade");
+        try {
+            Path csv = directory.resolve("people.csv");
+            Io.writeCsv(people, csv);
+            Row[] fromCsv = collect(Io.readCsv(csv, columns));
+            checkEquals(2, fromCsv.length, "csv rows");
+            checkEquals(Integer.valueOf(1), fromCsv[0].values()[0], "csv id");
+            checkEquals("ada", fromCsv[0].values()[1], "csv name");
+            checkEquals(null, fromCsv[1].values()[1], "csv null name");
+
+            Path semi = directory.resolve("people-semi.csv");
+            Io.writeCsv(people, semi, ';');
+            String text = Files.readString(semi);
+            check(text.contains(";"), "semicolon delimiter was written");
+            Row[] fromSemi = collect(Io.readCsv(semi, columns, ';'));
+            checkEquals("ada", fromSemi[0].values()[1], "semicolon name");
+
+            Path ndjson = directory.resolve("people.ndjson");
+            Io.writeNdjson(people, ndjson);
+            Row[] fromNdjson = collect(Io.readNdjson(ndjson, columns));
+            checkEquals(null, fromNdjson[1].values()[1], "ndjson null name");
+            checkEquals(Integer.valueOf(2), fromNdjson[1].values()[0], "ndjson id");
+        } finally {
+            delete(directory);
+        }
+    }
+
+    /** An uncompressed file and a Snappy file round-trip, including a null. */
+    public static void parquetRoundTrip() throws Exception {
+        Table people = Table.builder()
+                .int32("id", new int[] {1, 2})
+                .nullableUtf8("name", new String[] {"ada", "ignored"}, new boolean[] {true, false})
+                .build();
+        Columns columns = Columns.builder().int32("id").utf8("name").build();
+        Path directory = Files.createTempDirectory("scarlet-parquet-facade");
+        try {
+            Path plain = directory.resolve("people.parquet");
+            Parquet.write(people, plain);
+            Row[] fromPlain = collect(Parquet.read(plain, columns));
+            checkEquals("ada", fromPlain[0].values()[1], "plain parquet name");
+            checkEquals(null, fromPlain[1].values()[1], "plain parquet null");
+
+            Path snappy = directory.resolve("people.snappy.parquet");
+            Parquet.write(people, snappy, Compression.Snappy);
+            Row[] fromSnappy = collect(Parquet.read(snappy, columns));
+            checkEquals(Integer.valueOf(2), fromSnappy[1].values()[0], "snappy parquet id");
+            checkEquals(null, fromSnappy[1].values()[1], "snappy parquet null");
+        } finally {
+            delete(directory);
+        }
+    }
+
+    /** A Java TableSource is a real table: SQL and collect see its rows, and a null stays null. */
+    public static void tableSource() {
+        Table people = Table.from(new Names());
+        ScarletEngine engine = ScarletEngine.create();
+        try {
+            Row[] rows = engine.collect(people);
+            checkEquals(2, rows.length, "source rows");
+            checkEquals("ada", rows[0].values()[1], "source name");
+            checkEquals(null, rows[1].values()[1], "source null name");
+
+            Map<String, Table> tables = new HashMap<>();
+            tables.put("people", people);
+            QueryResult result = Sql.run("select name from people where id = 1", tables);
+            Row[] selected = result.rows();
+            checkEquals(1, selected.length, "sql source rows");
+            checkEquals("ada", selected[0].values()[0], "sql source name");
+        } finally {
+            engine.close();
+        }
+    }
+
+    /** Typed accessors agree with the cells the builder stored, and a null accessor returns null. */
+    public static void typedAccessors() {
+        UUID id = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
+        byte[] bytes = new byte[] {1, 2, 3};
+        Table events = Table.builder()
+                .decimal("amount", 4, 2, new long[] {150L})
+                .date("day", new int[] {0})
+                .timestamp("ts", new long[] {1_500_000L})
+                .time("clock", new long[] {3_600_000_000L})
+                .uuid("id", new long[] {id.getMostSignificantBits()}, new long[] {id.getLeastSignificantBits()})
+                .binary("blob", new com.ewoodbury.scarlet.core.BinaryBytes[] {
+                        com.ewoodbury.scarlet.core.BinaryBytes.apply(bytes)
+                })
+                .nullableInt32("missing", new int[] {1}, new boolean[] {false})
+                .build();
+        Row row = collect(events)[0];
+        checkEquals(new BigDecimal("1.50"), row.decimal(0), "decimal");
+        checkEquals(LocalDate.of(1970, 1, 1), row.localDate(1), "date");
+        checkEquals(
+                LocalDateTime.ofInstant(Instant.ofEpochSecond(1, 500_000_000), ZoneOffset.UTC),
+                row.localDateTime(2),
+                "timestamp");
+        checkEquals(Instant.ofEpochSecond(1, 500_000_000), row.instant(2), "instant");
+        checkEquals(LocalTime.ofSecondOfDay(3600), row.localTime(3), "time");
+        checkEquals(id, row.uuid(4), "uuid");
+        check(Arrays.equals(bytes, row.bytes(5)), "binary bytes");
+        check(row.isNull(6), "null cell");
+        checkEquals(null, row.decimal(6) == null ? null : row.decimal(6), "null stays off decimal");
+        boolean refused = false;
+        try {
+            row.localDate(0);
+        } catch (IllegalArgumentException error) {
+            refused = error.getMessage().contains("not a date");
+        }
+        check(refused, "a decimal is not a date");
+    }
+
+    /** A row stream yields the SQL rows and closes, and a scalar has no stream. */
+    public static void rowStream() {
+        Table people = Table.builder().int32("id", new int[] {1, 2}).build();
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("people", people);
+        QueryResult rows = Sql.run("select id from people", tables);
+        try (Stream<Row> stream = rows.stream()) {
+            Integer[] ids = stream.map(row -> (Integer) row.values()[0]).toArray(Integer[]::new);
+            checkEquals(2, ids.length, "stream rows");
+            checkEquals(Integer.valueOf(1), ids[0], "first stream id");
+            checkEquals(Integer.valueOf(2), ids[1], "second stream id");
+        }
+        QueryResult count = Sql.run("select count(*) from people", tables);
+        boolean refused = false;
+        try {
+            count.stream();
+        } catch (IllegalStateException error) {
+            refused = error.getMessage().contains("scalar");
+        }
+        check(refused, "a scalar has no row stream");
+    }
+
+    /** Measured actions return the value and a query id, and a listener observes the run. */
+    public static void measuredAndListener() {
+        Table people = Table.builder().int32("id", new int[] {1, 2, 3}).build();
+        Counting listener = new Counting();
+        MetricsListeners.register(listener);
+        ScarletEngine engine = ScarletEngine.create();
+        try {
+            Measured<Long> counted = engine.countMeasured(people);
+            checkEquals(Long.valueOf(3L), counted.result(), "measured count");
+            check(counted.metrics().queryId().length() > 0, "count query id");
+            checkEquals(null, counted.metrics().outputRows(), "a count has no output rows");
+
+            Measured<Row[]> collected = engine.collectMeasured(people);
+            checkEquals(3, collected.result().length, "measured rows");
+            checkEquals(Long.valueOf(3L), collected.metrics().outputRows(), "collect output rows");
+            check(listener.ends >= 2, "listener saw the measured runs");
+            check(listener.queryId.length() > 0, "listener query id");
+        } finally {
+            engine.close();
+            MetricsListeners.unregister(listener);
+        }
+    }
+
+    private static Row[] collect(Table table) {
+        ScarletEngine engine = ScarletEngine.create();
+        try {
+            return engine.collect(table);
+        } finally {
+            engine.close();
+        }
+    }
+
+    private static void delete(Path directory) throws Exception {
+        try (var files = Files.walk(directory)) {
+            files.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (Exception error) {
+                    throw new RuntimeException(error);
+                }
+            });
+        }
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private static void checkEquals(Object expected, Object found, String message) {
+        if (expected == null ? found != null : !expected.equals(found)) {
+            throw new AssertionError(message + ": expected " + expected + " but found " + found);
+        }
+    }
+
+    /** Two rows, honoring a projection by name. */
+    private static final class Names extends TableSource {
+
+        @Override
+        public Columns columns() {
+            return Columns.builder().int32("id").utf8("name").build();
+        }
+
+        @Override
+        public Long estimatedRows() {
+            return Long.valueOf(2L);
+        }
+
+        @Override
+        public Iterator<Object[]> read(String[] projection, Long limit) {
+            Object[][] all = new Object[][] {
+                    new Object[] {Integer.valueOf(1), "ada"},
+                    new Object[] {Integer.valueOf(2), null}
+            };
+            String[] names = projection == null ? new String[] {"id", "name"} : projection;
+            Object[][] projected = new Object[all.length][];
+            for (int row = 0; row < all.length; row++) {
+                Object[] cells = new Object[names.length];
+                for (int column = 0; column < names.length; column++) {
+                    cells[column] = "name".equals(names[column]) ? all[row][1] : all[row][0];
+                }
+                projected[row] = cells;
+            }
+            return Arrays.asList(projected).iterator();
+        }
+    }
+
+    /** Counts start and end events. */
+    private static final class Counting extends MetricsListener {
+
+        private int ends;
+        private String queryId = "";
+
+        @Override
+        public void onQueryEnd(String queryId, ExecutionMetrics metrics) {
+            ends += 1;
+            this.queryId = queryId;
+        }
+    }
+}

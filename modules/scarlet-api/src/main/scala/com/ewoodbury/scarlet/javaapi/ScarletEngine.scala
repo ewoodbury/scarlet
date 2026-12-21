@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.javaapi
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.api.ScarletEngine as Engine
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.{EngineConfig, Row as CoreRow}
 
 /**
  * A Java-friendly handle on one [[com.ewoodbury.scarlet.api.ScarletEngine]]: the same isolated
@@ -53,6 +53,21 @@ final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
   /** Like [[openCursor]], with per-query `options` applied to this run only. */
   def openCursor(table: Table, options: QueryOptions): Cursor =
     new Cursor(engine.openColumns(table.collection, options.options))
+
+  /**
+   * Action: collects `table` and returns the rows together with the metrics of that run.
+   */
+  def collectMeasured(table: Table): Measured[Array[Row]] =
+    val measured = engine.collectMeasured(table.collection)
+    new Measured(rowsOf(measured.result), new ExecutionMetrics(measured.metrics))
+
+  /** Action: the count of `table`'s rows, together with the metrics of that run. */
+  def countMeasured(table: Table): Measured[java.lang.Long] =
+    val measured = engine.countMeasured(table.collection)
+    new Measured(java.lang.Long.valueOf(measured.result), new ExecutionMetrics(measured.metrics))
+
+  private def rowsOf(rows: Iterable[CoreRow]): Array[Row] =
+    rows.toArray.map(row => new Row(row))
 
   /**
    * Introspection: the stable description of what `table` will run. Executes nothing. Fails with

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ColumnarBatch, ColumnarCursor}
+import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 
 /**
  * A closeable cursor over a result's columnar batches. [[hasNext]] and [[next]] behave like an
@@ -55,6 +55,39 @@ final class Batch private[javaapi] (batch: ColumnarBatch):
     val ordinal = batch.fields.indexWhere(field => field.name == name)
     if ordinal < 0 then throw new IllegalArgumentException(s"batch has no column named $name")
     new ColumnView(batch, ordinal)
+
+  /** The row at `index` as a Java [[Row]]. Throws when `index` is outside this batch. */
+  private[javaapi] def row(index: Int): Row =
+    if index < 0 || index >= batch.length then
+      throw new IllegalArgumentException(s"row $index outside length ${batch.length}")
+    new Row(
+      CoreRow(batch.fields, Vector.tabulate(batch.columnCount)(ordinal => cellAt(ordinal, index))),
+    )
+
+  private def cellAt(ordinal: Int, index: Int): Cell =
+    val present = batch.presence(ordinal)
+    if index >= present.length || !present(index) then Cell.Null
+    else
+      batch.fields.lift(ordinal) match
+        case None =>
+          throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columnCount}")
+        case Some(field) =>
+          field.kind match
+            case ColumnKind.Int32 => Cell.Int32(batch.ints(ordinal)(index))
+            case ColumnKind.Int64 => Cell.Int64(batch.longs(ordinal)(index))
+            case ColumnKind.Float64 => Cell.Float64(batch.doubles(ordinal)(index))
+            case ColumnKind.Float32 => Cell.Float32(batch.floats(ordinal)(index))
+            case ColumnKind.Bool => Cell.Bool(batch.bools(ordinal)(index))
+            case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(index))
+            case ColumnKind.Decimal(precision, scale) =>
+              Cell.Decimal(precision, scale, batch.longs(ordinal)(index))
+            case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(index))
+            case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(index))
+            case ColumnKind.Time => Cell.Time(batch.times(ordinal)(index))
+            case ColumnKind.Binary =>
+              Cell.Binary(BinaryBytes(batch.binaries(ordinal)(index).toArray))
+            case ColumnKind.Uuid =>
+              Cell.Uuid(batch.uuidMsbs(ordinal)(index), batch.uuidLssbs(ordinal)(index))
 
 /**
  * A read-only view of one batch column: its name, kind, presence array, and typed value array.

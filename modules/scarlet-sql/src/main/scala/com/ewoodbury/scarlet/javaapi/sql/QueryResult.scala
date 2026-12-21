@@ -1,7 +1,11 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
+import java.util.Spliterator
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.function.Consumer
+
 import com.ewoodbury.scarlet.api.ScarletEngine
-import com.ewoodbury.scarlet.javaapi.{Cursor, Row}
+import com.ewoodbury.scarlet.javaapi.{Batch, Cursor, Row}
 import com.ewoodbury.scarlet.sql.QueryResult as ScalaResult
 
 /**
@@ -57,3 +61,49 @@ final class QueryResult private[javaapi] (
         throw new IllegalStateException(
           "this result is a scalar; openCursor() needs a row result",
         )
+
+  /**
+   * Executes the row result and returns a sequential stream of its rows. Closing the stream closes
+   * the underlying cursor, including when the caller stops early. Throws `IllegalStateException`
+   * when the result is a scalar or when its bound engine has closed.
+   */
+  def stream(): java.util.stream.Stream[Row] =
+    result match
+      case ScalaResult.Rows(_) =>
+        val cursor = openCursor()
+        java.util.stream.StreamSupport
+          .stream(new RowSpliterator(cursor), false)
+          .onClose(() => cursor.close())
+      case ScalaResult.Value(_, _) =>
+        throw new IllegalStateException("this result is a scalar; stream() needs a row result")
+
+private final class RowSpliterator(cursor: Cursor) extends Spliterator[Row]:
+
+  private val batch = new AtomicReference[Batch]
+  private val index = new AtomicInteger
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  override def tryAdvance(action: Consumer[? >: Row]): Boolean =
+    val found = current()
+    if found == null then false
+    else
+      action.accept(found.row(index.getAndIncrement()))
+      true
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  override def trySplit(): Spliterator[Row] = null
+
+  override def estimateSize(): Long = Long.MaxValue
+
+  override def characteristics(): Int = Spliterator.ORDERED
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def current(): Batch =
+    val found = batch.get()
+    if found != null && index.get() < found.rowCount() then found
+    else if !cursor.hasNext() then null
+    else
+      val next = cursor.next()
+      batch.set(next)
+      index.set(0)
+      if next.rowCount() == 0 then current() else next
