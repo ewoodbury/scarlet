@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * [[HashJoin.retainedBuildBytes]] prices an int key. [[LongHashJoin.retainedBuildBytes]] prices a
  * long key. Spill is off unless [[ScarletConf.spillEnabled]] is set. A bucket at or under
  * [[ScarletConf.spillBudgetBytes]], an empty bucket, and every bucket while spill is off, stays in
- * memory and opens no store. Int32, Int64, Float64, Float32, Bool, and dictionary strings are
- * written with their validity words. Any other column stays in memory.
+ * memory and opens no store. Every column kind — int, long, float, float32, bool, dictionary
+ * strings, decimal, date, and timestamp — is written with its validity words, then its values.
  *
  * [[exchange]] partitions with [[HashExchange.partitionAll]] or
  * [[HashExchange.partitionAllInt64]]. A null key is dropped. A null in another column is copied.
@@ -38,11 +38,11 @@ private[scarlet] object WideExchange:
     else HashJoin.retainedBuildBytes(rows)
 
   /**
-   * True when spill is on, the bucket has a row, every column is one the store can write, and the
-   * exchange estimate is strictly above the budget.
+   * True when spill is on, the bucket has a row, and the exchange estimate is strictly above the
+   * budget.
    */
   private[scarlet] def exceeds(bucket: ColumnBatch, longKey: Boolean, conf: ScarletConf): Boolean =
-    conf.spillEnabled && bucket.length > 0 && spillable(bucket) &&
+    conf.spillEnabled && bucket.length > 0 &&
       retainedBytes(bucket.length, longKey) > conf.spillBudgetBytes
 
   /**
@@ -70,8 +70,7 @@ private[scarlet] object WideExchange:
     }
 
   /**
-   * Spills partitions [[WideJoin]] already built. Spill off returns `parts` unchanged. A partition
-   * whose columns the store cannot write stays in memory.
+   * Spills partitions [[WideJoin]] already built. Spill off returns `parts` unchanged.
    */
   private[scarlet] def hold(
       parts: Array[Seq[ColumnBatch]],
@@ -98,7 +97,7 @@ private[scarlet] object WideExchange:
       conf: ScarletConf,
   ): Seq[ColumnBatch] =
     val rows = batches.foldLeft(0L)((sum, batch) => sum + batch.length.toLong)
-    if (rows <= 0L || !batches.forall(spillable)) then batches
+    if rows <= 0L then batches
     else if (over(rows, longKey, conf)) then spillRead(batches.toVector, conf)
     else batches
 
@@ -123,13 +122,4 @@ private[scarlet] object WideExchange:
         throw new IllegalStateException(
           s"spill file holds ${read.length} batches, wrote ${batches.length}",
         )
-    }
-
-  private def spillable(batch: ColumnBatch): Boolean =
-    batch.schema.forall {
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Utf8Dict | LogicalType.Float64 |
-          LogicalType.Float32 | LogicalType.Bool =>
-        true
-      case LogicalType.Decimal(_, _) => true
-      case LogicalType.Date | LogicalType.Timestamp => false
     }

@@ -13,11 +13,12 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
+import com.ewoodbury.scarlet.support.Check
 
 /**
  * DATE is days since 1970-01-01. TIMESTAMP is microseconds since 1970-01-01T00:00:00 and has no
  * zone. Both round-trip through collect. Compare, sort, group, join, min, and max use the int and
- * long paths. Sum, average, and spill still refuse by name; the writers and readers carry both.
+ * long paths. Sum and average still refuse by name; the writers, readers, and spill carry both.
  */
 class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -556,30 +557,44 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     rows shouldBe Vector(Vector(Cell.Date(1)), Vector(Cell.Date(-1)))
   }
 
-  "spill" should "refuse a date column and publish no file" in {
+  "spill" should "write a date column and read it back" in {
     val column = DateColumn.of(Array(1, 2), Validity.allValid(2), 2)
     val batch = new ColumnBatch(Vector(LogicalType.Date), Vector(column), 2)
     val dir = Files.createTempDirectory("scarlet-date-spill")
     val store = SpillStore.open(dir)
     try
-      val thrown = the[IllegalArgumentException] thrownBy store.write(Vector(batch))
-      thrown.getMessage should include("Date")
-      SpillStore.listForTest(dir).isEmpty shouldBe true
+      val file = store.write(Vector(batch))
+      SpillStore.listForTest(dir).nonEmpty shouldBe true
+      val read = file.read()
+      read should have length 1
+      Check.at(Check.first(read).columns, 0) match
+        case spilled: DateColumn =>
+          spilled.values(0) shouldBe 1
+          spilled.values(1) shouldBe 2
+          spilled.isValid(0) shouldBe true
+          spilled.isValid(1) shouldBe true
+        case other => fail(s"expected Date, got ${other.logicalType}")
     finally
       store.close()
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       Files.deleteIfExists(dir)
   }
 
-  it should "refuse a timestamp column and publish no file" in {
+  it should "write a timestamp column and read it back" in {
     val column = TimestampColumn.of(Array(1L), Validity.allValid(1), 1)
     val batch = new ColumnBatch(Vector(LogicalType.Timestamp), Vector(column), 1)
     val dir = Files.createTempDirectory("scarlet-timestamp-spill")
     val store = SpillStore.open(dir)
     try
-      val thrown = the[IllegalArgumentException] thrownBy store.write(Vector(batch))
-      thrown.getMessage should include("Timestamp")
-      SpillStore.listForTest(dir).isEmpty shouldBe true
+      val file = store.write(Vector(batch))
+      SpillStore.listForTest(dir).nonEmpty shouldBe true
+      val read = file.read()
+      read should have length 1
+      Check.at(Check.first(read).columns, 0) match
+        case spilled: TimestampColumn =>
+          spilled.values(0) shouldBe 1L
+          spilled.isValid(0) shouldBe true
+        case other => fail(s"expected Timestamp, got ${other.logicalType}")
     finally
       store.close()
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))

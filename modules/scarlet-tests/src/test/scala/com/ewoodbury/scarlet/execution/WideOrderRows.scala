@@ -62,6 +62,8 @@ private[execution] object WideOrderRows:
   private def present(left: Cell, right: Cell): Int = (left, right) match
     case (Cell.Int32(a), Cell.Int32(b)) => Integer.compare(a, b)
     case (Cell.Int64(a), Cell.Int64(b)) => java.lang.Long.compare(a, b)
+    case (Cell.Date(a), Cell.Date(b)) => Integer.compare(a, b)
+    case (Cell.Timestamp(a), Cell.Timestamp(b)) => java.lang.Long.compare(a, b)
     case (Cell.Float64(a), Cell.Float64(b)) => java.lang.Double.compare(a, b)
     case (Cell.Float32(a), Cell.Float32(b)) => java.lang.Float.compare(a, b)
     case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)

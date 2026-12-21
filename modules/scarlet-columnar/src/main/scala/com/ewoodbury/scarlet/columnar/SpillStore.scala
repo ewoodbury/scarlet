@@ -24,9 +24,11 @@ import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions, ScarletConf}
  * words, then the values. A dictionary string column stores its validity words, then the
  * dictionary, then the codes. The dictionary is an int count followed by each entry's UTF-16
  * code-unit count and code units. A decimal column stores the same validity words and unscaled
- * longs. Precision and scale ride in the tag. A zero-row batch is legal. Any other column type is
- * refused. The writer uses version 4. A version-2 file still reads Int32, Int64, and Utf8Dict. A
- * version-3 file also reads Float64, Float32, and Bool. A decimal tag in an older file is refused.
+ * longs. Precision and scale ride in the tag. A date column stores validity words and int days
+ * since 1970-01-01; a timestamp column stores validity words and long microseconds. A zero-row
+ * batch is legal. Any other column type is refused. The writer uses version 5. A version-2 file
+ * still reads Int32, Int64, and Utf8Dict. A version-3 file also reads Float64, Float32, and Bool.
+ * A version-4 file also reads decimals. A date or timestamp tag in an older file is refused.
  *
  * The bytes are written to `<id>.<pid>.tmp`, fsynced, then moved into `<id>.<pid>.spill` with an
  * atomic move. `maxFiles` and `maxBytes` are exclusive upper bounds on the files this store has
@@ -398,22 +400,8 @@ private[scarlet] object SpillStore:
     val schema = batches.headOption match
       case Some(batch) => batch.schema.toVector
       case None => throw new IllegalArgumentException("spill needs at least one batch")
-    batches.foreach { batch =>
-      require(batch.schema == schema, "spill batches must share a schema")
-      batch.columns.foreach(supported)
-    }
+    batches.foreach(batch => require(batch.schema == schema, "spill batches must share a schema"))
     schema
-
-  private[columnar] def supported(column: Column): Unit = column match
-    case _: Int32Column => ()
-    case _: Int64Column => ()
-    case _: DictUtf8Column => ()
-    case _: Float64Column => ()
-    case _: Float32Column => ()
-    case _: BoolColumn => ()
-    case _: DecimalColumn => ()
-    case other =>
-      throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
   private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
     val trimmed = if (name.endsWith(".tmp")) then name.dropRight(4) else name
@@ -491,14 +479,18 @@ private[columnar] object SpillLayout:
 
   val MagicText: String = "SCRSPILL"
 
-  /** Writer version. Readers also accept version 2 and version 3. */
-  val Version: Int = 4
+  /** Writer version. Readers also accept versions 2 through 4. */
+  val Version: Int = 5
 
   /** Float and bool tags exist from this version on. */
   val FloatVersion: Int = 3
 
   /** Decimal tags exist from this version on. */
   val DecimalVersion: Int = 4
+
+  /** Date and timestamp tags exist from this version on. */
+  val TemporalVersion: Int = 5
+
   val Int32Tag: Int = 1
   val Int64Tag: Int = 2
   val Utf8Tag: Int = 3
@@ -511,6 +503,12 @@ private[columnar] object SpillLayout:
 
   /** Low byte of a decimal tag. The next byte is precision. The byte after that is scale. */
   val DecimalTag: Int = 8
+
+  /** A date tag, present since version 5. The payload is int days since 1970-01-01. */
+  val DateTag: Int = 9
+
+  /** A timestamp tag, present since version 5. The payload is long microseconds. */
+  val TimestampTag: Int = 10
 
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
@@ -535,12 +533,13 @@ private[columnar] object SpillLayout:
     case LogicalType.Decimal(precision, scale) =>
       DecimalRules.check(precision, scale)
       DecimalTag | (precision << 8) | (scale << 16)
-    case LogicalType.Date | LogicalType.Timestamp =>
-      throw new IllegalArgumentException(s"$logicalType is not supported")
+    case LogicalType.Date => DateTag
+    case LogicalType.Timestamp => TimestampTag
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag
-   * needs version 4, so an older file that carries one is refused here.
+   * needs version 4. Date and timestamp tags need version 5, so an older file that carries one is
+   * refused here.
    */
   def logicalType(tag: Int, version: Int): LogicalType =
     if (version >= DecimalVersion && (tag & 0xff) == DecimalTag) then
@@ -556,10 +555,12 @@ private[columnar] object SpillLayout:
         case Float64Tag if version >= FloatVersion => LogicalType.Float64
         case Float32Tag if version >= FloatVersion => LogicalType.Float32
         case BoolTag if version >= FloatVersion => LogicalType.Bool
+        case DateTag if version >= TemporalVersion => LogicalType.Date
+        case TimestampTag if version >= TemporalVersion => LogicalType.Timestamp
         case other => throw new IllegalArgumentException(s"unknown spill column tag $other")
 
   def accepts(version: Int): Boolean =
-    version == 2 || version == FloatVersion || version == Version
+    version == 2 || version == FloatVersion || version == DecimalVersion || version == Version
 
 private[columnar] object SpillCodec:
 
@@ -656,8 +657,12 @@ private[columnar] object SpillCodec:
       case decimal: DecimalColumn =>
         writeValidity(channel, crc, decimal.validity, decimal.length) +
           writeLongs(channel, crc, decimal.values, decimal.length)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case date: DateColumn =>
+        writeValidity(channel, crc, date.validity, date.length) +
+          writeInts(channel, crc, date.values, date.length)
+      case stamps: TimestampColumn =>
+        writeValidity(channel, crc, stamps.validity, stamps.length) +
+          writeLongs(channel, crc, stamps.values, stamps.length)
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
@@ -958,7 +963,6 @@ private[columnar] object SpillCodec:
 
     def write(batch: ColumnBatch): Unit =
       require(batch.schema == schema, "spill batches must share a schema")
-      batch.columns.foreach(SpillStore.supported)
       val crc = new CRC32
       val offset = channel.position()
       val written = writeBatch(channel, crc, batch, tags)
@@ -1029,6 +1033,10 @@ private[columnar] object SpillCodec:
         Float32Column.of(readFloats(cursor, rows), validity, rows)
       case SpillLayout.BoolTag =>
         BoolColumn.of(readBytes(cursor, rows), validity, rows)
+      case SpillLayout.DateTag =>
+        DateColumn.of(readInts(cursor, rows), validity, rows)
+      case SpillLayout.TimestampTag =>
+        TimestampColumn.of(readLongs(cursor, rows), validity, rows)
       case tag if (tag & 0xff) == SpillLayout.DecimalTag =>
         SpillLayout.logicalType(tag, SpillLayout.Version) match
           case LogicalType.Decimal(precision, scale) =>
