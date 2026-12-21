@@ -64,22 +64,63 @@ private[scarlet] final class StageExecutor(
    * Executes a single stage using type-safe dispatch based on stage operations. Uses typed helpers
    * to eliminate unsafe casting and improve type safety.
    */
+  @scala.annotation.nowarn("id=E235")
   def executeStage(
       stageInfo: StageBuilder.StageInfo,
       inputPartitions: Seq[Partition[?]],
       stageToShuffleId: Map[StageId, ShuffleId],
       @unused stageResults: Map[StageId, Seq[Partition[?]]] = Map.empty,
   ): Seq[Partition[?]] = {
-    stageInfo.wideOp match {
-      case _ if inputPartitions.isEmpty =>
-        logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
-        Seq.empty[Partition[?]]
-      case _ if stageInfo.isShuffleStage =>
-        executeShuffleStageTyped(stageInfo, inputPartitions, stageToShuffleId)
-      case _ =>
-        executeNarrowStageTyped(stageInfo, inputPartitions)
-    }
+    val started = System.nanoTime()
+    val queryId = query.queryId
+    val stageId = stageInfo.id.toInt
+    val shuffle = stageInfo.isShuffleStage
+    val operation = stageOperation(stageInfo)
+    val inputCount = inputPartitions.size
+    ScarletJfr.stageStart(queryId, stageId, shuffle, operation, inputCount)
+    val result =
+      try
+        stageInfo.wideOp match {
+          case _ if inputPartitions.isEmpty =>
+            logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
+            Seq.empty[Partition[?]]
+          case _ if stageInfo.isShuffleStage =>
+            executeShuffleStageTyped(stageInfo, inputPartitions, stageToShuffleId)
+          case _ =>
+            executeNarrowStageTyped(stageInfo, inputPartitions)
+        }
+      catch
+        case failed: Throwable =>
+          ScarletJfr.stageEnd(
+            queryId,
+            stageId,
+            shuffle,
+            operation,
+            inputCount,
+            0,
+            "failure",
+            System.nanoTime() - started,
+          )
+          throw failed
+    ScarletJfr.stageEnd(
+      queryId,
+      stageId,
+      shuffle,
+      operation,
+      inputCount,
+      result.size,
+      "success",
+      System.nanoTime() - started,
+    )
+    result
   }
+
+  /** The wide operation's class name for a shuffle stage, else narrow or source. */
+  private def stageOperation(stageInfo: StageBuilder.StageInfo): String =
+    stageInfo.wideOp match
+      case Some(op) => op.getClass.getSimpleName
+      case None if stageInfo.ops.nonEmpty => "narrow"
+      case None => "source"
 
   /**
    * Type-safe execution of narrow stages using the Operation ADT.

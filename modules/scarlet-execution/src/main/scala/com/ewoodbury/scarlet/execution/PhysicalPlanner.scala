@@ -284,6 +284,7 @@ private[scarlet] object PhysicalPlanner:
           fields,
           query.conf,
           query.metrics,
+          query.queryId,
         )
         .getOrElse {
           Seq(Partition(WideOrderSupport.sortRows(rowsOf(parts), SortKey.pairs(keys), fields)))

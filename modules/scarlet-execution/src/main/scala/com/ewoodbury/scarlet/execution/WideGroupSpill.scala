@@ -47,12 +47,13 @@ private[execution] object WideGroupSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
       release: () => Unit = () => (),
   ): Vector[(Long, Row)] =
     if !exceeds(numbered.length, fields.size, conf) then
       WideGroupFold.foldNumbered(op, numbered, fields)
-    else if op.keys.isEmpty then spillGlobal(op, numbered, fields, conf, metrics, release)
-    else spillKeyed(op, numbered, fields, conf, metrics, release)
+    else if op.keys.isEmpty then spillGlobal(op, numbered, fields, conf, metrics, queryId, release)
+    else spillKeyed(op, numbered, fields, conf, metrics, queryId, release)
 
   private def spillKeyed(
       op: WideColumnGroupOp,
@@ -60,6 +61,7 @@ private[execution] object WideGroupSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
       release: () => Unit,
   ): Vector[(Long, Row)] =
     val estimated = retainedBytes(numbered.length, fields.size)
@@ -67,9 +69,19 @@ private[execution] object WideGroupSpill:
     val directory = SpillStore.directory(conf)
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
       val pieces =
-        writeSplit(store, numbered, fields, op.keys, parts, parentWidth = 0, conf, metrics)
+        writeSplit(
+          store,
+          numbered,
+          fields,
+          op.keys,
+          parts,
+          parentWidth = 0,
+          conf,
+          metrics,
+          queryId,
+        )
       release()
-      foldPieces(store, pieces, op, fields, parts, depth = 1, conf, metrics)
+      foldPieces(store, pieces, op, fields, parts, depth = 1, conf, metrics, queryId)
     }
 
   private def spillGlobal(
@@ -78,6 +90,7 @@ private[execution] object WideGroupSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
       release: () => Unit,
   ): Vector[(Long, Row)] =
     if !mergable(op.measures) then
@@ -87,7 +100,7 @@ private[execution] object WideGroupSpill:
     else
       val directory = SpillStore.directory(conf)
       SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-        val piece = writeGlobal(store, numbered, fields, conf, metrics)
+        val piece = writeGlobal(store, numbered, fields, conf, metrics, queryId)
         release()
         piece match
           case None => WideGroupFold.foldNumbered(op, Array.empty[(Long, Row)], fields)
@@ -100,6 +113,7 @@ private[execution] object WideGroupSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Option[Piece] =
     val batchSize = math.max(chunkRows(fields.size, conf), 1)
     var writer = Option.empty[SpillWriter]
@@ -114,7 +128,7 @@ private[execution] object WideGroupSpill:
       }
       current.write(batch)
       i = end
-    finishWriter(writer, metrics)
+    finishWriter(writer, metrics, queryId)
 
   private def writeSplit(
       store: SpillStore,
@@ -125,6 +139,7 @@ private[execution] object WideGroupSpill:
       parentWidth: Int,
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[Piece] =
     val writers = Array.fill(parts)(Option.empty[SpillWriter])
     val batchSize = math.max(conf.columnarBatchSize, 1)
@@ -137,7 +152,7 @@ private[execution] object WideGroupSpill:
         else partitionMorsel(morsel, fields, keys, parts)
       writeBuckets(store, writers, buckets)
       i = end
-    finishWriters(writers, metrics)
+    finishWriters(writers, metrics, queryId)
 
   private def writeWithin(
       store: SpillStore,
@@ -147,6 +162,7 @@ private[execution] object WideGroupSpill:
       parentWidth: Int,
       parts: Int,
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[Piece] =
     val writers = Array.fill(parts)(Option.empty[SpillWriter])
     val batches = piece.file.batches()
@@ -157,7 +173,7 @@ private[execution] object WideGroupSpill:
           writeBuckets(store, writers, buckets)
       }
     finally batches.close()
-    finishWriters(writers, metrics)
+    finishWriters(writers, metrics, queryId)
 
   private def writeBuckets(
       store: SpillStore,
@@ -180,14 +196,21 @@ private[execution] object WideGroupSpill:
   private def finishWriters(
       writers: Array[Option[SpillWriter]],
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[Piece] =
-    writers.iterator.flatMap(writer => finishWriter(writer, metrics)).toVector
+    writers.iterator.flatMap(writer => finishWriter(writer, metrics, queryId)).toVector
 
-  private def finishWriter(writer: Option[SpillWriter], metrics: MetricsSink): Option[Piece] =
+  private def finishWriter(
+      writer: Option[SpillWriter],
+      metrics: MetricsSink,
+      queryId: String,
+  ): Option[Piece] =
     writer.flatMap { open =>
       val rows = open.rowCount
       open.finish().map { file =>
-        metrics.spillPublished(fileSize(file))
+        val bytes = fileSize(file)
+        metrics.spillPublished(bytes)
+        ScarletJfr.spillWrite(queryId, "group", bytes)
         Piece(file, rows)
       }
     }
@@ -201,10 +224,11 @@ private[execution] object WideGroupSpill:
       depth: Int,
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[(Long, Row)] =
     pieces.iterator.flatMap { piece =>
       if !exceeds(piece.rows, fields.size, conf) then foldFile(piece, op, fields)
-      else resplit(store, piece, op, fields, parentWidth, depth, conf, metrics)
+      else resplit(store, piece, op, fields, parentWidth, depth, conf, metrics, queryId)
     }.toVector
 
   private def resplit(
@@ -216,12 +240,14 @@ private[execution] object WideGroupSpill:
       depth: Int,
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[(Long, Row)] =
     val estimated = retainedBytes(piece.rows, fields.size)
     val parts = splitCount(piece.rows, estimated, conf)
     if depth >= MaxSplitDepth || parts <= 1 then streamOrRefuse(piece, op, fields)
     else
-      val children = writeWithin(store, piece, fields, op.keys, parentWidth, parts, metrics)
+      val children =
+        writeWithin(store, piece, fields, op.keys, parentWidth, parts, metrics, queryId)
       val parentRows = piece.rows
       piece.file.delete()
       val shrunk = children.exists(child => child.rows < parentRows) && children.size > 1
@@ -230,7 +256,18 @@ private[execution] object WideGroupSpill:
         children.headOption match
           case None => Vector.empty[(Long, Row)]
           case Some(hot) => streamOrRefuse(hot, op, fields)
-      else foldPieces(store, children, op, fields, parentWidth * parts, depth + 1, conf, metrics)
+      else
+        foldPieces(
+          store,
+          children,
+          op,
+          fields,
+          parentWidth * parts,
+          depth + 1,
+          conf,
+          metrics,
+          queryId,
+        )
 
   private def streamOrRefuse(
       piece: Piece,
