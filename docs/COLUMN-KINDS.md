@@ -62,36 +62,36 @@ divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throw
 
 ## The compare set
 
-`CompareOp` is `Gt`, `Ge`, `Lt`, `Le`, `Eq`, `Ne`, `Like`, `Unlike` (`WideSchema.scala:28-29`).
-`ColumnCompare.allows` is the closed set (`:108-125`). Line numbers in this section and in
-"SQL literals and casts" were checked on `origin/main` `8b60b151`.
+`CompareOp` is `Gt`, `Ge`, `Lt`, `Le`, `Eq`, `Ne`, `Like`, `Unlike` (`WideSchema.scala:31-32`).
+`ColumnCompare.allows` is the closed set (`:110-127`). Line numbers in this section and in
+"SQL literals and casts" were checked on `origin/main` `9ecec073`.
 
 | Column | Literal | Operators |
 | --- | --- | --- |
 | `Int32`, `Int64`, `Float64` | the same kind | `Gt` `Ge` `Lt` `Le` `Eq` `Ne` |
-| `Float32` | `Float32` (`:60`) | those six (`:112`) |
-| `Decimal` | `Decimal` | those six; scales align (`:185-187`) |
+| `Float32` | `Float32` (`:62`) | those six (`:114`) |
+| `Decimal` | `Decimal` | those six; scales align (`:187-189`) |
 | `Bool` | `Bool` | `Eq` and `Ne` only |
 | `Utf8` | `Utf8` | every operator, including `Like` and `Unlike` |
 | `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Decimal` | a list of that kind | `Eq` only |
-| `Float32` | `Float32s` (`:67`) | `Eq` only (`:120`) |
+| `Float32` | `Float32s` (`:69`) | `Eq` only (`:122`) |
 
-`Like` and `Unlike` are not numeric (`:225-228`). String order is `String.compareTo`
+`Like` and `Unlike` are not numeric (`:227-230`). String order is `String.compareTo`
 (`TextRule.scala:41`). `Like` treats `%` as any sequence and `_` as one UTF-16 code unit, has
 no escape, and is case sensitive (`LikeMatch.scala:6-8`). A null string literal is refused
-with `a string literal must not be null` (`WideSchema.scala:79`, `:82`, `:98`, `:100`).
+with `a string literal must not be null` (`WideSchema.scala:81`, `:84`, `:100`, `:102`).
 
-A null cell does not pass `keep` (`:140-142`). The exception is inequality with `false` on a
-non-bool column: `allows` is true (`:124`) and `keepsAbsent` is true (`:131-134`), so the null
+A null cell does not pass `keep` (`:142-144`). The exception is inequality with `false` on a
+non-bool column: `allows` is true (`:126`) and `keepsAbsent` is true (`:133-136`), so the null
 is kept and a present value is not. That absence compare stays legal on `Float32`. A `Float32`
-column against an `Int32`, `Float64`, or `Decimal` literal is still not allowed (`:108-125`).
+column against an `Int32`, `Float64`, or `Decimal` literal is still not allowed (`:110-127`).
 SQL converts a numeric literal beside a `Float32` column to `Float32` before that check.
 
 A NaN on either side does not pass a `Float32` ordered, equality, or inequality compare,
-including `<>` (`relateFloat32`, `:212-223`). A `Float32` `IN` list drops a NaN cell
-(`:194-195`). Column-to-column `Float32` `<>` does the same (`WideExpr.scala:262-272`), and
+including `<>` (`relateFloat32`, `:214-225`). A `Float32` `IN` list drops a NaN cell
+(`:196-197`). Column-to-column `Float32` `<>` does the same (`WideExpr.scala:262-272`), and
 `NOT` of a `Float32` compare is the opposite operator (`SqlPred.scala:32-45`), so a NaN still
-does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:175-176`), so a
+does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:177-178`), so a
 `Float64` NaN passes it. Column-to-column `Float64` `<>` does the same.
 
 `DistCollection.filterColumn(ordinal, compare)` drops a null in that column, except for the
