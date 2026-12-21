@@ -5,9 +5,9 @@ import java.nio.file.{Files, Path}
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -77,13 +77,13 @@ object SortMergeOuterFixture extends Assertions with Matchers:
 
   /**
    * Collects `plan` after setting columnar execution. Other settings stay as the caller left them.
-   * This uses the current [[ScarletConf]]. Every caller establishes the suite baseline first; this
-   * does not reinstall a saved base.
+   * This uses the current [[EngineConfig]]. Every caller establishes the suite baseline first;
+   * this does not reinstall a saved base.
    */
   private[execution] def collect(plan: Plan[?], columnar: Boolean): Seq[Any] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = columnar))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = columnar))
     ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toSeq
+    Dataset(plan).collect().toSeq
 
   /**
    * Pins the spill counters for one outer sort-merge case. The recorded directory is non-empty and
@@ -103,11 +103,11 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     Files.isDirectory(dir) shouldBe true
     SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
 
-  def withSpill[A](base: ScarletConf, budget: Long)(body: Path => A): A =
+  def withSpill[A](base: EngineConfig, budget: Long)(body: Path => A): A =
     val dir = Files.createTempDirectory("scarlet-sort-merge-outer")
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     SortMergeRuns.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       base.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -118,7 +118,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     )
     try body(dir)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       SortMergeRuns.resetForTest()
       deleteTree(dir)
 
@@ -209,14 +209,14 @@ object SortMergeOuterFixture extends Assertions with Matchers:
    */
   private[execution] def agreeJoin(
       clue: String,
-      conf: ScarletConf,
+      conf: EngineConfig,
       plan: Plan[?],
       shape: String,
       forbid: Option[Int],
       emptyTotal: Boolean,
   ): org.scalatest.Assertion =
     withClue(clue) {
-      ScarletConf.set(conf)
+      EngineConfig.set(conf)
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
       TypedActs.tryRun(plan).isDefined shouldBe true
       val columnar = collect(plan, columnar = true)
@@ -292,7 +292,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
 
   private[execution] def collectCurrent(plan: Plan[?]): Seq[Any] =
     ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toSeq
+    Dataset(plan).collect().toSeq
 
   final case class ValidityRow(
       key: Option[Int],

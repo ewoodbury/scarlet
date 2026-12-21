@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 
 class TestColumnPipeline extends AnyFlatSpec with Matchers:
@@ -280,7 +280,7 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
   ): Vector[ColumnBatch] =
     ColumnPipeline.broadcastJoin(probe, build, parallelism, buildBudgetBytes)
 
-  private def buildBudget: Long = ScarletConf.get.broadcastBuildBudgetBytes
+  private def buildBudget: Long = EngineConfig.get.broadcastBuildBudgetBytes
 
   private def runSum(batches: Vector[ColumnBatch], parallelism: Int): Vector[ColumnBatch] =
     ColumnPipeline.sumByKey(

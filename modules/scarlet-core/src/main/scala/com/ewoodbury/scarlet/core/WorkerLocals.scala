@@ -5,7 +5,7 @@ final class WorkerSnapshot private[core] (
     private[core] val raw: Any,
     private[core] val job: Option[Long],
     private[core] val options: QueryOptions,
-    private[core] val conf: Option[ScarletConf],
+    private[core] val conf: Option[EngineConfig],
 )
 
 /**
@@ -15,7 +15,7 @@ final class WorkerSnapshot private[core] (
  * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
  * the submitting job, the [[QueryOptions]] bound on the submitting thread so the worker's
  * checkpoints, spill stores, and nested actions see the same per-query options, and the
- * thread-scoped [[ScarletConf]] engine override so a ScarletEngine's conf reaches its workers.
+ * thread-scoped [[EngineConfig]] engine override so a ScarletEngine's conf reaches its workers.
  */
 @SuppressWarnings(
   Array(
@@ -38,7 +38,7 @@ object WorkerLocals:
       take(),
       JobScope.current,
       QueryOptions.current,
-      Option(ScarletConf.currentOverride),
+      Option(EngineConfig.currentOverride),
     )
 
   def using[A](captured: WorkerSnapshot)(body: => A): A =
@@ -49,5 +49,5 @@ object WorkerLocals:
         }
       }
     captured.conf match
-      case Some(conf) => ScarletConf.withOverride(conf)(restore())
-      case None => ScarletConf.withoutOverride(restore())
+      case Some(conf) => EngineConfig.withOverride(conf)(restore())
+      case None => EngineConfig.withoutOverride(restore())

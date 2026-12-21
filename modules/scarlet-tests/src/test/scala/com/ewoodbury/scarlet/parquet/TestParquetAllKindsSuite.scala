@@ -7,7 +7,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
@@ -37,7 +37,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
     ColumnField("moment", ColumnKind.Timestamp),
   )
 
-  private val parquetTable = DistCollection.ofColumns(
+  private val parquetTable = Dataset.ofColumns(
     Vector(
       WideInput.ints("i32", Array(Int.MinValue, Int.MaxValue, 0)),
       WideInput.longs("i64", Array(Long.MinValue, Long.MaxValue, 0L)),
@@ -111,7 +111,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       try
         val batches = iterator.toList
         batches.length shouldBe 2
-        val rows = batches.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1)))
+        val rows = batches.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1)))
         sameRows(rows, parquetExpected)
       finally iterator.close()
     }
@@ -133,7 +133,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
   private val nullTable =
     val present = Array(false, true, false, false, true, false)
     val gone = Array(false, false, false, false, false, false)
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("i32", Array(0, 1, 0, 0, 2, 0), present),
         WideInput.nullableLongs("i64", Array(0L, 10L, 0L, 0L, 20L, 0L), present),
@@ -199,7 +199,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       try
         val batches = iterator.toList
         batches.length shouldBe 3
-        val batchRows = batches.map(batch => cellsOf(DistCollection.ofColumns(batch, 1)))
+        val batchRows = batches.map(batch => cellsOf(Dataset.ofColumns(batch, 1)))
         batchRows
           .lift(1)
           .foreach(rows => rows.foreach(row => row shouldBe Vector.fill(10)(Cell.Null)))
@@ -215,7 +215,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
     ColumnField("txt", ColumnKind.Utf8),
   )
 
-  private val stringTable = DistCollection.ofColumns(
+  private val stringTable = Dataset.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
       WideInput.nullableStrings(
@@ -251,7 +251,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       val iterator = ParquetReader.batches(path, stringSchema)
       try
         sameRows(
-          iterator.toList.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1))),
+          iterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
           stringExpected,
         )
       finally iterator.close()
@@ -263,7 +263,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       ColumnField("n", ColumnKind.Int32),
       ColumnField("txt", ColumnKind.Utf8),
     )
-    val optionTable = DistCollection.ofColumns(
+    val optionTable = Dataset.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 2, 3, 4, 5)),
         WideInput.strings("txt", Array("a", "b", "c", "d", "e")),
@@ -287,7 +287,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
           val batches = iterator.toList
           val expectedCount = (5 + size - 1) / size
           batches.length shouldBe expectedCount
-          val batchRows = batches.map(batch => cellsOf(DistCollection.ofColumns(batch, 1)))
+          val batchRows = batches.map(batch => cellsOf(Dataset.ofColumns(batch, 1)))
           batchRows.map(_.length).sum shouldBe 5
           sameRows(batchRows.flatten, optionExpected)
         finally iterator.close()
@@ -324,7 +324,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       )
       try
         sameRows(
-          batchIterator.toList.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1))),
+          batchIterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
           parquetExpected.map(row => Vector(at(row, 5), at(row, 0))),
         )
       finally batchIterator.close()
@@ -338,7 +338,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
 
   "refusals" should "refuse TIME by name, unknown projection, schema mismatch, and bad files" in {
     withTempDir { dir =>
-      val timeTable = DistCollection.ofColumns(
+      val timeTable = Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1)),
           WideInput.times("clock", Array(0L)),
@@ -470,7 +470,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
   private def at(row: Vector[Cell], index: Int): Cell =
     row.lift(index).getOrElse(throw new AssertionError(s"missing cell $index"))
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def sameRows(actual: Seq[Seq[Cell]], expected: Seq[Seq[Cell]]): Unit =

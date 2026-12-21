@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{
   ColumnBatch,
   HashCount,
@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.{
   StringHashCount,
   StringHashReduce,
 }
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -29,7 +29,7 @@ class TestStringSlotStack
   private val saved = originalConf
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     StringHashCount.resetByKeyForTest()
     StringHashReduce.resetByKeyForTest()
@@ -72,12 +72,12 @@ class TestStringSlotStack
   }
 
   /** Two key or value slots over one string `mapValues`. `""` and `b` drop. */
-  private def stack: DistCollection[(String, Int)] =
+  private def stack: Dataset[(String, Int)] =
     pairs
       .map((pair: (String, Int)) => (pair._1, pair._2 + 1))
       .mapValues[String, Int, Int]((value: Int) => value + 1)
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 3)
 
-  private def pairs: DistCollection[(String, Int)] =
-    DistCollection(Seq("" -> 1, "a" -> 2, "b" -> 0, "a" -> 4), 2)
+  private def pairs: Dataset[(String, Int)] =
+    Dataset(Seq("" -> 1, "a" -> 2, "b" -> 0, "a" -> 4), 2)

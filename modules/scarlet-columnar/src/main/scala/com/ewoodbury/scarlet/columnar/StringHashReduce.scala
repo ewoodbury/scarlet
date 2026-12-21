@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Hash reduce over dictionary string keys and `Int32` values.
@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * The binary operator is the caller's. It is applied as values are inserted, including when
  * partial groups are merged, so it has to be associative and commutative. Arithmetic wraps at
  * `Int`. This is the `(String, Int)` `reduceByKey` kernel. Spill is off unless
- * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. Only the post-exchange bucket
+ * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. Only the post-exchange bucket
  * spills; the partial combine before the exchange stays in memory.
  *
  * A null key is dropped. `""` is a present key. One batch has one dictionary, so a table keyed by
@@ -32,14 +32,14 @@ private[scarlet] object StringHashReduce:
    * Partial-reduce each morsel, merge those partials per input batch, exchange on the string key,
    * then reduce each bucket. An empty input is `numPartitions` empty string-pair batches.
    *
-   * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A bucket
+   * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. A bucket
    * whose [[StringHashReduceSpill.retainedBytes]] estimate is above
-   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is sub-partitioned, written morsel
-   * by morsel, and folded with [[reduce]] on the concatenation of the running partial and the new
-   * one. That path runs one bucket at a time, so the bucket's file is deleted before the next
-   * bucket opens a store. A run whose buckets all fit stays on [[MorselScheduler]], including when
-   * spill is enabled and none of them exceed the budget. Spill off is the in-memory [[reduce]]
-   * result. A spilled bucket may change first-seen output order.
+   * [[com.ewoodbury.scarlet.core.EngineConfig.spillBudgetBytes]] is sub-partitioned, written
+   * morsel by morsel, and folded with [[reduce]] on the concatenation of the running partial and
+   * the new one. That path runs one bucket at a time, so the bucket's file is deleted before the
+   * next bucket opens a store. A run whose buckets all fit stays on [[MorselScheduler]], including
+   * when spill is enabled and none of them exceed the budget. Spill off is the in-memory
+   * [[reduce]] result. A spilled bucket may change first-seen output order.
    */
   def byKey(
       batches: Vector[ColumnBatch],
@@ -163,7 +163,7 @@ private[scarlet] object StringHashReduce:
   ): Vector[ColumnBatch] =
     val buckets =
       HashExchange.partitionAllUtf8(combined, keyOrdinal = 0, numPartitions, parallelism)
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     if (buckets.exists(bucket => StringHashReduceSpill.exceeds(bucket, conf))) then
       buckets.map { bucket =>
         StringHashReduceSpill.finish(bucket, parallelism, batchSize, conf, op)

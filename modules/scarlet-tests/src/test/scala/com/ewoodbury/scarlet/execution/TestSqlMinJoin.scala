@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -76,10 +76,10 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlFix
       |)""".stripMargin
 
   /** Columnar and row. The statement's order is the assertion. */
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "part" -> SqlTables.ints("partkey", Array(1, 2)),
-      "partsupp" -> DistCollection.ofColumns(
+      "partsupp" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 1, 1, 2)),
           WideInput.ints("suppkey", Array(10, 11, 12, 13, 10)),

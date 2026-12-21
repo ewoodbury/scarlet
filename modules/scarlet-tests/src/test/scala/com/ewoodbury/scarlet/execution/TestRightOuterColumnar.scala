@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 
 import SortMergeOuterFixture.*
 
@@ -18,8 +18,8 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   behavior of "broadcast right outer join"
 
   it should "follow the right input's partition count" in {
-    val left = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
-    val right = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
+    val left = Dataset.ofIntPairs(Array(1), Array(10), 2).plan
+    val right = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
@@ -51,7 +51,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   behavior of "shuffle-hash right outer join"
 
   it should "record an absence bit on the left value after the exchange" in {
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     val plan = shufflePlan(
       Seq(Seq((1, 100), (8, 80)), Seq(pair(None, Some(99)))),
       Seq(
@@ -110,7 +110,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
@@ -159,8 +159,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   override protected def bitJoin(strategy: Plan.JoinStrategy): BitJoin =
     val width = if strategy == Plan.JoinStrategy.Broadcast then 1 else 4
     def input(rows: Seq[Row]): Plan[(Int, Int)] =
-      if rows.isEmpty then
-        DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
+      if rows.isEmpty then Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
       else source(Seq(rows.map((key, value) => pair(key, value))))
     (probe, build) =>
       val plan = OuterSide.Right.join(input(probe), input(build), Some(strategy))

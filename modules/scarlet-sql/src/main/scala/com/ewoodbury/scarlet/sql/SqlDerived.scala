@@ -5,7 +5,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.expression.Alias
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect, SetOperationList}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -19,8 +19,8 @@ private object SqlDerived:
 
   private[sql] def open(
       select: ParenthesedSelect,
-      tables: Map[String, DistCollection[WideRow]],
-  ): (String, DistCollection[WideRow]) =
+      tables: Map[String, Dataset[Row]],
+  ): (String, Dataset[Row]) =
     if select.getPivot != null || select.getUnPivot != null then SqlConvert.unsupported(select)
     val alias = select.getAlias
     if alias == null then SqlConvert.unsupported(select)
@@ -29,18 +29,18 @@ private object SqlDerived:
     select.getSelect match
       case plain: PlainSelect =>
         val rows = SqlConvert.convert(plain, tables, explainOnly = false) match
-          case SqlResult.Rows(built) => built
-          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+          case QueryResult.Rows(built) => built
+          case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))
       case set: SetOperationList =>
         val rows = SqlUnion(set, tables, explainOnly = false) match
-          case SqlResult.Rows(built) => built
-          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+          case QueryResult.Rows(built) => built
+          case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))
       case _ => SqlConvert.unsupported(select)
 
   /** A column list must match the inner width. The same names stay as they are. */
-  private def rename(rows: DistCollection[WideRow], alias: Alias): DistCollection[WideRow] =
+  private def rename(rows: Dataset[Row], alias: Alias): Dataset[Row] =
     val listed = alias.getAliasColumns
     val columns = Option(listed).map(_.asScala.toVector).getOrElse(Vector.empty[Alias.AliasColumn])
     if columns.isEmpty then rows

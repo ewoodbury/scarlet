@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnMetrics, NoOpSink}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 trait RankSplitRunsSupport[V] extends RankSplitSpillSupport with BeforeAndAfterEach:
   this: Suite =>
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   /** Resets this suite's spill-run counters. */
   protected def resetRuns(): Unit
@@ -32,21 +32,21 @@ trait RankSplitRunsSupport[V] extends RankSplitSpillSupport with BeforeAndAfterE
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     resetRuns()
     ColumnMetrics.restore(NoOpSink)
     ()
 
-  protected def confAt(budget: Long, enabled: Boolean): ScarletConf =
+  protected def confAt(budget: Long, enabled: Boolean): EngineConfig =
     confAt(originalConf, budget, enabled)
 
   protected def withMemoryTake[P](plan: Plan[P], count: Int): Seq[P] =
     withMemoryTake(plan, count, () => resetRuns(), runsWritten)
 
   protected def withMemory[P](plan: Plan[P], shufflePartitions: Int): Vector[ColumnBatch] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(
+      EngineConfig.set(
         saved.copy(
           columnarExecution = true,
           spillEnabled = false,
@@ -55,7 +55,7 @@ trait RankSplitRunsSupport[V] extends RankSplitSpillSupport with BeforeAndAfterE
         ),
       )
       sortedParts(plan)
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   protected def identical(actual: Vector[ColumnBatch], expected: Vector[ColumnBatch]): Unit =
     actual.length shouldBe expected.length

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /**
  * Shared sources, the identity flatMap and reference printers for the row/column boundary suites.
@@ -11,36 +11,36 @@ import com.ewoodbury.scarlet.api.DistCollection
 trait MixedPairSupport extends Assertions with Matchers with RowPathSupport with NullIntPair:
 
   /** A present pair first, so the scan lowers, then a null key. */
-  protected def nullKey: DistCollection[(Int, Int)] =
-    DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
+  protected def nullKey: Dataset[(Int, Int)] =
+    Dataset(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
 
   /** A present pair first, so the scan lowers, then a null value on key 2. */
-  protected def nullValue: DistCollection[(Int, Int)] =
-    DistCollection(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
+  protected def nullValue: Dataset[(Int, Int)] =
+    Dataset(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
 
   /** (1,10), (2,20), (1,30), (3,40): keys 1, 2 and 3 with counts 2, 1 and 1. */
-  protected def mixedPairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+  protected def mixedPairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
 
   /** (1,10), (2,20), (3,30), (4,40) over two partitions. */
-  protected def scanPairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
+  protected def scanPairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
 
   /** (1,10), (2,20) over one partition. */
-  protected def pairScan: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+  protected def pairScan: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
 
   /** (2,30), (3,40) over one partition; the cogroup tests pair it after [[pairScan]]. */
-  protected def latePairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(2, 3), Array(30, 40), 1)
+  protected def latePairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(2, 3), Array(30, 40), 1)
 
   /** 1, 2, 3 and 4 over two partitions. */
-  protected def scanInts: DistCollection[Int] =
-    DistCollection.ofInts(Array(1, 2, 3, 4), 2)
+  protected def scanInts: Dataset[Int] =
+    Dataset.ofInts(Array(1, 2, 3, 4), 2)
 
   /** 3, 1, 4 and 2 over two partitions. */
-  protected def unsortedInts: DistCollection[Int] =
-    DistCollection.ofInts(Array(3, 1, 4, 2), 2)
+  protected def unsortedInts: Dataset[Int] =
+    Dataset.ofInts(Array(3, 1, 4, 2), 2)
 
   /** The identity flatMap: one row in, one row out. */
   protected def keep(row: (Int, Int)): Seq[(Int, Int)] = Seq(row)

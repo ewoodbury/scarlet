@@ -147,13 +147,13 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
       ),
     )
 
-  private def cells(rows: Vector[WideRow]): Vector[Cell] =
+  private def cells(rows: Vector[Row]): Vector[Cell] =
     rows.map(row => Check.last(row.cells))
 
-  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
+  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     fold(table, Vector((expr, name)))
 
-  private def fold(table: WideColumns, steps: Vector[(ColumnExpr, String)]): Vector[WideRow] =
+  private def fold(table: WideColumns, steps: Vector[(ColumnExpr, String)]): Vector[Row] =
     val encoded = steps.foldLeft((table.fields, WideBatch.encode(table))) { (state, step) =>
       WideExpr.append(state._2, state._1, step._1, step._2)
     }

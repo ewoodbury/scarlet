@@ -16,9 +16,9 @@ private[execution] object WideGroupFold:
 
   private[execution] def foldNumbered(
       op: WideColumnGroupOp,
-      numbered: Array[(Long, WideRow)],
+      numbered: Array[(Long, Row)],
       fields: Vector[ColumnField],
-  ): Vector[(Long, WideRow)] =
+  ): Vector[(Long, Row)] =
     val rows = Vector.from(numbered.iterator.map(_._2))
     val firstAt = firstIndices(numbered, op.keys)
     val outKeys = Vector.tabulate(op.keys.size)(identity)
@@ -47,33 +47,33 @@ private[execution] object WideGroupFold:
       )
 
   private def foldGroups(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     kernelGroups(rows, fields, keys, measures).getOrElse(listGroups(rows, fields, keys, measures))
 
   private def listGroups(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     GroupShape.output(fields, keys, measures) match
       case Some(out) =>
-        GroupList.fold(fields, keys, measures, rows.map(_.cells)).map(cells => WideRow(out, cells))
+        GroupList.fold(fields, keys, measures, rows.map(_.cells)).map(cells => Row(out, cells))
       case None =>
         throw new IllegalArgumentException(
           s"columns $keys of ${fields.map(_.kind)} do not group",
         )
 
   private def kernelGroups(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
-  ): Option[Vector[WideRow]] =
+  ): Option[Vector[Row]] =
     if !WidePack.unique(fields) then None
     else
       GroupShape.kernel(fields, keys, measures).map { shape =>
@@ -89,7 +89,7 @@ private[execution] object WideGroupFold:
         WideBatch.decode(batch, out)
       }
 
-  private def firstIndices(rows: Array[(Long, WideRow)], keys: Vector[Int]): Map[Any, Long] =
+  private def firstIndices(rows: Array[(Long, Row)], keys: Vector[Int]): Map[Any, Long] =
     rows.foldLeft(Map.empty[Any, Long]) { (seen, numbered) =>
       WideKeys.keyOf(numbered._2, keys) match
         case Some(key) if !seen.contains(key) => seen.updated(key, numbered._1)

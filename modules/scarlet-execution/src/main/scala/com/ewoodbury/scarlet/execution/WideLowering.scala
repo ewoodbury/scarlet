@@ -42,7 +42,7 @@ private[execution] object WideLowering:
    * ordinal is in range; [[None]] otherwise.
    */
   private[execution] def loweredColumn(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       query: QueryContext,
   ): Option[(PhysicalOp, ColumnKind)] =

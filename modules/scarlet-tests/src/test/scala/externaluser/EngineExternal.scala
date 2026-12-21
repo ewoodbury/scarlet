@@ -13,9 +13,9 @@ import java.util.concurrent.{
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
-import com.ewoodbury.scarlet.core.{CancellationToken, QueryOptions, ScarletConf, WideInput}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.{CancellationToken, EngineConfig, QueryOptions, WideInput}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The engine API from a package outside `com.ewoodbury.scarlet`: two engines with different confs
@@ -26,7 +26,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestExternalUserEngine extends AnyFunSuite with Matchers:
 
-  private val base = ScarletConf.get.copy(
+  private val base = EngineConfig.get.copy(
     columnarExecution = true,
     columnarBatchSize = 64,
     threadPoolSize = 2,
@@ -41,7 +41,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val large = ScarletEngine(
       base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultShufflePartitions = 5),
     )
-    val data = DistCollection.ofInts(Array.tabulate(64)(identity), 4)
+    val data = Dataset.ofInts(Array.tabulate(64)(identity), 4)
     val failures = new AtomicReference[Option[Throwable]](None)
     def run(engine: ScarletEngine): Unit =
       (0 until 20).foreach { _ =>
@@ -70,7 +70,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
 
   test("a spilling engine reports its spill and the process conf stays untouched") {
     val dir = Files.createTempDirectory("scarlet-engine-external-spill")
-    val processConf = ScarletConf.get
+    val processConf = EngineConfig.get
     val spilling = ScarletEngine(
       base.copy(
         spillEnabled = true,
@@ -82,20 +82,21 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     )
     val quiet = ScarletEngine(base)
     try
-      val wide = DistCollection
-        .ofColumns(
-          Vector(
-            WideInput.ints("k", Array(1, 1, 2, 2)),
-            WideInput.ints("v", Array(10, 20, 30, 40)),
-          ),
-          2,
-        )
-        .groupColumns(0, 1)
+      val grouped = Dataset.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 2)),
+          WideInput.ints("v", Array(10, 20, 30, 40)),
+        ),
+        2,
+      )
+      val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
+        case QueryResult.Rows(rows) => rows
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       val spilled = spilling.collectMeasured(wide)
       spilled.metrics.spillFileCount should be > 0L
       spilled.metrics.spillByteCount should be > 0L
       quiet.collectMeasured(wide).metrics.spillFileCount shouldBe 0L
-      ScarletConf.get shouldBe processConf
+      EngineConfig.get shouldBe processConf
       Files.list(dir).count() shouldBe 0L
     finally
       spilling.close()
@@ -108,7 +109,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val fine = ScarletEngine(base.copy(columnarBatchSize = 4))
     val coarse = ScarletEngine(base.copy(columnarBatchSize = 8192))
     try
-      val data = DistCollection.ofInts(Array.tabulate(64)(identity), 2).map(_ + 1)
+      val data = Dataset.ofInts(Array.tabulate(64)(identity), 2).map(_ + 1)
       val fineBatches = fine.collectMeasured(data).metrics.publishedBatches
       val coarseBatches = coarse.collectMeasured(data).metrics.publishedBatches
       fineBatches should be > coarseBatches
@@ -123,9 +124,9 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     first.close()
     first.close()
     first.isClosed shouldBe true
-    an[IllegalStateException] should be thrownBy first.collect(DistCollection(Seq(1), 1))
-    second.count(DistCollection(Seq(2, 3), 2)) shouldBe 2L
-    DistCollection(Seq(4, 5), 2).collect().toSeq.sorted shouldBe Seq(4, 5)
+    an[IllegalStateException] should be thrownBy first.collect(Dataset(Seq(1), 1))
+    second.count(Dataset(Seq(2, 3), 2)) shouldBe 2L
+    Dataset(Seq(4, 5), 2).collect().toSeq.sorted shouldBe Seq(4, 5)
     second.close()
   }
 
@@ -133,7 +134,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(base)
     val token = CancellationToken()
     token.cancel()
-    val rows = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val rows = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     try
       an[CancellationException] should be thrownBy
         engine.collectColumns(rows, QueryOptions(cancellation = Some(token)))
@@ -145,7 +146,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(base.copy(threadPoolSize = 2))
     val started = new CountDownLatch(1)
     val release = new CountDownLatch(1)
-    val data = DistCollection(Seq(1, 2, 3, 4), 2).map { n =>
+    val data = Dataset(Seq(1, 2, 3, 4), 2).map { n =>
       started.countDown()
       val _ = release.await(30L, TimeUnit.SECONDS)
       n
@@ -160,7 +161,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       release.countDown()
       future.get(30L, TimeUnit.SECONDS) shouldBe Seq(1, 2, 3, 4)
       val failed = intercept[IllegalStateException] {
-        engine.collect(DistCollection(Seq(9), 1))
+        engine.collect(Dataset(Seq(9), 1))
       }
       failed.getMessage should include("this ScarletEngine is closed")
     finally
@@ -172,7 +173,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("a close racing an action never surfaces RejectedExecutionException") {
     (0 until 12).foreach { _ =>
       val engine = ScarletEngine(base.copy(threadPoolSize = 2))
-      val data = DistCollection(Seq.tabulate(256)(identity), 4).map(_ + 1)
+      val data = Dataset(Seq.tabulate(256)(identity), 4).map(_ + 1)
       val pool = Executors.newSingleThreadExecutor()
       try
         val future = pool.submit(() => engine.collect(data).size)
@@ -193,13 +194,13 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("close from inside an action returns and the action finishes") {
     val engine = ScarletEngine(base.copy(threadPoolSize = 2))
     try
-      val data = DistCollection(Seq(1, 2, 3), 1).map { n =>
+      val data = Dataset(Seq(1, 2, 3), 1).map { n =>
         if n == 2 then engine.close()
         n
       }
       engine.collect(data).toSeq.sorted shouldBe Seq(1, 2, 3)
       engine.isClosed shouldBe true
-      an[IllegalStateException] should be thrownBy engine.count(DistCollection(Seq(1), 1))
+      an[IllegalStateException] should be thrownBy engine.count(Dataset(Seq(1), 1))
     finally engine.close()
   }
 
@@ -207,8 +208,8 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val executor = Executors.newFixedThreadPool(2)
     val engine = ScarletEngine(base, executor)
     try
-      engine.count(DistCollection(Seq(1, 2, 3, 4), 2)) shouldBe 4L
-      engine.collect(DistCollection.ofStrings(Array("a", "b"), 2)).toSeq shouldBe Seq("a", "b")
+      engine.count(Dataset(Seq(1, 2, 3, 4), 2)) shouldBe 4L
+      engine.collect(Dataset.ofStrings(Array("a", "b"), 2)).toSeq shouldBe Seq("a", "b")
     finally engine.close()
     executor.isShutdown shouldBe false
     val ping: Runnable = () => ()
@@ -235,7 +236,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("Sql.run with an engine matches the facade and Sql.explain describes the plan") {
     val engine = ScarletEngine(base)
     val tables = Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),
@@ -244,17 +245,17 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       ),
     )
     try
-      val processConf = ScarletConf.get
+      val processConf = EngineConfig.get
       val viaEngine = Sql.run(engine, "select sum(amount) from sales", tables)
       val viaFacade = Sql.run("select sum(amount) from sales", tables)
       (viaEngine, viaFacade) match
-        case (SqlResult.Value(engineTotal, _), SqlResult.Value(facadeTotal, _)) =>
+        case (QueryResult.Value(engineTotal, _), QueryResult.Value(facadeTotal, _)) =>
           engineTotal shouldBe facadeTotal
           engineTotal shouldBe 60L
         case _ => fail("expected scalar results")
       Sql.explain(engine, "select amount from sales where amount > 5", tables) should
         include("plan:")
-      ScarletConf.get shouldBe processConf
+      EngineConfig.get shouldBe processConf
     finally engine.close()
   }
 

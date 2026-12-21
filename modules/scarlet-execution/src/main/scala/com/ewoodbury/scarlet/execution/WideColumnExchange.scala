@@ -108,7 +108,7 @@ private[execution] object WideColumnExchange:
   def decodeNumbered(
       batch: ColumnBatch,
       fields: Vector[ColumnField],
-  ): Iterator[(Long, WideRow)] =
+  ): Iterator[(Long, Row)] =
     if batch.length == 0 then Iterator.empty
     else
       WideBatch.decode(batch, fields :+ SeenField).iterator.map { row =>
@@ -116,7 +116,7 @@ private[execution] object WideColumnExchange:
           case Some(Cell.Int64(value)) => value
           case other =>
             throw new IllegalStateException(s"expected seen index, found $other")
-        (at, WideRow(fields, row.cells.take(fields.size)))
+        (at, Row(fields, row.cells.take(fields.size)))
       }
 
   private def encodePartition(
@@ -186,11 +186,11 @@ private[execution] object WideColumnExchange:
       numPartitions: Int,
   ): Vector[(Int, ColumnBatch)] =
     val partitioner = new HashPartitioner
-    val grouped = Array.fill(numPartitions)(Vector.newBuilder[WideRow])
+    val grouped = Array.fill(numPartitions)(Vector.newBuilder[Row])
     decodeNumbered(batch, fields).foreach { (at, row) =>
       WideKeys.keyOf(row, keys).foreach { hashed =>
         val dest = partitioner.partition(hashed, numPartitions)
-        val _ = grouped(dest) += WideRow(fields :+ SeenField, row.cells :+ Cell.Int64(at))
+        val _ = grouped(dest) += Row(fields :+ SeenField, row.cells :+ Cell.Int64(at))
       }
     }
     (0 until numPartitions).flatMap { index =>

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
@@ -100,9 +100,9 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     same(sql, ints(1, 2, 3)) should include("WideDistinct")
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3)), WideInput.ints("v", Array(30, 10, 20))),
         1,
       ),

@@ -17,7 +17,7 @@ import com.ewoodbury.scarlet.core.*
 )
 private[execution] object WideJoinRows:
 
-  def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+  def partitions(plan: Plan[Row]): Seq[Partition[Row]] = plan match
     case Plan.RelOp(
           Rel.Join(left, right, leftKey, rightKey, _, false, JoinPlace.Wide, _),
           sources,
@@ -50,13 +50,13 @@ private[execution] object WideJoinRows:
 
   /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
   private[execution] def joinRows(
-      leftRows: Vector[WideRow],
+      leftRows: Vector[Row],
       leftFields: Vector[ColumnField],
-      rightRows: Vector[WideRow],
+      rightRows: Vector[Row],
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     val fields = outputFields(leftFields, rightFields, leftKey, rightKey)
     Seq(Partition(matchRows(leftRows, rightRows, leftKey, rightKey, fields)))
 
@@ -81,7 +81,7 @@ private[execution] object WideJoinRows:
       case (field, ordinal) if ordinal != rightKey => field
     }
 
-  private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
+  private def materialize(plan: Plan[Row]): (Vector[ColumnField], Vector[Row]) =
     val parts = ExecutionService.get.executePartitions(plan)
     val fromColumns = parts.iterator.map(_.data).collectFirst { case columns: WideColumns =>
       columns.fields
@@ -94,12 +94,12 @@ private[execution] object WideJoinRows:
     (fields, rows)
 
   private def matchRows(
-      leftRows: Vector[WideRow],
-      rightRows: Vector[WideRow],
+      leftRows: Vector[Row],
+      rightRows: Vector[Row],
       leftKey: Int,
       rightKey: Int,
       fields: Vector[ColumnField],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val build = mutable.HashMap.empty[Cell, List[Vector[Cell]]]
     rightRows.foreach { row =>
       cellAt(row, rightKey) match
@@ -113,19 +113,19 @@ private[execution] object WideJoinRows:
             case None => Some(payload :: Nil)
           }
     }
-    val matched = Vector.newBuilder[WideRow]
+    val matched = Vector.newBuilder[Row]
     leftRows.foreach { row =>
       cellAt(row, leftKey) match
         case Cell.Null => ()
         case key =>
           build.get(key).foreach { hits =>
             hits.foreach { payload =>
-              matched += WideRow(fields, row.cells ++ payload)
+              matched += Row(fields, row.cells ++ payload)
             }
           }
     }
     matched.result()
 
-  private def cellAt(row: WideRow, ordinal: Int): Cell =
+  private def cellAt(row: Row, ordinal: Int): Cell =
     if (ordinal >= 0 && ordinal < row.cells.size) then row.cells(ordinal)
     else throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")

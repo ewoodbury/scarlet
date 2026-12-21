@@ -15,7 +15,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -55,7 +55,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private val present = Array(true, false, true)
 
-  private val table = DistCollection.ofColumns(
+  private val table = Dataset.ofColumns(
     Vector(
       WideInput.nullableInts("id", Array(1, 0, 3), present),
       WideInput.nullableLongs("big", Array(10_000_000_000L, 0L, -5L), present),
@@ -125,7 +125,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
           val batches = iterator.toList
           batches.length shouldBe 2
           sameRows(
-            batches.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1))),
+            batches.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
             expected,
           )
         finally iterator.close()
@@ -163,7 +163,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
         val iterator = ParquetReader.batches(path, schema)
         try
           sameRows(
-            iterator.toList.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1))),
+            iterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
             expected,
           )
         finally iterator.close()
@@ -200,7 +200,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
         val iterator = ParquetReader.batches(path, dictSchema)
         try
           val batchRows =
-            iterator.toList.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1)))
+            iterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1)))
           batchRows.length shouldBe 2000
           batchRows.take(6) shouldBe rows.take(6)
         finally iterator.close()
@@ -263,7 +263,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a mismatched uncompressed page" should "refuse truncated and oversized payloads by row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
-    val singleTable = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     val validRows = Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
@@ -291,7 +291,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a corrupt or truncated compressed page" should "name the row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
-    val singleTable = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     withTempDir { dir =>
       Vector(
         ("snappy", ParquetCompression.Snappy),
@@ -478,7 +478,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
       ((length >>> 24) & 0xff).toByte,
     )
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def sameRows(actual: Seq[Seq[Cell]], expected: Seq[Seq[Cell]]): Unit =

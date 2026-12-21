@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.Suite
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * columnar execution on, the suite's batch size, two threads and four shuffle partitions.
  * [[ConfLifecycle]] saves and restores the conf and clears the shuffle after each test. Suites
  * that run a different batch size or spill override [[testBatchSize]] or [[testSpillEnabled]]; the
- * spill default is false, the [[com.ewoodbury.scarlet.core.ScarletConf]] default.
+ * spill default is false, the [[com.ewoodbury.scarlet.core.EngineConfig]] default.
  */
 trait ColumnarExecLifecycle extends ConfLifecycle:
   this: Suite =>
@@ -22,7 +22,7 @@ trait ColumnarExecLifecycle extends ConfLifecycle:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = testBatchSize,

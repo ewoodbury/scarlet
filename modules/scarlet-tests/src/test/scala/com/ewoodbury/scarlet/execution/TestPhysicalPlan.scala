@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, HashJoin, HashReduce, IntPairProject}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -22,9 +22,9 @@ class TestPhysicalPlan
     with ConfLifecycle:
 
   "an int pipeline" should "fuse four maps into one project loop" in {
-    shape(DistCollection(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"
+    shape(Dataset(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"
     val calls = new AtomicInteger
-    val mapped = DistCollection(Seq(1, 2, 3), 1)
+    val mapped = Dataset(Seq(1, 2, 3), 1)
       .map { value =>
         calls.incrementAndGet()
         value + 1
@@ -39,14 +39,14 @@ class TestPhysicalPlan
   }
 
   it should "fuse a filter and project" in {
-    val pipeline = DistCollection(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0).map(_ * 10)
+    val pipeline = Dataset(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0).map(_ * 10)
     shape(pipeline) shouldBe "Pipeline2(Scan)"
     pipeline.collect() shouldBe Seq(20, 40)
   }
 
   it should "call each function once per row" in {
     val calls = Array(0, 0, 0, 0)
-    val mapped = DistCollection(Seq(1, 2, 3), 1)
+    val mapped = Dataset(Seq(1, 2, 3), 1)
       .map { value =>
         calls(0) += 1
         value + 1
@@ -70,7 +70,7 @@ class TestPhysicalPlan
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DistCollection(Seq(-1, 2, -3, 4), 1)
+    val mapped = Dataset(Seq(-1, 2, -3, 4), 1)
       .filter { value =>
         calls(0) += 1
         value > 0
@@ -89,7 +89,7 @@ class TestPhysicalPlan
   }
 
   it should "cut long runs into source-ordered groups of four" in {
-    val five = DistCollection(Seq(1, 2, 3), 1)
+    val five = Dataset(Seq(1, 2, 3), 1)
       .map(_ + 1)
       .map(_ + 1)
       .map(_ + 1)
@@ -100,12 +100,12 @@ class TestPhysicalPlan
     shape(five) shouldBe "Pipeline5(Scan)"
     shape(six) shouldBe "Pipeline6(Scan)"
     six.collect() shouldBe Seq(7, 8, 9)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     six.collect() shouldBe Seq(7, 8, 9)
   }
 
   it should "run later chunks on the values earlier chunks produced" in {
-    val mapped = DistCollection(Seq(1), 1)
+    val mapped = Dataset(Seq(1), 1)
       .map(_ + 1)
       .map(_ * 10)
       .map(_ + 2)
@@ -117,19 +117,19 @@ class TestPhysicalPlan
   }
 
   it should "dispatch every two-, three-, and four-step pattern" in {
-    assertPatterns(DistCollection(Seq(-2, -1, 0, 1, 2, 3), 1), _.filter(_ > 0), _.map(_ + 3))
+    assertPatterns(Dataset(Seq(-2, -1, 0, 1, 2, 3), 1), _.filter(_ > 0), _.map(_ + 3))
   }
 
   "a float pipeline" should "fuse filter and project the way ints do" in {
-    val one = DistCollection(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
+    val one = Dataset(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
     shape(one) shouldBe "Pipeline1(Scan)"
     PhysicalPlanner.lower(one.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Floats)
 
-    val pipeline = DistCollection(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
+    val pipeline = Dataset(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
     shape(pipeline) shouldBe "Pipeline2(Scan)"
     pipeline.collect() shouldBe Seq(25.0, 40.0)
 
-    val five = DistCollection(Seq(1.0, 2.0), 1)
+    val five = Dataset(Seq(1.0, 2.0), 1)
       .map(_ + 1.0)
       .map(_ + 1.0)
       .map(_ + 1.0)
@@ -141,7 +141,7 @@ class TestPhysicalPlan
 
   it should "call each function once per row" in {
     val calls = Array(0, 0, 0, 0)
-    val mapped = DistCollection(Seq(1.0, 2.0), 1)
+    val mapped = Dataset(Seq(1.0, 2.0), 1)
       .map { value =>
         calls(0) += 1
         value + 1.0
@@ -165,7 +165,7 @@ class TestPhysicalPlan
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DistCollection(Seq(-1.0, 2.0, -3.0, 4.0), 1)
+    val mapped = Dataset(Seq(-1.0, 2.0, -3.0, 4.0), 1)
       .filter { value =>
         calls(0) += 1
         value > 0.0
@@ -184,7 +184,7 @@ class TestPhysicalPlan
   }
 
   it should "run later chunks on the values earlier chunks produced" in {
-    val mapped = DistCollection(Seq(1.0), 1)
+    val mapped = Dataset(Seq(1.0), 1)
       .map(_ + 1.0)
       .map(_ * 10.0)
       .map(_ + 2.0)
@@ -197,20 +197,20 @@ class TestPhysicalPlan
 
   it should "dispatch every two-, three-, and four-step pattern" in {
     assertPatterns(
-      DistCollection(Seq(-1.5, 0.0, 2.5), 1),
+      Dataset(Seq(-1.5, 0.0, 2.5), 1),
       _.filter(_ > 0.0),
       _.map(_ + 3.0),
     )
   }
 
   it should "leave a 32-bit float on the row path" in {
-    val mapped = DistCollection(Seq(1.0f, 2.0f), 1).map(_ + 1.0f).map(_ + 1.0f)
+    val mapped = Dataset(Seq(1.0f, 2.0f), 1).map(_ + 1.0f).map(_ + 1.0f)
     PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(3.0f, 4.0f)
   }
 
   "a pair plan" should "stop a filter at the aggregate" in {
-    val reduced = DistCollection(Seq(1 -> 1, 1 -> 5, 2 -> 0), 1)
+    val reduced = Dataset(Seq(1 -> 1, 1 -> 5, 2 -> 0), 1)
       .filterValues[Int, Int](_ > 0)
       .reduceByKey[Int, Int](_ + _)
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterValue(Scan)))"
@@ -218,14 +218,14 @@ class TestPhysicalPlan
   }
 
   it should "name a key filter and a row filter" in {
-    val keys = DistCollection(Seq(1 -> 1, 2 -> 2), 1).filterKeys[Int, Int](_ == 1)
+    val keys = Dataset(Seq(1 -> 1, 2 -> 2), 1).filterKeys[Int, Int](_ == 1)
     shape(keys) shouldBe "FilterKey(Scan)"
-    val rows = DistCollection(Seq(1 -> 1, 2 -> 2), 1).filter((pair: (Int, Int)) => pair._1 == 1)
+    val rows = Dataset(Seq(1 -> 1, 2 -> 2), 1).filter((pair: (Int, Int)) => pair._1 == 1)
     shape(rows) shouldBe "FilterRow(Scan)"
   }
 
   it should "narrow keys and values to an int column and project an int mapValues" in {
-    val pairs = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     shape(pairs.keys) shouldBe "Key(Scan)"
     shape(pairs.values) shouldBe "Value(Scan)"
     shape(pairs.mapValues[Int, Int, Int](_ * 2)) shouldBe "MapValue(Scan)"
@@ -238,8 +238,8 @@ class TestPhysicalPlan
   }
 
   it should "broadcast the right side, keep one batch per probe partition, and sort-merge int pairs" in {
-    val probe = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 3)
-    val build = DistCollection.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val probe = Dataset.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 3)
+    val build = Dataset.ofIntPairs(Array(1, 1), Array(100, 101), 1)
     val broadcast = probe.broadcastJoin(build)
     shape(broadcast) shouldBe "BroadcastJoin(Scan, Scan)"
     val sortMerge = probe.sortMergeJoin(build)
@@ -258,8 +258,8 @@ class TestPhysicalPlan
       .collect()
       .toSeq
 
-    val emptyProbe = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
-    val emptyBuild = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val emptyProbe = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
+    val emptyBuild = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     val noProbe = TypedActs.tryRun(emptyProbe.broadcastJoin(build).plan).getOrElse {
       fail("empty probe was refused")
     }
@@ -273,8 +273,8 @@ class TestPhysicalPlan
   }
 
   it should "keep the same multiset when either logical input is the build side" in {
-    val left = DistCollection(Seq(1 -> 10, 1 -> 11, 2 -> 20), 3)
-    val right = DistCollection(Seq(1 -> 100, 1 -> 101, 3 -> 30), 1)
+    val left = Dataset(Seq(1 -> 10, 1 -> 11, 2 -> 20), 3)
+    val right = Dataset(Seq(1 -> 100, 1 -> 101, 3 -> 30), 1)
     val plan = left.broadcastJoin(right).plan
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("broadcast was refused"))
     val (leftOp, rightOp) = lowered match
@@ -324,12 +324,12 @@ class TestPhysicalPlan
   }
 
   it should "fail a build table above the budget instead of falling back to the row path" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
+    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = Dataset.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
     val plan = left.broadcastJoin(right).plan
     val rows = 3
     val estimate = HashJoin.retainedBuildBytes(rows)
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1))
+    EngineConfig.set(EngineConfig.get.copy(broadcastBuildBudgetBytes = estimate - 1))
     val fromPlanner = intercept[IllegalStateException] {
       TypedActs.tryRun(plan)
     }
@@ -339,8 +339,8 @@ class TestPhysicalPlan
   }
 
   it should "exchange each join input, including an aggregate input" in {
-    val build = DistCollection(Seq(1 -> 1, 1 -> 2), 1).reduceByKey[Int, Int](_ + _)
-    val probe = DistCollection(Seq(1 -> 10), 1)
+    val build = Dataset(Seq(1 -> 1, 1 -> 2), 1).reduceByKey[Int, Int](_ + _)
+    val probe = Dataset(Seq(1 -> 10), 1)
     val joined = build.join(probe)
     shape(joined) shouldBe
       "BroadcastJoin(HashAggregate(Exchange(Scan)), Scan)"
@@ -348,7 +348,7 @@ class TestPhysicalPlan
   }
 
   it should "lower a pair map and reduce the projected pairs" in {
-    val mapped = DistCollection(Seq(1 -> 1, 1 -> 2), 1).map { (key, value) =>
+    val mapped = Dataset(Seq(1 -> 1, 1 -> 2), 1).map { (key, value) =>
       (key, value + 1)
     }
     shape(mapped) shouldBe "Project(Scan)"
@@ -358,13 +358,13 @@ class TestPhysicalPlan
   }
 
   it should "reduce an int pair map without publishing the pair batch" in {
-    val source = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+    val source = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
     val mapped = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
     val changed = mapped.reduceByKey[Int, Int](_ + _)
     shape(changed) shouldBe "HashAggregate(Exchange(Project(Scan)))"
     val expected = Map(2 -> 40, 3 -> 20, 4 -> 40)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
       HashReduce.resetByKeyForTest()
@@ -389,7 +389,7 @@ class TestPhysicalPlan
         _ + _,
       )
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       val found = nullable.collect().toMap
@@ -406,7 +406,7 @@ class TestPhysicalPlan
     val values =
       nullIntValueSource().map(shiftNullKey(valueCalls, nullKey = 7)).reduceByKey[Int, Int](_ + _)
     val valueAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       valueCalls.set(0)
       val found = values.collect().toMap
@@ -422,7 +422,7 @@ class TestPhysicalPlan
   }
 
   it should "leave a map into a pair on the row path" in {
-    val counted = DistCollection(Seq(1, 1, 2), 1)
+    val counted = Dataset(Seq(1, 1, 2), 1)
       .map(value => (value, 1))
       .reduceByKey[Int, Int](_ + _)
     PhysicalPlanner.lower(counted.plan) shouldBe rowPath
@@ -430,20 +430,20 @@ class TestPhysicalPlan
   }
 
   "a string pipeline" should "fuse filter and project" in {
-    val mapped = DistCollection(Seq("aa", "b", "cc"), 1)
+    val mapped = Dataset(Seq("aa", "b", "cc"), 1)
       .filter(_.length == 1)
       .map(_.toUpperCase(Locale.ENGLISH))
     shape(mapped) shouldBe "Pipeline2(Scan)"
     mapped.collect() shouldBe Seq("B")
-    shape(DistCollection(Seq("a", "bb"), 1).filter(_.nonEmpty)) shouldBe "Filter(Scan)"
+    shape(Dataset(Seq("a", "bb"), 1).filter(_.nonEmpty)) shouldBe "Filter(Scan)"
     shape(
-      DistCollection(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH)),
+      Dataset(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH)),
     ) shouldBe "Pipeline1(Scan)"
   }
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DistCollection(Seq("a", "bb", "c", "dd"), 1)
+    val mapped = Dataset(Seq("a", "bb", "c", "dd"), 1)
       .filter { value =>
         calls(0) += 1
         value.length > 1
@@ -463,7 +463,7 @@ class TestPhysicalPlan
 
   it should "keep a null the predicate accepts" in {
     val rows = Seq(Some("aa"), None, Some("b")).map(BatchCodec.stringElement)
-    val mapped = DistCollection(rows, 1)
+    val mapped = Dataset(rows, 1)
       .filter(text => Option(text).isEmpty || text.length > 1)
       .map { text =>
         Option(text) match
@@ -472,12 +472,12 @@ class TestPhysicalPlan
       }
     shape(mapped) shouldBe "Pipeline2(Scan)"
     val columnar = mapped.collect()
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     columnar shouldBe mapped.collect()
   }
 
   it should "cut long runs into source-ordered groups of four" in {
-    val five = DistCollection(Seq("a", "b"), 1)
+    val five = Dataset(Seq("a", "b"), 1)
       .map(_ + "1")
       .map(_ + "2")
       .map(_ + "3")
@@ -492,15 +492,15 @@ class TestPhysicalPlan
 
   it should "dispatch every two-, three-, and four-step pattern" in {
     assertPatterns(
-      DistCollection(Seq("a", "bb", "ccc"), 1),
+      Dataset(Seq("a", "bb", "ccc"), 1),
       _.filter(_.length > 1),
       _.map(_ + "x"),
     )
   }
 
   "lowering" should "be empty when columnar execution is off" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val mapped = DistCollection(Seq(1, 2), 1).map(_ + 1)
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val mapped = Dataset(Seq(1, 2), 1).map(_ + 1)
     PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(2, 3)
   }
@@ -521,16 +521,16 @@ class TestPhysicalPlan
 
   private val rowPath = Option.empty[PhysicalOp]
 
-  private def shape[A](collection: DistCollection[A]): String =
+  private def shape[A](collection: Dataset[A]): String =
     PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)
       .getOrElse(fail("plan stayed on the row path"))
 
   private def assertPatterns[A](
-      seed: DistCollection[A],
-      filterStep: DistCollection[A] => DistCollection[A],
-      mapStep: DistCollection[A] => DistCollection[A],
+      seed: Dataset[A],
+      filterStep: Dataset[A] => Dataset[A],
+      mapStep: Dataset[A] => Dataset[A],
   ): Unit =
     val pipelines = for
       length <- 2 to 4
@@ -546,7 +546,7 @@ class TestPhysicalPlan
       shape(plan) shouldBe s"Pipeline$length(Scan)"
     }
     val columnar = pipelines.map((_, plan) => plan.collect())
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     columnar shouldBe pipelines.map((_, plan) => plan.collect())
 
   /** Key 5 keeps 4. Key 2 is a lone null, stored as a null reference rather than `0`. */

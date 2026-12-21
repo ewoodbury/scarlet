@@ -4,8 +4,8 @@ import java.io.{BufferedWriter, OutputStream, OutputStreamWriter}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, Row, UuidRule}
 
 /**
  * Streaming CSV writer: the collection is collected in partition order and written record by
@@ -23,7 +23,7 @@ import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
 object CsvWriter:
 
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       path: Path,
       delimiter: Char = ',',
       includeHeader: Boolean = true,
@@ -37,7 +37,7 @@ object CsvWriter:
    * Writes and flushes; `out` stays open — the caller owns it. The path form carries the defaults.
    */
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       out: OutputStream,
       delimiter: Char,
       includeHeader: Boolean,

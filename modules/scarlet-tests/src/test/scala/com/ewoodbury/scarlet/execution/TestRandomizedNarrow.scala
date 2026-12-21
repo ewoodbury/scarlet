@@ -6,8 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -32,7 +32,7 @@ class TestRandomizedNarrow
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 2))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 2))
     ScarletRuntime.get.shuffle.clear()
 
   "narrow ops" should "agree with the row path for every seed" in {
@@ -45,12 +45,12 @@ class TestRandomizedNarrow
       val texts = Array.fill(rows)(stringPool(random.nextInt(stringPool.length)))
 
       withClue(s"seed $seed rows $rows partitions $partitions ints: ") {
-        val ints = DistCollection.ofInts(values, partitions).filter(_ % 3 != 0).map(_ * 2)
+        val ints = Dataset.ofInts(values, partitions).filter(_ % 3 != 0).map(_ * 2)
         columnar(ints) shouldBe row(ints.collect())
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions int pairs: ") {
-        val pairs = DistCollection
+        val pairs = Dataset
           .ofIntPairs(keys, values, partitions)
           .filterKeys((key: Int) => key % 3 != 0)
           .filterValues((value: Int) => value >= 0)
@@ -66,7 +66,7 @@ class TestRandomizedNarrow
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions long pairs: ") {
-        val longs = DistCollection
+        val longs = Dataset
           .ofLongPairs(keys.map(_.toLong), values.map(_.toLong), partitions)
           .filterKeys((key: Long) => key % 3 != 0)
           .filterValues((value: Long) => value >= 0)
@@ -76,12 +76,12 @@ class TestRandomizedNarrow
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions strings: ") {
-        val strings = DistCollection.ofStrings(texts, partitions).filter(_.length > 2)
+        val strings = Dataset.ofStrings(texts, partitions).filter(_.length > 2)
         columnar(strings) shouldBe row(strings.collect())
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions sort: ") {
-        val sortable = DistCollection.ofIntPairs(keys, values, partitions).sortByIntKey
+        val sortable = Dataset.ofIntPairs(keys, values, partitions).sortByIntKey
         columnar(sortable) shouldBe row(sortable.collect())
       }
     }
@@ -91,21 +91,21 @@ class TestRandomizedNarrow
     rows.map { case (key, values) => key -> values.toList.sorted }.toMap
 
   private def rowLong(body: => Long): Long =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def row[A](body: => Iterable[A]): Seq[A] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body.toList
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

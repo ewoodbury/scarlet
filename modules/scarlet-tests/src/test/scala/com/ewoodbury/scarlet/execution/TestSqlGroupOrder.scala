@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** TPC-H 3 and 10 put a measure between group keys. The output follows that select list. */
 class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
@@ -28,10 +28,10 @@ class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   private def cells(sql: String, columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def ordered: String =
     """select id, sum(price) as revenue, day
@@ -42,9 +42,9 @@ class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
   private def ungrouped: String =
     "select id, day, sum(price) as revenue from sale group by id"
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> DistCollection.ofColumns(
+      "sale" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(2, 1, 1)),
           WideInput.ints("day", Array(3, 10, 10)),

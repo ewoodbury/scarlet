@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -25,10 +25,10 @@ class TestSingleStepProject
   "a single-step element map" should "publish one column per morsel and no input slice" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
     val texts = values.map(_.toString)
-    val ints = DistCollection.ofInts(values, 1).map(_ + 1)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
-    val floats = DistCollection.ofDoubles(values.map(_.toDouble), 1).map(_ + 1.0)
-    val strings = DistCollection.ofStrings(texts, 1).map(text => text + "x")
+    val ints = Dataset.ofInts(values, 1).map(_ + 1)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
+    val floats = Dataset.ofDoubles(values.map(_.toDouble), 1).map(_ + 1.0)
+    val strings = Dataset.ofStrings(texts, 1).map(text => text + "x")
 
     arm(batchSize = 4)
     val mapped = measure(ints.collect().toSeq)
@@ -54,19 +54,19 @@ class TestSingleStepProject
 
   it should "visit one empty morsel and call nothing" in {
     val calls = new AtomicInteger
-    val ints = DistCollection.ofInts(Array.empty[Int], 1).map { value =>
+    val ints = Dataset.ofInts(Array.empty[Int], 1).map { value =>
       calls.incrementAndGet()
       value + 1
     }
-    val longs = DistCollection.ofLongs(Array.empty[Long], 1).map { value =>
+    val longs = Dataset.ofLongs(Array.empty[Long], 1).map { value =>
       calls.incrementAndGet()
       value + 1L
     }
-    val floats = DistCollection.ofDoubles(Array.empty[Double], 1).map { value =>
+    val floats = Dataset.ofDoubles(Array.empty[Double], 1).map { value =>
       calls.incrementAndGet()
       value + 1.0
     }
-    val strings = DistCollection.ofStrings(Array.empty[String], 1).map { value =>
+    val strings = Dataset.ofStrings(Array.empty[String], 1).map { value =>
       calls.incrementAndGet()
       value
     }
@@ -90,8 +90,8 @@ class TestSingleStepProject
 
   it should "keep partition order when morsels split a single map" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val ints = DistCollection.ofInts(values, 2).map(_ + 1)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 2).map(_ + 1L)
+    val ints = Dataset.ofInts(values, 2).map(_ + 1)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 2).map(_ + 1L)
 
     arm(batchSize = 4, threads = 4)
     val collected = measure(ints.collect().toSeq)
@@ -105,7 +105,7 @@ class TestSingleStepProject
 
   private def arm(batchSize: Int, threads: Int = 1): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,

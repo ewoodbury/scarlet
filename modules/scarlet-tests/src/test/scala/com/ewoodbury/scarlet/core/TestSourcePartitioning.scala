@@ -2,50 +2,50 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.support.Check
 
 class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
-  private def partitionSizes[A](dc: DistCollection[A]): Seq[Int] = dc.plan match {
+  private def partitionSizes[A](dc: Dataset[A]): Seq[Int] = dc.plan match {
     case Plan.Source(partitions, _) => partitions.map(partition => partition.data.size)
     case other => fail(s"Expected Plan.Source, got $other")
   }
 
-  "DistCollection.apply" should "produce exactly the requested number of balanced partitions" in {
-    val dc = DistCollection(Seq(1, 2, 3, 4, 5), 3)
+  "Dataset.apply" should "produce exactly the requested number of balanced partitions" in {
+    val dc = Dataset(Seq(1, 2, 3, 4, 5), 3)
 
     partitionSizes(dc) shouldEqual Seq(2, 2, 1)
     sourceDescriptor(dc) shouldEqual Plan.SourceDescriptor.Unknown
   }
 
   it should "produce exactly N empty partitions for empty input" in {
-    val dc = DistCollection(Seq.empty[Int], 3)
+    val dc = Dataset(Seq.empty[Int], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
   }
 
   it should "produce N partitions when records are fewer than partitions" in {
-    val dc = DistCollection(Seq(1, 2), 4)
+    val dc = Dataset(Seq(1, 2), 4)
 
     partitionSizes(dc) shouldEqual Seq(1, 1, 0, 0)
   }
 
   it should "distribute evenly divisible input into equal partitions" in {
-    val dc = DistCollection(Seq(1, 2, 3, 4), 2)
+    val dc = Dataset(Seq(1, 2, 3, 4), 2)
 
     partitionSizes(dc) shouldEqual Seq(2, 2)
   }
 
   it should "preserve input order within partitions and across partitions" in {
     val data = (1 to 100)
-    val dc = DistCollection(data, 7)
+    val dc = Dataset(data, 7)
 
     dc.collect() shouldEqual data
   }
 
   it should "place earlier records in earlier partitions" in {
-    val dc = DistCollection(Seq(1, 2, 3, 4, 5), 2)
+    val dc = Dataset(Seq(1, 2, 3, 4, 5), 2)
 
     dc.plan match {
       case Plan.Source(partitions, _) =>
@@ -64,14 +64,14 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
           if (read.compareAndSet(false, true)) then 1
           else throw new IllegalStateException("source iterator was read past the first element")
 
-    an[IllegalArgumentException] should be thrownBy DistCollection(Seq(1, 2), 0)
-    an[IllegalArgumentException] should be thrownBy DistCollection(data, 0)
-    an[IllegalArgumentException] should be thrownBy DistCollection(data, -2)
+    an[IllegalArgumentException] should be thrownBy Dataset(Seq(1, 2), 0)
+    an[IllegalArgumentException] should be thrownBy Dataset(data, 0)
+    an[IllegalArgumentException] should be thrownBy Dataset(data, -2)
     read.get() shouldBe false
   }
 
   it should "support execution over empty partitions end to end" in {
-    val dc = DistCollection(Seq.empty[(String, Int)], 3)
+    val dc = Dataset(Seq.empty[(String, Int)], 3)
 
     dc.collect() shouldEqual Seq.empty[(String, Int)]
     dc.count() shouldEqual 0L
@@ -81,27 +81,27 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "support a single element in many partitions" in {
-    val dc = DistCollection(Seq(42), 4)
+    val dc = Dataset(Seq(42), 4)
 
     partitionSizes(dc) shouldEqual Seq(1, 0, 0, 0)
     dc.collect() shouldEqual Seq(42)
   }
 
   it should "leave a string iterable on the unknown descriptor" in {
-    val present = DistCollection(Seq("a", "b"), 2)
+    val present = Dataset(Seq("a", "b"), 2)
     sourceDescriptor(present) shouldEqual Plan.SourceDescriptor.Unknown
     present.collect() shouldEqual Seq("a", "b")
 
-    val empty = DistCollection(Seq.empty[String], 2)
+    val empty = Dataset(Seq.empty[String], 2)
     sourceDescriptor(empty) shouldEqual Plan.SourceDescriptor.Unknown
     partitionSizes(empty) shouldEqual Seq(0, 0)
     empty.collect() shouldEqual Seq.empty[String]
     empty.count() shouldEqual 0L
   }
 
-  "DistCollection.ofInts" should "copy contiguous ranges into primitive partitions" in {
+  "Dataset.ofInts" should "copy contiguous ranges into primitive partitions" in {
     val input = Array(1, 2, 3, 4, 5)
-    val dc = DistCollection.ofInts(input, 3)
+    val dc = Dataset.ofInts(input, 3)
     input(0) = 99
 
     partitionSizes(dc) shouldEqual Seq(2, 2, 1)
@@ -115,7 +115,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty primitive partitions" in {
-    val dc = DistCollection.ofInts(Array.empty[Int], 3)
+    val dc = Dataset.ofInts(Array.empty[Int], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     dc.collect() shouldEqual Seq.empty[Int]
@@ -128,15 +128,15 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofInts(Array(1), 0)
+      Dataset.ofInts(Array(1), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
-    an[IllegalArgumentException] should be thrownBy DistCollection.ofInts(Array(1), -2)
+    an[IllegalArgumentException] should be thrownBy Dataset.ofInts(Array(1), -2)
   }
 
-  "DistCollection.ofDoubles" should "copy contiguous ranges into primitive partitions" in {
+  "Dataset.ofDoubles" should "copy contiguous ranges into primitive partitions" in {
     val input = Array(1.5, -2.0, 3.25)
-    val dc = DistCollection.ofDoubles(input, 2)
+    val dc = Dataset.ofDoubles(input, 2)
     input(0) = 9.0
 
     partitionSizes(dc) shouldEqual Seq(2, 1)
@@ -150,7 +150,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty primitive partitions" in {
-    val dc = DistCollection.ofDoubles(Array.empty[Double], 4)
+    val dc = Dataset.ofDoubles(Array.empty[Double], 4)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0, 0)
     dc.collect() shouldEqual Seq.empty[Double]
@@ -163,10 +163,10 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofDoubles(Array(1.0), 0)
+      Dataset.ofDoubles(Array(1.0), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
-    an[IllegalArgumentException] should be thrownBy DistCollection.ofDoubles(Array(1.0), -1)
+    an[IllegalArgumentException] should be thrownBy Dataset.ofDoubles(Array(1.0), -1)
   }
 
   "IntArrays" should "iterate copied ints, including an empty array" in {
@@ -181,9 +181,9 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
     IntArrays(Array.empty[Int]).knownSize shouldEqual 0
   }
 
-  "DistCollection.ofLongs" should "copy contiguous ranges into primitive partitions" in {
+  "Dataset.ofLongs" should "copy contiguous ranges into primitive partitions" in {
     val input = Array(1L, 2L, 3L, 4L, 5L)
-    val dc = DistCollection.ofLongs(input, 3)
+    val dc = Dataset.ofLongs(input, 3)
     input(0) = 99L
 
     partitionSizes(dc) shouldEqual Seq(2, 2, 1)
@@ -198,7 +198,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty primitive partitions" in {
-    val dc = DistCollection.ofLongs(Array.empty[Long], 3)
+    val dc = Dataset.ofLongs(Array.empty[Long], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     dc.collect() shouldEqual Seq.empty[Long]
@@ -211,15 +211,15 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofLongs(Array(1L), 0)
+      Dataset.ofLongs(Array(1L), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
-    an[IllegalArgumentException] should be thrownBy DistCollection.ofLongs(Array(1L), -2)
+    an[IllegalArgumentException] should be thrownBy Dataset.ofLongs(Array(1L), -2)
   }
 
-  "DistCollection.ofBools" should "copy contiguous ranges into primitive partitions" in {
+  "Dataset.ofBools" should "copy contiguous ranges into primitive partitions" in {
     val input = Array(true, false, true, false, true)
-    val dc = DistCollection.ofBools(input, 3)
+    val dc = Dataset.ofBools(input, 3)
     input(0) = false
 
     partitionSizes(dc) shouldEqual Seq(2, 2, 1)
@@ -234,7 +234,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty primitive partitions" in {
-    val dc = DistCollection.ofBools(Array.empty[Boolean], 3)
+    val dc = Dataset.ofBools(Array.empty[Boolean], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     dc.collect() shouldEqual Seq.empty[Boolean]
@@ -247,10 +247,10 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofBools(Array(true), 0)
+      Dataset.ofBools(Array(true), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
-    an[IllegalArgumentException] should be thrownBy DistCollection.ofBools(Array(true), -2)
+    an[IllegalArgumentException] should be thrownBy Dataset.ofBools(Array(true), -2)
   }
 
   "BoolArrays" should "iterate copied booleans, including an empty array" in {
@@ -265,9 +265,9 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
     BoolArrays(Array.empty[Boolean]).knownSize shouldEqual 0
   }
 
-  "DistCollection.ofStrings" should "copy contiguous ranges into string partitions" in {
+  "Dataset.ofStrings" should "copy contiguous ranges into string partitions" in {
     val input = Array("a", "bb", "a", "c", "d")
-    val dc = DistCollection.ofStrings(input, 3)
+    val dc = Dataset.ofStrings(input, 3)
     input(0) = "z"
 
     partitionSizes(dc) shouldEqual Seq(2, 2, 1)
@@ -282,7 +282,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty string partitions" in {
-    val dc = DistCollection.ofStrings(Array.empty[String], 3)
+    val dc = Dataset.ofStrings(Array.empty[String], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     sourceDescriptor(dc) shouldEqual Plan.SourceDescriptor.Strings
@@ -296,10 +296,10 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofStrings(Array("a"), 0)
+      Dataset.ofStrings(Array("a"), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
-    an[IllegalArgumentException] should be thrownBy DistCollection.ofStrings(Array("a"), -2)
+    an[IllegalArgumentException] should be thrownBy Dataset.ofStrings(Array("a"), -2)
   }
 
   "StringArrays" should "iterate copied strings, including an empty array" in {
@@ -360,10 +360,10 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
     owned.getMessage shouldBe lengthMismatchMessage
   }
 
-  "DistCollection.ofIntPairs" should "copy key and value ranges and still iterate" in {
+  "Dataset.ofIntPairs" should "copy key and value ranges and still iterate" in {
     val keys = Array(1, 2, 1, 3, 2)
     val values = Array(10, 20, 5, 7, 1)
-    val dc = DistCollection.ofIntPairs(keys, values, 2)
+    val dc = Dataset.ofIntPairs(keys, values, 2)
     keys(0) = 0
     values(4) = 0
 
@@ -379,7 +379,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty pair partitions" in {
-    val dc = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
+    val dc = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     dc.collect() shouldEqual Seq.empty[(Int, Int)]
@@ -392,25 +392,25 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject unequal key and value arrays" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofIntPairs(Array(1, 2), Array(1), 1)
+      Dataset.ofIntPairs(Array(1, 2), Array(1), 1)
     }
     caught.getMessage shouldBe lengthMismatchMessage
   }
 
   it should "reject a longer value array before slicing hides it" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofIntPairs(Array(1), Array(1, 2), 1)
+      Dataset.ofIntPairs(Array(1), Array(1, 2), 1)
     }
     caught.getMessage shouldBe lengthMismatchMessage
   }
 
   it should "reject a non-positive partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofIntPairs(Array(1), Array(2), 0)
+      Dataset.ofIntPairs(Array(1), Array(2), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
     an[IllegalArgumentException] should be thrownBy {
-      DistCollection.ofIntPairs(Array(1), Array(2), -3)
+      Dataset.ofIntPairs(Array(1), Array(2), -3)
     }
   }
 
@@ -436,10 +436,10 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
     owned.getMessage shouldBe longLengthMismatchMessage
   }
 
-  "DistCollection.ofLongPairs" should "copy key and value ranges and still iterate" in {
+  "Dataset.ofLongPairs" should "copy key and value ranges and still iterate" in {
     val keys = Array(1L, 2L, 1L, 3L, 2L)
     val values = Array(10L, 20L, 5L, 7L, 1L)
-    val dc = DistCollection.ofLongPairs(keys, values, 2)
+    val dc = Dataset.ofLongPairs(keys, values, 2)
     keys(0) = 0L
     values(4) = 0L
 
@@ -455,7 +455,7 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   }
 
   it should "produce exactly N empty long-pair partitions" in {
-    val dc = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 3)
+    val dc = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 3)
 
     partitionSizes(dc) shouldEqual Seq(0, 0, 0)
     dc.collect() shouldEqual Seq.empty[(Long, Long)]
@@ -468,25 +468,25 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
 
   it should "reject unequal long key and value arrays" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofLongPairs(Array(1L, 2L), Array(1L), 1)
+      Dataset.ofLongPairs(Array(1L, 2L), Array(1L), 1)
     }
     caught.getMessage shouldBe longLengthMismatchMessage
   }
 
   it should "reject a longer long value array before slicing hides it" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofLongPairs(Array(1L), Array(1L, 2L), 1)
+      Dataset.ofLongPairs(Array(1L), Array(1L, 2L), 1)
     }
     caught.getMessage shouldBe longLengthMismatchMessage
   }
 
   it should "reject a non-positive long-pair partition count" in {
     val caught = intercept[IllegalArgumentException] {
-      DistCollection.ofLongPairs(Array(1L), Array(2L), 0)
+      Dataset.ofLongPairs(Array(1L), Array(2L), 0)
     }
     caught.getMessage shouldBe partitionCountMessage
     an[IllegalArgumentException] should be thrownBy {
-      DistCollection.ofLongPairs(Array(1L), Array(2L), -3)
+      Dataset.ofLongPairs(Array(1L), Array(2L), -3)
     }
   }
 
@@ -498,12 +498,12 @@ class TestSourcePartitioning extends AnyFlatSpec with Matchers {
   private val longLengthMismatchMessage =
     s"requirement failed: ${LongPairArrays.LengthMismatch}"
 
-  private def sourceData[A](dc: DistCollection[A]): Seq[Iterable[A]] = dc.plan match {
+  private def sourceData[A](dc: Dataset[A]): Seq[Iterable[A]] = dc.plan match {
     case Plan.Source(partitions, _) => partitions.map(_.data)
     case other => fail(s"Expected Plan.Source, got $other")
   }
 
-  private def sourceDescriptor[A](dc: DistCollection[A]): Plan.SourceDescriptor = dc.plan match {
+  private def sourceDescriptor[A](dc: Dataset[A]): Plan.SourceDescriptor = dc.plan match {
     case Plan.Source(_, descriptor) => descriptor
     case other => fail(s"Expected Plan.Source, got $other")
   }

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one post-exchange grouped-sum bucket that does not fit in its budget.
@@ -36,7 +36,7 @@ private[scarlet] object SumSpill:
       rowBytes + slotBytes
 
   /** True when spill is on and this bucket's estimate is strictly above the budget. */
-  private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     conf.spillEnabled && retainedBytes(bucket.length) > conf.spillBudgetBytes
 
   /**
@@ -47,7 +47,7 @@ private[scarlet] object SumSpill:
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     if (exceeds(bucket, conf)) then
       core.spill(

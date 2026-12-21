@@ -9,11 +9,11 @@ import com.ewoodbury.scarlet.core.*
  */
 private[execution] object WideOrderRows:
 
-  def sort(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+  def sort(plan: Plan[Row]): Seq[Partition[Row]] = plan match
     case Plan.RelOp(Rel.Sort(input, keys, None), sources) =>
       val rows =
         ExecutionService.get
-          .executePartitions(Plan.RelOp[WideRow](input, sources))
+          .executePartitions(Plan.RelOp[Row](input, sources))
           .flatMap(_.data)
           .toVector
       val sorted = rows.zipWithIndex
@@ -33,10 +33,10 @@ private[execution] object WideOrderRows:
         s"expected a wide sort, found ${other.getClass.getSimpleName}",
       )
 
-  def limit(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+  def limit(plan: Plan[Row]): Seq[Partition[Row]] = plan match
     case Plan.RelOp(Rel.Limit(input, count, skip), sources) =>
       val rows = ExecutionService.get
-        .executePartitions(Plan.RelOp[WideRow](input, sources))
+        .executePartitions(Plan.RelOp[Row](input, sources))
         .iterator
         .flatMap(_.data.iterator)
         .toVector
@@ -48,7 +48,7 @@ private[execution] object WideOrderRows:
         s"expected a wide limit, found ${other.getClass.getSimpleName}",
       )
 
-  private def order(left: WideRow, right: WideRow, ordinal: Int, descending: Boolean): Int =
+  private def order(left: Row, right: Row, ordinal: Int, descending: Boolean): Int =
     val leftCell = cellAt(left, ordinal)
     val rightCell = cellAt(right, ordinal)
     (leftCell, rightCell) match
@@ -72,7 +72,7 @@ private[execution] object WideOrderRows:
     case (Cell.Bool(a), Cell.Bool(b)) => java.lang.Boolean.compare(a, b)
     case (a, b) => throw new IllegalArgumentException(s"sort cells are $a and $b")
 
-  private def cellAt(row: WideRow, ordinal: Int): Cell =
+  private def cellAt(row: Row, ordinal: Int): Cell =
     row.cells.lift(ordinal).getOrElse {
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
     }

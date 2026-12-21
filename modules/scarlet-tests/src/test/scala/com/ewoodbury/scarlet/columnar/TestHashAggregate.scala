@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 import com.ewoodbury.scarlet.execution.ConfLifecycleNoClear
 
@@ -31,9 +31,9 @@ class TestHashAggregate
   }
 
   it should "match reduceByKey on ints" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = Seq((1, 10), (1, 7), (2, 3), (Int.MinValue, 1), (0, -2), (-1, 5), (2, 4))
-    val fromEngine = DistCollection(rows, 4)
+    val fromEngine = Dataset(rows, 4)
       .reduceByKey((left: Int, right: Int) => left + right)
       .collect()
       .map { case (key, value) => key -> value.toLong }

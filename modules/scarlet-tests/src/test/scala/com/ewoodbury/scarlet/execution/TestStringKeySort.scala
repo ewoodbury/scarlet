@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -30,7 +30,7 @@ class TestStringKeySort
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   "sortByStringKey" should "match the row path across two dictionaries" in {
@@ -87,7 +87,7 @@ class TestStringKeySort
   }
 
   it should "leave an empty source on the row path and split empty batches in the kernel" in {
-    val empty = DistCollection(Seq.empty[(String, Int)], 4).sortByStringKey
+    val empty = Dataset(Seq.empty[(String, Int)], 4).sortByStringKey
     PhysicalPlanner.lower(empty.plan).shouldBeEmpty
     collect(empty) shouldBe List.empty[(String, Int)]
     rowOf(empty) shouldBe List.empty[(String, Int)]
@@ -110,7 +110,7 @@ class TestStringKeySort
   }
 
   it should "put one row in the first output partition" in {
-    val source = DistCollection(Plan.Source(Seq(Partition(Seq("solo" -> 7)))))
+    val source = Dataset(Plan.Source(Seq(Partition(Seq("solo" -> 7)))))
     val parts = sortedParts(source.sortByStringKey.plan)
 
     parts.map(_.length) shouldBe Vector(1, 0, 0, 0)
@@ -124,7 +124,7 @@ class TestStringKeySort
   }
 
   it should "keep one sorted partition when the shuffle width is one" in {
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 1))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 1))
     val parts = sortedParts(mixed.sortByStringKey.plan)
 
     parts.map(_.length) shouldBe Vector(inputRows.length)
@@ -136,8 +136,8 @@ class TestStringKeySort
   }
 
   it should "balance a prime partition count" in {
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 5))
-    val source = DistCollection(
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 5))
+    val source = Dataset(
       Plan.Source(Seq(Partition(primeRows.take(6)), Partition(primeRows.drop(6)))),
     )
     val parts = sortedParts(source.sortByStringKey.plan)
@@ -159,7 +159,7 @@ class TestStringKeySort
   }
 
   it should "lower one present-key filter above the sort and leave null keys on the row path" in {
-    val present = DistCollection(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
+    val present = Dataset(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
     val above = present.sortByStringKey.filter((pair: (String, Int)) => pair._2 != 1)
     val twice = above.filter((pair: (String, Int)) => pair._2 != 2)
     val sorted = mixed.sortByStringKey
@@ -278,11 +278,11 @@ class TestStringKeySort
         keys shouldBe empty
       case other => fail(s"expected a typed string sort, got $other")
     info.distribution shouldBe Distribution.Range(
-      ScarletConf.get.defaultShufflePartitions,
+      EngineConfig.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
-    info.layout shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    info.layout shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
     PhysicalPlanner.lower(sorted.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
   }
@@ -303,8 +303,8 @@ class TestStringKeySort
     decodeAll(throughPlanner) shouldBe decodeAll(parallel)
   }
 
-  private def mixed: DistCollection[(String, Int)] =
-    DistCollection(
+  private def mixed: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(leftRows),
@@ -442,17 +442,17 @@ class TestStringKeySort
       case column: Int32Column => column
       case other => fail(s"expected Int32, found ${other.logicalType}")
 
-  private def collect[A](collection: DistCollection[A]): List[A] =
+  private def collect[A](collection: Dataset[A]): List[A] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toList
 
-  private def collectAt[A](collection: DistCollection[A], batch: Int): List[A] =
-    val saved = ScarletConf.get
+  private def collectAt[A](collection: Dataset[A], batch: Int): List[A] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarBatchSize = batch, columnarExecution = true))
+      EngineConfig.set(saved.copy(columnarBatchSize = batch, columnarExecution = true))
       collect(collection)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

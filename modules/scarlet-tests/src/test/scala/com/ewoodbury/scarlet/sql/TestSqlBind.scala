@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  */
 class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
   private val base = original.copy(
     columnarExecution = true,
     columnarBatchSize = 4,
@@ -27,10 +27,10 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
+    EngineConfig.set(base)
 
   override def afterEach(): Unit =
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   "a filtered select" should "match optimize on and off" in {
@@ -104,19 +104,19 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val on = scalar("select count(*) from t", tables, optimize = true)
     on.value shouldBe off.value
     on.value shouldBe 3L
-    DistCollection(on.plan).count() shouldBe on.value
-    DistCollection(off.plan).count() shouldBe off.value
+    Dataset(on.plan).count() shouldBe on.value
+    Dataset(off.plan).count() shouldBe off.value
     val counted = scalar("select count(n) from t", tables, optimize = true)
     val countedOff = scalar("select count(n) from t", tables, optimize = false)
     counted.value shouldBe on.value
     countedOff.value shouldBe counted.value
-    DistCollection(counted.plan).count() shouldBe counted.value
-    DistCollection(countedOff.plan).count() shouldBe countedOff.value
+    Dataset(counted.plan).count() shouldBe counted.value
+    Dataset(countedOff.plan).count() shouldBe countedOff.value
   }
 
   private def sameRowsAndPartitions(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): Unit =
     val (off, on) = both(sql, tables)
     on.cells shouldBe off.cells
@@ -124,7 +124,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def both(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): (Run, Run) =
     (
       run(sql, tables, optimize = false),
@@ -133,29 +133,29 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       optimize: Boolean,
   ): Run =
-    ScarletConf.set(base.copy(optimize = optimize))
+    EngineConfig.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val parts = ExecutionService.get.executePartitions(rows.plan)
         Run(
           rows.plan,
           parts.size,
           rows.collect().toList.map(_.cells),
         )
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def scalar(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       optimize: Boolean,
   ): Scalar =
-    ScarletConf.set(base.copy(optimize = optimize))
+    EngineConfig.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
-      case SqlResult.Value(value, plan) => Scalar(value, plan)
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Value(value, plan) => Scalar(value, plan)
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   /** True when a filter on a source column is still above a compute. */
   private def filterOverCompute(rel: Rel): Boolean = rel match
@@ -202,32 +202,32 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Scan(_, _) => false
     case Rel.ElemScan(_) => false
 
-  private def numbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def numbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("n", Array(1, 0, 2)), WideInput.ints("m", Array(10, 11, 12))),
       2,
     )
 
-  private def emptyNumbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def emptyNumbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("n", Array.empty[Int]), WideInput.ints("m", Array.empty[Int])),
       2,
     )
 
-  private def rights: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def rights: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("n", Array(1, 3)), WideInput.ints("m", Array(20, 30))),
       2,
     )
 
-  private def grouped: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def grouped: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(1, 1, 2)), WideInput.ints("n", Array(1, 2, 3))),
       2,
     )
 
-  private def logic: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def logic: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
         WideInput.ints("flag", Array(1, 1, 0, 0, 0, 2)),
@@ -240,11 +240,11 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def prices: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def prices: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.decimals("price", 4, 2, Array(150L, 50L, 80L))),
       2,
     )
 
-  private final case class Run(plan: Plan[WideRow], parts: Int, cells: List[Vector[Cell]])
-  private final case class Scalar(value: Long, plan: Plan[WideRow])
+  private final case class Run(plan: Plan[Row], parts: Int, cells: List[Vector[Cell]])
+  private final case class Scalar(value: Long, plan: Plan[Row])

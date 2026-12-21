@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one string shuffle-hash build bucket that does not fit in its budget.
@@ -71,7 +71,7 @@ private[scarlet] object StringHashJoinSpill:
   /**
    * True when spill is on and one build table for this bucket is strictly above the spill budget.
    */
-  private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     core.exceeds(bucket, conf)
 
   /**
@@ -82,7 +82,7 @@ private[scarlet] object StringHashJoinSpill:
       buildBuckets: Vector[ColumnBatch],
       probeBuckets: Vector[ColumnBatch],
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     core.finish(buildBuckets, probeBuckets, parallelism, conf)
 

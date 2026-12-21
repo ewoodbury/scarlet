@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -18,11 +18,11 @@ import ColumnPipeline.JoinInput
  */
 class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 3,
@@ -33,7 +33,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     ()
 
@@ -43,7 +43,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val probeKeys = Array(1, 9, 4, 1)
     val probeValues = Array(10, 11, 12, 13)
     val left = filtered(keys, values)
-    val right = DistCollection.ofIntPairs(probeKeys, probeValues, 2)
+    val right = Dataset.ofIntPairs(probeKeys, probeValues, 2)
     val joined = left.shuffleHashJoin(right)
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
@@ -71,8 +71,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
   it should "keep an empty side, a miss, and duplicate build keys" in {
     val present = filtered(Array(1, 1, 2), Array(10, 11, 20))
     val empty = filtered(Array.empty[Int], Array.empty[Int])
-    val miss = DistCollection.ofIntPairs(Array(8, 9), Array(1, 2), 2)
-    val duplicated = DistCollection.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val miss = Dataset.ofIntPairs(Array(8, 9), Array(1, 2), 2)
+    val duplicated = Dataset.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     agree(empty.shuffleHashJoin(present))
     agree(present.shuffleHashJoin(empty))
@@ -88,7 +88,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     // 1e5 filtered rows, batch 8192, two partitions: 14 build morsels. Four workers submit
     // four tasks. The probe is three rows in two partitions, so two morsels and two tasks.
     // Shuffle width stays 4. Six submits is that pair of dispatches, not the width.
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -100,10 +100,10 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val rows = 100000
     val keys = Array.tabulate(rows)(row => row % 1024)
     val values = Array.fill(rows)(1)
-    val left = DistCollection
+    val left = Dataset
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
-    val right = DistCollection.ofIntPairs(Array(0, 1, 2), Array(1, 1, 1), 2)
+    val right = Dataset.ofIntPairs(Array(0, 1, 2), Array(1, 1, 1), 2)
     val before = MorselScheduler.submittedOnCaller
     val sink = new CountingSink
     val counted = ColumnMetrics.withSink(sink)(left.join(right).count())
@@ -113,10 +113,10 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "leave a boxed source on the survivor index" in {
-    val left = DistCollection(Seq((1, 5), (3, 6), (1, 4)), 2)
+    val left = Dataset(Seq((1, 5), (3, 6), (1, 4)), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
-    val right = DistCollection.ofIntPairs(Array(1, 1), Array(10, 11), 1)
+    val right = Dataset.ofIntPairs(Array(1, 1), Array(10, 11), 1)
     val joined = left.shuffleHashJoin(right)
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
@@ -128,7 +128,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
   }
 
-  private def agree(joined: DistCollection[(Int, (Int, Int))]): Unit =
+  private def agree(joined: Dataset[(Int, (Int, Int))]): Unit =
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
     val folded = triples(
@@ -137,8 +137,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
     joined.count() shouldBe folded.length.toLong
 
-  private def filtered(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
-    DistCollection
+  private def filtered(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

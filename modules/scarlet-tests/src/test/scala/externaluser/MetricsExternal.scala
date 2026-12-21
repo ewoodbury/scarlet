@@ -8,9 +8,9 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The metrics and options-retention API from a package outside `com.ewoodbury.scarlet`: SQL
@@ -20,7 +20,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestExternalUserMetrics extends AnyFunSuite with Matchers:
 
-  private val base = ScarletConf.get.copy(
+  private val base = EngineConfig.get.copy(
     columnarExecution = true,
     columnarBatchSize = 64,
     threadPoolSize = 2,
@@ -28,8 +28,8 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     spillEnabled = false,
   )
 
-  private def sales: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def sales: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.ints("amount", Array(10, 20, 30)),
@@ -38,18 +38,18 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     )
 
   /** A plan whose flatMap decode declines on the null pair, so the plan runs on rows. */
-  private def fallbackPlan: DistCollection[(Int, Int)] =
-    DistCollection(Seq(Option((1, 2)), None), 2).flatMap {
+  private def fallbackPlan: Dataset[(Int, Int)] =
+    Dataset(Seq(Option((1, 2)), None), 2).flatMap {
       case Some((key, value)) => Seq((key, value))
       case None => Seq.empty[(Int, Int)]
     }
 
-  private def rowsOf(result: SqlResult): DistCollection[WideRow] = result match
-    case SqlResult.Rows(rows) => rows
-    case SqlResult.Value(value, _) =>
+  private def rowsOf(result: QueryResult): Dataset[Row] = result match
+    case QueryResult.Rows(rows) => rows
+    case QueryResult.Value(value, _) =>
       throw new AssertionError(s"expected a row result, got the scalar $value")
 
-  private def cancelledRows: DistCollection[WideRow] =
+  private def cancelledRows: Dataset[Row] =
     val token = new CancellationToken
     token.cancel()
     rowsOf(
@@ -88,7 +88,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   }
 
   test("retention does not follow a transformation") {
-    val derived = cancelledRows.groupColumns(0, 1)
+    val derived = cancelledRows.filter(_ => true)
     derived.collect().toSeq should have size 3
   }
 
@@ -122,7 +122,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   }
 
   test("a planner-declined map reports no fallback") {
-    val measured = DistCollection(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()
+    val measured = Dataset(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()
     measured.result.toList shouldBe List("1", "2", "3")
     measured.metrics.fallbackCount shouldBe 0
     measured.metrics.columnarPath shouldBe false
@@ -171,7 +171,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def assertRuntimeRefusal(): Unit =
     val rows = Seq[Any](1, "a", 3)
-    val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+    val filtered = Dataset(rows, 1).filter((_: Any) => true)
     val listener = new RecordingListener
     QueryMetricsListeners.register(listener)
     try
@@ -195,15 +195,16 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
         spillDirectory = spillDir.toString,
       ),
     )
-    val wide = DistCollection
-      .ofColumns(
-        Vector(
-          WideInput.ints("k", Array(1, 1, 2, 2)),
-          WideInput.ints("v", Array(10, 20, 30, 40)),
-        ),
-        2,
-      )
-      .groupColumns(0, 1)
+    val grouped = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 2, 2)),
+        WideInput.ints("v", Array(10, 20, 30, 40)),
+      ),
+      2,
+    )
+    val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
     val listener = new RecordingListener
     QueryMetricsListeners.register(listener)
     try

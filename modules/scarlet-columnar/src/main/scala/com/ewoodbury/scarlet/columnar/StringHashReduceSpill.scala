@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one post-exchange `reduceByKey` bucket of `(String, Int)` pairs that does not fit in its
@@ -47,7 +47,7 @@ private[scarlet] object StringHashReduceSpill:
       rowBytes + dictionaryRefs + dictionaryBytes + slotBytes
 
   /** True when spill is on and this bucket's estimate is strictly above the budget. */
-  private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     conf.spillEnabled &&
       retainedBytes(
         bucket.length,
@@ -63,7 +63,7 @@ private[scarlet] object StringHashReduceSpill:
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       op: (Int, Int) => Int,
   ): ColumnBatch =
     if (exceeds(bucket, conf)) then

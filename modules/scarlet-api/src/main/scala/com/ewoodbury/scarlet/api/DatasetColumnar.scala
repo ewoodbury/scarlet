@@ -7,12 +7,12 @@ import com.ewoodbury.scarlet.core.*
  * [[WideColumns]] is viewed without copying; a row-fallback partition is packed into columns while
  * preserving row order and schema.
  */
-private[scarlet] object DistCollectionColumnar:
+private[scarlet] object DatasetColumnar:
 
   def batches[A](
       partitions: Seq[Partition[A]],
       schema: Vector[ColumnField],
-      ev: A =:= WideRow,
+      ev: A =:= Row,
   ): Vector[ColumnarBatch] =
     partitions.iterator.map { partition =>
       partition.data match

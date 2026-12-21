@@ -6,7 +6,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
@@ -50,7 +50,7 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
   }
 
   test("the writers round-trip values and nulls through a file") {
-    val original = DistCollection.ofColumns(
+    val original = Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2), Array(true, false)),
         WideInput.nullableStrings("name", Array("ada", "bob, \"x\""), Array(true, true)),
@@ -99,7 +99,7 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
       ColumnField("day", ColumnKind.Date),
       ColumnField("moment", ColumnKind.Timestamp),
     )
-    val original = DistCollection.ofColumns(
+    val original = Dataset.ofColumns(
       Vector(
         WideInput.nullableDates("day", Array(19789, 0), Array(true, false)),
         WideInput.nullableTimestamps(
@@ -141,7 +141,7 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
     ) { path =>
       NdjsonReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe expected
     }
-    val original = DistCollection.ofColumns(
+    val original = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.nullableTimes(

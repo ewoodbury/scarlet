@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A wide [[Rel.Scan]] reads a wide source and nothing else.
  *
- * The check is the classified kind, not the source class: a `Plan.Source[WideRow]` test erases, so
- * a typed source passes it. Before the kind check, `Rel.Scan(Schema.empty)` over an int source
+ * The check is the classified kind, not the source class: a `Plan.Source[Row]` test erases, so a
+ * typed source passes it. Before the kind check, `Rel.Scan(Schema.empty)` over an int source
  * lowered to a [[PhysicalOp.Kind.Ints]] scan and the stage decoded element data as row columns.
  */
 class TestWideScanGuard extends AnyFlatSpec with Matchers:
@@ -17,8 +17,8 @@ class TestWideScanGuard extends AnyFlatSpec with Matchers:
   private val table: WideColumns =
     WideColumns(Vector(WideInput.nullableBools("b", Array(true, false), Array(true, false))))
 
-  private val columns: Plan[WideRow] =
-    Plan.Source[WideRow](Seq(Partition(table)), Plan.SourceDescriptor.Columns)
+  private val columns: Plan[Row] =
+    Plan.Source[Row](Seq(Partition(table)), Plan.SourceDescriptor.Columns)
 
   private def lowered(schema: Schema, source: Plan[?]): Option[PhysicalOp] =
     val (op, rest) = PhysicalPlanner.physical(Rel.Scan(schema), Vector(source))

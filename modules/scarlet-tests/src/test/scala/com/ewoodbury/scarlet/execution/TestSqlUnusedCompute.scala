@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
@@ -37,7 +37,7 @@ class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlFixtureChec
     same(sql, ints(2, 3, 4)) should include("WideCompute")
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "ids" -> SqlTables.ints("id", Array(1, 2, 3)),
     )

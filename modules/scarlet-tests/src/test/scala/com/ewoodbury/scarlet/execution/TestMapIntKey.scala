@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{HashReduce, WideGroup}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -32,10 +32,10 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 1))
 
   "mapIntKey" should "store the key map as an opaque key project with the closure in the spec" in {
-    val pairs = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val remap = (key: Int) => key + 1
     pairs.mapIntKey(remap).plan match
       case Plan.RelOp(
@@ -53,7 +53,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) =>
         spec shouldBe empty
       case other => fail(s"expected keys with an empty spec, got $other")
-    DistCollection.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
+    Dataset.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
       case Plan.RelOp(Rel.Project(_, _, None), _) => ()
       case other => fail(s"expected an element map without a pick, got $other")
   }
@@ -222,7 +222,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect keys and values of one slot above the map" in {
-    val pairs = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+    val pairs = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
     val filtered = pairs.mapIntKey(_ + 1).filterKeys((key: Int) => key > 2)
     val keyed = filtered.keys
     val valued = filtered.values
@@ -232,8 +232,8 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     )
     TypedActs.tryCount(keyed.plan) shouldBe Some(2L)
     TypedActs.tryCount(valued.plan) shouldBe Some(2L)
-    val at = (size: Int, column: DistCollection[Int]) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
+    val at = (size: Int, column: Dataset[Int]) => {
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       column.collect().toList
     }
@@ -259,7 +259,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       valueCalls.incrementAndGet()
       value >= 0
     }
-    def projected(columnar: Boolean, column: DistCollection[Int]): Seq[String] =
+    def projected(columnar: Boolean, column: Dataset[Int]): Seq[String] =
       keyText(run(columnar = columnar)(column.collect()))
 
     mapCalls.set(0)
@@ -313,13 +313,13 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect mapped keys in partition order and keep a null key" in {
-    val keyed = DistCollection
+    val keyed = Dataset
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .keys
     TypedActs.tryCount(keyed.plan) shouldBe Some(4L)
     val at = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       keyed.collect().toList
     }
@@ -334,7 +334,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     }.keys
     calls.set(0)
     MapIntKey.resetPublishedForTest()
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192, columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192, columnarExecution = true))
     val columnar = keyText(run(columnar = true)(nullKeys.collect()))
     calls.get() shouldBe 4
     MapIntKey.publishedForTest should be > 0
@@ -348,13 +348,13 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect mapped values in partition order and keep a value beside a null key" in {
-    val valued = DistCollection
+    val valued = Dataset
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .values
     TypedActs.tryCount(valued.plan) shouldBe Some(4L)
     val at = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       valued.collect().toList
     }
@@ -369,7 +369,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     }.values
     calls.set(0)
     MapIntKey.resetPublishedForTest()
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192, columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192, columnarExecution = true))
     val columnar = keyText(run(columnar = true)(nullKeys.collect()))
     calls.get() shouldBe 4
     MapIntKey.publishedForTest should be > 0
@@ -401,7 +401,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "count a key filter above the map without publishing the pair batch" in {
-    val counted = DistCollection
+    val counted = Dataset
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .filterKeys((key: Int) => key > 2)
@@ -410,7 +410,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       "WideGroup(FilterKey(MapKey(Scan)))",
     )
     val at = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
       WideGroup.resetEmitsForTest()
@@ -497,10 +497,10 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "shuffle again after partitionBy because the key changed" in {
     val width = 4
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = width))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = width))
     val keys = Array(0, 1, 2, 3, 4, 5)
     val values = Array.fill(keys.length)(1)
-    val counted = DistCollection
+    val counted = Dataset
       .ofIntPairs(keys, values, numPartitions = 2)
       .partitionBy(width)
       .mapIntKey(key => key % 2)
@@ -518,7 +518,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "count filtered owned pairs by the mapped key and skip dropped rows" in {
     val calls = new AtomicInteger
-    val counted = DistCollection
+    val counted = Dataset
       .ofIntPairs(Array(1, 2, 3, 4, -5), Array(1, -1, 2, 3, 1), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -564,7 +564,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "reduce a mapped key without publishing the pair batch" in {
-    val source = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+    val source = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
     val mapped = source.mapIntKey(_ + 1)
     val changed = mapped.reduceByKey[Int, Int](_ + _)
     PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
@@ -572,7 +572,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     )
     val expected = Map(2 -> 40, 3 -> 20, 4 -> 40)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
       HashReduce.resetByKeyForTest()
@@ -615,7 +615,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "reduce filtered owned pairs by the mapped key and skip dropped rows" in {
     val calls = new AtomicInteger
-    val reduced = DistCollection
+    val reduced = Dataset
       .ofIntPairs(Array(1, 2, 3, 4, -5), Array(1, -1, 2, 3, 1), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -641,15 +641,15 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     columnar shouldBe Map(1 -> 1, 4 -> 3, -5 -> 1)
   }
 
-  private val present: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 5, 100), Array(3, 8, 0), 2)
+  private val present: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 5, 100), Array(3, 8, 0), 2)
 
-  private val signed: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(-5, 105), Array(1, 2), 2)
+  private val signed: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(-5, 105), Array(1, 2), 2)
 
   /** Present keys 1, 1, 2, 2 and two null keys. Values stay present. */
-  private def nullable: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def nullable: Dataset[(Int, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
@@ -659,8 +659,8 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     )
 
   /** A present pair witnesses the scan, then a null value. The key stays present. */
-  private def nullThenValue: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def nullThenValue: Dataset[(Int, Int)] =
+    Dataset(
       Plan.Source(
         Seq(Partition(Seq(cell(4, 4), cell(1, null)))),
       ),
@@ -691,8 +691,8 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     }
 
   /** One null value. The key function still runs. */
-  private def nullValue: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def nullValue: Dataset[(Int, Int)] =
+    Dataset(
       Plan.Source(
         Seq(Partition(Seq(cell(1, null), cell(4, 4)))),
       ),
@@ -717,13 +717,13 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     Tuple2(boxedKey, boxedValue).asInstanceOf[(Int, Int)]
 
   private def run[A](columnar: Boolean)(body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = columnar))
+      EngineConfig.set(saved.copy(columnarExecution = columnar))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   /** A null key stays the string `null`. `String.valueOf` does not unbox it to `0`. */

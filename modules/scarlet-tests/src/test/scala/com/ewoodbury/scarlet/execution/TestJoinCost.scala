@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 
@@ -18,8 +18,8 @@ import com.ewoodbury.scarlet.support.Check
 class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
   "an int join" should "broadcast a small build and hash a build over the threshold" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 3, 2), Array(100, 300, 200), 2)
+    val left = Dataset.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)
+    val right = Dataset.ofIntPairs(Array(1, 3, 2), Array(100, 300, 200), 2)
     val plain = left.join(right)
     val hashed = left.shuffleHashJoin(right)
 
@@ -36,8 +36,8 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "leave a count and an outer join on the kernels they already use" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 3), Array(100, 30), 2)
+    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = Dataset.ofIntPairs(Array(1, 3), Array(100, 30), 2)
     shape(left.countByKey.plan) shouldBe "WideGroup(Scan)"
     shape(left.leftOuterJoin(right).plan) shouldBe "HashLeftOuter(Exchange(Scan), Exchange(Scan))"
     val filtered = right.filter((pair: (Int, Int)) => pair._2 > 0)
@@ -83,9 +83,9 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     rows(joined) shouldBe rows(left.hashJoinColumns(right, 0, 0))
   }
 
-  private def wide(keys: Array[Int], values: Array[Int]): DistCollection[WideRow] =
+  private def wide(keys: Array[Int], values: Array[Int]): Dataset[Row] =
 
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       2,
     )
@@ -93,12 +93,12 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   private def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail(s"did not lower $plan"))
 
-  private def rows(joined: DistCollection[WideRow]): List[String] =
+  private def rows(joined: Dataset[Row]): List[String] =
     joined.collect().map(Check.text(_)).toList.sorted
 
   private def withThreshold(threshold: Long)(body: => Unit): Unit =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(broadcastJoinThreshold = threshold))
+      EngineConfig.set(saved.copy(broadcastJoinThreshold = threshold))
       body
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

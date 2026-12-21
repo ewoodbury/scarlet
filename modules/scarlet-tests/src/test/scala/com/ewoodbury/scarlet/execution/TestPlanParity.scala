@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, NoOpSink}
-import com.ewoodbury.scarlet.core.{Cell, ScarletConf}
+import com.ewoodbury.scarlet.core.{Cell, EngineConfig}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,12 +20,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  */
 class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -39,7 +39,7 @@ class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
     ColumnMetrics.restore(NoOpSink)
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   import PlanParityChecksums.*

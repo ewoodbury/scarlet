@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one post-exchange `reduceByKey` bucket of fixed-width pairs that does not fit in its
@@ -40,7 +40,7 @@ private[scarlet] final class PairReduceSpill[Op](
       rowBytes + slots * (width + width + 1L + 4L)
 
   /** True when spill is on and this bucket's estimate is strictly above the budget. */
-  def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     conf.spillEnabled && retainedBytes(bucket.length) > conf.spillBudgetBytes
 
   /**
@@ -51,7 +51,7 @@ private[scarlet] final class PairReduceSpill[Op](
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       op: Op,
   ): ColumnBatch =
     if (exceeds(bucket, conf)) then

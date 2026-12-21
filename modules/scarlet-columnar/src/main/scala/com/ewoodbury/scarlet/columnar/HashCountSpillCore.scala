@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared post-exchange countByKey spill shell. The caller supplies the byte estimate, the count
@@ -18,14 +18,14 @@ private[scarlet] final class HashCountSpillCore(
   private val filesWritten = new AtomicLong
   private val lastDirectory = new AtomicReference("")
 
-  def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     conf.spillEnabled && estimate(bucket) > conf.spillBudgetBytes
 
   def finish(
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     if (exceeds(bucket, conf)) then spill(bucket, parallelism, batchSize, conf)
     else addCounts(bucket)
@@ -42,7 +42,7 @@ private[scarlet] final class HashCountSpillCore(
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     val estimated = estimate(bucket)
     val parts = SpillStore.splitCount(bucket.length, estimated, conf)

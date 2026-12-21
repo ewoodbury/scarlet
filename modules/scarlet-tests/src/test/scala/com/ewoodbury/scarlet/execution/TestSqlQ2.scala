@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** TPC-H 2 joins supplier before partsupp, then compares the European minimum. */
 class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
@@ -22,12 +22,12 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
   }
 
   private def cellsWithShape(columnar: Boolean): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
 
   protected def sql: String =
     """select s_acctbal, n_name, s_name, p_partkey
@@ -50,7 +50,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |)
       |order by s_acctbal desc, n_name, s_name, p_partkey""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2, 3)),

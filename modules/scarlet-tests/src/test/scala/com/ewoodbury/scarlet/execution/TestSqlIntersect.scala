@@ -2,13 +2,13 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
- * SQL INTERSECT and EXCEPT of compatible selects lower onto Executor. Results match optimize
- * off, the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract
- * copies by multiplicity, in left order.
+ * SQL INTERSECT and EXCEPT of compatible selects lower onto Executor. Results match optimize off,
+ * the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract copies by
+ * multiplicity, in left order.
  */
 class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -107,41 +107,41 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
       "left_ids" -> SqlTables.ints("id", Array(1, 2, 3)),
-      "right_ids" -> DistCollection.ofColumns(
+      "right_ids" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(4, 5))),
         1,
       ),
       "both_ids" -> SqlTables.ints("id", Array(1, 2)),
-      "dups" -> DistCollection.ofColumns(
+      "dups" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2, 3, 2))),
         1,
       ),
-      "both_dups" -> DistCollection.ofColumns(
+      "both_dups" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2))),
         1,
       ),
       "empty_ids" -> SqlTables.ints("id", Array.empty[Int]),
     )
 
-  private def nullable: Map[String, DistCollection[WideRow]] =
+  private def nullable: Map[String, Dataset[Row]] =
     Map(
-      "nullable_left" -> DistCollection.ofColumns(
+      "nullable_left" -> Dataset.ofColumns(
         Vector(WideInput.nullableInts("id", Array(1, 0, 3, 0), Array(true, false, true, false))),
         1,
       ),
       "nullable_right" -> SqlTables.nullableId,
     )
 
-  private def split: Map[String, DistCollection[WideRow]] =
+  private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_left" -> DistCollection.ofColumns(
+      "split_left" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3, 2))),
         2,
       ),
-      "split_right" -> DistCollection.ofColumns(
+      "split_right" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(2, 3, 4, 3))),
         2,
       ),

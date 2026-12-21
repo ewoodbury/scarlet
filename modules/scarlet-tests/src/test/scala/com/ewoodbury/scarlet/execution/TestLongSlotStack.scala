@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -25,7 +25,7 @@ class TestLongSlotStack
   private val saved = originalConf
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     LongHashCount.resetByKeyForTest()
     LongHashReduce.resetByKeyForTest()
@@ -78,15 +78,15 @@ class TestLongSlotStack
   /**
    * Two key or value slots over one long `mapValues`. Mapped key `-1` and values `2` and `3` drop.
    */
-  private def stack: DistCollection[(Long, Long)] =
+  private def stack: Dataset[(Long, Long)] =
     pairs
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .mapValues[Long, Long, Long]((value: Long) => value + 1L)
       .filterKeys((key: Long) => key > 0L)
       .filterValues((value: Long) => value > 3L)
 
-  private def pairs: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(0L, 1L, 1L, -2L), Array(1L, 2L, 10L, 5L), 2)
+  private def pairs: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(0L, 1L, 1L, -2L), Array(1L, 2L, 10L, 5L), 2)
 
   private def otherSelected: Int =
     HashCount.byKeySelectedCallsForTest + HashReduce.byKeySelectedCallsForTest +

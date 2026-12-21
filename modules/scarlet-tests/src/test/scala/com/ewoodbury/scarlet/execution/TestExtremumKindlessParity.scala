@@ -4,11 +4,11 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Parity pins for the typed `minByKey` and `maxByKey` move onto SQL's kindless group path.
@@ -29,7 +29,7 @@ class TestExtremumKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -45,11 +45,11 @@ class TestExtremumKindlessParity
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
-  private def ints: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 4)
+  private def ints: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 4)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       4,
     )
@@ -98,7 +98,7 @@ class TestExtremumKindlessParity
   }
 
   it should "keep the extreme int and the empty input" in {
-    val extremes = DistCollection.ofIntPairs(
+    val extremes = Dataset.ofIntPairs(
       Array(1, 1, 2, 2),
       Array(Int.MinValue, 1, Int.MaxValue, -1),
       2,
@@ -127,7 +127,7 @@ class TestExtremumKindlessParity
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullPairs(): DistCollection[(Int, Int)] =
+  private def nullPairs(): Dataset[(Int, Int)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(
       Seq(
@@ -135,20 +135,20 @@ class TestExtremumKindlessParity
         Partition(Seq(cell(5, 3), cell(2, null), cell(null, 8), cell(7, null))),
       ),
     )
-    DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
+    Dataset(source.asInstanceOf[Plan[(Int, Int)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-  private def emptyPairs(): DistCollection[(Int, Int)] =
+  private def emptyPairs(): Dataset[(Int, Int)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
+    Dataset(source.asInstanceOf[Plan[(Int, Int)]])
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   /** The typed plan comes out of [[Optimize.simplify]] unchanged, like its SQL twin. */
-  private def passesOptimize(typed: DistCollection[?]): Unit =
+  private def passesOptimize(typed: Dataset[?]): Unit =
     val typedRel = relOf(typed)
     Optimize.simplify(typedRel) shouldBe typedRel
 
@@ -158,7 +158,7 @@ class TestExtremumKindlessParity
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[(Long, Long)] =
@@ -171,18 +171,18 @@ class TestExtremumKindlessParity
   private def pairRows(pairs: List[(Int, Int)]): List[(Long, Long)] =
     pairs.map((key, value) => (key.toLong, value.toLong)).sorted
 
-  private def longOf(row: WideRow, ordinal: Int): Long =
+  private def longOf(row: Row, ordinal: Int): Long =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value.toLong
       case Some(Cell.Int64(value)) => value
       case other => fail(s"expected a numeric cell at $ordinal, got $other")
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

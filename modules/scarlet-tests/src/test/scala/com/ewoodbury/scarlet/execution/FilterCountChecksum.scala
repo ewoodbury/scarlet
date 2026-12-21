@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /**
  * Order-independent checksum for the two-filter int `countByKey` bench.
@@ -18,8 +18,8 @@ private[execution] object FilterCountChecksum:
       keys: Array[Int],
       values: Array[Int],
       partitions: Int,
-  ): DistCollection[(Int, Int)] =
-    DistCollection
+  ): Dataset[(Int, Int)] =
+    Dataset
       .ofIntPairs(keys, values, partitions)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

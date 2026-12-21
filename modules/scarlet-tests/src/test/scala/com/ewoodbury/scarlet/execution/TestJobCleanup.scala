@@ -8,9 +8,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
-import com.ewoodbury.scarlet.core.{BroadcastId, Partition, PartitionId, ScarletConf, ShuffleId}
+import com.ewoodbury.scarlet.core.{BroadcastId, EngineConfig, Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}
@@ -22,24 +22,24 @@ import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleS
  */
 class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 2))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 2))
     shuffleService.clear()
     broadcastService.clear()
 
   override def afterEach(): Unit =
     shuffleService.clear()
     broadcastService.clear()
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   it should "leave storedCount at zero after N shuffle jobs" in {
     Vector.range(0, 8).foreach { round =>
-      val rows = DistCollection[(Int, Int)]((0 until 32).map(value => (value % 4, value + round)), 2)
+      val rows = Dataset[(Int, Int)]((0 until 32).map(value => (value % 4, value + round)), 2)
       rows.reduceByKey[Int, Int](_ + _).collect().size should be > 0
     }
     shuffleStored shouldBe 0
@@ -47,7 +47,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "leave storedCount at zero after a job that shuffles and then fails" in {
     val failed = intercept[RuntimeException] {
-      DistCollection(Seq[(Int, Int)]((1, 1), (1, 2), (2, 3)), 2)
+      Dataset(Seq[(Int, Int)]((1, 1), (1, 2), (2, 3)), 2)
         .reduceByKey[Int, Int](_ + _)
         .map { (pair: (Int, Int)) =>
           if pair._1 > 0 then throw new RuntimeException("job-cleanup-fail")
@@ -156,7 +156,6 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shuffleStored shouldBe 0
   }
 
-
   it should "keep releasing broadcast and spill when shuffle release throws" in {
     withDir { dir =>
       val broadcasts = new AtomicInteger(0)
@@ -165,7 +164,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         broadcast = countingBroadcast(broadcasts),
       )
       val failed = intercept[RuntimeException] {
-        QueryContext.run(QueryContext.of(ScarletConf.get, runtime)) { _ =>
+        QueryContext.run(QueryContext.of(EngineConfig.get, runtime)) { _ =>
           val store = SpillStore.open(dir)
           val _ = store.write(Vector(intBatch(Seq(1, 2, 3))))
           SpillStore.listForTest(dir).isEmpty shouldBe false
@@ -181,7 +180,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "suppress a release error on the body's exception" in {
     val runtime = ScarletRuntime.get.copy(shuffle = throwingShuffle("shuffle-release-fail"))
     val failed = intercept[RuntimeException] {
-      QueryContext.run[Unit](QueryContext.of(ScarletConf.get, runtime)) { _ =>
+      QueryContext.run[Unit](QueryContext.of(EngineConfig.get, runtime)) { _ =>
         throw new RuntimeException("body-fail")
       }
     }
@@ -203,7 +202,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "suppress a release error on the body's Error" in {
     val runtime = ScarletRuntime.get.copy(shuffle = throwingShuffle("shuffle-release-fail"))
     val failed = intercept[JobCleanupError] {
-      QueryContext.run[Unit](QueryContext.of(ScarletConf.get, runtime)) { _ =>
+      QueryContext.run[Unit](QueryContext.of(EngineConfig.get, runtime)) { _ =>
         throw JobCleanupError("job-cleanup-error")
       }
     }
@@ -271,6 +270,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       override def releaseJob(jobId: Long): Unit =
         val _ = released.incrementAndGet()
 
-
-/** Test-only [[Error]] used to prove [[QueryContext.run]] releases when the body throws an Error. */
+/**
+ * Test-only [[Error]] used to prove [[QueryContext.run]] releases when the body throws an Error.
+ */
 final class JobCleanupError(message: String) extends Error(message)

@@ -3,7 +3,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.BatchCodec
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -12,14 +12,14 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /** Oracle helpers, sources, and per-family assertions for the columnar contract suites. */
 trait ColumnarContractFixture extends Matchers:
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   protected def installContractConf(): Unit =
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
 
   protected def restoreContractConf(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
 
   protected final case class AcceptedCase(
       label: String,
@@ -67,29 +67,29 @@ trait ColumnarContractFixture extends Matchers:
     Seq(Partition(Seq(1.5 -> 1))),
   )
   protected val emptyPairSource: Plan[(Int, Int)] =
-    DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
+    Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
   protected val longPairSource: Plan[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
+    Dataset.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
   protected val emptyLongPairSource: Plan[(Long, Long)] =
-    DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
+    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
   protected val emptyIntSource: Plan[Int] = Plan.Source(Seq(Partition(Seq.empty[Int])))
-  protected val emptyLongSource: Plan[Long] = DistCollection.ofLongs(Array.empty[Long], 2).plan
+  protected val emptyLongSource: Plan[Long] = Dataset.ofLongs(Array.empty[Long], 2).plan
   protected val boolSource: Plan[Boolean] = Plan.Source(
     Seq(Partition(Seq(true, false)), Partition(Seq(false, true))),
   )
   protected val emptyBoolSource: Plan[Boolean] =
-    DistCollection.ofBools(Array.empty[Boolean], 2).plan
+    Dataset.ofBools(Array.empty[Boolean], 2).plan
   protected val nullText: String = BatchCodec.stringElement(None)
   protected val allNullStringSource: Plan[String] = Plan.Source(
     Seq(Partition(Seq(nullText, nullText))),
   )
   protected val floatSource: Plan[Float] = Plan.Source(Seq(Partition(Seq(1.0f, 2.0f))))
-  protected val tripleSource: Plan[(Int, (Int, Int))] = DistCollection(pairSource)
-    .join(DistCollection(rightPairSource))
+  protected val tripleSource: Plan[(Int, (Int, Int))] = Dataset(pairSource)
+    .join(Dataset(rightPairSource))
     .plan
 
   protected def groupedDecodeCases: Seq[AcceptedCase] =
-    val width = ScarletConf.get.columnarBatchSize
+    val width = EngineConfig.get.columnarBatchSize
     GroupedDecodeCases.fixtures(pairSource, stringKeySource, longPairSource).map { fixture =>
       AcceptedCase(
         fixture.label,
@@ -106,7 +106,7 @@ trait ColumnarContractFixture extends Matchers:
    */
   protected def aggregateAdmissionCases: Seq[AcceptedCase] =
     val layout = columnarLayout
-    val strings = Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    val strings = Layout.StringPair(EngineConfig.get.columnarBatchSize)
     val mapped = TypedKeyValue.mapIntKey(pairSource, (key: Int) => key + 1)
     val intStack = TypedKeyValue.filterSlot(
       TypedKeyValue.filterSlot(mapped, ColumnPick.Key, (key: Int) => key > 0),
@@ -269,7 +269,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalPlanner.partitioning(mapped) shouldBe Option.empty[PartitioningInfo]
         TypedActs.tryRun(mapped) shouldBe Option.empty[Seq[Partition[Boolean]]]
         hits.get() shouldBe 0
-        DistCollection(mapped).collect() shouldBe expected
+        Dataset(mapped).collect() shouldBe expected
         hits.get() shouldBe expected.length
       },
     )
@@ -400,7 +400,7 @@ trait ColumnarContractFixture extends Matchers:
 
   protected def collected[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toSeq
+    Dataset(plan).collect().toSeq
 
   protected def rowResult[A](plan: Plan[A]): Seq[A] =
     rowAction(collected(plan))
@@ -410,10 +410,10 @@ trait ColumnarContractFixture extends Matchers:
   protected def longDisagreement(plan: Plan[Long]): Option[String] =
     val collectedRows = collected(plan)
     val rowRows = rowResult(plan)
-    val columnarSum = DistCollection(plan).sum
-    val rowSum = rowAction(DistCollection(plan).sum)
-    val columnarCount = DistCollection(plan).count()
-    val rowCount = rowAction(DistCollection(plan).count())
+    val columnarSum = Dataset(plan).sum
+    val rowSum = rowAction(Dataset(plan).sum)
+    val columnarCount = Dataset(plan).count()
+    val rowCount = rowAction(Dataset(plan).count())
     val details = List(
       Option.when(collectedRows != rowRows)(s"collect $collectedRows != $rowRows"),
       Option.when(columnarSum != rowSum)(s"sum $columnarSum != $rowSum"),
@@ -422,13 +422,13 @@ trait ColumnarContractFixture extends Matchers:
     if (details.isEmpty) then None else Some(details.mkString(", "))
 
   protected def rowAction[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   protected def acceptedLong(
@@ -566,18 +566,19 @@ trait ColumnarContractFixture extends Matchers:
   protected def rangeSortedInfo(layout: Layout): PartitioningInfo =
     PartitioningInfo(
       Distribution
-        .Range(ScarletConf.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
+        .Range(EngineConfig.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true)),
       layout,
     )
 
   protected def hashedInfo(layout: Layout): PartitioningInfo =
     PartitioningInfo(
-      Distribution.Hash(ScarletConf.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
+      Distribution
+        .Hash(EngineConfig.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Unsorted,
       layout,
     )
 
-  protected def columnarLayout: Layout = Layout.Columnar(ScarletConf.get.columnarBatchSize)
+  protected def columnarLayout: Layout = Layout.Columnar(EngineConfig.get.columnarBatchSize)
 
-  protected def utf8Layout: Layout = Layout.Utf8Dict(ScarletConf.get.columnarBatchSize)
+  protected def utf8Layout: Layout = Layout.Utf8Dict(EngineConfig.get.columnarBatchSize)

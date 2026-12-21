@@ -2,15 +2,15 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 
 /** Columnar union: concatenation of two same-kind inputs, duplicates kept. */
 class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   "a union" should "concatenate both sides and keep duplicates" in {
-    val left = DistCollection(Seq(1, 2), 2)
-    val right = DistCollection(Seq(2, 3), 2)
+    val left = Dataset(Seq(1, 2), 2)
+    val right = Dataset(Seq(2, 3), 2)
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
@@ -26,8 +26,8 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
   }
 
   it should "match the row path when both sides are empty" in {
-    val left = DistCollection(Seq.empty[Int], 2)
-    val right = DistCollection(Seq.empty[Int], 1)
+    val left = Dataset(Seq.empty[Int], 2)
+    val right = Dataset(Seq.empty[Int], 1)
     val union = left.union(right)
 
     union.collect() shouldBe empty
@@ -37,8 +37,8 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
   }
 
   it should "concatenate pair inputs" in {
-    val left = DistCollection(Seq(1 -> 10), 1)
-    val right = DistCollection(Seq(2 -> 20), 1)
+    val left = Dataset(Seq(1 -> 10), 1)
+    val right = Dataset(Seq(2 -> 20), 1)
     val union = left.union(right)
 
     union.collect().toSeq shouldBe Seq(1 -> 10, 2 -> 20)
@@ -46,15 +46,15 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
 
   it should "keep empty pair sides on the row path without a witness" in {
     val union =
-      DistCollection(Seq.empty[(Int, Int)], 2).union(DistCollection(Seq.empty[(Int, Int)], 1))
+      Dataset(Seq.empty[(Int, Int)], 2).union(Dataset(Seq.empty[(Int, Int)], 1))
     union.collect() shouldBe empty
     // An empty pair source has no witness either, so the union stays on the row path.
     PhysicalPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
   }
 
   it should "publish an element intersect and except as rels" in {
-    val left = DistCollection(Seq(1, 2, 2), 2)
-    val right = DistCollection(Seq(2, 3), 2)
+    val left = Dataset(Seq(1, 2, 2), 2)
+    val right = Dataset(Seq(2, 3), 2)
     val shared = left.intersect(right)
     shared.plan match
       case Plan.RelOp(
@@ -77,8 +77,8 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
   }
 
   it should "dedupe an element union" in {
-    val left = DistCollection(Seq(1, 2, 2), 2)
-    val right = DistCollection(Seq(2, 3), 2)
+    val left = Dataset(Seq(1, 2, 2), 2)
+    val right = Dataset(Seq(2, 3), 2)
     val distinct = left.union(right).distinct()
     distinct.plan match
       case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
@@ -88,8 +88,8 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
   }
 
   it should "union, intersect, and except element distincts" in {
-    val left = DistCollection(Seq(1, 1, 2), 2).distinct()
-    val right = DistCollection(Seq(2, 2, 3), 2).distinct()
+    val left = Dataset(Seq(1, 1, 2), 2).distinct()
+    val right = Dataset(Seq(2, 2, 3), 2).distinct()
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
@@ -105,8 +105,8 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
   }
 
   it should "union two typed int sorts" in {
-    val left = DistCollection.ofIntPairs(Array(2, 1), Array(20, 10), 2)
-    val right = DistCollection.ofIntPairs(Array(0), Array(1), 1)
+    val left = Dataset.ofIntPairs(Array(2, 1), Array(20, 10), 2)
+    val right = Dataset.ofIntPairs(Array(0), Array(1), 1)
     val union = left.sortByIntKey.union(right.sortByIntKey)
     union.plan match
       case Plan.RelOp(

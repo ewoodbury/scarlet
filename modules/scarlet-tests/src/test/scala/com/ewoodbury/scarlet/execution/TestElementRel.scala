@@ -13,7 +13,7 @@ class TestElementRel extends AnyFlatSpec with Matchers:
   private val ints: Plan[Int] =
     Plan.Source(Seq(Partition(Seq(1, 2, 3, 4))), Plan.SourceDescriptor.Ints)
 
-  private val wide: Plan[com.ewoodbury.scarlet.core.WideRow] =
+  private val wide: Plan[com.ewoodbury.scarlet.core.Row] =
     Plan.Source(Seq(Partition(Seq.empty)), Plan.SourceDescriptor.Columns)
 
   private val even: Int => Boolean = (value: Int) => value % 2 == 0

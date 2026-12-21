@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, HashJoin}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -28,16 +28,16 @@ class TestMixedTake
     with BeforeAndAfterEach
     with MixedPairSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     HashJoin.resetKernelCallsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     HashJoin.resetKernelCallsForTest()
     ()
 
@@ -200,8 +200,8 @@ class TestMixedTake
    * including a `null Int32` pair. The tail still returns the row prefix, including that null.
    */
   private def disagree(
-      child: DistCollection[(Int, Int)],
-      tailed: DistCollection[(Int, Int)],
+      child: Dataset[(Int, Int)],
+      tailed: Dataset[(Int, Int)],
   ): String =
     val rowCount = row(tailed.count())
     rowCount shouldBe 3L
@@ -220,18 +220,18 @@ class TestMixedTake
     seen.rows.exists(_.contains("null")) shouldBe true
     outcome
 
-  private def right: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
+  private def right: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
 
-  private def pass(values: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  private def pass(values: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     values.mapPartitions((rows: Iterator[(Int, Int)]) => rows)
 
-  private def twice(values: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  private def twice(values: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     values.mapPartitions { (rows: Iterator[(Int, Int)]) =>
       rows.flatMap { case (key, count) => Iterator((key, count), (key, count + 100)) }
     }
 
-  private def decoded(sorted: DistCollection[(Int, Int)], n: Int): Taken =
+  private def decoded(sorted: Dataset[(Int, Int)], n: Int): Taken =
     val sink = new CountingSink
     val rows = ColumnMetrics.withSink(sink) {
       ScarletRuntime.get.shuffle.clear()
@@ -239,7 +239,7 @@ class TestMixedTake
     }
     Taken(rows, sink.batchCount, sink.decodedValueCount)
 
-  private def observeCount(values: DistCollection[?]): Counted =
+  private def observeCount(values: Dataset[?]): Counted =
     val sink = new CountingSink
     val count = ColumnMetrics.withSink(sink) {
       ScarletRuntime.get.shuffle.clear()

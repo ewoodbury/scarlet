@@ -1,9 +1,9 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * One recorded run of a plan: a value checksum, the output partition count, the lowered physical
@@ -29,34 +29,34 @@ final case class ParityRun(
 private[execution] object PlanParity:
 
   def runWide(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       ordered: Boolean,
       columns: Vector[Int] = Vector.empty,
   ): ParityRun =
     run(collection, ordered)(row => project(row.cells, columns))
 
-  def runPairs(collection: DistCollection[(Int, Int)], ordered: Boolean): ParityRun =
+  def runPairs(collection: Dataset[(Int, Int)], ordered: Boolean): ParityRun =
     run(collection, ordered)(pair => Vector(Cell.Int32(pair._1), Cell.Int32(pair._2)))
 
-  def runCountSum(collection: DistCollection[(Int, Int, Long)], ordered: Boolean): ParityRun =
+  def runCountSum(collection: Dataset[(Int, Int, Long)], ordered: Boolean): ParityRun =
     run(collection, ordered) { triple =>
       Vector(Cell.Int32(triple._1), Cell.Int32(triple._2), Cell.Int64(triple._3))
     }
 
-  def runNestedJoin(collection: DistCollection[(Int, (Int, Int))], ordered: Boolean): ParityRun =
+  def runNestedJoin(collection: Dataset[(Int, (Int, Int))], ordered: Boolean): ParityRun =
     run(collection, ordered) { joined =>
       Vector(Cell.Int32(joined._1), Cell.Int32(joined._2._1), Cell.Int32(joined._2._2))
     }
 
   def runSql(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       ordered: Boolean,
       columns: Vector[Int] = Vector.empty,
   ): ParityRun =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) => runWide(rows, ordered, columns)
-      case SqlResult.Value(_, _) =>
+      case QueryResult.Rows(rows) => runWide(rows, ordered, columns)
+      case QueryResult.Value(_, _) =>
         throw new IllegalArgumentException(s"expected rows: $sql")
 
   def checksumCells(rows: Seq[Vector[Cell]], ordered: Boolean): Long =
@@ -68,7 +68,7 @@ private[execution] object PlanParity:
     checksumCells(rows.map(cellsOf), ordered)
 
   def run[A](
-      collection: DistCollection[A],
+      collection: Dataset[A],
       ordered: Boolean,
   )(cellsOf: A => Vector[Cell]): ParityRun =
     val sink = new CountingSink

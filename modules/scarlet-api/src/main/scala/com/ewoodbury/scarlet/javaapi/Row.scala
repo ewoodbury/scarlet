@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{Cell, WideRow}
+import com.ewoodbury.scarlet.core.{Cell, Row as CoreRow}
 
 /**
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.{Cell, WideRow}
  * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
  * `java.util.UUID` (Uuid), and `null` for a null cell.
  */
-final class JavaRow private[javaapi] (row: WideRow):
+final class Row private[javaapi] (row: CoreRow):
 
   /** The number of columns in this row. */
   def columnCount(): Int =

@@ -4,8 +4,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.row
 import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, PhysicalPlanner, SpillSuiteSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -26,7 +26,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     kinds.foreach(_.spill.resetForTest())
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     kinds.foreach(_.spill.resetForTest())
     super.afterEach()
@@ -186,7 +186,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val values = Array.tabulate(spillingRows)(key => key * 2)
     withConf(IntKind, enabled = true, budget = IntKind.literal(morselRows), partitions = 1) {
       dir =>
-        val grouped = DistCollection.ofIntPairs(keys, values, 1).groupByKey
+        val grouped = Dataset.ofIntPairs(keys, values, 1).groupByKey
         val (found, batches) = ColumnMetrics.withSink(new CountingSink) {
           valuesByKey(grouped.collect()) -> ColumnMetrics.batchCount
         }
@@ -206,7 +206,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val values = Array.tabulate(keys.length)(_.toLong)
     withConf(LongKind, enabled = true, budget = LongKind.literal(morselRows), partitions = 1) {
       dir =>
-        val filtered = DistCollection
+        val filtered = Dataset
           .ofLongPairs(keys, values, 1)
           .filterKeys((key: Long) => key != Long.MinValue)
           .filterValues((value: Long) => value != (keys.length - 1).toLong)
@@ -251,7 +251,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   )(body: Path => A): A =
     val dir = Files.createTempDirectory(s"scarlet-${kind.name}-group-spill")
     kind.spill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -266,7 +266,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       kind.spill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

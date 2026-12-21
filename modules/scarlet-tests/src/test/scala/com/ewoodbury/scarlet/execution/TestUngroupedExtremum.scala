@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -21,7 +21,7 @@ class TestUngroupedExtremum
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
@@ -72,7 +72,7 @@ class TestUngroupedExtremum
   }
 
   it should "read a filtered column" in {
-    val table = DistCollection
+    val table = Dataset
       .ofColumns(Vector(WideInput.ints("n", Array(1, 2, 3, 4))), 2)
       .filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(2)))
     WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(3)
@@ -93,21 +93,21 @@ class TestUngroupedExtremum
   }
 
   "the wrong kind" should "stay off the int kernel" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
+    val table = Dataset.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
     WideExtremum.minInt(table.plan, 0, QueryContext.compatibility).shouldBeEmpty
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     an[IllegalArgumentException] should be thrownBy table.minIntColumn(0)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     an[IllegalArgumentException] should be thrownBy table.minIntColumn(0)
   }
 
-  private def ints(values: Array[Int], present: Array[Boolean]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.nullableInts("n", values, present)), 4)
+  private def ints(values: Array[Int], present: Array[Boolean]): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.nullableInts("n", values, present)), 4)
 
-  private def longs(values: Array[Long], present: Array[Boolean]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.nullableLongs("n", values, present)), 4)
+  private def longs(values: Array[Long], present: Array[Boolean]): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.nullableLongs("n", values, present)), 4)
 
-  private def agreeInt(table: DistCollection[WideRow], least: Int, greatest: Int): Unit =
+  private def agreeInt(table: Dataset[Row], least: Int, greatest: Int): Unit =
     val (minColumnar, minRows) = both(table.minIntColumn(0))
     val (maxColumnar, maxRows) = both(table.maxIntColumn(0))
     minColumnar shouldBe least
@@ -115,7 +115,7 @@ class TestUngroupedExtremum
     maxColumnar shouldBe greatest
     maxRows shouldBe greatest
 
-  private def agreeLong(table: DistCollection[WideRow], least: Long, greatest: Long): Unit =
+  private def agreeLong(table: Dataset[Row], least: Long, greatest: Long): Unit =
     val (minColumnar, minRows) = both(table.minLongColumn(0))
     val (maxColumnar, maxRows) = both(table.maxLongColumn(0))
     minColumnar shouldBe least
@@ -124,9 +124,9 @@ class TestUngroupedExtremum
     maxRows shouldBe greatest
 
   private def both[A](run: => A): (A, A) =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = run
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = run
     (columnar, rows)
 

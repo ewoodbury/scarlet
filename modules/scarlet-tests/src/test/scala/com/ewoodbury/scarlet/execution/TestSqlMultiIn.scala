@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * `(a, b) IN` matches when both keys equal one pair. A null in either inner key makes `NOT IN`
@@ -48,7 +48,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a pair not in" should "keep extra columns and repeated misses" in {
-    val wide = DistCollection.ofColumns(
+    val wide = Dataset.ofColumns(
       Vector(
         WideInput.ints("a", Array(1, 2, 2)),
         WideInput.ints("b", Array(10, 20, 20)),
@@ -89,8 +89,8 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
     ) shouldBe Vector((1, 10))
   }
 
-  private def outer: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def outer: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("a", Array(1, 0, 2, 3), Array(true, false, true, true)),
         WideInput.nullableInts("b", Array(10, 0, 20, 30), Array(true, false, true, true)),
@@ -98,8 +98,8 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
       2,
     )
 
-  private def inner: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def inner: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("x", Array(1, 3, 1)),
         WideInput.ints("y", Array(10, 30, 10)),
@@ -107,8 +107,8 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
       2,
     )
 
-  private def innerNull: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def innerNull: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("x", Array(1, 3, 4)),
         WideInput.nullableInts("y", Array(10, 0, 40), Array(true, false, true)),
@@ -118,7 +118,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def pairs(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): Vector[(Int, Int)] =
     val columnar = cells(sql, tables, columnar = true)
     val rows = cells(sql, tables, columnar = false)
@@ -127,23 +127,23 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def listed(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[Vector[Cell]] =
     cells(sql, tables, columnar)
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toVector.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def pairOf(cells: Vector[Cell]): (Int, Int) = cells match
     case Vector(Cell.Int32(a), Cell.Int32(b)) => (a, b)

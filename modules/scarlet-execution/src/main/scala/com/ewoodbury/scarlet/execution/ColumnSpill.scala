@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[Executor]].
  *
- * Those helpers are still built on numbered [[WideRow]]s. This adapter decodes a bucket, calls the
+ * Those helpers are still built on numbered [[Row]]s. This adapter decodes a bucket, calls the
  * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
  * budget, is not used; the caller keeps the in-memory kernel.
  */
@@ -93,7 +93,7 @@ private[execution] object ColumnSpill:
   private def number(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
-  ): Array[(Long, WideRow)] =
+  ): Array[(Long, Row)] =
     batches.iterator
       .flatMap(batch => WideBatch.decode(batch, fields).iterator)
       .zipWithIndex
@@ -101,7 +101,7 @@ private[execution] object ColumnSpill:
       .toArray
 
   private def encode(
-      folded: Vector[(Long, WideRow)],
+      folded: Vector[(Long, Row)],
       inFields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],

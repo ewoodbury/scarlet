@@ -3,16 +3,16 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /**
  * The plan-level schema reader for a typed union. Main read a kinded union plan through
  * `WideFields.known`'s child walk, `sameFields(left, right)`. 67 replaced that arm with the
- * kindless node and the typed union lost the walk: `knownRel` sees two `ElemScan` placeholders
- * and reports no schema, so `sortColumn` and `compute` — both read the same lookup — refused a
- * union main accepted. These pins hold main's answer: a typed union of typed distincts over a
- * wide source reports the source's fields, a union of windows over those distincts reports the
- * source's fields plus the window column, and `sortColumn` accepts both.
+ * kindless node and the typed union lost the walk: `knownRel` sees two `ElemScan` placeholders and
+ * reports no schema, so `sortColumn` and `compute` — both read the same lookup — refused a union
+ * main accepted. These pins hold main's answer: a typed union of typed distincts over a wide
+ * source reports the source's fields, a union of windows over those distincts reports the source's
+ * fields plus the window column, and `sortColumn` accepts both.
  */
 class TestUnionWideFields extends AnyFlatSpec with Matchers:
 
@@ -38,11 +38,11 @@ class TestUnionWideFields extends AnyFlatSpec with Matchers:
   }
 
   /** A wide-row source wrapped as a typed distinct, the shape the review probe uses. */
-  private def typedDistinct: DistCollection[WideRow] =
-    val source = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
-    DistCollection(Plan.RelOp[WideRow](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
+  private def typedDistinct: Dataset[Row] =
+    val source = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
+    Dataset(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
 
-  private def numbered(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+  private def numbered(rows: Dataset[Row]): Dataset[Row] =
     rows.windowColumns(
       Vector.empty,
       Vector(SortKey(0, false)),

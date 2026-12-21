@@ -2,10 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /** Three checksummed statements, plus a group, a boolean filter, and a named refusal. */
@@ -76,8 +76,8 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a join" should "match the hand plan" in {
-    val orders = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 2)
-    val lines = DistCollection.ofColumns(
+    val orders = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 2)
+    val lines = Dataset.ofColumns(
       Vector(
         WideInput.ints("rid", Array(2, 3, 3)),
         WideInput.ints("amount", Array(10, 20, 30)),
@@ -96,21 +96,21 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a join chain" should "keep the written order" in {
-    val customer = DistCollection.ofColumns(
+    val customer = Dataset.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(1, 2)),
         WideInput.strings("segment", Array("BUILDING", "AUTO")),
       ),
       1,
     )
-    val orders = DistCollection.ofColumns(
+    val orders = Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10, 11, 12)),
         WideInput.ints("custkey", Array(1, 1, 2)),
       ),
       1,
     )
-    val lines = DistCollection.ofColumns(
+    val lines = Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10, 11, 11, 12)),
         WideInput.ints("qty", Array(1, 2, 3, 4)),
@@ -241,7 +241,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a negative epoch" should "floor to the previous minute" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.longs("EventTime", Array(-1L, 0L, 61L))),
       1,
     )
@@ -296,7 +296,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a date literal" should "compare an int64 epoch to midnight" in {
     val midnight = dayOf("2013-07-01").toLong * 86400L
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.longs("EventTime", Array(midnight - 1L, midnight, midnight + 1L))),
       1,
     )
@@ -315,7 +315,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a date literal" should "compare an int32 column to the day count" in {
     val start = dayOf("2013-07-01")
     val end = dayOf("2013-07-31")
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.ints("EventDate", Array(start - 1, start, end, end + 1))),
       1,
     )
@@ -412,7 +412,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a group by ordinal" should "stay on the two-key kernel" in {
     val sql = "select 1, URL, count(*) as c from hits group by 1, URL"
     val tables = Map(
-      "hits" -> DistCollection.ofColumns(
+      "hits" -> Dataset.ofColumns(
         Vector(WideInput.strings("URL", Array("b", "a", "a"))),
         1,
       ),
@@ -441,7 +441,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "three group keys" should "count each triple" in {
     val tables = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.strings("a", Array("x", "x", "y")),
           WideInput.ints("b", Array(1, 1, 2)),
@@ -553,14 +553,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a left join" should "keep an unmatched row" in {
-    val customers = DistCollection.ofColumns(
+    val customers = Dataset.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(1, 2)),
         WideInput.longs("balance", Array(0L, 20L)),
       ),
       1,
     )
-    val orders = DistCollection.ofColumns(
+    val orders = Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10)),
         WideInput.ints("custkey", Array(1)),
@@ -781,7 +781,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "not like" should "drop a null and a match" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "URL",
@@ -841,7 +841,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "the host replace" should "keep the host" in {
-    val hits = DistCollection.ofColumns(
+    val hits = Dataset.ofColumns(
       Vector(
         WideInput.strings(
           "Referer",
@@ -944,7 +944,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a float distinct" should "name the kind" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
+    val table = Dataset.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
     refused(
       "select count(distinct w) from t",
       "distinct of Float64 is not supported",
@@ -953,7 +953,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a bool distinct" should "name the kind" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
+    val table = Dataset.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
     refused(
       "select count(distinct b) from t",
       "distinct of Bool is not supported",
@@ -962,14 +962,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a decimal distinct" should "count each present value" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.decimals("d", 4, 0, Array(1L, 2L))),
       2,
     )
     Sql.run("select count(distinct d) from t", Map("t" -> table)) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         rows.collect().map(_.cells) shouldBe List(Vector(Cell.Int64(2L)))
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
   }
 
   "between a literal and a column" should "keep the rows the bounds include" in {
@@ -980,7 +980,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     cells.map(_.cells) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
   }
 
-  private def value(sql: String, tables: Map[String, DistCollection[WideRow]]): (Long, String) =
+  private def value(sql: String, tables: Map[String, Dataset[Row]]): (Long, String) =
     val columnar = once(sql, tables, columnar = true)
     val rows = once(sql, tables, columnar = false)
     columnar._1 shouldBe rows._1
@@ -988,30 +988,30 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def once(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): (Long, String) =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (result, shape)
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def grouped(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      mix: Iterable[WideRow] => Long,
+      tables: Map[String, Dataset[Row]],
+      mix: Iterable[Row] => Long,
   ): (Long, String) =
     def read(columnar: Boolean): (Long, String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case SqlResult.Rows(rows) =>
+        case QueryResult.Rows(rows) =>
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (mix(rows.collect()), shape)
-        case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
     val columnar = read(true)
     val rows = read(false)
     columnar._1 shouldBe rows._1
@@ -1020,17 +1020,17 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private def listed(
       sql: String,
       columnar: Boolean,
-      tables: Map[String, DistCollection[WideRow]] = Map("hits" -> ClickBenchSlice.scan()),
-  ): (List[WideRow], String) =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+      tables: Map[String, Dataset[Row]] = Map("hits" -> ClickBenchSlice.scan()),
+  ): (List[Row], String) =
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (rows.collect().toList, shape)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
-  private def distinctOf(rows: List[WideRow], key: Int): Long =
+  private def distinctOf(rows: List[Row], key: Int): Long =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int32(key)) =>
@@ -1040,7 +1040,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing group $key"))
 
-  private def countAndDistinct(rows: List[WideRow], key: Int): (Long, Long) =
+  private def countAndDistinct(rows: List[Row], key: Int): (Long, Long) =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int32(key)) =>
@@ -1050,7 +1050,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing group $key"))
 
-  private def phraseDistinct(rows: List[WideRow], key: String): (Long, Long) =
+  private def phraseDistinct(rows: List[Row], key: String): (Long, Long) =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Utf8(key)) =>
@@ -1060,7 +1060,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing group $key"))
 
-  private def countsOf(rows: List[WideRow]): List[Long] =
+  private def countsOf(rows: List[Row]): List[Long] =
     rows.map { row =>
       row.cells.lift(1) match
         case Some(Cell.Int64(count)) => count
@@ -1070,7 +1070,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private def named(sql: String, node: String): Unit =
     refused(sql, node, Map("tiny" -> tiny()))
 
-  private def countForLong(rows: List[WideRow], key: Long): Long =
+  private def countForLong(rows: List[Row], key: Long): Long =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int64(key)) =>
@@ -1080,7 +1080,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing group $key"))
 
-  private def countFor(rows: List[WideRow], key: Int): Long =
+  private def countFor(rows: List[Row], key: Int): Long =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int32(key)) =>
@@ -1090,14 +1090,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing group $key"))
 
-  private def countOnly(rows: Iterable[WideRow]): Long =
+  private def countOnly(rows: Iterable[Row]): Long =
     rows.foldLeft(0L) { (total, row) =>
       row.cells.lift(1) match
         case Some(Cell.Int64(count)) => total + count
         case _ => fail("a grouped count is the second cell")
     }
 
-  private def phraseHits(): DistCollection[WideRow] =
+  private def phraseHits(): Dataset[Row] =
     val rows = ClickBenchSlice.rowCount
     val phrase = WideInput.nullableStrings(
       "SearchPhrase",
@@ -1106,14 +1106,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       },
       Array.tabulate(rows)(index => !Check.same(index % 5, 1)),
     )
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       ClickBenchSlice.scanInputs() :+ phrase,
       ClickBenchSlice.partitions,
     )
 
-  private def lineitem(): DistCollection[WideRow] =
+  private def lineitem(): Dataset[Row] =
     val rows = TpchSlice.lineitemRows
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(rows)(index => 50L + (index % 200).toLong)),
         WideInput.longs("discount", Array.tabulate(rows)(index => (index % 11).toLong)),

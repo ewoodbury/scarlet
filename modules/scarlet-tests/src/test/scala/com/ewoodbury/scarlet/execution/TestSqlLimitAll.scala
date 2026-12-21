@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -40,7 +40,7 @@ class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     same(sql, lastTwo) shouldBe "WideLimit(2,WideSort(WideDistinct(Union(Scan, Scan))))"
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
     )

@@ -2,15 +2,15 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.execution.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 class TestJoins extends AnyFlatSpec with Matchers {
 
-  private val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] =
-    [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  private val toDataset: [T] => (seq: Seq[T]) => Dataset[T] =
+    [T] => (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
 
   it should "read the explicit left/right join inputs, not unrelated prior shuffles" in {
     // This test is for a specific bug where joins were using recent shuffles as inputs,
@@ -19,17 +19,17 @@ class TestJoins extends AnyFlatSpec with Matchers {
     // Arrange
     ScarletRuntime.get.shuffle.clear()
 
-    val left = toDistCollection(Seq("a" -> 1))
-    val right = toDistCollection(Seq("a" -> 2))
+    val left = toDataset(Seq("a" -> 1))
+    val right = toDataset(Seq("a" -> 2))
 
     // Create an unrelated branch that performs a shuffle before the join executes
-    val unrelatedShuffled: DistCollection[(String, (Int, Int))] =
-      toDistCollection(Seq("u" -> 999)).groupByKey
+    val unrelatedShuffled: Dataset[(String, (Int, Int))] =
+      toDataset(Seq("u" -> 999)).groupByKey
         .map { case (k, vs) => (k, (vs.headOption.getOrElse(0), -1)) }
 
     // Build a plan where the unrelated branch is on the left of a union, so its shuffle stages
     // are constructed and (by current build order) scheduled prior to the join stage.
-    val combined: DistCollection[(String, (Int, Int))] =
+    val combined: Dataset[(String, (Int, Int))] =
       unrelatedShuffled.union(left.join(right))
 
     // Act
@@ -46,8 +46,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
     // Arrange
     ScarletRuntime.get.shuffle.clear()
 
-    val left = toDistCollection(Seq("a" -> 1, "a" -> 3, "b" -> 7))
-    val right = toDistCollection(Seq("a" -> 2, "a" -> 4, "c" -> 9))
+    val left = toDataset(Seq("a" -> 1, "a" -> 3, "b" -> 7))
+    val right = toDataset(Seq("a" -> 2, "a" -> 4, "c" -> 9))
 
     // Act
     val results = left.join(right).collect().toSeq
@@ -71,8 +71,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
     // Arrange
     ScarletRuntime.get.shuffle.clear()
 
-    val left = toDistCollection(Seq("a" -> 1, "a" -> 3, "b" -> 5))
-    val right = toDistCollection(Seq("a" -> 2, "a" -> 4, "b" -> 6, "b" -> 7))
+    val left = toDataset(Seq("a" -> 1, "a" -> 3, "b" -> 5))
+    val right = toDataset(Seq("a" -> 2, "a" -> 4, "b" -> 6, "b" -> 7))
 
     // Act
     val results = left.join(right).collect().toSeq
@@ -103,8 +103,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
     // Arrange
     ScarletRuntime.get.shuffle.clear()
 
-    val nonEmpty = toDistCollection(Seq("x" -> 1, "y" -> 2))
-    val emptyDC = toDistCollection(Seq.empty[(String, Int)])
+    val nonEmpty = toDataset(Seq("x" -> 1, "y" -> 2))
+    val emptyDC = toDataset(Seq.empty[(String, Int)])
 
     // Act + Assert
     nonEmpty.join(emptyDC).collect().toSeq shouldBe empty
@@ -116,19 +116,19 @@ class TestJoins extends AnyFlatSpec with Matchers {
     val onlyNull = Seq(nullKey(1), nullKey(2))
 
     ScarletRuntime.get.shuffle.clear()
-    val grouped = toDistCollection(rows).groupByKey.collect().toSeq
+    val grouped = toDataset(rows).groupByKey.collect().toSeq
     grouped.map(_._1) should contain theSameElementsAs Seq("a")
     grouped.flatMap(_._2) should contain theSameElementsAs Seq(2, 5)
-    toDistCollection(onlyNull).groupByKey.collect() shouldBe empty
+    toDataset(onlyNull).groupByKey.collect() shouldBe empty
 
     ScarletRuntime.get.shuffle.clear()
-    val reduced = toDistCollection(rows).reduceByKey[String, Int](_ + _).collect().toSeq
+    val reduced = toDataset(rows).reduceByKey[String, Int](_ + _).collect().toSeq
     reduced should contain theSameElementsAs Seq("a" -> 7)
-    toDistCollection(onlyNull).reduceByKey[String, Int](_ + _).collect() shouldBe empty
+    toDataset(onlyNull).reduceByKey[String, Int](_ + _).collect() shouldBe empty
 
     ScarletRuntime.get.shuffle.clear()
-    val bypassed = toDistCollection(rows)
-      .partitionBy[String, Int](ScarletConf.get.defaultShufflePartitions)
+    val bypassed = toDataset(rows)
+      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
       .groupByKey
       .collect()
       .toSeq
@@ -136,8 +136,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
     bypassed.flatMap(_._2) should contain theSameElementsAs Seq(2, 5)
 
     ScarletRuntime.get.shuffle.clear()
-    val cogrouped = toDistCollection(Seq(nullKey(1), "a" -> 2))
-      .cogroup(toDistCollection(Seq(nullKey(9), "b" -> 3, "a" -> 4)))
+    val cogrouped = toDataset(Seq(nullKey(1), "a" -> 2))
+      .cogroup(toDataset(Seq(nullKey(9), "b" -> 3, "a" -> 4)))
       .collect()
       .toSeq
     cogrouped.map(_._1) should contain theSameElementsAs Seq("a", "b")
@@ -178,7 +178,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
     val strategies: Seq[
       (
           String,
-          (DistCollection[(String, Int)], DistCollection[(String, Int)]) => DistCollection[
+          (Dataset[(String, Int)], Dataset[(String, Int)]) => Dataset[
             (String, (Int, Int)),
           ],
       ),
@@ -192,7 +192,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
     strategies.foreach { case (strategy, join) =>
       cases.foreach { case (name, leftRows, rightRows, expected) =>
         ScarletRuntime.get.shuffle.clear()
-        val actual = join(toDistCollection(leftRows), toDistCollection(rightRows)).collect().toSeq
+        val actual = join(toDataset(leftRows), toDataset(rightRows)).collect().toSeq
         withClue(s"$strategy / $name") {
           actual should contain theSameElementsAs expected
         }
@@ -245,8 +245,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
     )
 
     cases.foreach { case (name, leftRows, rightRows) =>
-      val left = toDistCollection(leftRows)
-      val right = toDistCollection(rightRows)
+      val left = toDataset(leftRows)
+      val right = toDataset(rightRows)
       withClue(s"left / $name") {
         ScarletRuntime.get.shuffle.clear()
         left
@@ -286,7 +286,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "left",
         Seq("a" -> 1),
         Seq("a" -> 2, "b" -> 3),
-        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) => l.leftOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.leftOuterJoin(r),
         "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.LeftOuterJoin,
       ),
@@ -294,8 +294,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "right",
         Seq("a" -> 1, "b" -> 4),
         Seq("a" -> 2),
-        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) =>
-          l.rightOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.rightOuterJoin(r),
         "StringHashRightOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.RightOuterJoin,
       ),
@@ -303,7 +302,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "full",
         Seq("a" -> 1, "c" -> 4),
         Seq("a" -> 2, "b" -> 3),
-        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) => l.fullOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.fullOuterJoin(r),
         "StringHashFullOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.FullOuterJoin,
       ),
@@ -311,15 +310,15 @@ class TestJoins extends AnyFlatSpec with Matchers {
 
     cases.foreach { case (name, leftRows, rightRows, join, shape, kind) =>
       ScarletRuntime.get.shuffle.clear()
-      val plan = join(toDistCollection(leftRows), toDistCollection(rightRows)).plan
+      val plan = join(toDataset(leftRows), toDataset(rightRows)).plan
       withClue(name) {
         strategyHint(plan).shouldBeEmpty
         outerKinds(plan) shouldBe Set(kind)
-        val saved = ScarletConf.get
+        val saved = EngineConfig.get
         try {
-          ScarletConf.set(saved.copy(columnarExecution = true))
+          EngineConfig.set(saved.copy(columnarExecution = true))
           PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
-        } finally ScarletConf.set(saved)
+        } finally EngineConfig.set(saved)
       }
     }
   }
@@ -374,7 +373,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         )
         withClue(s"$name / $hint") {
           outerKinds(plan) shouldBe Set(kind)
-          DistCollection(plan).collect().toSeq should contain theSameElementsAs expected
+          Dataset(plan).collect().toSeq should contain theSameElementsAs expected
         }
       }
     }
@@ -401,8 +400,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
       .toSet
 
   it should "join two typed int sorts" in {
-    val left = DistCollection.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
-    val right = DistCollection.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
+    val left = Dataset.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
+    val right = Dataset.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
     val joined = left.join(right)
     joined.plan match
       case Plan.RelOp(

@@ -3,15 +3,15 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, Row, WideInput}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** DATE and TIMESTAMP SQL from a package outside `com.ewoodbury.scarlet`. */
 class TemporalSqlExternal extends AnyFunSuite with Matchers:
 
   test("a date column matches a literal, a between, and an in list") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.nullableDates("d", Array(0, 5, -2, 0), Array(true, true, true, false)),
@@ -34,7 +34,7 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a timestamp column matches a fractional literal and casts to text") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.timestamps("ts", Array(2L, 1_500_000L, -500_000L)),
@@ -58,14 +58,14 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a temporal column orders, groups, and joins") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.dates("d", Array(5, 4, 5)),
       ),
       1,
     )
-    val keys = DistCollection.ofColumns(
+    val keys = Dataset.ofColumns(
       Vector(WideInput.dates("k", Array(5, 4))),
       1,
     )
@@ -87,7 +87,7 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a time column matches a literal, a between, casts, and formats") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.nullableTimes(
@@ -127,8 +127,8 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) => found.collect().toList.map(_.cells)
-      case SqlResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")

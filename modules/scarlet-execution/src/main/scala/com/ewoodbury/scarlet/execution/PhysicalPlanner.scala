@@ -73,7 +73,7 @@ private[scarlet] object PhysicalPlanner:
       rel: Rel,
       sources: Vector[Plan[?]],
       query: QueryContext,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     val (parts, rest) = run(rel, sources, query)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     parts
@@ -222,7 +222,7 @@ private[scarlet] object PhysicalPlanner:
       rel: Rel,
       sources: Vector[Plan[?]],
       query: QueryContext,
-  ): (Seq[Partition[WideRow]], Vector[Plan[?]]) =
+  ): (Seq[Partition[Row]], Vector[Plan[?]]) =
     val (op, rest) = physical(rel, sources)
     // A window with columnar execution off uses the same rank as a window that does not lower.
     val lowered =
@@ -239,7 +239,7 @@ private[scarlet] object PhysicalPlanner:
       rel: Rel,
       sources: Vector[Plan[?]],
       query: QueryContext,
-  ): (Seq[Partition[WideRow]], Vector[Plan[?]]) = rel match
+  ): (Seq[Partition[Row]], Vector[Plan[?]]) = rel match
     case Rel.Scan(_, _) =>
       val source = sources.headOption.getOrElse(
         throw new IllegalArgumentException("rel scan has no source"),
@@ -263,7 +263,7 @@ private[scarlet] object PhysicalPlanner:
     // Optimize can move a compute under a join, onto a side that only runs here.
     case Rel.Project(input, spec, None) =>
       val (parts, rest) = run(input, sources, query)
-      if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
+      if emptyParts(parts) then (Seq(Partition(Vector.empty[Row])), rest)
       else
         WidePack
           .fieldsFromParts(parts)
@@ -302,9 +302,9 @@ private[scarlet] object PhysicalPlanner:
       val (leftParts, afterLeft) = run(left, sources, query)
       val (rightParts, afterRight) = run(right, afterLeft, query)
       if !outer && (emptyParts(leftParts) || emptyParts(rightParts)) then
-        (Seq(Partition(Vector.empty[WideRow])), afterRight)
+        (Seq(Partition(Vector.empty[Row])), afterRight)
       else if emptyParts(leftParts) && emptyParts(rightParts) then
-        (Seq(Partition(Vector.empty[WideRow])), afterRight)
+        (Seq(Partition(Vector.empty[Row])), afterRight)
       else
         val joined = for {
           leftFields <- WidePack.fieldsFromParts(leftParts)
@@ -332,7 +332,7 @@ private[scarlet] object PhysicalPlanner:
       throw refused(rel)
     case Rel.Aggregate(input, keys, measures, None) =>
       val (parts, rest) = run(input, sources, query)
-      if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
+      if emptyParts(parts) then (Seq(Partition(Vector.empty[Row])), rest)
       else
         WidePack.fieldsFromParts(parts) match
           case Some(fields) =>
@@ -501,7 +501,7 @@ private[scarlet] object PhysicalPlanner:
   private def emptyParts(parts: Seq[Partition[?]]): Boolean =
     parts.forall(part => !part.data.iterator.hasNext)
 
-  private def rowsOf(parts: Seq[Partition[?]]): Vector[WideRow] =
+  private def rowsOf(parts: Seq[Partition[?]]): Vector[Row] =
     parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector
 
   private def refused(rel: Rel): IllegalArgumentException =
@@ -515,10 +515,10 @@ private[scarlet] object PhysicalPlanner:
    * point.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideSource(source: Plan[?]): Plan[WideRow] =
-    source.asInstanceOf[Plan[WideRow]]
+  private def wideSource(source: Plan[?]): Plan[Row] =
+    source.asInstanceOf[Plan[Row]]
 
-  private def execute(plan: Plan[WideRow], query: QueryContext): Seq[Partition[WideRow]] =
+  private def execute(plan: Plan[Row], query: QueryContext): Seq[Partition[Row]] =
     ExecutionService.get match
       case svc: DefaultExecutionService =>
         svc.executePartitions(plan, query)
@@ -654,7 +654,7 @@ private[scarlet] object PhysicalPlanner:
    * with [[MorselScheduler]] object methods bound to [[QueryContext.morsels]]. Layout and kernel
    * helpers still take `Plan => Option[PhysicalOp]`, so the active query is scoped here rather
    * than added to that function type. Nested calls restore the previous query and executor.
-   * Outside this scope those helpers read `ScarletConf.get`, and morsel work uses the process
+   * Outside this scope those helpers read `EngineConfig.get`, and morsel work uses the process
    * compatibility pool, which is what tests and benches that call them directly expect.
    */
   private[execution] def inQuery[A](query: QueryContext)(body: => A): A =
@@ -672,7 +672,7 @@ private[scarlet] object PhysicalPlanner:
     val query = activeQuery.get()
     if query == null then QueryContext.compatibility else query
 
-  private[execution] def activeConf: ScarletConf =
+  private[execution] def activeConf: EngineConfig =
     activeQueryContext.conf
 
   private[execution] def batchSize: Int =
@@ -687,7 +687,7 @@ private[scarlet] object PhysicalPlanner:
 
   /**
    * Shuffle width of the query currently inside [[PhysicalPlanner.lower]] or a try-path. Outside
-   * that scope this is `ScarletConf.get.defaultShufflePartitions`.
+   * that scope this is `EngineConfig.get.defaultShufflePartitions`.
    */
   private[execution] def shuffleWidth: Int =
     val width = activeConf.defaultShufflePartitions
@@ -787,8 +787,8 @@ private[scarlet] object PhysicalPlanner:
    * rows. The function is not inspected. `values`, `take`, a second map, and a filter above that
    * map stay on the row path. Int, long, and string `keys` stay a distinct-key scan.
    * [[partitioning]] and `tryRun` follow a refusal. They also drop a lowered tree whose layout is
-   * invalid. `ScarletConf.traceLowering` prints one line when this returns `None`. The flag is off
-   * by default, and the line is not built then.
+   * invalid. `EngineConfig.traceLowering` prints one line when this returns `None`. The flag is
+   * off by default, and the line is not built then.
    */
   def lower(plan: Plan[?]): Option[PhysicalOp] =
     lower(plan, QueryContext.compatibility)

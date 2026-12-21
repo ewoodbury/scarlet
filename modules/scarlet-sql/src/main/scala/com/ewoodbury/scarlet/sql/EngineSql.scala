@@ -1,0 +1,27 @@
+package com.ewoodbury.scarlet.sql
+
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.{QueryOptions, Row}
+
+/**
+ * SQL on the engine the caller already holds. Import `com.ewoodbury.scarlet.sql.*` (or this file's
+ * extensions) and write `engine.sql(statement, tables)`. The parser stays in this module, so the
+ * api jar does not depend on it.
+ */
+extension (engine: ScarletEngine)
+
+  /** Runs `statement` over `tables` under this engine's conf and runtime. */
+  def sql(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
+    Sql.run(engine, statement, tables)
+
+  /** Like [[sql]] with per-query `options`. */
+  def sql(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      options: QueryOptions,
+  ): QueryResult =
+    Sql.run(engine, statement, tables, options)
+
+  /** The stable description of `statement`. Executes nothing. */
+  def explain(statement: String, tables: Map[String, Dataset[Row]]): String =
+    Sql.explain(engine, statement, tables)

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
@@ -61,7 +61,7 @@ class TestSqlQ1 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |group by l_returnflag, l_linestatus
       |order by l_returnflag, l_linestatus""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     val cutoff = DateRule.minusDays(dayOf("1998-12-01"), 90)
     Map(
       "lineitem" -> columns(

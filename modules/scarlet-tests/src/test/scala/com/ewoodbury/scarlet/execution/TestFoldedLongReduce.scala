@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -22,7 +22,7 @@ class TestFoldedLongReduce
     with BeforeAndAfterEach
     with RowPathSupport:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
   private val keepKey: ColumnKernel.Int64Predicate = (key: Long) => key % 3L != 0L
   private val keepValue: ColumnKernel.Int64Predicate = (value: Long) => value >= 0L
   private val keepAll: ColumnKernel.Int64Predicate = (_: Long) => true
@@ -32,13 +32,13 @@ class TestFoldedLongReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     ScarletRuntime.get.shuffle.clear()
     FoldedLongReduce.resetPartialSetsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     FoldedLongReduce.resetPartialSetsForTest()
     ()
 
@@ -209,13 +209,13 @@ class TestFoldedLongReduce
     reduced(keys, values, partitions = 1).map { case (key, value) => key -> value }.toMap shouldBe
       Map(1L -> 11L, 2L -> 7L, 4L -> 8L, 5L -> 9L)
 
-    val empty = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    val empty = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
     empty
       .filterKeys((key: Long) => keepKey(key))
       .reduceByKey[Long, Long](_ + _)
       .collect() shouldBe Seq.empty[(Long, Long)]
 
-    val dropped = DistCollection
+    val dropped = Dataset
       .ofLongPairs(keys, values, 2)
       .filterKeys((key: Long) => keepNone(key))
       .reduceByKey[Long, Long](_ + _)
@@ -243,7 +243,7 @@ class TestFoldedLongReduce
       pair(longRef(4L), absent),
       pair(longRef(4L), absent),
     )
-    val rows = DistCollection(input, 4)
+    val rows = Dataset(input, 4)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reducedPairs = rows
       .filterKeys((key: Long) => keepAll(key))
@@ -280,7 +280,7 @@ class TestFoldedLongReduce
     parts.flatMap(batch => BatchCodec.decodeLongPairs(batch))
 
   private def reduced(keys: Array[Long], values: Array[Long], partitions: Int): Seq[(Long, Long)] =
-    DistCollection
+    Dataset
       .ofLongPairs(keys, values, partitions)
       .filterKeys((key: Long) => keepKey(key))
       .filterValues((value: Long) => keepValue(value))

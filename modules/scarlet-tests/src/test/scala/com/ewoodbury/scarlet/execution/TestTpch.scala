@@ -15,7 +15,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -50,7 +50,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     WideSum.longColumn(planned.plan, 4, QueryContext.compatibility) shouldBe Some(
       TpchSlice.revenue,
     )
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     planned.sumLongColumn(4) shouldBe TpchSlice.revenue
   }
 
@@ -66,7 +66,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
       Cell.Int32(50),
     )
     TpchSlice.pricingChecksum(columnar) shouldBe TpchSlice.pricingMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.pricingChecksum(planned.collect()) shouldBe TpchSlice.pricingMix
   }
 
@@ -88,7 +88,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
       Cell.Int64(30L),
     )
     TpchSlice.shippingChecksum(columnar) shouldBe TpchSlice.shippingMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.shippingChecksum(planned.collect()) shouldBe TpchSlice.shippingMix
   }
 
@@ -108,7 +108,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
       row.cells.drop(1).headOption.contains(Cell.Int64(0L))
     } shouldBe true
     TpchSlice.outerChecksum(columnar) shouldBe TpchSlice.outerMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.outerChecksum(planned.collect()) shouldBe TpchSlice.outerMix
   }
 
@@ -121,7 +121,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.priorityGroups)
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
   }
 
@@ -132,7 +132,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.minCostRows)
     TpchSlice.minCostChecksum(planned.collect()) shouldBe TpchSlice.minCostMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.minCostChecksum(planned.collect()) shouldBe TpchSlice.minCostMix
   }
 
@@ -144,7 +144,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
       Vector(Cell.Int32(2), Cell.Int64(40L)),
     )
     TpchSlice.topChecksum(planned.collect()) shouldBe TpchSlice.topMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     TpchSlice.topChecksum(planned.collect()) shouldBe TpchSlice.topMix
   }
 
@@ -152,7 +152,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     TpchSlice.failures() shouldBe Nil
   }
 
-  private def cellsOf(rows: Seq[WideRow], key: Int): Vector[Cell] =
+  private def cellsOf(rows: Seq[Row], key: Int): Vector[Cell] =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int32(key)) => row.cells

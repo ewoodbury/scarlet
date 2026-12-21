@@ -6,15 +6,15 @@ import com.ewoodbury.scarlet.core.ScarletResourceException;
 import com.ewoodbury.scarlet.core.ScarletUnsupportedException;
 import com.ewoodbury.scarlet.core.ScarletUserException;
 import com.ewoodbury.scarlet.javaapi.JavaBatch;
-import com.ewoodbury.scarlet.javaapi.JavaCancellation;
+import com.ewoodbury.scarlet.javaapi.Cancellation;
 import com.ewoodbury.scarlet.javaapi.JavaColumn;
-import com.ewoodbury.scarlet.javaapi.JavaCursor;
-import com.ewoodbury.scarlet.javaapi.JavaEngine;
-import com.ewoodbury.scarlet.javaapi.JavaQueryOptions;
-import com.ewoodbury.scarlet.javaapi.JavaRow;
-import com.ewoodbury.scarlet.javaapi.JavaTable;
-import com.ewoodbury.scarlet.javaapi.sql.JavaQueryResult;
-import com.ewoodbury.scarlet.javaapi.sql.JavaSql;
+import com.ewoodbury.scarlet.javaapi.Cursor;
+import com.ewoodbury.scarlet.javaapi.ScarletEngine;
+import com.ewoodbury.scarlet.javaapi.QueryOptions;
+import com.ewoodbury.scarlet.javaapi.Row;
+import com.ewoodbury.scarlet.javaapi.Table;
+import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
+import com.ewoodbury.scarlet.javaapi.sql.Sql;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -44,19 +44,19 @@ public final class JavaEmbeddingConsumerTest {
      * `false` presence bits through `openCursor`; decimal columns carry their unscaled `Long`s.
      */
     public static void nullsRoundTrip() {
-        JavaTable people = JavaTable.builder()
+        Table people = Table.builder()
                 .nullableInt32("id", new int[] {1, 2, 3}, new boolean[] {true, true, false})
                 .nullableUtf8("note", new String[] {"x", "y", "z"},
                         new boolean[] {true, false, true})
                 .nullableDecimal("amount", 10, 2, new long[] {12345L, 67L, 89L},
                         new boolean[] {true, false, true})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaRow[] rows = engine.collect(people);
+            Row[] rows = engine.collect(people);
             checkEquals(3, rows.length, "collected row count");
             checkEquals(Integer.valueOf(1), rows[0].values()[0], "first id");
             checkEquals("x", rows[0].values()[1], "first note");
@@ -67,7 +67,7 @@ public final class JavaEmbeddingConsumerTest {
             checkEquals(null, rows[2].values()[0], "a null id boxes as Java null");
             checkEquals("z", rows[2].values()[1], "third note");
 
-            JavaCursor cursor = engine.openCursor(people);
+            Cursor cursor = engine.openCursor(people);
             try {
                 int seen = 0;
                 while (cursor.hasNext()) {
@@ -91,10 +91,10 @@ public final class JavaEmbeddingConsumerTest {
                 cursor.close();
             }
 
-            JavaQueryResult result = JavaSql.run(engine, "select id, note, amount from people",
+            QueryResult result = Sql.run(engine, "select id, note, amount from people",
                     tables);
             check(!result.isScalar(), "a projection is rows");
-            JavaRow[] sqlRows = result.rows();
+            Row[] sqlRows = result.rows();
             checkEquals(3, sqlRows.length, "SQL row count");
             checkEquals(null, sqlRows[1].values()[1], "SQL null note");
             checkEquals(null, sqlRows[2].values()[0], "SQL null id");
@@ -110,11 +110,11 @@ public final class JavaEmbeddingConsumerTest {
      * from SQL casts over Utf8 columns, boxed as `Integer` days and `Long` microseconds.
      */
     public static void valueRoundTrips() {
-        JavaTable values = JavaTable.builder()
+        Table values = Table.builder()
                 .float32("ratio", new float[] {0.1f, 16777217f, -2.5f})
                 .decimal("price", 10, 2, new long[] {123456L, -7L, 500000L})
                 .build(1);
-        JavaTable dates = JavaTable.builder()
+        Table dates = Table.builder()
                 .nullableUtf8("day",
                         new String[] {"1970-01-02", "1969-12-30", "2020-01-02", ""},
                         new boolean[] {true, true, true, false})
@@ -123,13 +123,13 @@ public final class JavaEmbeddingConsumerTest {
                                 "2020-06-07T08:09:10", ""},
                         new boolean[] {true, true, true, false})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("values", values);
         tables.put("dates", dates);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaRow[] rows = engine.collect(values);
+            Row[] rows = engine.collect(values);
             checkEquals(3, rows.length, "collected row count");
             checkEquals(Float.valueOf(0.1f), rows[0].values()[0],
                     "0.1f (not exactly representable in decimal) boxes as Float");
@@ -139,7 +139,7 @@ public final class JavaEmbeddingConsumerTest {
             checkEquals(Long.valueOf(123456L), rows[0].values()[1], "first unscaled decimal");
             checkEquals(Long.valueOf(-7L), rows[1].values()[1], "negative unscaled decimal");
 
-            JavaCursor cursor = engine.openCursor(values);
+            Cursor cursor = engine.openCursor(values);
             try {
                 int seen = 0;
                 while (cursor.hasNext()) {
@@ -159,18 +159,18 @@ public final class JavaEmbeddingConsumerTest {
                 cursor.close();
             }
 
-            JavaQueryResult dayResult = JavaSql.run(engine,
+            QueryResult dayResult = Sql.run(engine,
                     "select cast(day as date) as d from dates", tables);
-            JavaRow[] dayRows = dayResult.rows();
+            Row[] dayRows = dayResult.rows();
             checkEquals(4, dayRows.length, "cast row count");
             checkEquals(Integer.valueOf(1), dayRows[0].values()[0], "date boxes as Integer days");
             checkEquals(Integer.valueOf(-2), dayRows[1].values()[0], "a 1969 date is negative");
             checkEquals(Integer.valueOf(18263), dayRows[2].values()[0], "2020-01-02 in days");
             checkEquals(null, dayRows[3].values()[0], "a null date string casts to null");
 
-            JavaQueryResult tsResult = JavaSql.run(engine,
+            QueryResult tsResult = Sql.run(engine,
                     "select cast(moment as timestamp) as ts from dates", tables);
-            JavaRow[] tsRows = tsResult.rows();
+            Row[] tsRows = tsResult.rows();
             checkEquals(Long.valueOf(104_767_000_000L), tsRows[0].values()[0],
                     "timestamp boxes as Long microseconds");
             checkEquals(Long.valueOf(-500_000L), tsRows[1].values()[0],
@@ -179,7 +179,7 @@ public final class JavaEmbeddingConsumerTest {
                     "2020-06-07T08:09:10 in microseconds");
             checkEquals(null, tsRows[3].values()[0], "a null timestamp string casts to null");
 
-            JavaCursor castCursor = dayResult.openCursor();
+            Cursor castCursor = dayResult.openCursor();
             try {
                 int seen = 0;
                 while (castCursor.hasNext()) {
@@ -203,17 +203,17 @@ public final class JavaEmbeddingConsumerTest {
      * the classified traits via `instanceof`, with the documented messages.
      */
     public static void errorContract() {
-        JavaTable orders = JavaTable.builder()
+        Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
                 .build(2);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
             try {
-                JavaSql.run(engine, "", tables);
+                Sql.run(engine, "", tables);
                 throw new AssertionError("expected an empty-statement failure");
             } catch (IllegalArgumentException failed) {
                 check(failed instanceof ScarletException, "an empty statement is a ScarletException");
@@ -223,7 +223,7 @@ public final class JavaEmbeddingConsumerTest {
                         "empty-statement message");
             }
             try {
-                JavaSql.run(engine, "select id from missing", tables);
+                Sql.run(engine, "select id from missing", tables);
                 throw new AssertionError("expected an unknown-table failure");
             } catch (IllegalArgumentException failed) {
                 check(failed instanceof ScarletUserException,
@@ -232,7 +232,7 @@ public final class JavaEmbeddingConsumerTest {
                         "unknown-table message");
             }
             try {
-                JavaSql.run(engine, "select missing from orders", tables);
+                Sql.run(engine, "select missing from orders", tables);
                 throw new AssertionError("expected an unknown-column failure");
             } catch (IllegalArgumentException failed) {
                 check(failed instanceof ScarletUserException,
@@ -241,7 +241,7 @@ public final class JavaEmbeddingConsumerTest {
                         "unknown-column message");
             }
             try {
-                JavaSql.run(engine, "delete from orders", tables);
+                Sql.run(engine, "delete from orders", tables);
                 throw new AssertionError("expected an unsupported-statement failure");
             } catch (IllegalArgumentException failed) {
                 check(failed instanceof ScarletUnsupportedException,
@@ -249,11 +249,11 @@ public final class JavaEmbeddingConsumerTest {
                 checkEquals("Delete is not supported", failed.getMessage(),
                         "unsupported-statement message");
             }
-            JavaQueryOptions tight = JavaQueryOptions.builder()
+            QueryOptions tight = QueryOptions.builder()
                     .memoryLimitBytes(1L)
                     .build();
             try {
-                JavaSql.run(engine,
+                Sql.run(engine,
                         "select customer, sum(amount) as total from orders group by customer",
                         tables, tight).rows();
                 throw new AssertionError("expected a memory-limit failure");
@@ -273,28 +273,28 @@ public final class JavaEmbeddingConsumerTest {
     }
 
     /**
-     * A pre-cancelled `JavaCancellation` fails with `CancellationException`; a one-nanosecond
+     * A pre-cancelled `Cancellation` fails with `CancellationException`; a one-nanosecond
      * timeout on a query that cannot finish that fast fails with `TimeoutException` and fires the
      * handle's token; the engine stays usable after both.
      */
     public static void cancellationAndTimeout() {
-        JavaTable orders = JavaTable.builder()
+        Table orders = Table.builder()
                 .int64("amount", new long[] {10L, 20L, 30L})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaCancellation handle = JavaCancellation.create();
+            Cancellation handle = Cancellation.create();
             check(!handle.isCancelled(), "a fresh handle is not cancelled");
             handle.cancel();
             check(handle.isCancelled(), "a cancelled handle reports cancelled");
-            JavaQueryOptions cancelled = JavaQueryOptions.builder()
+            QueryOptions cancelled = QueryOptions.builder()
                     .cancellation(handle)
                     .build();
             try {
-                JavaSql.run(engine, "select sum(amount) as total from orders", tables, cancelled);
+                Sql.run(engine, "select sum(amount) as total from orders", tables, cancelled);
                 throw new AssertionError("expected CancellationException for a cancelled query");
             } catch (CancellationException expected) {
                 // the documented cooperative-cancellation failure
@@ -308,11 +308,11 @@ public final class JavaEmbeddingConsumerTest {
             for (int i = 0; i < bigRows; i++) {
                 big[i] = i % 97;
             }
-            JavaTable bigTable = JavaTable.builder().int32("n", big).build(2);
-            Map<String, JavaTable> bigTables = new HashMap<>();
+            Table bigTable = Table.builder().int32("n", big).build(2);
+            Map<String, Table> bigTables = new HashMap<>();
             bigTables.put("big", bigTable);
-            JavaCancellation timeoutHandle = JavaCancellation.create();
-            JavaQueryOptions tinyTimeout = JavaQueryOptions.builder()
+            Cancellation timeoutHandle = Cancellation.create();
+            QueryOptions tinyTimeout = QueryOptions.builder()
                     .timeout(Duration.ofNanos(1L))
                     .cancellation(timeoutHandle)
                     .build();
@@ -328,7 +328,7 @@ public final class JavaEmbeddingConsumerTest {
 
             // The engine stays usable after a cancellation and a timeout.
             checkEquals(3L, engine.count(orders), "the engine works after the failures");
-            JavaQueryResult total = JavaSql.run(engine,
+            QueryResult total = Sql.run(engine,
                     "select sum(amount) as total from orders", tables);
             check(total.isScalar(), "sum is a scalar");
             checkEquals(60L, total.scalarValue(), "the sum after the failures");
@@ -338,20 +338,20 @@ public final class JavaEmbeddingConsumerTest {
     }
 
     /**
-     * `JavaEngine.close()` and `JavaCursor.close()` are idempotent; actions and SQL row results
+     * `ScarletEngine.close()` and `Cursor.close()` are idempotent; actions and SQL row results
      * bound to a closed engine throw `IllegalStateException`; a borrowed `ExecutorService`
      * outlives the engine.
      */
     public static void closeAndLifecycle() {
-        JavaTable table = JavaTable.builder()
+        Table table = Table.builder()
                 .int32("id", new int[] {1, 2, 3})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         check(!engine.isClosed(), "a fresh engine is open");
-        JavaQueryResult pendingSql = JavaSql.run(engine, "select id from t", tables);
+        QueryResult pendingSql = Sql.run(engine, "select id from t", tables);
         engine.close();
         engine.close();
         check(engine.isClosed(), "close is idempotent and marks the engine closed");
@@ -386,9 +386,9 @@ public final class JavaEmbeddingConsumerTest {
             // cursor results stay bound to their engine
         }
 
-        JavaEngine open = JavaEngine.create(2);
+        ScarletEngine open = ScarletEngine.create(2);
         try {
-            JavaCursor cursor = open.openCursor(table);
+            Cursor cursor = open.openCursor(table);
             cursor.close();
             cursor.close();
             check(!cursor.hasNext(), "a closed cursor has no next batch");
@@ -404,7 +404,7 @@ public final class JavaEmbeddingConsumerTest {
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            JavaEngine borrowed = JavaEngine.create(pool);
+            ScarletEngine borrowed = ScarletEngine.create(pool);
             check(!borrowed.isClosed(), "a borrowed-pool engine is open");
             borrowed.close();
             check(!pool.isShutdown(), "a borrowed pool keeps running after close");
@@ -419,28 +419,28 @@ public final class JavaEmbeddingConsumerTest {
      * results are consumed.
      */
     public static void multiQueryReuse() {
-        JavaTable orders = JavaTable.builder()
+        Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaQueryResult first = JavaSql.run(engine,
+            QueryResult first = Sql.run(engine,
                     "select sum(amount) as total from orders", tables);
             check(first.isScalar(), "sum is a scalar");
             checkEquals(150L, first.scalarValue(), "first sum");
 
-            JavaQueryResult rowsA = JavaSql.run(engine,
+            QueryResult rowsA = Sql.run(engine,
                     "select customer, amount from orders", tables);
-            JavaRow[] before = rowsA.rows();
+            Row[] before = rowsA.rows();
             checkEquals(5, before.length, "row count before the cursor");
 
-            JavaQueryResult filtered = JavaSql.run(engine,
+            QueryResult filtered = Sql.run(engine,
                     "select customer from orders where amount > 20", tables);
-            JavaCursor cursor = filtered.openCursor();
+            Cursor cursor = filtered.openCursor();
             try {
                 int seen = 0;
                 while (cursor.hasNext()) {
@@ -454,16 +454,16 @@ public final class JavaEmbeddingConsumerTest {
             checkEquals(5L, engine.count(orders), "count after the cursor was consumed");
             checkEquals(5, engine.collect(orders).length, "the table is reusable after results");
 
-            JavaQueryResult rowsB = JavaSql.run(engine,
+            QueryResult rowsB = Sql.run(engine,
                     "select customer, amount from orders", tables);
-            JavaRow[] after = rowsB.rows();
+            Row[] after = rowsB.rows();
             checkEquals(before.length, after.length, "stable row count");
             for (int i = 0; i < before.length; i++) {
                 check(java.util.Arrays.deepEquals(before[i].values(), after[i].values()),
                         "stable row " + i + " cells");
             }
 
-            JavaQueryResult again = JavaSql.run(engine,
+            QueryResult again = Sql.run(engine,
                     "select sum(amount) as total from orders", tables);
             check(again.isScalar(), "sum is a scalar again");
             checkEquals(150L, again.scalarValue(), "the same sum after every reuse");
@@ -478,12 +478,12 @@ public final class JavaEmbeddingConsumerTest {
      * that declares it.
      */
     private static void runRows(
-            JavaEngine engine,
+            ScarletEngine engine,
             String sql,
-            Map<String, JavaTable> tables,
-            JavaQueryOptions options)
+            Map<String, Table> tables,
+            QueryOptions options)
             throws TimeoutException {
-        JavaSql.run(engine, sql, tables, options).rows();
+        Sql.run(engine, sql, tables, options).rows();
     }
 
     private static void check(boolean condition, String what) {

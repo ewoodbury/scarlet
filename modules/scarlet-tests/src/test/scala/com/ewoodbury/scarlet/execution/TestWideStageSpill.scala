@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
@@ -32,7 +32,7 @@ class TestWideStageSpill
     ExecutionModuleSupport.initialize()
 
   "the default config" should "leave spill off" in {
-    ScarletConf().spillEnabled shouldBe false
+    EngineConfig().spillEnabled shouldBe false
   }
 
   "a wide group with spill off" should "match the oracle and write no files" in {
@@ -184,7 +184,7 @@ class TestWideStageSpill
       body: Path => Unit,
   ): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill")
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = false,
         columnarBatchSize = batchSize,
@@ -203,14 +203,14 @@ class TestWideStageSpill
         body(dir)
       }
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       listed(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
 
-  private def numbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def numbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -222,8 +222,8 @@ class TestWideStageSpill
       4,
     )
 
-  private def ties: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def ties: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 0, 1, 0, 2, 2)),
         WideInput.ints("id", Array(10, 11, 12, 13, 14, 15)),
@@ -231,39 +231,39 @@ class TestWideStageSpill
       4,
     )
 
-  private def emptySource: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def emptySource: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
       4,
     )
 
-  private def repeated(rows: Int): DistCollection[WideRow] =
+  private def repeated(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),
       4,
     )
 
-  private def repeatedWithNulls(rows: Int): DistCollection[WideRow] =
+  private def repeatedWithNulls(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val present = Array.tabulate(rows)(i => i % 20 != 0)
     val values = Array.tabulate(rows)(i => i)
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.nullableInts("k", keys, present), WideInput.ints("q", values)),
       4,
     )
 
-  private def repeatedDates(rows: Int): DistCollection[WideRow] =
+  private def repeatedDates(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.dates("d", keys), WideInput.ints("q", values)),
       4,
     )
 
-  private def dated: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def dated: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableDates(
           "d",
@@ -275,10 +275,10 @@ class TestWideStageSpill
       4,
     )
 
-  private def hot(rows: Int): DistCollection[WideRow] =
+  private def hot(rows: Int): Dataset[Row] =
     val keys = Array.fill(rows)(7)
     val values = Array.tabulate(rows)(i => i)
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),
       4,
     )

@@ -11,11 +11,11 @@ import com.example.MemoryTable
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult, SqlTable}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql, SqlTable}
 
 /**
  * The lazy table scan from outside the engine: an external source, projection and limit pushdown,
@@ -33,8 +33,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   private val pairs = Vector((1, "one"), (2, "two"), (3, "three"), (4, "four"))
 
   test("an external source collects the same rows as an eager table") {
-    val lazyRows = DistCollection.fromSource(new MemoryTable(pairs)).collect().toVector
-    val eager = DistCollection
+    val lazyRows = Dataset.fromSource(new MemoryTable(pairs)).collect().toVector
+    val eager = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("a", pairs.map(_._1).toArray),
@@ -59,7 +59,7 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
 
   test("a mixed SQL map accepts a source beside a collection") {
     val source = new MemoryTable(pairs)
-    val other = DistCollection.ofColumns(
+    val other = Dataset.ofColumns(
       Vector(WideInput.ints("a", Array(9)), WideInput.strings("b", Array("nine"))),
       1,
     )
@@ -126,19 +126,19 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   test("the cursor closes on success, failure, cancellation, and timeout") {
     val closed = new AtomicInteger(0)
     val source = closing(closed, failOnBatch = false)
-    DistCollection.fromSource(source).collect()
+    Dataset.fromSource(source).collect()
     closed.get() shouldBe 1
 
     val failed = new AtomicInteger(0)
     val boom = closing(failed, failOnBatch = true)
-    an[IllegalArgumentException] should be thrownBy DistCollection.fromSource(boom).collect()
+    an[IllegalArgumentException] should be thrownBy Dataset.fromSource(boom).collect()
     failed.get() shouldBe 1
 
     val cancelledClose = new AtomicInteger(0)
     val token = new CancellationToken
     val cancelled = closing(cancelledClose, failOnBatch = false, onScan = () => token.cancel())
     an[java.util.concurrent.CancellationException] should be thrownBy {
-      DistCollection
+      Dataset
         .fromSource(cancelled)
         .collect(QueryOptions(cancellation = Some(token)))
     }
@@ -148,7 +148,7 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     val timeoutToken = new CancellationToken
     val slow = pausing(timedClose, timeoutToken)
     an[java.util.concurrent.TimeoutException] should be thrownBy {
-      DistCollection
+      Dataset
         .fromSource(slow)
         .collect(
           QueryOptions(
@@ -168,7 +168,7 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
         val _ = seen.set(limit)
         new FlagCursor(pairs, closed)
-    DistCollection.fromSource(source).take(2) should have size 2
+    Dataset.fromSource(source).take(2) should have size 2
     seen.get() shouldBe Some(2L)
     closed.get() shouldBe true
   }
@@ -185,11 +185,11 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     try
       val csvEager = CsvReader.read(csv, schema).collect().toVector
       val csvLazy =
-        DistCollection.fromSource(CsvReader.source(csv, schema, chunkRows = 2)).collect().toVector
+        Dataset.fromSource(CsvReader.source(csv, schema, chunkRows = 2)).collect().toVector
       csvLazy shouldBe csvEager
       val ndEager = NdjsonReader.read(ndjson, schema).collect().toVector
       val ndLazy =
-        DistCollection
+        Dataset
           .fromSource(NdjsonReader.source(ndjson, schema, chunkRows = 2))
           .collect()
           .toVector
@@ -209,17 +209,17 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
 
   test("count, row-path steps, distinct, and union read a lazy source") {
     val source = new MemoryTable(pairs)
-    val lazyRows = DistCollection.fromSource(source)
+    val lazyRows = Dataset.fromSource(source)
     lazyRows.count() shouldBe 4L
     lazyRows.countMeasured().result shouldBe 4L
     Sql.run("select count(*) from t", Map[String, TableSource]("t" -> source)) match
-      case SqlResult.Value(value, _) => value shouldBe 4L
-      case SqlResult.Rows(_) => fail("expected a scalar")
+      case QueryResult.Value(value, _) => value shouldBe 4L
+      case QueryResult.Rows(_) => fail("expected a scalar")
     lazyRows
-      .filter((row: WideRow) => row.cells.headOption.contains(Cell.Int32(2)) == false)
+      .filter((row: Row) => row.cells.headOption.contains(Cell.Int32(2)) == false)
       .collect()
       .size shouldBe 3
-    lazyRows.map((row: WideRow) => row).filter((_: WideRow) => true).collect().size shouldBe 4
+    lazyRows.map((row: Row) => row).filter((_: Row) => true).collect().size shouldBe 4
     lazyRows.mapPartitions(rows => rows).collect().size shouldBe 4
     lazyRows.repartition(2).count() shouldBe 4L
     lazyRows.coalesce(1).collect().size shouldBe 4
@@ -227,12 +227,12 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     lazyRows.union(lazyRows).count() shouldBe 8L
   }
 
-  private def cells(rows: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cells(rows: Dataset[Row]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 
-  private def rowsOf(result: SqlResult): DistCollection[WideRow] = result match
-    case SqlResult.Rows(rows) => rows
-    case SqlResult.Value(_, _) => fail("expected rows")
+  private def rowsOf(result: QueryResult): Dataset[Row] = result match
+    case QueryResult.Rows(rows) => rows
+    case QueryResult.Value(_, _) => fail("expected rows")
 
   private def recording(
       scans: AtomicInteger,

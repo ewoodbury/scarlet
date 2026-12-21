@@ -348,7 +348,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   private def runMeasured[A](plan: Plan[?])(
       body: QueryContext => (A, Long, Option[Long]),
   ): Measured[A] =
-    val context = QueryContext.of(ScarletConf.get, ScarletRuntime.get, QueryOptions.current)
+    val context = QueryContext.of(EngineConfig.get, ScarletRuntime.get, QueryOptions.current)
     QueryMetricsListeners.notifyStart(context.queryId)
     try
       QueryContext.run(context) { query =>
@@ -494,7 +494,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       }
     }
 
-  def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
+  def sumWideLong(plan: Plan[Row], ordinal: Int): Long =
     runPublic { query =>
       WideSum.longColumn(plan, ordinal, query).getOrElse {
         // A join under this sum is not a stage. The partition path runs that join on rows.
@@ -504,45 +504,45 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       }
     }
 
-  private def cellAt(row: WideRow, ordinal: Int): Cell =
+  private def cellAt(row: Row, ordinal: Int): Cell =
     row.cells.lift(ordinal).getOrElse {
       throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
     }
 
-  private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
+  private def addLongCell(total: Long, row: Row, ordinal: Int): Long =
     cellAt(row, ordinal) match
       case Cell.Int64(value) => total + value
       case Cell.Null => total
       case other =>
         throw ScarletFailure.user(s"column $ordinal is $other, expected a long")
 
-  def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
+  def minWideInt(plan: Plan[Row], ordinal: Int): Int =
     runPublic(query =>
       WideExtremum.minInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, true, query)),
     )
 
-  def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
+  def maxWideInt(plan: Plan[Row], ordinal: Int): Int =
     runPublic(query =>
       WideExtremum.maxInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, false, query)),
     )
 
-  def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
+  def minWideLong(plan: Plan[Row], ordinal: Int): Long =
     runPublic(query =>
       WideExtremum.minLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, true, query)),
     )
 
-  def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
+  def maxWideLong(plan: Plan[Row], ordinal: Int): Long =
     runPublic(query =>
       WideExtremum.maxLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, false, query)),
     )
 
-  def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
+  def countWideDistinct(plan: Plan[Row], ordinal: Int): Long =
     runPublic { query =>
       WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-  private def foldDistinct(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Long =
+  private def foldDistinct(plan: Plan[Row], ordinal: Int, query: QueryContext): Long =
     val seen = mutable.HashSet.empty[Cell]
     rowPartitions(plan, query).foreach { partition =>
       partition.data.foreach { row =>
@@ -554,7 +554,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     seen.size.toLong
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-  private def noteDistinct(seen: mutable.HashSet[Cell], row: WideRow, ordinal: Int): Unit =
+  private def noteDistinct(seen: mutable.HashSet[Cell], row: Row, ordinal: Int): Unit =
     val kind = row.fields.lift(ordinal).map(_.kind).getOrElse {
       throw ScarletFailure.user(s"column $ordinal outside width ${row.fields.size}")
     }
@@ -568,12 +568,12 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case other =>
         throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 
-  private def ints(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Int =
+  private def ints(plan: Plan[Row], ordinal: Int, least: Boolean, query: QueryContext): Int =
     extremum(rowPartitions(plan, query), ordinal, least, 0, "an int") { case Cell.Int32(value) =>
       value
     }(_ < _)
 
-  private def longs(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Long =
+  private def longs(plan: Plan[Row], ordinal: Int, least: Boolean, query: QueryContext): Long =
     extremum(longPartitions(plan, query), ordinal, least, 0L, "a long") { case Cell.Int64(value) =>
       value
     }(_ < _)
@@ -583,7 +583,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    * the primitive compare, so a NaN never replaces a value and is kept only when it comes first.
    */
   private def extremum[T](
-      partitions: Seq[Partition[WideRow]],
+      partitions: Seq[Partition[Row]],
       ordinal: Int,
       least: Boolean,
       zero: T,
@@ -696,7 +696,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    * A group, join, sort, or limit under this fold is not a stage. The row scheduler names the
    * kernel that runs it, and that path returns the partitions.
    */
-  private def longPartitions(plan: Plan[WideRow], query: QueryContext): Seq[Partition[WideRow]] =
+  private def longPartitions(plan: Plan[Row], query: QueryContext): Seq[Partition[Row]] =
     try rowPartitions(plan, query)
     catch
       case error: UnsupportedOperationException if rowKernel(error) =>

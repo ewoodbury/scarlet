@@ -75,7 +75,7 @@ class TestWideBatch extends AnyFlatSpec with Matchers:
       WideBatch.filter(WideBatch.encode(table), 0, compare),
       table.fields,
     )
-    decoded shouldBe Vector.empty[WideRow]
+    decoded shouldBe Vector.empty[Row]
   }
 
   it should "refuse a compare the column does not support" in {
@@ -100,7 +100,7 @@ class TestWideBatch extends AnyFlatSpec with Matchers:
         if compare.keepsAbsent(kind) then cell == Cell.Null
         else cell != Cell.Null && compare.keep(cell)
       }
-      .map(current => WideRow(named(table, spec), spec.map((at, _) => current.cells(at))))
+      .map(current => Row(named(table, spec), spec.map((at, _) => current.cells(at))))
     val batch = WideBatch.project(
       WideBatch.filter(WideBatch.encode(table), ordinal, compare),
       spec.map(_._1),
@@ -127,7 +127,7 @@ class TestWideBatch extends AnyFlatSpec with Matchers:
       ),
     )
 
-  private def row(fields: Vector[ColumnField], cells: Cell*): WideRow =
+  private def row(fields: Vector[ColumnField], cells: Cell*): Row =
     val values = cells.toVector
     require(values.size == fields.size, s"${values.size} cells for ${fields.size}")
-    WideRow(fields, values)
+    Row(fields, values)

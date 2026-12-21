@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -29,18 +29,18 @@ class TestDecodePrefix
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   "decodePrefixFor" should "match tryTake and the row path for each take-eligible kind" in {
-    agree("ints", DistCollection.ofInts(Array(10, 20, 30, 40, 50), 3))
-    agree("longs", DistCollection.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
-    agree("doubles", DistCollection.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
-    agree("bools", DistCollection.ofBools(Array(true, false, true, false, true), 3))
-    agree("strings", DistCollection.ofStrings(Array("a", "b", "c", "d", "e"), 3))
+    agree("ints", Dataset.ofInts(Array(10, 20, 30, 40, 50), 3))
+    agree("longs", Dataset.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
+    agree("doubles", Dataset.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
+    agree("bools", Dataset.ofBools(Array(true, false, true, false, true), 3))
+    agree("strings", Dataset.ofStrings(Array("a", "b", "c", "d", "e"), 3))
     agree(
       "int pairs",
-      DistCollection.ofIntPairs(
+      Dataset.ofIntPairs(
         Array(4, 1, 3, 2, 0),
         Array(10, 20, 30, 40, 50),
         3,
@@ -101,9 +101,9 @@ class TestDecodePrefix
   }
 
   it should "refuse tryTake of a broadcast left outer join" in {
-    val probe = DistCollection.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
-    val build = DistCollection.ofIntPairs(Array(0), Array(100), 1)
-    val joined = DistCollection(
+    val probe = Dataset.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
+    val build = Dataset.ofIntPairs(Array(0), Array(100), 1)
+    val joined = Dataset(
       TypedJoin.leftOuter(
         probe.plan,
         build.plan,
@@ -118,7 +118,7 @@ class TestDecodePrefix
     rowTake(joined, 3).length shouldBe 3
   }
 
-  private def agree[A](label: String, collection: DistCollection[A]): Unit =
+  private def agree[A](label: String, collection: Dataset[A]): Unit =
     val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail(s"$label did not lower"))
     val columns = interpreted(op)
     Seq(1, 3).foreach { n =>
@@ -135,7 +135,7 @@ class TestDecodePrefix
     }
 
   /** The decoder `decodePrefix` hardcoded. A clear bit in the first sorted row is an error. */
-  private def rejectStrictPairs(sorted: DistCollection[(Int, Int)]): Unit =
+  private def rejectStrictPairs(sorted: Dataset[(Int, Int)]): Unit =
     val op = PhysicalPlanner.lower(sorted.plan).getOrElse(fail("int sort did not lower"))
     val live = firstLive(interpreted(op))
     val rejected = the[ColumnarFallback] thrownBy {
@@ -155,8 +155,8 @@ class TestDecodePrefix
         parts.find(_.length > 0).getOrElse(fail("empty long sort"))
       case other => fail(s"expected pair batches, got $other")
 
-  private def intKeySort: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def intKeySort: Dataset[(Int, Int)] =
+    Dataset(
       Seq(
         intPair(boxedInt(1), boxedInt(10)),
         intPair(noInt, boxedInt(5)),
@@ -168,8 +168,8 @@ class TestDecodePrefix
       2,
     ).sortByIntKey
 
-  private def valueDesc: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def valueDesc: Dataset[(Int, Int)] =
+    Dataset(
       Seq(
         intPair(boxedInt(1), boxedInt(1)),
         intPair(noInt, boxedInt(9)),
@@ -181,8 +181,8 @@ class TestDecodePrefix
       2,
     ).sortByIntValueDesc
 
-  private def longSort: DistCollection[(Long, Long)] =
-    DistCollection(
+  private def longSort: Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         longPair(boxedLong(1L), boxedLong(10L)),
         longPair(noLong, boxedLong(5L)),
@@ -194,8 +194,8 @@ class TestDecodePrefix
       2,
     ).sortByLongKey
 
-  private def stringSort: DistCollection[(String, Int)] =
-    DistCollection(
+  private def stringSort: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("b" -> 2, nullKey(1), "a" -> 3)),
@@ -207,14 +207,14 @@ class TestDecodePrefix
   private def at[A](rows: Seq[A], index: Int): A =
     rows.lift(index).getOrElse(fail(s"missing index $index"))
 
-  private def rowTake[A](collection: DistCollection[A], count: Int): List[A] =
-    val saved = ScarletConf.get
+  private def rowTake[A](collection: Dataset[A], count: Int): List[A] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       collection.take(count)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def presentInt(pair: (Int, Int), ordinal: Int): Boolean =

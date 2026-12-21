@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.HashPartitioner
@@ -34,7 +34,7 @@ class TestStringKeyReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = 2,
@@ -74,9 +74,9 @@ class TestStringKeyReduce
       "StringHashAggregate(Exchange(Scan))",
     )
     val info = PhysicalPlanner.partitioning(reduced.plan).getOrElse(fail("reduce stayed on rows"))
-    info.layout shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    info.layout shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     info.distribution shouldBe Distribution.Hash(
-      ScarletConf.get.defaultShufflePartitions,
+      EngineConfig.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     demand(reduced) shouldBe Set(0, 1)
@@ -118,9 +118,9 @@ class TestStringKeyReduce
     PhysicalPlanner.lower(named.plan).map(_.shape) shouldBe Some(
       "FilterKey(StringHashAggregate(Exchange(Scan)))",
     )
-    layout(keyed) shouldBe Layout.Utf8Dict(ScarletConf.get.columnarBatchSize)
-    layout(valued) shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
-    layout(named) shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    layout(keyed) shouldBe Layout.Utf8Dict(EngineConfig.get.columnarBatchSize)
+    layout(valued) shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
+    layout(named) shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     demand(keyed) shouldBe Set(0, 1)
     demand(valued) shouldBe Set(0, 1)
     demand(named) shouldBe Set(0, 1)
@@ -142,8 +142,8 @@ class TestStringKeyReduce
   it should "keep a long value on the row path, lower groupByKey, and lower an inner join" in {
     val rows = source
     val grouped = rows.groupByKey
-    val longs = DistCollection(Seq("a" -> 1L, "b" -> 2L), 2)
-    val nullValue = DistCollection(
+    val longs = Dataset(Seq("a" -> 1L, "b" -> 2L), 2)
+    val nullValue = Dataset(
       Plan.Source(Seq(Partition(Seq(erasedNullValue("blue"), "red" -> 1)))),
     )
 
@@ -188,13 +188,13 @@ class TestStringKeyReduce
 
     val dropped = source.filterKeys((_: String) => false).reduceByKey[String, Int](_ + _)
     val parts = stringPairs(dropped.plan)
-    parts.length shouldBe ScarletConf.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
     parts.foreach(assertEmptyPair)
     dropped.collect() shouldBe empty
   }
 
-  private def source: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+  private def source: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] = Seq(
     "" -> 1,
@@ -218,7 +218,7 @@ class TestStringKeyReduce
 
   /** First-seen order inside each hash bucket. A null key is omitted. */
   private def grouped(op: (Int, Int) => Int): Vector[Seq[(String, Int)]] =
-    val parts = ScarletConf.get.defaultShufflePartitions
+    val parts = EngineConfig.get.defaultShufflePartitions
     val partitioner = new HashPartitioner
     val rows = Seq(leftRows, rightRows).flatten.filterNot { (key, _) =>
       hasNullKey(Seq(key))
@@ -279,13 +279,13 @@ class TestStringKeyReduce
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
-  private def layout[A](collection: DistCollection[A]): Layout =
+  private def layout[A](collection: Dataset[A]): Layout =
     PhysicalPlanner
       .partitioning(collection.plan)
       .getOrElse(fail("expected a columnar plan"))
       .layout
 
-  private def demand[A](collection: DistCollection[A]): Set[Int] =
+  private def demand[A](collection: Dataset[A]): Set[Int] =
     val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 

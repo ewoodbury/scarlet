@@ -65,8 +65,8 @@ private[scarlet] object TypedSet:
       right: Plan[?],
   )(wrap: (Rel, Rel, Vector[Plan[?]]) => Plan[?]): Option[Plan[?]] =
     // `Plan` is invariant. The casts only let the wide reader look; they do not change the nodes.
-    val asLeft = left.asInstanceOf[Plan[WideRow]]
-    val asRight = right.asInstanceOf[Plan[WideRow]]
+    val asLeft = left.asInstanceOf[Plan[Row]]
+    val asRight = right.asInstanceOf[Plan[Row]]
     (RelOf.fromWide(asLeft), RelOf.fromWide(asRight)) match
       case (Some(leftRel), Some(rightRel))
           if RelOf.columnTree(leftRel) && RelOf.columnTree(rightRel) &&
@@ -75,7 +75,7 @@ private[scarlet] object TypedSet:
       case _ => None
 
   /** True when every source of the plan reads as wide itself. */
-  private def wideSources(plan: Plan[WideRow]): Boolean =
+  private def wideSources(plan: Plan[Row]): Boolean =
     PlanOf
       .sources(plan)
-      .forall(source => RelOf.fromWide(source.asInstanceOf[Plan[WideRow]]).isDefined)
+      .forall(source => RelOf.fromWide(source.asInstanceOf[Plan[Row]]).isDefined)

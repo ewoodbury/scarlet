@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.support.Check
 class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     WideExchange.resetForTest()
 
   "retained bytes" should "match the int and long exchange estimates" in {
@@ -29,12 +29,12 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
   }
 
   "the default config" should "exchange a wide scan and write no spill file" in {
-    val defaults = ScarletConf()
+    val defaults = EngineConfig()
     defaults.spillEnabled shouldBe false
     defaults.spillBudgetBytes shouldBe 64L * 1024L * 1024L
     val (fields, batches) = scan()
     withConf(defaults.spillBudgetBytes, enabled = false) { dir =>
-      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 2, 1, ScarletConf.get)
+      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 2, 1, EngineConfig.get)
       rows(exchanged, fields) shouldBe expectedRows
       WideExchange.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -45,7 +45,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     val (fields, batches) = scan()
     val memory = WideExchange.exchange(batches, 0, longKey = false, 2, 1, spillOff)
     withConf(1L, enabled = true) { dir =>
-      val spilled = WideExchange.exchange(batches, 0, longKey = false, 2, 1, ScarletConf.get)
+      val spilled = WideExchange.exchange(batches, 0, longKey = false, 2, 1, EngineConfig.get)
       rows(spilled, fields) shouldBe rows(memory, fields)
       rows(spilled, fields) shouldBe expectedRows
       bits(spilled) shouldBe bits(memory)
@@ -59,7 +59,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     val (fields, batches) = presentScan()
     val budget = WideExchange.retainedBytes(4, longKey = false)
     withConf(budget, enabled = true) { dir =>
-      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 1, 1, ScarletConf.get)
+      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 1, 1, EngineConfig.get)
       rows(exchanged, fields) shouldBe presentRows
       WideExchange.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -70,7 +70,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     val (fields, batches) = presentScan()
     val budget = WideExchange.retainedBytes(4, longKey = false) - 1L
     withConf(budget, enabled = true) { dir =>
-      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 1, 1, ScarletConf.get)
+      val exchanged = WideExchange.exchange(batches, 0, longKey = false, 1, 1, EngineConfig.get)
       rows(exchanged, fields) shouldBe presentRows
       WideExchange.filesWrittenForTest shouldBe 1L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -87,7 +87,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     val batches = Vector(WideBatch.encode(table))
     val budget = WideExchange.retainedBytes(2, longKey = true)
     withConf(budget, enabled = true) { dir =>
-      val held = WideExchange.exchange(batches, 0, longKey = true, 1, 1, ScarletConf.get)
+      val held = WideExchange.exchange(batches, 0, longKey = true, 1, 1, EngineConfig.get)
       rows(held, table.fields) shouldBe Vector(
         Vector(Cell.Int64(1L), Cell.Int32(0)),
         Vector(Cell.Int64(2L), Cell.Null),
@@ -97,7 +97,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     }
     WideExchange.resetForTest()
     withConf(budget - 1L, enabled = true) { dir =>
-      val spilled = WideExchange.exchange(batches, 0, longKey = true, 1, 1, ScarletConf.get)
+      val spilled = WideExchange.exchange(batches, 0, longKey = true, 1, 1, EngineConfig.get)
       rows(spilled, table.fields) shouldBe Vector(
         Vector(Cell.Int64(1L), Cell.Int32(0)),
         Vector(Cell.Int64(2L), Cell.Null),
@@ -116,7 +116,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = true) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 2, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 2, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector.empty[Vector[Cell]]
       WideExchange.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -132,7 +132,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = true) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Float64(1.5)),
         Vector(Cell.Int32(2), Cell.Null),
@@ -151,7 +151,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = false) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Float64(1.5)),
         Vector(Cell.Int32(2), Cell.Float64(2.5)),
@@ -170,7 +170,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = true) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Decimal(4, 2, 150L)),
         Vector(Cell.Int32(2), Cell.Null),
@@ -189,7 +189,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = false) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Decimal(4, 2, 150L)),
         Vector(Cell.Int32(2), Cell.Decimal(4, 2, 250L)),
@@ -209,7 +209,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = true) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Float32(1.25f), Cell.Bool(true)),
         Vector(Cell.Int32(2), Cell.Null, Cell.Bool(false)),
@@ -229,7 +229,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = true) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Date(19000), Cell.Timestamp(1700000000000000L)),
         Vector(Cell.Int32(2), Cell.Null, Cell.Null),
@@ -248,7 +248,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     withConf(1L, enabled = false) { dir =>
       val exchanged =
-        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, ScarletConf.get)
+        WideExchange.exchange(Vector(WideBatch.encode(table)), 0, false, 1, 1, EngineConfig.get)
       rows(exchanged, table.fields) shouldBe Vector(
         Vector(Cell.Int32(1), Cell.Date(19000)),
         Vector(Cell.Int32(2), Cell.Date(19001)),
@@ -293,7 +293,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     val memory = join(left, right, enabled = false, budget = 1L)
     val dir = Files.createTempDirectory("scarlet-wide-spill")
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = false,
         spillBudgetBytes = 1L,
@@ -303,7 +303,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     )
     WideExchange.resetForTest()
     try
-      val off = ScarletConf.get
+      val off = EngineConfig.get
       val (_, quiet) = WideJoin.hash(
         Seq(WideBatch.encode(left)),
         Seq(WideBatch.encode(right)),
@@ -332,7 +332,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
       spilled.map(_.cells) shouldBe memory.map(_.cells)
       val _ = quiet
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       WideExchange.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -345,7 +345,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
       right: WideColumns,
       enabled: Boolean,
       budget: Long,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     withConf(budget, enabled) { dir =>
       val (fields, parts) = WideJoin.hash(
         Seq(WideBatch.encode(left)),
@@ -354,8 +354,8 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         right.fields,
         0,
         0,
-        math.max(ScarletConf.get.defaultShufflePartitions, 1),
-        ScarletConf.get,
+        math.max(EngineConfig.get.defaultShufflePartitions, 1),
+        EngineConfig.get,
       )
       val written = WideExchange.filesWrittenForTest
       if (enabled) then written should be > 0L else written shouldBe 0L
@@ -405,7 +405,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
       Vector(Cell.Int32(4), Cell.Int64(40L)),
     )
 
-  private def spillOff: ScarletConf =
+  private def spillOff: EngineConfig =
     originalConf.copy(spillEnabled = false, spillBudgetBytes = 1L)
 
   private def rows(
@@ -429,7 +429,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
 
   private def withConf[A](budget: Long, enabled: Boolean)(body: Path => A): A =
     val dir = Files.createTempDirectory("scarlet-wide-spill")
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -440,7 +440,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     WideExchange.resetForTest()
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       WideExchange.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

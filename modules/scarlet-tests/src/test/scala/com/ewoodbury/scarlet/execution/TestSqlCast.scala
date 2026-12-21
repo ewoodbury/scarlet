@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -145,9 +145,9 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     asBigint.getMessage should include("CastExpression")
   }
 
-  private def mixed: Map[String, DistCollection[WideRow]] =
+  private def mixed: Map[String, Dataset[Row]] =
     Map(
-      "mixed" -> DistCollection.ofColumns(
+      "mixed" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.longs("n", Array(-1L, 9000000000L)),
@@ -158,9 +158,9 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def prices: Map[String, DistCollection[WideRow]] =
+  private def prices: Map[String, Dataset[Row]] =
     Map(
-      "prices" -> DistCollection.ofColumns(
+      "prices" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.decimals("price", 12, 2, Array(150L, 250L, 200L)),

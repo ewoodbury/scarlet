@@ -4,7 +4,7 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.expression.operators.relational.NotEqualsTo
 import net.sf.jsqlparser.schema.Column
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -130,10 +130,10 @@ private object SqlExists:
    * unknown instead of becoming true.
    */
   private def decide(
-      joined: DistCollection[WideRow],
+      joined: Dataset[Row],
       width: Int,
       outerValue: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val distinctAt = width + 1
     val minAt = width + 2
     val oneAt = width + 3
@@ -160,17 +160,17 @@ private object SqlExists:
    * those rows.
    */
   private def absent(
-      decided: DistCollection[WideRow],
+      decided: Dataset[Row],
       hitAt: Int,
       oneAt: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val marked = decided.compute(ColumnExpr.Case(hitAt, Some(oneAt), None), markName)
     marked.filterColumn(hitAt + 1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
 
   private def restore(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       frame: SqlConvert.Frame,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val fields = SqlConvert.schema(frame)
     val names = fields.map(_.name)
     if names.distinct.size != names.size then

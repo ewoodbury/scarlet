@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -24,7 +24,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   override def afterEach(): Unit =
     ColumnMetrics.restore(NoOpSink)
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "morsel cuts" should "match slice cuts and share the batch" in {
@@ -54,7 +54,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an empty partition" should "visit once and return an empty sum and count" in {
-    val empty = DistCollection.ofInts(Array.empty[Int], 1).map(_ + 1)
+    val empty = Dataset.ofInts(Array.empty[Int], 1).map(_ + 1)
 
     arm(batchSize = 4)
     ColumnMetrics.withSink(new CountingSink) {
@@ -70,8 +70,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   "a tail morsel" should "be shorter than the batch size and still be summed" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val ints = DistCollection.ofInts(values, 1).map(_ + 1)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
+    val ints = Dataset.ofInts(values, 1).map(_ + 1)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
     val expected = values.foldLeft(0L)((sum, value) => sum + value.toLong + 1L)
 
     arm(batchSize = 4)
@@ -88,8 +88,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   "a batch shorter than one morsel" should "be one visit" in {
     val values = Array(4, 5, 6)
-    val ints = DistCollection.ofInts(values, 1).map(_ + 1)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
+    val ints = Dataset.ofInts(values, 1).map(_ + 1)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 1).map(_ + 1L)
 
     arm(batchSize = 32)
     val summed = measure(ints.sum)
@@ -103,14 +103,14 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   "an element filter" should "visit each morsel and publish no slice batch" in {
     val values = Array(1, -2, 3, 4, -5, 6, 7, 8, 9, -10)
     val expected = values.filter(_ > 0).toSeq
-    val ints = DistCollection.ofInts(values, 1).filter(_ > 0)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 1).filter(_ > 0L)
-    val floats = DistCollection.ofDoubles(values.map(_.toDouble), 1).filter(_ > 0.0)
+    val ints = Dataset.ofInts(values, 1).filter(_ > 0)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 1).filter(_ > 0L)
+    val floats = Dataset.ofDoubles(values.map(_.toDouble), 1).filter(_ > 0.0)
     val texts = values.map(value => if (value > 0) "k" else "x")
-    val strings = DistCollection.ofStrings(texts, 1).filter(_.startsWith("k"))
-    val dictionary = DistCollection.ofStrings(texts, 1).filterStringIn("k")
-    val bools = DistCollection.ofBools(values.map(_ > 0), 1).filter(identity)
-    val floatMaps = DistCollection.ofDoubles(values.map(_.toDouble), 1).map(value => value)
+    val strings = Dataset.ofStrings(texts, 1).filter(_.startsWith("k"))
+    val dictionary = Dataset.ofStrings(texts, 1).filterStringIn("k")
+    val bools = Dataset.ofBools(values.map(_ > 0), 1).filter(identity)
+    val floatMaps = Dataset.ofDoubles(values.map(_.toDouble), 1).map(value => value)
 
     arm(batchSize = 4)
     val collected = measure(ints.collect().toSeq)
@@ -149,12 +149,12 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   it should "visit one zero-length morsel when the partition is empty" in {
-    val ints = DistCollection.ofInts(Array.empty[Int], 1).filter(_ > 0)
-    val longs = DistCollection.ofLongs(Array.empty[Long], 1).filter(_ > 0L)
-    val floats = DistCollection.ofDoubles(Array.empty[Double], 1).filter(_ > 0.0)
-    val strings = DistCollection.ofStrings(Array.empty[String], 1).filter(_ => true)
-    val dictionary = DistCollection.ofStrings(Array.empty[String], 1).filterStringIn("k")
-    val bools = DistCollection.ofBools(Array.empty[Boolean], 1).filter(identity)
+    val ints = Dataset.ofInts(Array.empty[Int], 1).filter(_ > 0)
+    val longs = Dataset.ofLongs(Array.empty[Long], 1).filter(_ > 0L)
+    val floats = Dataset.ofDoubles(Array.empty[Double], 1).filter(_ > 0.0)
+    val strings = Dataset.ofStrings(Array.empty[String], 1).filter(_ => true)
+    val dictionary = Dataset.ofStrings(Array.empty[String], 1).filterStringIn("k")
+    val bools = Dataset.ofBools(Array.empty[Boolean], 1).filter(identity)
 
     arm(batchSize = 4)
     val collected = measure(ints.collect().toSeq)
@@ -188,8 +188,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   it should "keep partition order when morsels split an int or long filter" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val ints = DistCollection.ofInts(values, 2).filter(_ % 2 == 0)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 2).filter(_ % 2L == 0L)
+    val ints = Dataset.ofInts(values, 2).filter(_ % 2 == 0)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 2).filter(_ % 2L == 0L)
 
     arm(batchSize = 4, threads = 4)
     val collected = measure(ints.collect().toSeq)
@@ -259,13 +259,13 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     val upper = (text: String) => text.toUpperCase(java.util.Locale.ENGLISH)
     arm(batchSize = 4)
     List(2, 4).foreach { steps =>
-      val ints = (1 to steps).foldLeft(DistCollection.ofInts(rows, 1)) { (chain, _) =>
+      val ints = (1 to steps).foldLeft(Dataset.ofInts(rows, 1)) { (chain, _) =>
         chain.map(_ + 1)
       }
-      val floats = (1 to steps).foldLeft(DistCollection.ofDoubles(rows.map(_.toDouble), 1)) {
+      val floats = (1 to steps).foldLeft(Dataset.ofDoubles(rows.map(_.toDouble), 1)) {
         (chain, _) => chain.map(_ + 1.0)
       }
-      val strings = (1 to steps).foldLeft(DistCollection.ofStrings(texts, 1)) { (chain, _) =>
+      val strings = (1 to steps).foldLeft(Dataset.ofStrings(texts, 1)) { (chain, _) =>
         chain.map(upper)
       }
       val collected = measure(ints.collect().toSeq)
@@ -284,8 +284,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   it should "visit one zero-length morsel when a mapped partition is empty" in {
-    val ints = DistCollection.ofInts(Array.empty[Int], 1).map(_ + 1).map(_ + 1)
-    val floats = DistCollection.ofDoubles(Array.empty[Double], 1).map(_ + 1.0).map(_ + 1.0)
+    val ints = Dataset.ofInts(Array.empty[Int], 1).map(_ + 1).map(_ + 1)
+    val floats = Dataset.ofDoubles(Array.empty[Double], 1).map(_ + 1.0).map(_ + 1.0)
 
     arm(batchSize = 4)
     val collected = measure(ints.collect().toSeq)
@@ -301,7 +301,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   it should "keep partition order when morsels split an int map" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val ints = DistCollection.ofInts(values, 2).map(_ + 1).filter(_ % 2 == 0)
+    val ints = Dataset.ofInts(values, 2).map(_ + 1).filter(_ % 2 == 0)
 
     arm(batchSize = 4, threads = 4)
     val collected = measure(ints.collect().toSeq)
@@ -312,9 +312,9 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   "a long element map" should "visit each morsel of a map chain and publish no slice batch" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val ints = DistCollection.ofInts(values, 1).map(_ + 1).map(_ + 1)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 1).map(_ + 1L).map(_ + 1L)
-    val floats = DistCollection.ofDoubles(values.map(_.toDouble), 1).map(_ + 1.0).map(_ + 1.0)
+    val ints = Dataset.ofInts(values, 1).map(_ + 1).map(_ + 1)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 1).map(_ + 1L).map(_ + 1L)
+    val floats = Dataset.ofDoubles(values.map(_.toDouble), 1).map(_ + 1.0).map(_ + 1.0)
 
     arm(batchSize = 4)
     val collected = measure(ints.collect().toSeq)
@@ -332,8 +332,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   it should "visit one zero-length morsel when a mapped partition is empty" in {
-    val ints = DistCollection.ofInts(Array.empty[Int], 1).map(_ + 1).map(_ + 1)
-    val longs = DistCollection.ofLongs(Array.empty[Long], 1).map(_ + 1L).map(_ + 1L)
+    val ints = Dataset.ofInts(Array.empty[Int], 1).map(_ + 1).map(_ + 1)
+    val longs = Dataset.ofLongs(Array.empty[Long], 1).map(_ + 1L).map(_ + 1L)
 
     arm(batchSize = 4)
     val collected = measure(ints.collect().toSeq)
@@ -349,7 +349,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   it should "keep partition order when morsels split a long map" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-    val longs = DistCollection.ofLongs(values.map(_.toLong), 2).map(_ + 1L).filter(_ % 2L == 0L)
+    val longs = Dataset.ofLongs(values.map(_.toLong), 2).map(_ + 1L).filter(_ % 2L == 0L)
 
     arm(batchSize = 4, threads = 4)
     val collected = measure(longs.collect().toSeq)
@@ -361,7 +361,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   "a string element map" should "keep partition order when morsels split a string map" in {
     val values = Array("a", "b", "c", "d", "e", "f", "g", "h", "i", "j")
     val keep = Set("A", "C", "E", "G", "I")
-    val texts = DistCollection
+    val texts = Dataset
       .ofStrings(values, 2)
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .filter(keep.contains)

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -67,16 +67,16 @@ class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtu
   }
 
   /** Columnar and row. The statement's order is the assertion. */
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "part" -> DistCollection.ofColumns(
+      "part" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 2, 3)),
           WideInput.ints("regionkey", Array(1, 1, 2)),
         ),
         1,
       ),
-      "partsupp" -> DistCollection.ofColumns(
+      "partsupp" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 2, 3)),
           WideInput.ints("cost", Array(4, 9, 7, 5)),

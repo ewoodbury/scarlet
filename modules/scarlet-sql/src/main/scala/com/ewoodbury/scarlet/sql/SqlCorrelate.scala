@@ -4,7 +4,7 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -85,10 +85,10 @@ private[sql] object SqlCorrelate:
 
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
   private def pairRows(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       innerKey: Int,
       selected: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val grouped =
       if innerKey == selected then
         rows.groupColumns(Vector(innerKey), Vector(Measure.Min(selected)))
@@ -99,11 +99,11 @@ private[sql] object SqlCorrelate:
   /** Outer rows whose correlation key joins a null selected value. */
   private def nullKeys(
       frame: SqlConvert.Frame,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       outerKey: Int,
       innerKey: Int,
       selected: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val flagged = rows.compute(ColumnExpr.IsNull(selected), "inNull")
     val nulls = flagged.filterColumn(
       widthOf(flagged) - 1,
@@ -118,11 +118,11 @@ private[sql] object SqlCorrelate:
    */
   private def nullCompared(
       frame: SqlConvert.Frame,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       outerColumn: Int,
       outerKey: Int,
       innerKey: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val flagged = frame.rows.compute(ColumnExpr.IsNull(outerColumn), "inNull")
     val nulls = flagged.filterColumn(
       widthOf(flagged) - 1,
@@ -184,7 +184,7 @@ private[sql] object SqlCorrelate:
    */
   private def refuseMany(
       frame: SqlConvert.Frame,
-      grouped: DistCollection[WideRow],
+      grouped: Dataset[Row],
       outerKey: Int,
   ): Unit =
     val many =
@@ -200,10 +200,10 @@ private[sql] object SqlCorrelate:
     (0 until ordinal).count(index => index != 0)
 
   private def nullValue(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Vector[(Int, String)],
       kind: ColumnKind,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val withFalse = rows.compute(ColumnExpr.Lit(ColumnLiteral.Bool(false)), "corrNo")
     val no = widthOf(withFalse) - 1
     val withSample = withFalse.compute(ColumnExpr.Lit(sampleOf(kind)), "corrSample")
@@ -233,12 +233,12 @@ private[sql] object SqlCorrelate:
       (ordinal, field.name)
     }
 
-  private def named(rows: DistCollection[WideRow], name: String): Int =
+  private def named(rows: Dataset[Row], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
     if found < 0 then throw ScarletFailure.classified(s"a group did not emit $name")
     else found
 
-  private def widthOf(rows: DistCollection[WideRow]): Int = SqlConvert.fieldsOf(rows).size
+  private def widthOf(rows: Dataset[Row]): Int = SqlConvert.fieldsOf(rows).size
 
   private def mismatch(): Nothing =
     throw ScarletFailure.classified("correlation needs the same int, long, or decimal")

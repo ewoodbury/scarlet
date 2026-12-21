@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /** A wide plan is the Rel it stores. */
 class TestPlanOf extends AnyFlatSpec with Matchers:
@@ -29,10 +29,10 @@ class TestPlanOf extends AnyFlatSpec with Matchers:
     roundTrip(source.leftJoinColumns(source, 0, 0).plan)
   }
 
-  private def roundTrip(plan: Plan[WideRow]): Unit =
+  private def roundTrip(plan: Plan[Row]): Unit =
     plan match
       case Plan.RelOp(rel, _) => RelOf.fromWide(plan) shouldBe Some(rel)
       case other => fail(s"expected Rel, found $other")
 
-  private def source: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)
+  private def source: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)

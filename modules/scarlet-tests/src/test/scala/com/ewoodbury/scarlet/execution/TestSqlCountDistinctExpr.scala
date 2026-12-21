@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * count(distinct <expr>) binds the expression, then the existing distinct-count path. Rows and
@@ -24,11 +24,11 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixture
     shape
 
   private def value(sql: String, optimize: Boolean, columnar: Boolean = true): (Long, String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
+    EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         (result, PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none"))
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   // dups: 1,1,2,2,2,3,3
   "count distinct of an expression" should "count the unique results" in {
@@ -49,16 +49,16 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixture
     same(sql, expected) should include("WideCompute")
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
-      "nullable_ids" -> DistCollection.ofColumns(
+      "nullable_ids" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(1, 1, 2, 0), Array(true, true, true, false)),
         ),
         1,
       ),
-      "pairs" -> DistCollection.ofColumns(
+      "pairs" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 1, 2, 2)),
           WideInput.ints("v", Array(10, 10, 20, 30, 30)),

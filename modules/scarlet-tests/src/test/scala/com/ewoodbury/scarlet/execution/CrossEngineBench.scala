@@ -3,9 +3,9 @@ import java.lang.management.ManagementFactory
 
 import com.sun.management.ThreadMXBean
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -140,12 +140,12 @@ object CrossEngineBench:
 
   def main(args: Array[String]): Unit =
     val settings = readSettings()
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
     var status = 0
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = threads,
           columnarExecution = true,
@@ -163,7 +163,7 @@ object CrossEngineBench:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
     if (status != 0) then sys.exit(status)
 
@@ -262,7 +262,7 @@ object CrossEngineBench:
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  )(use: DistCollection[(Int, Int)] => Armed): Built =
+  )(use: Dataset[(Int, Int)] => Armed): Built =
     val (data, encodeMs) = filteredInts(rows, filters, nulls)
     val armed = use(data)
     Built(armed.action, encodeMs, armed.plan)
@@ -271,7 +271,7 @@ object CrossEngineBench:
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  )(use: DistCollection[(Long, Long)] => Armed): Built =
+  )(use: Dataset[(Long, Long)] => Armed): Built =
     val (data, encodeMs) = filteredLongs(rows, filters, nulls)
     val armed = use(data)
     Built(armed.action, encodeMs, armed.plan)
@@ -280,32 +280,32 @@ object CrossEngineBench:
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  ): (DistCollection[(Int, Int)], Double) =
+  ): (Dataset[(Int, Int)], Double) =
     if (nulls) then
       val pairs = nullableInts(rows, rowKeys(rows))
       val encodeMs = timed(BatchCodec.intPairsPreservingAbsence(pairs))
-      (filterInts(DistCollection(pairs, sourcePartitions), filters), encodeMs)
+      (filterInts(Dataset(pairs, sourcePartitions), filters), encodeMs)
     else
       val keys = rowKeys(rows)
       val values = lcgValues(rows)
       val encodeMs = timed(BatchCodec.intPairs(keys, values))
-      val data = DistCollection.ofIntPairs(keys, values, sourcePartitions)
+      val data = Dataset.ofIntPairs(keys, values, sourcePartitions)
       (filterInts(data, filters), encodeMs)
 
   private def filteredLongs(
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  ): (DistCollection[(Long, Long)], Double) =
+  ): (Dataset[(Long, Long)], Double) =
     if (nulls) then
       val pairs = nullableLongs(rows)
       val encodeMs = timed(BatchCodec.longPairs(pairs))
-      (filterLongs(DistCollection(pairs, sourcePartitions), filters), encodeMs)
+      (filterLongs(Dataset(pairs, sourcePartitions), filters), encodeMs)
     else
       val keys = longKeys(rows)
       val values = lcgLongs(rows)
       val encodeMs = timed(BatchCodec.copiedLongPairs(keys, values))
-      val data = DistCollection.ofLongPairs(keys, values, sourcePartitions)
+      val data = Dataset.ofLongPairs(keys, values, sourcePartitions)
       (filterLongs(data, filters), encodeMs)
 
   private def joinQuery(rows: Int, filters: Int, nulls: Boolean): Built =
@@ -322,11 +322,11 @@ object CrossEngineBench:
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  )(use: DistCollection[(Int, (Int, Int))] => () => Any): Built =
+  )(use: Dataset[(Int, (Int, Int))] => () => Any): Built =
     val width = 10 * groups
     val joinKeys = Array.tabulate(width)(row => row % groups)
     val joinValues = Array.tabulate(width)(row => row % 100)
-    val side = DistCollection.ofIntPairs(joinKeys, joinValues, sourcePartitions)
+    val side = Dataset.ofIntPairs(joinKeys, joinValues, sourcePartitions)
     val (filtered, encodeMs) =
       if (nulls) then
         val pairs = nullableInts(rows, rowKeys(rows))
@@ -334,7 +334,7 @@ object CrossEngineBench:
           BatchCodec.intPairsPreservingAbsence(pairs),
           BatchCodec.intPairs(joinKeys, joinValues),
         )
-        val data = DistCollection(pairs, sourcePartitions)
+        val data = Dataset(pairs, sourcePartitions)
         (filterInts(data, filters), elapsed)
       else
         val keys = rowKeys(rows)
@@ -343,7 +343,7 @@ object CrossEngineBench:
           BatchCodec.intPairs(keys, values),
           BatchCodec.intPairs(joinKeys, joinValues),
         )
-        val data = DistCollection.ofIntPairs(keys, values, sourcePartitions)
+        val data = Dataset.ofIntPairs(keys, values, sourcePartitions)
         (filterInts(data, filters), elapsed)
     val joined = filtered.join(side)
     Built(use(joined), encodeMs, joined.plan)
@@ -364,8 +364,8 @@ object CrossEngineBench:
       BatchCodec.intPairs(keys, values),
       BatchCodec.intPairs(joinKeys, joinValues),
     )
-    val left = DistCollection.ofIntPairs(keys, values, sourcePartitions)
-    val right = DistCollection.ofIntPairs(joinKeys, joinValues, sourcePartitions)
+    val left = Dataset.ofIntPairs(keys, values, sourcePartitions)
+    val right = Dataset.ofIntPairs(joinKeys, joinValues, sourcePartitions)
     val aggregated = CrossEngineShapes.joinAgg(left, right, filters)
     Built(
       () => CrossEngineShapes.sumChecksum(aggregated.collect()),
@@ -374,16 +374,16 @@ object CrossEngineBench:
     )
 
   /** Pairs are `(sk, v)`. `sk` is the Fisher-Yates permutation. `v` is the shared generator. */
-  private def sortSource(rows: Int, nulls: Boolean): (DistCollection[(Int, Int)], Double) =
+  private def sortSource(rows: Int, nulls: Boolean): (Dataset[(Int, Int)], Double) =
     val order = permutation(rows)
     if (nulls) then
       val pairs = nullableInts(rows, order)
       val elapsed = timed(BatchCodec.intPairsPreservingAbsence(pairs))
-      (DistCollection(pairs, sourcePartitions), elapsed)
+      (Dataset(pairs, sourcePartitions), elapsed)
     else
       val values = lcgValues(rows)
       val elapsed = timed(BatchCodec.intPairs(order, values))
-      (DistCollection.ofIntPairs(order, values, sourcePartitions), elapsed)
+      (Dataset.ofIntPairs(order, values, sourcePartitions), elapsed)
 
   private def sortQuery(rows: Int, filters: Int, nulls: Boolean): Built =
     val (data, encodeMs) = sortSource(rows, nulls)
@@ -409,17 +409,17 @@ object CrossEngineBench:
     )
 
   private def filterInts(
-      data: DistCollection[(Int, Int)],
+      data: Dataset[(Int, Int)],
       filters: Int,
-  ): DistCollection[(Int, Int)] =
+  ): Dataset[(Int, Int)] =
     val keyed = data.filterKeys((key: Int) => key % 3 != 0)
     if (filters == 1) then keyed
     else keyed.filterValues((value: Int) => value >= 0)
 
   private def filterLongs(
-      data: DistCollection[(Long, Long)],
+      data: Dataset[(Long, Long)],
       filters: Int,
-  ): DistCollection[(Long, Long)] =
+  ): Dataset[(Long, Long)] =
     val keyed = data.filterKeys((key: Long) => key % 3 != 0)
     if (filters == 1) then keyed
     else keyed.filterValues((value: Long) => value >= 0)
@@ -486,11 +486,11 @@ object CrossEngineBench:
    * warmup.
    */
   private def traceRefusal(plan: Plan[?]): Unit =
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(traceLowering = true))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(traceLowering = true))
     try
       val _ = PhysicalPlanner.lower(plan)
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   /**
    * Physical shape when [[PhysicalPlanner]] accepts `plan`. `None` is the row path, including a

@@ -8,8 +8,8 @@ import org.scalatest.BeforeAndAfter
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -32,12 +32,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 )
 class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
 
-  // Helper to create DistCollection from sequence
-  private val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] =
-    [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  // Helper to create Dataset from sequence
+  private val toDataset: [T] => (seq: Seq[T]) => Dataset[T] =
+    [T] => (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
 
   // Store original config to restore after tests
-  private var originalConf: ScarletConf = ScarletConf()
+  private var originalConf: EngineConfig = EngineConfig()
 
   // Test utility to capture strategy selections
   private val strategySelections = ListBuffer[Plan.JoinStrategy]()
@@ -47,7 +47,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   private var testDAGScheduler: DAGScheduler = scala.compiletime.uninitialized
 
   before {
-    originalConf = ScarletConf.get
+    originalConf = EngineConfig.get
     ScarletRuntime.get.shuffle.clear()
     ScarletRuntime.get.broadcast.clear()
     strategySelections.clear()
@@ -60,8 +60,8 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
     )
 
     // Set predictable configuration for testing
-    ScarletConf.set(
-      ScarletConf(
+    EngineConfig.set(
+      EngineConfig(
         defaultShufflePartitions = 4,
         broadcastJoinThreshold = 100L,
         enableSortMergeJoin = true,
@@ -70,7 +70,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   after {
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     ScarletRuntime.get.broadcast.clear()
     strategySelections.clear()
@@ -81,7 +81,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   "estimateShuffleSize" should "correctly calculate size of shuffle data" in {
     // Create test data and shuffle it
     val testData = Seq("a" -> 1, "b" -> 2, "c" -> 3, "d" -> 4, "e" -> 5)
-    val distCol = toDistCollection(testData)
+    val distCol = toDataset(testData)
 
     // Trigger a shuffle to get a ShuffleId
     val shuffled = distCol.repartition(2)
@@ -93,10 +93,10 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   "selectJoinStrategy" should "choose Broadcast for small datasets" in {
-    ScarletConf.set(ScarletConf.get.copy(broadcastJoinThreshold = 10L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastJoinThreshold = 10L))
 
-    val smallLeft = toDistCollection(Seq("a" -> 1, "b" -> 2)) // Size: 2 < 10
-    val smallRight = toDistCollection(Seq("a" -> 10, "c" -> 30)) // Size: 2 < 10
+    val smallLeft = toDataset(Seq("a" -> 1, "b" -> 2)) // Size: 2 < 10
+    val smallRight = toDataset(Seq("a" -> 10, "c" -> 30)) // Size: 2 < 10
 
     // Capture the strategy selection by using join and checking logs
     val strategyUsed = captureStrategyFromJoin(smallLeft, smallRight)
@@ -104,30 +104,30 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   it should "choose SortMerge for large datasets when enabled" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 2L, // Force non-broadcast
         enableSortMergeJoin = true,
       ),
     )
 
-    val largeLeft = toDistCollection((1 to 5).map(i => s"key$i" -> i)) // Size: 5 > 2
-    val largeRight = toDistCollection((1 to 4).map(i => s"key$i" -> i * 10)) // Size: 4 > 2
+    val largeLeft = toDataset((1 to 5).map(i => s"key$i" -> i)) // Size: 5 > 2
+    val largeRight = toDataset((1 to 4).map(i => s"key$i" -> i * 10)) // Size: 4 > 2
 
     val strategyUsed = captureStrategyFromJoin(largeLeft, largeRight)
     strategyUsed shouldBe Plan.JoinStrategy.SortMerge
   }
 
   it should "choose ShuffleHash when SortMerge is disabled" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 2L, // Force non-broadcast
         enableSortMergeJoin = false, // Force shuffle-hash
       ),
     )
 
-    val largeLeft = toDistCollection((1 to 5).map(i => s"key$i" -> i))
-    val largeRight = toDistCollection((1 to 4).map(i => s"key$i" -> i * 10))
+    val largeLeft = toDataset((1 to 5).map(i => s"key$i" -> i))
+    val largeRight = toDataset((1 to 4).map(i => s"key$i" -> i * 10))
 
     val strategyUsed = captureStrategyFromJoin(largeLeft, largeRight)
     strategyUsed shouldBe Plan.JoinStrategy.ShuffleHash
@@ -136,10 +136,10 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   // --- Strategy Implementation Verification Tests ---
 
   "Broadcast Join Strategy" should "actually use broadcast mechanism" in {
-    ScarletConf.set(ScarletConf.get.copy(broadcastJoinThreshold = 100L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastJoinThreshold = 100L))
 
-    val small = toDistCollection(Seq("a" -> 1, "b" -> 2))
-    val large = toDistCollection(Seq("a" -> 10, "b" -> 20, "c" -> 30))
+    val small = toDataset(Seq("a" -> 1, "b" -> 2))
+    val large = toDataset(Seq("a" -> 10, "b" -> 20, "c" -> 30))
 
     // Clear broadcast cache and verify strategy selection through logs
     ScarletRuntime.get.broadcast.clear()
@@ -155,15 +155,15 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   "Shuffle Hash Join Strategy" should "actually use shuffle mechanism" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L, // Force non-broadcast
         enableSortMergeJoin = false, // Force shuffle-hash
       ),
     )
 
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3))
-    val right = toDistCollection(Seq("a" -> 10, "b" -> 20, "c" -> 30))
+    val left = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3))
+    val right = toDataset(Seq("a" -> 10, "b" -> 20, "c" -> 30))
 
     // Clear shuffle cache
     ScarletRuntime.get.shuffle.clear()
@@ -179,15 +179,15 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   "Sort Merge Join Strategy" should "actually use sort mechanism" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L, // Force non-broadcast
         enableSortMergeJoin = true, // Force sort-merge
       ),
     )
 
-    val left = toDistCollection(Seq("c" -> 3, "a" -> 1, "b" -> 2)) // Unsorted
-    val right = toDistCollection(Seq("b" -> 20, "a" -> 10, "c" -> 30)) // Unsorted
+    val left = toDataset(Seq("c" -> 3, "a" -> 1, "b" -> 2)) // Unsorted
+    val right = toDataset(Seq("b" -> 20, "a" -> 10, "c" -> 30)) // Unsorted
 
     val result = left.join(right).collect().toSeq
 
@@ -202,20 +202,20 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   // --- Boundary Condition Tests ---
 
   "Strategy selection" should "handle exact threshold boundaries correctly" in {
-    ScarletConf.set(ScarletConf.get.copy(broadcastJoinThreshold = 3L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastJoinThreshold = 3L))
 
     // Test exactly at threshold
-    val atThreshold = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3)) // Size: exactly 3
-    val small = toDistCollection(Seq("a" -> 10, "b" -> 20)) // Size: 2
+    val atThreshold = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3)) // Size: exactly 3
+    val small = toDataset(Seq("a" -> 10, "b" -> 20)) // Size: 2
 
     val strategyAtThreshold = captureStrategyFromJoin(atThreshold, small)
     strategyAtThreshold shouldBe Plan.JoinStrategy.Broadcast // 3 <= 3, should broadcast
 
     // Test just over threshold
     val overThreshold =
-      toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3, "d" -> 4)) // Size: 4 > 3
-    ScarletConf.set(
-      ScarletConf.get.copy(
+      toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3, "d" -> 4)) // Size: 4 > 3
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 3L,
         enableSortMergeJoin = true,
       ),
@@ -229,8 +229,8 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   it should "handle empty datasets" in {
-    val empty = toDistCollection(Seq.empty[(String, Int)])
-    val nonEmpty = toDistCollection(Seq("a" -> 1, "b" -> 2))
+    val empty = toDataset(Seq.empty[(String, Int)])
+    val nonEmpty = toDataset(Seq("a" -> 1, "b" -> 2))
 
     // Empty joins should still select a strategy
     val result1 = empty.join(nonEmpty).collect().toSeq
@@ -243,17 +243,17 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   // --- Configuration Change Impact Tests ---
 
   "Strategy selection" should "respond to configuration changes" in {
-    val dataset1 = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3))
-    val dataset2 = toDistCollection(Seq("a" -> 10, "b" -> 20, "c" -> 30))
+    val dataset1 = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3))
+    val dataset2 = toDataset(Seq("a" -> 10, "b" -> 20, "c" -> 30))
 
     // Test with high threshold (should broadcast)
-    ScarletConf.set(ScarletConf.get.copy(broadcastJoinThreshold = 10L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastJoinThreshold = 10L))
     val strategy1 = captureStrategyFromJoin(dataset1, dataset2)
     strategy1 shouldBe Plan.JoinStrategy.Broadcast
 
     // Test with low threshold and sort-merge enabled (should sort-merge)
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L,
         enableSortMergeJoin = true,
       ),
@@ -262,8 +262,8 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
     strategy2 shouldBe Plan.JoinStrategy.SortMerge
 
     // Test with low threshold and sort-merge disabled (should shuffle-hash)
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L,
         enableSortMergeJoin = false,
       ),
@@ -276,10 +276,10 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
 
   "Strategy implementation tests" should "fail if broadcast join is not implemented" in {
     // This test will fail if someone removes the broadcast join implementation
-    ScarletConf.set(ScarletConf.get.copy(broadcastJoinThreshold = 100L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastJoinThreshold = 100L))
 
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 2))
-    val right = toDistCollection(Seq("a" -> 10, "b" -> 20))
+    val left = toDataset(Seq("a" -> 1, "b" -> 2))
+    val right = toDataset(Seq("a" -> 10, "b" -> 20))
 
     // If broadcast join is deleted, this should throw an exception or fail
     noException should be thrownBy {
@@ -292,15 +292,15 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   it should "fail if shuffle hash join is not implemented" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L,
         enableSortMergeJoin = false,
       ),
     )
 
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3))
-    val right = toDistCollection(Seq("a" -> 10, "b" -> 20, "c" -> 30))
+    val left = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3))
+    val right = toDataset(Seq("a" -> 10, "b" -> 20, "c" -> 30))
 
     // If shuffle hash join is deleted, this should fail
     noException should be thrownBy {
@@ -312,15 +312,15 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   }
 
   it should "fail if sort merge join is not implemented" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         broadcastJoinThreshold = 1L,
         enableSortMergeJoin = true,
       ),
     )
 
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3))
-    val right = toDistCollection(Seq("a" -> 10, "b" -> 20, "c" -> 30))
+    val left = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3))
+    val right = toDataset(Seq("a" -> 10, "b" -> 20, "c" -> 30))
 
     // If sort merge join is deleted, this should fail
     noException should be thrownBy {
@@ -334,8 +334,8 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   // --- Data Correctness Tests ---
 
   "All join strategies" should "produce identical results for the same input" in {
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4))
-    val right = toDistCollection(Seq("a" -> 10, "b" -> 20, "d" -> 40, "a" -> 50))
+    val left = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4))
+    val right = toDataset(Seq("a" -> 10, "b" -> 20, "d" -> 40, "a" -> 50))
 
     // Test all three strategies with same data
     val broadcastResult = left.broadcastJoin(right).collect().toSet
@@ -359,8 +359,8 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
   // --- Helper Methods ---
 
   private def captureStrategyFromJoin(
-      left: DistCollection[(String, Int)],
-      right: DistCollection[(String, Int)],
+      left: Dataset[(String, Int)],
+      right: Dataset[(String, Int)],
   ): Plan.JoinStrategy = {
     // Create a custom output stream to capture logs
     val originalOut = System.out
@@ -393,11 +393,11 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
         // Default fallback - check configuration to infer strategy
         val leftSize = left.collect().size
         val rightSize = right.collect().size
-        val threshold = ScarletConf.get.broadcastJoinThreshold
+        val threshold = EngineConfig.get.broadcastJoinThreshold
 
         if (leftSize <= threshold || rightSize <= threshold) {
           Plan.JoinStrategy.Broadcast
-        } else if (ScarletConf.get.enableSortMergeJoin) {
+        } else if (EngineConfig.get.enableSortMergeJoin) {
           Plan.JoinStrategy.SortMerge
         } else {
           Plan.JoinStrategy.ShuffleHash

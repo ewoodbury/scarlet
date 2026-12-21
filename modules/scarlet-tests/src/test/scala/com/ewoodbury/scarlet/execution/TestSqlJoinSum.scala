@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * `sum(left + right)` over an int-key inner join. Each case checks the SQL value against the pairs
@@ -41,16 +41,16 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       if leftKeys(l) == rightKeys(r)
     yield f(leftValues(l), rightValues(r))).sum
 
-  private def tables(left: Array[Int], right: Array[Int]): Map[String, DistCollection[WideRow]] =
+  private def tables(left: Array[Int], right: Array[Int]): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("k", leftKeys, leftKeyed),
           WideInput.nullableInts("v", left, leftValued),
         ),
         3,
       ),
-      "s" -> DistCollection.ofColumns(
+      "s" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("k", rightKeys, rightKeyed),
           WideInput.nullableInts("w", right, rightValued),
@@ -59,10 +59,10 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
 
-  private def value(sql: String, source: Map[String, DistCollection[WideRow]]): String =
+  private def value(sql: String, source: Map[String, Dataset[Row]]): String =
     Sql.run(sql, source) match
-      case SqlResult.Value(result, _) => result.toString
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Value(result, _) => result.toString
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   "an int join sum" should "add each side once per match on the other side" in {
     val source = tables(leftValues, rightValues)
@@ -101,7 +101,7 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "sum nothing when a side is empty or nothing matches" in {
     val none = Array.fill(rows)(false)
     val source = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("k", leftKeys, none),
           WideInput.nullableInts("v", leftValues, leftValued),
@@ -120,7 +120,7 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "leave an outer join on the staged rows" in {
     val source = tables(leftValues, rightValues).updated(
       "t",
-      DistCollection.ofColumns(
+      Dataset.ofColumns(
         Vector(
           WideInput.ints("k", leftKeys),
           WideInput.nullableInts("v", leftValues, leftValued),
@@ -142,14 +142,14 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "sum long sides in the long ring" in {
     val wide = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("k", leftKeys, leftKeyed),
           WideInput.nullableLongs("v", leftValues.map(v => v * 4000000000000L), leftValued),
         ),
         3,
       ),
-      "s" -> DistCollection.ofColumns(
+      "s" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("k", rightKeys, rightKeyed),
           WideInput.nullableLongs("w", rightValues.map(_.toLong), rightValued),
@@ -163,7 +163,7 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "not divide on a left row the join drops" in {
     val source = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 99)),
           WideInput.ints("v", Array(10, 20, 30)),
@@ -171,7 +171,7 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         ),
         2,
       ),
-      "s" -> DistCollection.ofColumns(
+      "s" -> Dataset.ofColumns(
         Vector(WideInput.ints("k", Array(1, 2, 2)), WideInput.ints("w", Array(1, 2, 3))),
         1,
       ),

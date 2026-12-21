@@ -34,7 +34,7 @@ private[scarlet] object TypedDistinct:
    */
   private def wide(source: Plan[?]): Option[Plan[?]] =
     // `Plan` is invariant. The cast only lets the wide reader look; it does not change the node.
-    val asWide = source.asInstanceOf[Plan[WideRow]]
+    val asWide = source.asInstanceOf[Plan[Row]]
     RelOf.fromWide(asWide).filter(lowerableWide).map { rel =>
       Plan.RelOp(Rel.Distinct(rel), PlanOf.sources(asWide))
     }

@@ -3,8 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{ConfLifecycle, NullIntPair, PhysicalPlanner, TypedActs}
@@ -21,7 +21,7 @@ class TestSortMergeJoin
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
 
   "sort-merge" should "match the row path on hits, duplicates, and extreme keys" in {
     agree(
@@ -43,8 +43,8 @@ class TestSortMergeJoin
   }
 
   it should "return no rows when either side is empty" in {
-    val emptyPairs = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val present = DistCollection.ofIntPairs(Array(1, -4), Array(2, 5), 2)
+    val emptyPairs = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val present = Dataset.ofIntPairs(Array(1, -4), Array(2, 5), 2)
     val noRows = Seq.empty[(Int, (Int, Int))]
 
     PhysicalPlanner.lower(emptyPairs.sortMergeJoin(present).plan) shouldBe defined
@@ -133,7 +133,7 @@ class TestSortMergeJoin
     val batchSize = 4
     val copies = 24
     copies should be > batchSize * 2
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -143,7 +143,7 @@ class TestSortMergeJoin
     )
     val left = (0 until copies).map(row => 11 -> row)
     val right = (0 until 6).map(row => 11 -> (100 + row))
-    val plan = DistCollection(left, 1).sortMergeJoin(DistCollection(right, 1)).plan
+    val plan = Dataset(left, 1).sortMergeJoin(Dataset(right, 1)).plan
     val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
 
     parts.length shouldBe 4
@@ -191,8 +191,8 @@ class TestSortMergeJoin
     actual shouldBe presentTriples(expected)
     nonDecreasing(Vector(joined))
 
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    val plan = DistCollection(left, 2).sortMergeJoin(DistCollection(right, 2)).plan
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    val plan = Dataset(left, 2).sortMergeJoin(Dataset(right, 2)).plan
     val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
     parts.length shouldBe 4
     nonDecreasing(parts)
@@ -205,9 +205,9 @@ class TestSortMergeJoin
   }
 
   it should "accept int sort-merge, string inner sort-merge, and string outer sort-merge" in {
-    val strings = DistCollection(Seq("a" -> 1), 1).sortMergeJoin(DistCollection(Seq("a" -> 2), 1))
-    val doubles = DistCollection(Seq(1.0 -> 1), 1).sortMergeJoin(DistCollection(Seq(1.0 -> 2), 1))
-    val pairs = DistCollection.ofIntPairs(Array(1), Array(2), 1).plan
+    val strings = Dataset(Seq("a" -> 1), 1).sortMergeJoin(Dataset(Seq("a" -> 2), 1))
+    val doubles = Dataset(Seq(1.0 -> 1), 1).sortMergeJoin(Dataset(Seq(1.0 -> 2), 1))
+    val pairs = Dataset.ofIntPairs(Array(1), Array(2), 1).plan
     val outers = Seq(
       TypedJoin.leftOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
       TypedJoin.rightOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
@@ -218,8 +218,8 @@ class TestSortMergeJoin
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
-    val stringLeft = DistCollection(Seq("a" -> 1), 1).plan
-    val stringRight = DistCollection(Seq("a" -> 2), 1).plan
+    val stringLeft = Dataset(Seq("a" -> 1), 1).plan
+    val stringRight = Dataset(Seq("a" -> 2), 1).plan
     val stringOuters = Seq(
       TypedJoin
         .leftOuter(stringLeft, stringRight, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
@@ -245,23 +245,23 @@ class TestSortMergeJoin
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     refuseOuter(
-      DistCollection(Seq(1.0 -> 1), 1).plan,
-      DistCollection(Seq(1.0 -> 2), 1).plan,
+      Dataset(Seq(1.0 -> 1), 1).plan,
+      Dataset(Seq(1.0 -> 2), 1).plan,
     )
     outers.zip(shapes).foreach { (plan, shape) =>
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     TypedActs.tryTake(strings.plan, 1).shouldBeEmpty
-    val hinted = DistCollection
+    val hinted = Dataset
       .ofIntPairs(Array(1), Array(2), 1)
-      .sortMergeJoin(DistCollection.ofIntPairs(Array(1), Array(3), 1))
+      .sortMergeJoin(Dataset.ofIntPairs(Array(1), Array(3), 1))
     TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
     PhysicalPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
-    val plain = DistCollection
+    val plain = Dataset
       .ofIntPairs(Array(1), Array(2), 1)
-      .join(DistCollection.ofIntPairs(Array(1), Array(3), 1))
+      .join(Dataset.ofIntPairs(Array(1), Array(3), 1))
     PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
       "BroadcastJoin(Scan, Scan)",
     )
@@ -289,33 +289,33 @@ class TestSortMergeJoin
       parts: Int,
   ): Seq[(Int, (Int, Int))] =
     ScarletRuntime.get.shuffle.clear()
-    DistCollection(left, parts).sortMergeJoin(DistCollection(right, parts)).collect().toSeq
+    Dataset(left, parts).sortMergeJoin(Dataset(right, parts)).collect().toSeq
 
   private def rowPairs(
       left: Seq[(Int, Int)],
       right: Seq[(Int, Int)],
       parts: Int = 2,
   ): Seq[(Int, (Int, Int))] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      DistCollection(left, parts).sortMergeJoin(DistCollection(right, parts)).collect().toSeq
+      Dataset(left, parts).sortMergeJoin(Dataset(right, parts)).collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def rowCollect(plan: Plan[(Int, (Int, Int))]): Seq[(Int, (Int, Int))] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      DistCollection(plan).collect().toSeq
+      Dataset(plan).collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
-  private def collect(collection: DistCollection[(Int, (Int, Int))]): Seq[(Int, (Int, Int))] =
+  private def collect(collection: Dataset[(Int, (Int, Int))]): Seq[(Int, (Int, Int))] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toSeq
 

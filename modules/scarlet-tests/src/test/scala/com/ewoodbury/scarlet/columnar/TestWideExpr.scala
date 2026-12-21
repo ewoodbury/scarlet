@@ -295,7 +295,7 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     }
   }
 
-  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
+  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     val rows = WideBatch.decode(batch, fields)
     val kind = Check.last(Check.first(rows).fields).kind

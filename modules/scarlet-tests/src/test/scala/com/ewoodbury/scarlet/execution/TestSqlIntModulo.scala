@@ -3,26 +3,25 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * #846 lets SQL int arithmetic that cannot throw wait for a reader, then writes `a - a / b * b`
  * for a literal `b` (|b| >= 2) as one remainder kernel that truncates toward zero like `%`. A
  * divide the fused kernel refuses — a per-row divisor, or a literal of 0, 1, or -1 — still runs
- * right away; only a zero divisor throws.
- * These four queries pin those edges from SQL: a negative remainder, literal divisors 1 and -1
- * with Int.MinValue, a per-row divide by zero that still fails, and a remainder used twice. Each
- * run matches the rows against the same query in plain Scala and pins that the columnar path
- * lowered and executed. Kernel choice is not visible from SQL output, so the remainder kernel
- * itself stays pinned by TestNarrowPipeline.
+ * right away; only a zero divisor throws. These four queries pin those edges from SQL: a negative
+ * remainder, literal divisors 1 and -1 with Int.MinValue, a per-row divide by zero that still
+ * fails, and a remainder used twice. Each run matches the rows against the same query in plain
+ * Scala and pins that the columnar path lowered and executed. Kernel choice is not visible from
+ * SQL output, so the remainder kernel itself stays pinned by TestNarrowPipeline.
  */
 class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
 
-  private def table(columns: WideInput*): Map[String, DistCollection[WideRow]] =
-    Map("t" -> DistCollection.ofColumns(columns.toVector, 2))
+  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
+    Map("t" -> Dataset.ofColumns(columns.toVector, 2))
 
   "a negative remainder" should "match plain Scala, truncating toward zero" in {
     val keys =
@@ -84,11 +83,11 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
    */
   private def columnarRows(
       sql: String,
-      source: Map[String, DistCollection[WideRow]],
+      source: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = true))
+    EngineConfig.set(base.copy(columnarExecution = true))
     Sql.run(sql, source) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         val sink = new CountingSink
         val rows = ColumnMetrics.withSink(sink) {
@@ -96,4 +95,4 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
         }
         (sink.batchCount > 0L || sink.fusedCount > 0L) shouldBe true
         rows
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")

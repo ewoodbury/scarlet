@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -129,51 +129,51 @@ object FoundationProfile:
 
   private def collectPairsLong(
       columnar: Boolean,
-      data: DistCollection[(Int, Long)],
+      data: Dataset[(Int, Long)],
   ): (Seq[(Int, Long)], Long) =
     collected(columnar, data)
 
   private def collectPairsInt(
       columnar: Boolean,
-      data: DistCollection[(Int, Int)],
+      data: Dataset[(Int, Int)],
   ): (Seq[(Int, Int)], Long) =
     collected(columnar, data)
 
   private def collectPairsString(
       columnar: Boolean,
-      data: DistCollection[(Int, String)],
+      data: Dataset[(Int, String)],
   ): (Seq[(Int, String)], Long) =
     collected(columnar, data)
 
-  private def collectInts(columnar: Boolean, data: DistCollection[Int]): (Seq[Int], Long) =
+  private def collectInts(columnar: Boolean, data: Dataset[Int]): (Seq[Int], Long) =
     collected(columnar, data)
 
-  private def collectLongs(columnar: Boolean, data: DistCollection[Long]): (Seq[Long], Long) =
+  private def collectLongs(columnar: Boolean, data: Dataset[Long]): (Seq[Long], Long) =
     collected(columnar, data)
 
-  private def collected[A](columnar: Boolean, data: DistCollection[A]): (Seq[A], Long) =
-    val previous = ScarletConf.get
+  private def collected[A](columnar: Boolean, data: Dataset[A]): (Seq[A], Long) =
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = columnar))
+      EngineConfig.set(previous.copy(columnarExecution = columnar))
       ScarletRuntime.get.shuffle.clear()
       ColumnMetrics.withSink(new CountingSink) {
         val rows = data.collect().toSeq
         (rows, ColumnMetrics.batchCount)
       }
-    finally ScarletConf.set(previous)
+    finally EngineConfig.set(previous)
 
-  private def intPairs(rows: Int): DistCollection[(Int, Int)] =
+  private def intPairs(rows: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
-    DistCollection.ofIntPairs(keys, values, 2)
+    Dataset.ofIntPairs(keys, values, 2)
 
-  private def ints(rows: Int): DistCollection[Int] =
-    DistCollection.ofInts(Array.tabulate(rows)(i => i + 1), 2)
+  private def ints(rows: Int): Dataset[Int] =
+    Dataset.ofInts(Array.tabulate(rows)(i => i + 1), 2)
 
-  private def widened(rows: Int): DistCollection[(Int, Long)] =
+  private def widened(rows: Int): Dataset[(Int, Long)] =
     intPairs(rows).mapValues[Int, Int, Long](value => value.toLong)
 
-  private def flatMapped(rows: Int): DistCollection[Int] =
+  private def flatMapped(rows: Int): Dataset[Int] =
     ints(rows)
       .filter(value => value % 2 == 0)
       .map(value => value * 2)

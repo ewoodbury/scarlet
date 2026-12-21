@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
@@ -78,9 +78,9 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
 
   private def checkPresent(
       strategy: Plan.JoinStrategy,
-      left: DistCollection[(Int, Long)],
-      right: DistCollection[(Int, Long)],
-      filtered: DistCollection[(Int, Long)],
+      left: Dataset[(Int, Long)],
+      right: Dataset[(Int, Long)],
+      filtered: Dataset[(Int, Long)],
       shapes: Shapes,
   ): Unit =
     val joined = inner(left, right, strategy)
@@ -101,8 +101,8 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
     same(filteredJoin)
 
   private def inner(
-      left: DistCollection[(Int, Long)],
-      right: DistCollection[(Int, Long)],
+      left: Dataset[(Int, Long)],
+      right: Dataset[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[?] = strategy match
     case Plan.JoinStrategy.Broadcast => left.broadcastJoin(right).plan
@@ -110,22 +110,22 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
     case Plan.JoinStrategy.ShuffleHash => left.shuffleHashJoin(right).plan
 
   private def leftOuter(
-      left: DistCollection[(Int, Long)],
-      right: DistCollection[(Int, Long)],
+      left: Dataset[(Int, Long)],
+      right: Dataset[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[?] =
     TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def rightOuter(
-      left: DistCollection[(Int, Long)],
-      right: DistCollection[(Int, Long)],
+      left: Dataset[(Int, Long)],
+      right: Dataset[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[?] =
     TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def fullOuter(
-      left: DistCollection[(Int, Long)],
-      right: DistCollection[(Int, Long)],
+      left: Dataset[(Int, Long)],
+      right: Dataset[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[?] =
     TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
@@ -133,7 +133,7 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
   private def same(plan: Plan[?]): Unit =
     // These plans do not share one result type. Collect only needs the plan tree.
     val columnarRows = seen(columnar(plan))
-    val rowRows = seen(row(DistCollection(plan.asInstanceOf[Plan[Any]]).collect().toList))
+    val rowRows = seen(row(Dataset(plan.asInstanceOf[Plan[Any]]).collect().toList))
     columnarRows shouldBe rowRows
 
   private final case class Shapes(

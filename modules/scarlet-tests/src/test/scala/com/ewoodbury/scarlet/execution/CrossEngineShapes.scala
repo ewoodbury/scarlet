@@ -1,17 +1,16 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /**
  * The cross-engine shapes that sit beside the original six.
  *
  * `filter-distinct` is `keys.distinct.count`. `filter-twogroup` is `countSumByKey`, the count and
- * the sum. `filter-topn` is `sortByIntValueDesc` on `(v desc, sk asc)` plus
- * `take`. `filter-keymod` maps the key with `mapIntKey` to `k % 100` and then `countByKey`. That
- * typed key map lowers. A generic `(Int, Int)` pair `map` of the same arithmetic lowers as
- * `Project` and then `countByKey`. `keyMod` stays `mapIntKey`.
- * `filter-joinagg` filters both int tables, joins on the key, groups by that key, and sums the
- * left value.
+ * the sum. `filter-topn` is `sortByIntValueDesc` on `(v desc, sk asc)` plus `take`.
+ * `filter-keymod` maps the key with `mapIntKey` to `k % 100` and then `countByKey`. That typed key
+ * map lowers. A generic `(Int, Int)` pair `map` of the same arithmetic lowers as `Project` and
+ * then `countByKey`. `keyMod` stays `mapIntKey`. `filter-joinagg` filters both int tables, joins
+ * on the key, groups by that key, and sums the left value.
  *
  * The checksum folds output columns left to right with `acc * 31 + field`, then sums those row
  * hashes. One column is the value. Two columns are `a * 31 + b`. Three columns are
@@ -22,22 +21,22 @@ object CrossEngineShapes:
   val topLimit: Int = 100
   private val bucket: Int = 100
 
-  def distinct(data: DistCollection[(Int, Int)]): DistCollection[Int] =
+  def distinct(data: Dataset[(Int, Int)]): Dataset[Int] =
     data.keys.distinct()
 
   /** Global order is `v` descending, then `sk` ascending. */
-  def sorted(data: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  def sorted(data: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     data.sortByIntValueDesc
 
   /**
-   * Count and sum by key. [[com.ewoodbury.scarlet.api.DistCollection.countSumByKey]] is the
-   * witness. A generic `groupByKey.map` of the same fold stays a grouped decode.
+   * Count and sum by key. [[com.ewoodbury.scarlet.api.Dataset.countSumByKey]] is the witness. A
+   * generic `groupByKey.map` of the same fold stays a grouped decode.
    */
-  def twoGroup(data: DistCollection[(Int, Int)]): DistCollection[(Int, Int, Long)] =
+  def twoGroup(data: Dataset[(Int, Int)]): Dataset[(Int, Int, Long)] =
     data.countSumByKey
 
-  /** `k % 100` changes the key. [[com.ewoodbury.scarlet.api.DistCollection.mapIntKey]] lowers. */
-  def keyMod(data: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  /** `k % 100` changes the key. [[com.ewoodbury.scarlet.api.Dataset.mapIntKey]] lowers. */
+  def keyMod(data: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     data.mapIntKey(key => key % bucket).countByKey
 
   /**
@@ -47,16 +46,15 @@ object CrossEngineShapes:
    * `value >= 0` and the right value keeps `value < 50`. Keys are `row % 1024`, so the group has
    * 682 keys. Each matching right row adds the left value once. `filters` is 1 or 2.
    *
-   * The group key is the join key. [[DistCollection.sumJoinLeft]] is the witness: the probe adds
-   * the left value and does not write the match columns. A generic `map` to `(Int, Long)` and
-   * `_ + _` is a hash aggregate of that project. The join under the project still writes the
-   * match columns.
+   * The group key is the join key. [[Dataset.sumJoinLeft]] is the witness: the probe adds the left
+   * value and does not write the match columns. A generic `map` to `(Int, Long)` and `_ + _` is a
+   * hash aggregate of that project. The join under the project still writes the match columns.
    */
   def joinAgg(
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
       filters: Int,
-  ): DistCollection[(Int, Long)] =
+  ): Dataset[(Int, Long)] =
     val filteredLeft = applyFilters(left, filters, (value: Int) => value >= 0)
     val filteredRight = applyFilters(right, filters, (value: Int) => value < 50)
     filteredLeft.join(filteredRight).sumJoinLeft
@@ -69,10 +67,10 @@ object CrossEngineShapes:
     rows.iterator.foldLeft(0L)((total, row) => total + row._1.toLong * 31L + row._2)
 
   private def applyFilters(
-      data: DistCollection[(Int, Int)],
+      data: Dataset[(Int, Int)],
       filters: Int,
       keepValue: Int => Boolean,
-  ): DistCollection[(Int, Int)] =
+  ): Dataset[(Int, Int)] =
     val keyed = data.filterKeys((key: Int) => key % 3 != 0)
     if (filters == 1) then keyed else keyed.filterValues(keepValue)
 

@@ -5,7 +5,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -17,8 +17,8 @@ private[sql] object SqlWith:
 
   def bind(
       select: Select,
-      tables: Map[String, DistCollection[WideRow]],
-  ): Map[String, DistCollection[WideRow]] =
+      tables: Map[String, Dataset[Row]],
+  ): Map[String, Dataset[Row]] =
     val items = select.getWithItemsList
     if items == null || items.isEmpty then tables
     else if items.size > 1 && items.asScala.exists(_.isRecursive) then
@@ -42,8 +42,8 @@ private[sql] object SqlWith:
 
   private def rowsOf(
       item: WithItem[?],
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val rows = body(item, tables)
     val aliases =
       Option(item.getWithItemList).map(_.asScala.toVector).getOrElse(Vector.empty[SelectItem[?]])
@@ -60,17 +60,17 @@ private[sql] object SqlWith:
 
   private def body(
       item: WithItem[?],
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val select = item.getSelect
     if select == null then SqlConvert.unsupported(item)
     rowsOfSelect(select, tables, item)
 
   private def rowsOfSelect(
       select: ParenthesedSelect,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       node: WithItem[?],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val inner = select.getPlainSelect
     val nested = select.getSelect
     val result =
@@ -81,8 +81,8 @@ private[sql] object SqlWith:
           case plain: PlainSelect => SqlConvert.convert(plain, tables, explainOnly = false)
           case other => SqlConvert.unsupported(other)
     result match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
 
   private def aliasName(item: SelectItem[?], node: WithItem[?]): String =
     val alias = item.getAlias

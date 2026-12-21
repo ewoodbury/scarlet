@@ -8,8 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -29,12 +29,12 @@ class TestLoweringTrace
     "lowering refused node=MapOp kind=none lowering=PhysicalPlanner"
 
   "lowering trace" should "print one line for a refused plan and none for a plan that lowers" in {
-    val kept = DistCollection(Seq(1, 2, 3, 4), 2).filter(_ > 1).plan
-    val sorted = DistCollection(Seq(1 -> 2, 3 -> 4), 1)
+    val kept = Dataset(Seq(1, 2, 3, 4), 2).filter(_ > 1).plan
+    val sorted = Dataset(Seq(1 -> 2, 3 -> 4), 1)
       .reduceByKey[Int, Int](_ + _)
       .sortByIntKey
       .plan
-    val widened = DistCollection(Seq(1, 2, 3), 1).map(_.toLong).plan
+    val widened = Dataset(Seq(1, 2, 3), 1).map(_.toLong).plan
     val offKept = withFlag(false)(values(kept))
 
     withFlag(false)(PhysicalPlanner.lower(sorted)).shouldBeEmpty
@@ -54,8 +54,8 @@ class TestLoweringTrace
       val _ = PhysicalPlanner.lower(widened)
     }) shouldBe Vector(mapLine)
 
-    val left = DistCollection(Seq("a" -> 1), 1).plan
-    val right = DistCollection(Seq("b" -> 2), 1).plan
+    val left = Dataset(Seq("a" -> 1), 1).plan
+    val right = Dataset(Seq("b" -> 2), 1).plan
     val outer = TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     val outerLines = withFlag(true)(traceLines { val _ = PhysicalPlanner.lower(outer) })
     outerLines shouldBe Vector.empty[String]
@@ -68,17 +68,17 @@ class TestLoweringTrace
   }
 
   it should "stay quiet when columnar execution is off" in {
-    val kept = DistCollection(Seq(1, 2, 3), 1).filter(_ > 0).plan
-    ScarletConf.set(originalConf.copy(columnarExecution = false, traceLowering = true))
+    val kept = Dataset(Seq(1, 2, 3), 1).filter(_ > 0).plan
+    EngineConfig.set(originalConf.copy(columnarExecution = false, traceLowering = true))
     traceLines { val _ = PhysicalPlanner.lower(kept) } shouldBe Vector.empty[String]
     PhysicalPlanner.lower(kept).shouldBeEmpty
   }
 
   private def withFlag[A](enabled: Boolean)(body: => A): A =
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarExecution = true, traceLowering = enabled))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarExecution = true, traceLowering = enabled))
     try body
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private def values[A](plan: Plan[A]): Option[List[A]] =
     TypedActs.tryRun(plan).map(_.flatMap(_.data).toList)

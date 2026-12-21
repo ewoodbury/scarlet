@@ -13,7 +13,7 @@ import net.sf.jsqlparser.expression.{
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -224,10 +224,10 @@ private object MinMatch:
   /** The join drops the first key. A second key is the first column that remains. */
   private def secondKey(
       frame: SqlConvert.Frame,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       outerKeys: Vector[Int],
       width: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     outerKeys.lift(1) match
       case None => rows
       case Some(outerKey) =>
@@ -244,7 +244,7 @@ private object MinMatch:
       measureOrdinal: Int,
       aggregate: String,
       coefficient: Option[Double],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val grouped = groupedRows(filtered, keys, measureOrdinal, aggregate)
     val (computed, ordinal) =
       if aggregate == "avg" then averaged(grouped)
@@ -266,7 +266,7 @@ private object MinMatch:
       keys: Vector[Int],
       measureOrdinal: Int,
       aggregate: String,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val kind = SqlConvert.kindAt(filtered, measureOrdinal)
     if aggregate == "avg" || decimalKind(kind) || temporalKind(kind) then
       val measures = aggregate match
@@ -282,7 +282,7 @@ private object MinMatch:
         case Vector(key, second) => filtered.rows.groupColumns(key, second, measureOrdinal)
         case _ => refuse()
 
-  private def averaged(grouped: DistCollection[WideRow]): (DistCollection[WideRow], Int) =
+  private def averaged(grouped: Dataset[Row]): (Dataset[Row], Int) =
     val sumAt = ordinalNamed(grouped, "sum")
     val presentAt = ordinalNamed(grouped, "present")
     val sumKind = SqlConvert.fieldsOf(grouped).lift(sumAt).map(_.kind)
@@ -300,21 +300,21 @@ private object MinMatch:
         (divided, widthOf(divided) - 1)
 
   private def multiply(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       ordinal: Int,
       factor: Double,
-  ): (DistCollection[WideRow], Int) =
+  ): (Dataset[Row], Int) =
     val withFactor = rows.compute(ColumnExpr.Lit(ColumnLiteral.Float64(factor)), "factor")
     val factorAt = widthOf(withFactor) - 1
     val scaled = withFactor.compute(ColumnExpr.Mul(ordinal, factorAt), "scaled")
     (scaled, widthOf(scaled) - 1)
 
-  private def ordinalNamed(rows: DistCollection[WideRow], name: String): Int =
+  private def ordinalNamed(rows: Dataset[Row], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
     if found < 0 then throw ScarletFailure.classified(s"a group did not emit $name")
     else found
 
-  private def widthOf(rows: DistCollection[WideRow]): Int = SqlConvert.fieldsOf(rows).size
+  private def widthOf(rows: Dataset[Row]): Int = SqlConvert.fieldsOf(rows).size
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)

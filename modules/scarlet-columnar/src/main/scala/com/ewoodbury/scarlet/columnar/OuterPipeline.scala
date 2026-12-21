@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Outer joins of one key kind's `(key, value)` pairs. [[LongOuterPipeline]] and
@@ -263,7 +263,7 @@ private[scarlet] abstract class OuterPipeline:
   )(join: (ColumnBatch, ColumnBatch) => ColumnBatch): Vector[ColumnBatch] =
     val leftBuckets = exchange(left, numPartitions, parallelism, batchSize, carryLeft)
     val rightBuckets = exchange(right, numPartitions, parallelism, batchSize, carryRight)
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     MorselScheduler.map(leftBuckets, parallelism) { (part, leftBatch) =>
       val rightBatch = ColumnBatches.bucketAt(rightBuckets, part)
       // Spill off does not read the estimate; a string side would sum its dictionary.

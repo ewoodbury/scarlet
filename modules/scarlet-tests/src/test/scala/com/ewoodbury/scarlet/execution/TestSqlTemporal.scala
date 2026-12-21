@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * SQL over DATE and TIMESTAMP columns: literals fold to the temporal kinds beside those columns,
@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
-  private val events: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val events: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 1, 2, 2, 3)),
       WideInput.nullableDates("d", Array(5, -2, 4, 0, 7), Array(true, true, true, false, true)),
@@ -29,7 +29,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val legacy: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val legacy: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3)),
       WideInput.ints("day", Array(5, 4, 7)),
@@ -38,7 +38,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val pairs: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k2", Array(1, 2, 3)),
       WideInput.dates("d2", Array(5, 4, 7)),
@@ -47,7 +47,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val castTable: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val castTable: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableStrings(
@@ -69,7 +69,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map("events" -> events, "legacy" -> legacy, "pairs" -> pairs, "castTable" -> castTable)
 
   "a date literal beside a date column" should "compare in days" in {
@@ -516,8 +516,8 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def scalarValue(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Long =
     Sql.run(sql, input) match
-      case SqlResult.Value(value, _) => value
-      case SqlResult.Rows(_) => fail("expected a scalar")
+      case QueryResult.Value(value, _) => value
+      case QueryResult.Rows(_) => fail("expected a scalar")

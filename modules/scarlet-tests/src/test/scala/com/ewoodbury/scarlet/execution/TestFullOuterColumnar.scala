@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -87,7 +87,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
         Seq(pair(Some(4), Some(40))),
       ),
     )
-    val probe = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
+    val probe = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
     val plan = TypedJoin.fullOuter(probe, build, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     val columnar = canonical(collect(plan, columnar = true))
     columnar should contain theSameElementsAs Seq(
@@ -99,12 +99,12 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
 
     val emptyBuild = TypedJoin.fullOuter(
       source(Seq(Seq(pair(Some(1), Some(10))), Seq(pair(None, Some(3))))),
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
     val bothEmpty = TypedJoin.fullOuter(
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 3).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs Seq(
@@ -119,8 +119,8 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "follow the left input's partition count" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
-    val right = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
+    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
+    val right = Dataset.ofIntPairs(Array(1), Array(10), 2).plan
     val plan = TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
@@ -136,7 +136,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       Vector(probe),
       Vector(build),
       parallelism = 1,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     val rows = parts.flatMap(validityRows)
     rows.find(_.key.contains(1)).getOrElse(fail("missing matched row")) shouldBe ValidityRow(
@@ -194,7 +194,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       Vector.empty,
       Vector(build),
       parallelism = 4,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     val rows = parts.flatMap(validityRows)
     rows should contain theSameElementsAs Seq(
@@ -240,7 +240,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       probe,
       build,
       parallelism = 4,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     val decoded = parts.flatMap(batch => canonical(BatchCodec.decodeOuter(batch, AbsentSide.Both)))
     decoded should contain theSameElementsAs Seq(
@@ -267,7 +267,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
     Seq(nullProbe, nullBuild).foreach { plan =>
-      ScarletConf.set(runningConf)
+      EngineConfig.set(runningConf)
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastFullOuter(Scan, Scan)")
       TypedActs.tryRun(plan).isDefined shouldBe true
       agree(collect(plan, columnar = true), collect(plan, columnar = false))
@@ -416,7 +416,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "emit every build row when a shuffled probe is empty" in {
-    val probe = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val probe = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val build = source(
       Seq(
         Seq(pair(Some(1), Some(100))),
@@ -446,12 +446,12 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
           Seq.empty[(Int, Int)],
         ),
       ),
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
     )
     val bothEmpty = TypedJoin.fullOuter(
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
       TypedJoin.hint(None),
     )
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs Seq(
@@ -489,7 +489,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       TypedJoin.hint(None),
     )
     Seq(nullProbe, nullBuild).foreach { plan =>
-      ScarletConf.set(runningConf)
+      EngineConfig.set(runningConf)
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
         "HashFullOuter(Exchange(Scan), Exchange(Scan))",
       )
@@ -506,7 +506,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val present = BatchCodec.intPairs(Seq((1, 10), (3, 30)))
     val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec
       .nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
-    val budget = ScarletConf.get.broadcastBuildBudgetBytes
+    val budget = EngineConfig.get.broadcastBuildBudgetBytes
     val broadcast = ColumnPipeline.broadcastFullOuterJoin(
       Vector(probe),
       Vector(build),
@@ -603,15 +603,15 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "lower sort-merge and match the row path" in {
-    val left = DistCollection(Seq(1 -> 10), 2).plan
-    val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
+    val left = Dataset(Seq(1 -> 10), 2).plan
+    val right = Dataset(Seq(1 -> 20, 2 -> 30), 1).plan
     val sortMerge =
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     PhysicalPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
     sameRows(collect(sortMerge, columnar = true), collect(sortMerge, columnar = false))
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     PhysicalPlanner.lower(
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
     ) match
@@ -646,7 +646,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
     val plan =
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashFullOuter(Exchange(Scan), Exchange(Scan))",
     )
@@ -666,7 +666,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val budget = SortMergeRuns.retainedBytes(2) + SortMergeRuns.retainedBytes(1)
     SortMergeRuns.retainedBytes(4) + SortMergeRuns.retainedBytes(3) should be > budget
 
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     SortMergeRuns.resetForTest()
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail("sort-merge full outer did not lower"))
@@ -676,7 +676,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val row = canonical(collect(plan, columnar = false))
     memory should contain theSameElementsAs row
     assertFullShape(memory)
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     val fromBits = assertOuterBits(plan, AbsentSide.Both, memory)
     assertFullShape(fromBits)
     SortMergeRuns.filesWrittenForTest shouldBe 0L
@@ -715,7 +715,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val plan = TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     val budget = SortMergeRuns.retainedBytes(1)
     SortMergeRuns.retainedBytes(1) + SortMergeRuns.retainedBytes(1) should be > budget
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     val rows = canonical(collect(plan, columnar = true))
     rows should contain theSameElementsAs canonical(collect(plan, columnar = false))
     copies(rows, (None, Some(4), None)) shouldBe 2
@@ -732,7 +732,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "emit every row of the other side when one side is empty" in {
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val left = source(Seq(spreadKeys(100, 7)))
     val right = source(Seq(spreadKeys(500, 9)))
     val budget = SortMergeRuns.retainedBytes(1)
@@ -744,7 +744,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val both =
       TypedJoin.fullOuter(noRows, noRows, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
 
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     val keptRight = canonical(collect(emptyLeft, columnar = true))
     keptRight should contain theSameElementsAs canonical(collect(emptyLeft, columnar = false))
     keptRight.count(_._1.isEmpty) shouldBe 1
@@ -875,9 +875,9 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       withClue(s"$label: ") {
         val sink = new CountingSink
         ColumnMetrics.withSink(sink) {
-          ScarletConf.set(runningConf)
+          EngineConfig.set(runningConf)
           ScarletRuntime.get.shuffle.clear()
-          val _ = DistCollection(plan).collect()
+          val _ = Dataset(plan).collect()
         }
         val (batches, visits) = expected(label)
         sink.batchCount shouldBe batches
@@ -927,14 +927,14 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       case (_, (_: Option[?], _: Option[?])) => succeed
       case other => fail(s"full outer decode shape: $other")
 
-  override protected def runningConf: ScarletConf =
+  override protected def runningConf: EngineConfig =
     originalConf.copy(
       columnarExecution = true,
       defaultShufflePartitions = 4,
       threadPoolSize = 4,
     )
 
-  override protected def spillConf: ScarletConf = runningConf
+  override protected def spillConf: EngineConfig = runningConf
 
   private def matchesRow(
       label: String,
@@ -943,7 +943,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       rightParts: Seq[Seq[(Int, Int)]],
   ): Seq[(Option[Int], Option[Int], Option[Int])] =
     withClue(s"$label: ") {
-      ScarletConf.set(runningConf)
+      EngineConfig.set(runningConf)
       val plan =
         TypedJoin.fullOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
       val shape = strategy match
@@ -959,7 +959,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     }
 
   private def published(plan: Plan[?]): (Vector[ColumnBatch], AbsentSide) =
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
     RunColumns.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)

@@ -101,7 +101,7 @@ private[execution] object JoinedSum:
   private def sideSource(
       side: Plan[?],
       lowerChild: Plan[?] => Option[PhysicalOp],
-  ): Option[Plan.Source[WideRow]] =
+  ): Option[Plan.Source[Row]] =
     val unboxed =
       try
         lowerChild(side)
@@ -119,7 +119,7 @@ private[execution] object JoinedSum:
       case _ =>
         Some(Plan.Source(runParts(executeSide(side)), Plan.SourceDescriptor.Columns))
 
-  private def runParts(run: Seq[Partition[?]]): Seq[Partition[WideRow]] =
+  private def runParts(run: Seq[Partition[?]]): Seq[Partition[Row]] =
     if run.isEmpty then Seq(Partition(emptyPairColumns))
     else run.map(part => Partition(pairColumnsData(part.data)))
 
@@ -270,7 +270,7 @@ private[execution] object JoinedSum:
   def take(op: PhysicalOp, query: QueryContext, n: Int): Seq[(Int, Long)] =
     partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toVector
 
-  private def decodeRow(row: WideRow): (Int, Long) =
+  private def decodeRow(row: Row): (Int, Long) =
     (row.cells.lift(0), row.cells.lift(2)) match
       case (Some(Cell.Int32(key)), Some(Cell.Int64(sum))) => (key, sum)
       case (Some(Cell.Int32(key)), Some(Cell.Null)) => (key, 0L)

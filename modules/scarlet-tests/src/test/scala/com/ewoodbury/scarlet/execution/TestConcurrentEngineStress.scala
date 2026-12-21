@@ -9,13 +9,13 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{DistCollection, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.columnar.SpillStore
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
-import com.ewoodbury.scarlet.javaapi.{JavaEngine, JavaRow, JavaTable}
+import com.ewoodbury.scarlet.javaapi.{Row as JavaRow, ScarletEngine as JavaEngine, Table}
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Stress on one shared `ScarletEngine`: eight threads run SQL, typed, wide, and file-read
@@ -29,14 +29,14 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "eight threads running SQL, typed, wide, and file reads on one shared engine" should
@@ -58,7 +58,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         )
         val parquetPath = dir.resolve("data.parquet")
         ParquetWriter.write(
-          DistCollection.ofColumns(
+          Dataset.ofColumns(
             Vector(
               WideInput.ints("id", Array(1, 2, 3)),
               WideInput.strings("name", Array("ada", "bob", "cleo")),
@@ -75,11 +75,11 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
           val scalarSql = "select sum(amount) from sales"
           val rowsSql = "select id, amount from sales where amount > 15"
           val scalarBaseline = Sql.run(engine, scalarSql, tables) match
-            case SqlResult.Value(total, _) => total
-            case SqlResult.Rows(_) => fail("expected a scalar result")
+            case QueryResult.Value(total, _) => total
+            case QueryResult.Rows(_) => fail("expected a scalar result")
           val rowsBaseline = Sql.run(engine, rowsSql, tables) match
-            case SqlResult.Rows(rows) => digest(engine.scoped(rows.collect()))
-            case SqlResult.Value(_, _) => fail("expected row results")
+            case QueryResult.Rows(rows) => digest(engine.scoped(rows.collect()))
+            case QueryResult.Value(_, _) => fail("expected row results")
           val typedBaseline = engine.collect(numbers).toSeq.sorted
           val wideBaseline = digest(grouped.collect())
           val countBaseline = engine.count(numbers)
@@ -104,13 +104,13 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
                     (worker + round) % 9 match
                       case 0 =>
                         Sql.run(engine, scalarSql, tables) match
-                          case SqlResult.Value(total, _) => total shouldBe scalarBaseline
-                          case SqlResult.Rows(_) => fail("expected a scalar result")
+                          case QueryResult.Value(total, _) => total shouldBe scalarBaseline
+                          case QueryResult.Rows(_) => fail("expected a scalar result")
                       case 1 =>
                         Sql.run(engine, rowsSql, tables) match
-                          case SqlResult.Rows(rows) =>
+                          case QueryResult.Rows(rows) =>
                             digest(engine.scoped(rows.collect())) shouldBe rowsBaseline
-                          case SqlResult.Value(_, _) => fail("expected row results")
+                          case QueryResult.Value(_, _) => fail("expected row results")
                       case 2 => engine.collect(numbers).toSeq.sorted shouldBe typedBaseline
                       case 3 => digest(grouped.collect()) shouldBe wideBaseline
                       case 4 => engine.count(numbers) shouldBe countBaseline
@@ -145,28 +145,28 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
     "match the non-spill baseline and each report its own spill" in {
       withTempDir("scarlet-concurrent-spill") { dir =>
         val groups = Vector(
-          DistCollection.ofColumns(
+          Dataset.ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 1, 2, 2)),
               WideInput.ints("v", Array(10, 20, 30, 40)),
             ),
             2,
           ),
-          DistCollection.ofColumns(
+          Dataset.ofColumns(
             Vector(
               WideInput.ints("k", Array(3, 3, 4, 4, 5)),
               WideInput.ints("v", Array(50, 60, 70, 80, 90)),
             ),
             2,
           ),
-          DistCollection.ofColumns(
+          Dataset.ofColumns(
             Vector(
               WideInput.ints("k", Array(7, 7, 8, 8, 9, 9)),
               WideInput.ints("v", Array(70, 80, 90, 100, 110, 120)),
             ),
             2,
           ),
-          DistCollection.ofColumns(
+          Dataset.ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7)),
               WideInput.ints("v", Array(5, 4, 3, 2, 1, 0, 9)),
@@ -184,7 +184,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
 
         val slots: Array[AtomicReference[ExecutionMetrics]] =
           Array.fill(groups.size)(new AtomicReference[ExecutionMetrics]())
-        ScarletConf.set(spillConf(dir))
+        EngineConfig.set(spillConf(dir))
         val pool = Executors.newFixedThreadPool(groups.size)
         try
           val futures = groups.zip(baselines).zip(slots).map { case ((group, baseline), slot) =>
@@ -213,7 +213,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
           SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
         finally
           pool.shutdownNow()
-          ScarletConf.set(originalConf)
+          EngineConfig.set(originalConf)
       }
     }
 
@@ -223,7 +223,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       val tables = salesTables
       val started = new CountDownLatch(1)
       val release = new CountDownLatch(1)
-      val slow = DistCollection(Seq(1, 2, 3, 4), 2).map { value =>
+      val slow = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
         val _ = started.countDown()
         val _ = release.await(60L, TimeUnit.SECONDS)
         value
@@ -247,8 +247,8 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         val collectJob: Callable[Seq[Int]] = () => engine.collect(numbers).toSeq.sorted
         val sqlJob: Callable[Long] = () =>
           Sql.run(engine, "select count(*) from sales", tables) match
-            case SqlResult.Value(total, _) => total
-            case SqlResult.Rows(_) => fail("expected a scalar result")
+            case QueryResult.Value(total, _) => total
+            case QueryResult.Rows(_) => fail("expected a scalar result")
         val countFuture = pool.submit(countJob)
         val collectFuture = pool.submit(collectJob)
         val sqlFuture = pool.submit(sqlJob)
@@ -272,7 +272,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
   "concurrent measured actions of different shapes" should
     "keep query ids, row counts, and spill counters separate" in {
       withTempDir("scarlet-concurrent-metrics") { dir =>
-        val spillingA = DistCollection
+        val spillingA = Dataset
           .ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -281,7 +281,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
             2,
           )
           .groupColumns(0, 1)
-        val spillingB = DistCollection
+        val spillingB = Dataset
           .ofColumns(
             Vector(
               WideInput.ints("k", Array(5, 5, 6, 6, 7)),
@@ -305,7 +305,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         val slotB = new AtomicReference[ExecutionMetrics]()
         val slotPlain = new AtomicReference[ExecutionMetrics]()
         val slotCount = new AtomicReference[ExecutionMetrics]()
-        ScarletConf.set(spillConf(dir))
+        EngineConfig.set(spillConf(dir))
         val pool = Executors.newFixedThreadPool(4)
         try
           val jobA: Runnable = () =>
@@ -362,14 +362,14 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
           SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
         finally
           pool.shutdownNow()
-          ScarletConf.set(originalConf)
+          EngineConfig.set(originalConf)
       }
     }
 
   "the Java facade on one shared engine" should
     "run concurrent counts and collects that match the baseline" in {
       val engine = JavaEngine.create(4)
-      val table = JavaTable
+      val table = Table
         .builder()
         .int32("n", Array(3, 1, 4, 1, 5))
         .utf8("s", Array("a", "b", "c", "d", "e"))
@@ -404,11 +404,11 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         engine.close()
     }
 
-  private def numbers: DistCollection[Int] =
-    DistCollection(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
+  private def numbers: Dataset[Int] =
+    Dataset(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
 
-  private def widePairs: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def widePairs: Dataset[CoreRow] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2)),
         WideInput.ints("v", Array(10, 20, 30, 40)),
@@ -416,11 +416,11 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       2,
     )
 
-  private def grouped: DistCollection[WideRow] = widePairs.groupColumns(0, 1)
+  private def grouped: Dataset[CoreRow] = widePairs.groupColumns(0, 1)
 
-  private def salesTables: Map[String, DistCollection[WideRow]] =
+  private def salesTables: Map[String, Dataset[CoreRow]] =
     Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),
@@ -429,7 +429,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       ),
     )
 
-  private def baseConf: ScarletConf =
+  private def baseConf: EngineConfig =
     originalConf.copy(
       columnarExecution = true,
       columnarBatchSize = 64,
@@ -438,7 +438,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       spillEnabled = false,
     )
 
-  private def spillConf(dir: Path): ScarletConf =
+  private def spillConf(dir: Path): EngineConfig =
     originalConf.copy(
       columnarExecution = true,
       columnarBatchSize = 1024,
@@ -452,7 +452,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       spillFanIn = 8,
     )
 
-  private def digest(rows: Iterable[WideRow]): Vector[String] =
+  private def digest(rows: Iterable[CoreRow]): Vector[String] =
     rows.map(row => row.cells.map(cellText).mkString(",")).toVector.sorted
 
   private def cellText(cell: Cell): String =

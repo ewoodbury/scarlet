@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel}
 
 /**
  * Count, sum, and take go through [[ColumnarQuery]]. A hand-built int filter tree counts the
@@ -22,7 +22,7 @@ class TestColumnarQuery
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
     Executor.resetForTest()
 
   "columnar actions" should "count and sum a filtered int column through the entry" in {
@@ -40,12 +40,12 @@ class TestColumnarQuery
 
   it should "take the top 100 of an int value sort through the entry" in {
     val pairs = (0 until 200).map(index => (index, (index * 13) % 50))
-    val sorted = DistCollection(pairs, 4).sortByIntValueDesc
+    val sorted = Dataset(pairs, 4).sortByIntValueDesc
     val taken = sorted.take(100)
 
     Executor.runsForTest should be > 0
     taken should have length 100
-    ScarletConf.set(originalConf.copy(columnarExecution = false, spillEnabled = false))
+    EngineConfig.set(originalConf.copy(columnarExecution = false, spillEnabled = false))
     sorted.take(100) shouldBe taken
   }
 
@@ -79,5 +79,5 @@ class TestColumnarQuery
     Executor.runsForTest shouldBe 0
   }
 
-  private def ints: DistCollection[Int] =
-    DistCollection.ofInts(rows, 2)
+  private def ints: Dataset[Int] =
+    Dataset.ofInts(rows, 2)

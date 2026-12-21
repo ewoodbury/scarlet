@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -26,12 +26,12 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(running)
+    EngineConfig.set(running)
 
   "numeric folds" should "match the row action and interpret" in {
-    val ints = DistCollection(Seq(1, -2, 3, 0, 4), 2)
-    val longs = DistCollection(Seq(1L, -2L, 3L, 0L, 8L), 2)
-    val doubles = DistCollection(Seq(1.0, -2.0, 3.0, 0.0, 8.0), 2)
+    val ints = Dataset(Seq(1, -2, 3, 0, 4), 2)
+    val longs = Dataset(Seq(1L, -2L, 3L, 0L, 8L), 2)
+    val doubles = Dataset(Seq(1.0, -2.0, 3.0, 0.0, 8.0), 2)
 
     agreeInt("int scan", ints, "Scan")
     agreeLong("long scan", longs, "Scan")
@@ -61,7 +61,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "string folds" should "agree on an empty string, a null cell, and contradicted literals" in {
     val rows = texts()
-    val source = DistCollection(rows, 1)
+    val source = Dataset(rows, 1)
 
     agreeTexts("empty string", source.filterStringIn(""), Seq("", ""))
     val calls = new AtomicInteger
@@ -93,7 +93,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   "a boolean chain" should "match the row count and interpret" in {
-    val flags = DistCollection(Seq(true, false, true, false), 1)
+    val flags = Dataset(Seq(true, false, true, false), 1)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value)
@@ -102,7 +102,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "grouped sum" should "match the row action for filters, a pair map, and null components" in {
     val rows = Seq(1 -> 4, 1 -> 5, 2 -> 6, 1 -> 1)
-    val source = DistCollection(rows, 2)
+    val source = Dataset(rows, 2)
 
     agreeGrouped("duplicate keys", source)
     agreeGrouped("filter", source.filter { case (key, value) => key == 1 && value > 1 })
@@ -115,7 +115,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     ran.flatMap(_.data).toList shouldBe row(mapped.collect()).toList
     agreeGrouped("pair map", mapped)
 
-    val projected = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), 2)
+    val projected = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), 2)
     agreeInt(
       "two value filters",
       projected.filterValues[Int, Int](_ > 0).filterValues[Int, Int](_ % 2 == 0).values,
@@ -153,7 +153,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       erased(Some(-1), Some(8)),
       erased(Some(3), None),
     )
-    val source = DistCollection(rows, 1)
+    val source = Dataset(rows, 1)
     val byKey = source.filterKeys[Int, Int](_ > 0)
     val byValue = source.filterValues[Int, Int](_ > 4)
     val byRow = source.filter { case (key, value) => key > 0 && value > 0 }
@@ -169,21 +169,21 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   it should "skip the key predicate when the other ordinal is null" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val nullKey = DistCollection(
+    val nullKey = Dataset(
       Seq(erased(None, Some(9)), erased(Some(1), Some(2)), erased(None, None)),
       1,
     ).filterKeys { (key: Int) =>
       keyCalls.incrementAndGet()
       key > 0
     }
-    val nullValue = DistCollection(
+    val nullValue = Dataset(
       Seq(erased(Some(4), None), erased(Some(2), Some(5))),
       1,
     ).filterValues { (value: Int) =>
       valueCalls.incrementAndGet()
       value > 0
     }
-    val otherOrdinal = DistCollection(
+    val otherOrdinal = Dataset(
       Seq(erased(Some(4), None), erased(Some(2), Some(5))),
       1,
     ).filterKeys { (key: Int) =>
@@ -199,10 +199,10 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     TypedActs.tryGroupedSum(otherOrdinal.plan) shouldBe Some(5L)
   }
 
-  private def plus(source: DistCollection[Int], steps: Int): DistCollection[Int] =
+  private def plus(source: Dataset[Int], steps: Int): Dataset[Int] =
     (1 to steps).foldLeft(source)((current, _) => current.map(_ + 1))
 
-  private def agreeInt(label: String, collection: DistCollection[Int], shape: String): Unit =
+  private def agreeInt(label: String, collection: Dataset[Int], shape: String): Unit =
     withClue(s"$label: ") {
       PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
@@ -213,7 +213,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       counted(collection.plan) shouldBe expectedCount
     }
 
-  private def agreeLong(label: String, collection: DistCollection[Long], shape: String): Unit =
+  private def agreeLong(label: String, collection: Dataset[Long], shape: String): Unit =
     withClue(s"$label: ") {
       PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
@@ -226,7 +226,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def agreeDouble(
       label: String,
-      collection: DistCollection[Double],
+      collection: Dataset[Double],
       shape: String,
   ): Unit =
     withClue(s"$label: ") {
@@ -239,7 +239,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       counted(collection.plan) shouldBe expectedCount
     }
 
-  private def agreeCount(label: String, collection: DistCollection[?], shape: String): Unit =
+  private def agreeCount(label: String, collection: Dataset[?], shape: String): Unit =
     withClue(s"$label: ") {
       PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expected = row(collection.count())
@@ -249,7 +249,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def agreeTexts(
       label: String,
-      collection: DistCollection[String],
+      collection: Dataset[String],
       cells: Seq[String],
   ): Unit =
     withClue(s"$label: ") {
@@ -262,7 +262,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def callsOnce(
       label: String,
-      collection: DistCollection[(Int, Int)],
+      collection: Dataset[(Int, Int)],
       calls: AtomicInteger,
       expectedCalls: Int,
   ): Unit =
@@ -273,7 +273,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       calls.get() shouldBe expectedCalls
     }
 
-  private def agreeColumnarSum(label: String, collection: DistCollection[Int]): Unit =
+  private def agreeColumnarSum(label: String, collection: Dataset[Int]): Unit =
     withClue(s"$label: ") {
       TypedActs.trySumInt(collection.plan) shouldBe Some(gatheredSum(collection.plan))
     }
@@ -293,7 +293,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     )
     batches.foldLeft(0L)((total, batch) => total + ColumnReduce.sumInt32At(batch, ordinal))
 
-  private def agreeGrouped(label: String, collection: DistCollection[(Int, Int)]): Unit =
+  private def agreeGrouped(label: String, collection: Dataset[(Int, Int)]): Unit =
     withClue(s"$label: ") {
       val expected = row(collection.groupedSum)
       TypedActs.tryGroupedSum(collection.plan) shouldBe Some(expected)
@@ -321,17 +321,17 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   private def present(value: String): Option[String] =
     if (BatchCodec.isAbsent(value)) then None else Some(value)
 
-  private def running: ScarletConf =
+  private def running: EngineConfig =
     original.copy(columnarExecution = true, columnarBatchSize = 1024, threadPoolSize = 1)
 
   private def row[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

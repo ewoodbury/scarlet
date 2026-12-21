@@ -3,13 +3,13 @@ package com.ewoodbury.scarlet.parquet
 import java.io.RandomAccessFile
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
- * The Parquet file reader. `read` materializes the whole file into a `DistCollection[WideRow]`;
- * `batches` yields one column batch per row group through an [[ParquetBatches]] iterator, so
- * memory stays bounded by the largest row group.
+ * The Parquet file reader. `read` materializes the whole file into a `Dataset[Row]`; `batches`
+ * yields one column batch per row group through an [[ParquetBatches]] iterator, so memory stays
+ * bounded by the largest row group.
  *
  * The reader maps a file's flat schema onto the declared
  * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
@@ -31,7 +31,7 @@ object ParquetReader:
       numPartitions: Int = 1,
       projection: Option[Vector[String]] = None,
       filter: Option[RowGroupFilter] = None,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
     val file = open(path)
     try
@@ -46,7 +46,7 @@ object ParquetReader:
       (0 until reader.groupCount).foreach { group =>
         if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
       }
-      DistCollection.ofColumns(buffers.map(_.input), numPartitions)
+      Dataset.ofColumns(buffers.map(_.input), numPartitions)
     finally file.close()
 
   /** A row group is read unless the filter's statistics prove it holds no matching rows. */

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * The per-batch driver [[HashCount]] and [[LongHashCount]] share: argument checks, the budget
@@ -181,7 +181,7 @@ private[scarlet] abstract class HashCountCore:
     if (combined.isEmpty) then Vector.fill(numPartitions)(empty)
     else
       val buckets = partition(combined, numPartitions, parallelism)
-      val conf = ScarletConf.get
+      val conf = EngineConfig.get
       if (buckets.exists(bucket => spill.exceeds(bucket, conf))) then
         buckets.map(bucket => spill.finish(bucket, parallelism, batchSize, conf))
       else MorselScheduler.map(buckets, parallelism)((_, bucket) => addCounts(bucket))
@@ -219,16 +219,16 @@ private[scarlet] abstract class HashCountCore:
    * over-budget bucket spills after the exchange when spill is on.
    */
   private[scarlet] final def refuseBeforeCombine: Boolean =
-    inputRowBytes(1L) > ScarletConf.get.spillBudgetBytes
+    inputRowBytes(1L) > EngineConfig.get.spillBudgetBytes
 
   /**
-   * Refuse before a table exists. This does not read [[ScarletConf.spillEnabled]]. The throw is
+   * Refuse before a table exists. This does not read [[EngineConfig.spillEnabled]]. The throw is
    * not a [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
    * whole-input call when a one-row table fits, spill on or off. A morsel, a partial combine, and
    * a spill fold still call this.
    */
   private[scarlet] final def refuse(rows: Long): Unit =
-    val budget = ScarletConf.get.spillBudgetBytes
+    val budget = EngineConfig.get.spillBudgetBytes
     val bytes = inputRowBytes(rows)
     if (bytes > budget) then throw new ClosedKernelRefusal(rows, bytes, budget)
 

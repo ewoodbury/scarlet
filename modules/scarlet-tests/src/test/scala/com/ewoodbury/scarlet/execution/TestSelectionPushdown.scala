@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, SortKind, TypedSort}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -51,7 +51,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "FilterValue(FilterKey(Scan)) then keys" should "keep both columns" in {
-    val source = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), parts)
+    val source = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), parts)
     val queried = source
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -75,7 +75,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "reduceByKey after a key filter" should "still see values" in {
-    val source = DistCollection.ofIntPairs(Array(1, 1, 2, 2), Array(10, 5, 7, 1), parts)
+    val source = Dataset.ofIntPairs(Array(1, 1, 2, 2), Array(10, 5, 7, 1), parts)
     val queried = source.filterKeys((key: Int) => key > 0).reduceByKey[Int, Int](_ + _)
 
     shape(queried.plan) shouldBe "HashAggregate(Exchange(FilterKey(Scan)))"
@@ -122,7 +122,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   "a join after a key filter" should "demand both columns" in {
     val source = pairs()
     val left = source.filterKeys((key: Int) => key > 1)
-    val right = DistCollection.ofIntPairs(Array(2, 4), Array(7, 8), parts)
+    val right = Dataset.ofIntPairs(Array(2, 4), Array(7, 8), parts)
     val joined = left.join(right)
 
     shape(joined.plan) shouldBe "BroadcastJoin(FilterKey(Scan), Scan)"
@@ -184,7 +184,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "a string filter stack" should "publish one batch per filter and skip Selection" in {
-    val stacked = DistCollection(Seq("US", "CA", "US"), 1)
+    val stacked = Dataset(Seq("US", "CA", "US"), 1)
       .filterStringIn("US")
       .filterStringIn("US")
 
@@ -198,22 +198,22 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
     visits shouldBe 2L
   }
 
-  private def pairs(): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
+  private def pairs(): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
 
   private def demanded(plan: Plan[?]): Set[Int] =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
   /** `keys` or `values` above `Project` of the pair scan. The pair map lowers to that shape. */
-  private def projectedMap(source: DistCollection[?], ordinal: Int): PhysicalOp =
+  private def projectedMap(source: Dataset[?], ordinal: Int): PhysicalOp =
     PhysicalOp.Column(PhysicalOp.Project(pairScan(source), (row: Int) => row), ordinal)
 
-  private def pairScan(source: DistCollection[?]): PhysicalOp =
+  private def pairScan(source: Dataset[?]): PhysicalOp =
     PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitionsOf(source))
 
   private def encodedPairs(
-      collection: DistCollection[?],
+      collection: Dataset[?],
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     collection.plan match
@@ -228,13 +228,13 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
         )
       case _ => fail("expected a source")
 
-  private def partitionsOf(collection: DistCollection[?]): Seq[Partition[?]] =
+  private def partitionsOf(collection: Dataset[?]): Seq[Partition[?]] =
     collection.plan match
       case source: Plan.Source[_] => source.partitions
       case _ => fail("expected a source")
 
   private def encodeFootprint(
-      collection: DistCollection[?],
+      collection: Dataset[?],
       ordinals: Set[Int],
   ): EncodeFootprint =
     arm()
@@ -271,18 +271,18 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
 
   private def arm(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(columnarExecution = true, columnarBatchSize = 1024, threadPoolSize = 1),
     )
 
   private def row[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(saved.copy(columnarExecution = false, threadPoolSize = 1))
+      EngineConfig.set(saved.copy(columnarExecution = false, threadPoolSize = 1))
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private final case class EncodeFootprint(batches: Long, encodes: Long)

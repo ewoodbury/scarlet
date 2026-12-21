@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
 /**
@@ -24,7 +24,7 @@ class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppor
   private val droppedKey = 99L
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     kinds.foreach(_.spill.resetForTest())
 
   kinds.foreach { kind =>
@@ -173,7 +173,7 @@ class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppor
   private def withConf[A](kind: Kind, enabled: Boolean, budget: Long)(body: Path => A): A =
     val dir = Files.createTempDirectory(s"scarlet-${kind.name}-count-spill")
     kind.spill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -184,7 +184,7 @@ class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppor
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       kind.spill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

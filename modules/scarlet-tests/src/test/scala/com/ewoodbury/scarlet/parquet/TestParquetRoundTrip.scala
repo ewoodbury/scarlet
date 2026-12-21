@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -32,8 +32,8 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
     ColumnField("active", ColumnKind.Bool),
   )
 
-  private def collection(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def collection(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3), Array(true, false, true)),
         WideInput.nullableDoubles("score", Array(1.5, 2.5, 3.5), Array(true, true, false)),
@@ -62,7 +62,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       ColumnField("p18", ColumnKind.Decimal(18, 4)),
       ColumnField("text", ColumnKind.Utf8),
     )
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(
         WideInput.nullableLongs("big", Array(Long.MaxValue, Long.MinValue), Array(true, true)),
         WideInput.nullableFloats("small", Array(0.5f, -1.25f), Array(true, true)),
@@ -104,7 +104,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       ColumnField("day", ColumnKind.Date),
       ColumnField("moment", ColumnKind.Timestamp),
     )
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(
         WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
         WideInput.nullableTimestamps(
@@ -127,7 +127,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   it should "answer a row-group filter from a date column's statistics" in {
     val temporal = Vector(ColumnField("day", ColumnKind.Date))
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(WideInput.nullableDates("day", Array(100, 200, 300), Array(true, true, true))),
       1,
     )
@@ -145,7 +145,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "split row groups at rowGroupRows and batch one group per step" in {
-    val many = DistCollection.ofColumns(
+    val many = Dataset.ofColumns(
       Vector(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
       1,
     )
@@ -156,7 +156,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
         val batches = iterator.toList
         batches.length shouldBe 3
         batches
-          .map(batch => DistCollection.ofColumns(batch, 1).collect().size) shouldBe List(2, 2, 1)
+          .map(batch => Dataset.ofColumns(batch, 1).collect().size) shouldBe List(2, 2, 1)
         iterator.hasNext shouldBe false
       finally iterator.close()
       cellsOf(ParquetReader.read(path, Vector(ColumnField("n", ColumnKind.Int32)))) shouldBe
@@ -202,7 +202,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "refuse an empty collection, whose schema nothing can derive" in {
-    val empty = DistCollection.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
+    val empty = Dataset.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
     withTempPath { path =>
       val failure = intercept[IllegalArgumentException](ParquetWriter.write(empty, path))
       failure.getMessage should include("empty collection")
@@ -233,13 +233,13 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "read a single-row file as one batch" in {
-    val one = DistCollection.ofColumns(Vector(WideInput.ints("n", Array(7))), 1)
+    val one = Dataset.ofColumns(Vector(WideInput.ints("n", Array(7))), 1)
     withTempPath { path =>
       ParquetWriter.write(one, path)
       val iterator = ParquetReader.batches(path, Vector(ColumnField("n", ColumnKind.Int32)))
       try
         iterator.hasNext shouldBe true
-        cellsOf(DistCollection.ofColumns(iterator.next(), 1)) shouldBe Vector(
+        cellsOf(Dataset.ofColumns(iterator.next(), 1)) shouldBe Vector(
           Vector(Cell.Int32(7)),
         )
         iterator.hasNext shouldBe false
@@ -247,7 +247,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
   }
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private final class CountingStream extends OutputStream:

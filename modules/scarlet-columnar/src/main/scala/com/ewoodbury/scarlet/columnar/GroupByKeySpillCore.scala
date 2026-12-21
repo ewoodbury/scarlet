@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared post-exchange `groupByKey` spill. A kind supplies the estimate, the per-morsel prepare,
@@ -52,14 +52,14 @@ private[scarlet] abstract class GroupByKeySpillCore[K, V, G]:
    * True when spill is on and this bucket's table estimate is strictly above the budget. An empty
    * bucket is false: the in-memory group allocates nothing.
    */
-  private[scarlet] final def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  private[scarlet] final def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     conf.spillEnabled && estimate(bucket) > conf.spillBudgetBytes
 
   /**
    * Groups one exchanged bucket. Over budget, spills it and returns the merged groups. The caller
    * groups buckets one at a time, so this store is closed before the next bucket starts.
    */
-  private[scarlet] final def finish(bucket: ColumnBatch, conf: ScarletConf): G =
+  private[scarlet] final def finish(bucket: ColumnBatch, conf: EngineConfig): G =
     if (exceeds(bucket, conf)) then
       GroupByKey.refuseSpilledValue(valueColumn(bucket))
       spill(bucket, conf)
@@ -79,7 +79,7 @@ private[scarlet] abstract class GroupByKeySpillCore[K, V, G]:
   private val filesWritten = new AtomicLong
   private val lastDirectory = new AtomicReference("")
 
-  private def spill(bucket: ColumnBatch, conf: ScarletConf): G =
+  private def spill(bucket: ColumnBatch, conf: EngineConfig): G =
     val batchSize = conf.columnarBatchSize
     require(batchSize > 0, s"columnar batch size must be positive, got $batchSize")
     val morsels = ColumnBatches.slice(bucket, batchSize)

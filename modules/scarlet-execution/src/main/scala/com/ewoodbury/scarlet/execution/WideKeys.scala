@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Cell, WideRow}
+import com.ewoodbury.scarlet.core.{Cell, Row}
 
 /**
  * Group keys over wide-row cells. [[keyOf]] builds the key a group fold or a column exchange
@@ -24,7 +24,7 @@ private[execution] object WideKeys:
    * The key of one row over the `keys` ordinals. Empty keys give `Some(())`. A null or a missing
    * cell gives [[None]]. One key gives its value; several give a [[Vector]].
    */
-  def keyOf(row: WideRow, keys: Vector[Int]): Option[Any] =
+  def keyOf(row: Row, keys: Vector[Int]): Option[Any] =
     if keys.isEmpty then Some(())
     else
       val cells = keys.map { ordinal =>

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.api.ScarletEngine
-import com.ewoodbury.scarlet.core.{MorselExecutors, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{
   HashPartitioner,
@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.runtime.local.{
 private[execution] object ScarletEngineRuntime:
 
   def create(
-      conf: ScarletConf,
+      conf: EngineConfig,
       executor: Option[ExecutorService],
   ): ScarletEngine.EngineRuntime =
     val scheduler = executor match

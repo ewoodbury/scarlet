@@ -6,8 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -15,11 +15,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /** Spilled sorted runs for one sort-merge partition, against stage 1 and the row path. */
 class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     SortMergeRuns.resetForTest()
     ()
 
@@ -329,13 +329,13 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
 
   private def memory(left: Seq[(Int, Int)], right: Seq[(Int, Int)]): Vector[ColumnBatch] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(spillEnabled = false))
+      EngineConfig.set(saved.copy(spillEnabled = false))
       SortMergeRuns.resetForTest()
       join(left, right, batchSize = 2)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       SortMergeRuns.resetForTest()
 
   /** In-memory merge of the same pairs, including a null key and a null value. */
@@ -346,13 +346,13 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     SortMerge.join(NullableCodec.nullableIntPairs(left), NullableCodec.nullableIntPairs(right))
 
   private def rowPairs(left: Seq[(Int, Int)], right: Seq[(Int, Int)]): Seq[(Int, (Int, Int))] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      DistCollection(left, 1).sortMergeJoin(DistCollection(right, 1)).collect().toSeq
+      Dataset(left, 1).sortMergeJoin(Dataset(right, 1)).collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(Int, (Int, Int))] =
@@ -369,7 +369,7 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       }
     }
 
-  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
+  private def confAt(budget: Long, enabled: Boolean): EngineConfig =
     originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
 
   private def withConf(
@@ -380,7 +380,7 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-sort-merge")
     SortMergeRuns.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -395,7 +395,7 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SortMergeRuns.resetForTest()
       deleteTree(dir)
 

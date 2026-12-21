@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
@@ -27,8 +27,8 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def innerSmLabel: String = "inner"
 
   it should "concatenate a union of two string joins" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 2)
-    val right = DistCollection(Seq("a" -> 10, "b" -> 20), 2)
+    val left = Dataset(Seq("a" -> 1, "b" -> 2), 2)
+    val right = Dataset(Seq("a" -> 10, "b" -> 20), 2)
     val joined = left.join(right)
     val expected = Seq("a" -> ((1, 10)), "b" -> ((2, 20)))
     val union = joined.union(joined)
@@ -42,13 +42,13 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
 
   it should "match an empty string and drop a null key" in {
     // `""` and a null key both hash to 0. Only the present empty string matches.
-    val left = DistCollection(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
-    val right = DistCollection(Seq("" -> 10, nullKey(8), "blue" -> 3), 2)
+    val left = Dataset(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
+    val right = Dataset(Seq("" -> 10, nullKey(8), "blue" -> 3), 2)
     agree(left.join(right), Seq("" -> ((1, 10))))
   }
 
   it should "match the same strings when each side's dictionary order differs" in {
-    val left = DistCollection(
+    val left = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("b" -> 1, "a" -> 2)),
@@ -56,7 +56,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
         ),
       ),
     )
-    val right = DistCollection(
+    val right = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("a" -> 10, "z" -> 7)),
@@ -91,22 +91,22 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
 
   it should "not match a precomposed accent with its decomposed form" in {
     accent should not be decomposed
-    val both = DistCollection(Seq(accent -> 1, decomposed -> 2), 1).join(
-      DistCollection(Seq(accent -> 10, decomposed -> 20), 1),
+    val both = Dataset(Seq(accent -> 1, decomposed -> 2), 1).join(
+      Dataset(Seq(accent -> 10, decomposed -> 20), 1),
     )
-    val crossed = DistCollection(Seq(accent -> 1), 1).join(
-      DistCollection(Seq(decomposed -> 10), 1),
+    val crossed = Dataset(Seq(accent -> 1), 1).join(
+      Dataset(Seq(decomposed -> 10), 1),
     )
     agree(both, Seq(accent -> ((1, 10)), decomposed -> ((2, 20))))
     agree(crossed, Seq.empty)
   }
 
   it should "return an empty batch per partition when a side or the matches are empty" in {
-    val present = DistCollection(Seq("a" -> 1, "b" -> 2), 2)
-    val other = DistCollection(Seq("a" -> 10), 1)
+    val present = Dataset(Seq("a" -> 1, "b" -> 2), 2)
+    val other = Dataset(Seq("a" -> 10), 1)
     val emptyBuild = present.filterKeys((_: String) => false).join(other)
     val emptyProbe = present.join(other.filterKeys((_: String) => false))
-    val unmatched = present.join(DistCollection(Seq("c" -> 3, "d" -> 4), 2))
+    val unmatched = present.join(Dataset(Seq("c" -> 3, "d" -> 4), 2))
 
     PhysicalPlanner.lower(emptyBuild.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(FilterKey(Scan), Scan)",
@@ -142,14 +142,13 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   }
 
   it should "lower a filter or mapValues under the join" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).filterKeys((key: String) =>
-      keep(key, "b"),
-    )
-    val right = DistCollection(Seq("a" -> 10, "c" -> 4), 2).mapValues((value: Int) => value + 1)
+    val left =
+      Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).filterKeys((key: String) => keep(key, "b"))
+    val right = Dataset(Seq("a" -> 10, "c" -> 4), 2).mapValues((value: Int) => value + 1)
     val joined = left.join(right)
-    val byValue = DistCollection(Seq("a" -> 1, "a" -> 0), 1)
+    val byValue = Dataset(Seq("a" -> 1, "a" -> 0), 1)
       .filterValues((value: Int) => value > 0)
-      .join(DistCollection(Seq("a" -> 5), 1))
+      .join(Dataset(Seq("a" -> 5), 1))
 
     PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringHashJoin(Exchange(FilterKey(Scan)), Exchange(MapValue(Scan)))",
@@ -162,7 +161,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   }
 
   it should "keep keys, values, and a filter above the join on the row path" in {
-    val joined = DistCollection(Seq("a" -> 1, "b" -> 2), 2).join(DistCollection(Seq("a" -> 10), 1))
+    val joined = Dataset(Seq("a" -> 1, "b" -> 2), 2).join(Dataset(Seq("a" -> 10), 1))
     val keys = joined.keys
     val values = joined.values
     val filtered = joined.filter { case (_, (left, _)) => left > 0 }
@@ -176,10 +175,10 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   }
 
   it should "keep a matched null value and leave that bit clear" in {
-    val source = DistCollection(
+    val source = Dataset(
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("red"))))),
     )
-    val joined = source.join(DistCollection(Seq("red" -> 2), 1))
+    val joined = source.join(Dataset(Seq("red" -> 2), 1))
     PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
@@ -206,10 +205,10 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
 
   // --- shared-case data ------------------------------------------------------------------
 
-  override protected def duplicateLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
-  override protected def duplicateRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
+  override protected def duplicateLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
+  override protected def duplicateRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
   override protected def duplicateExpected: Iterable[Product] =
     Seq(
       "a" -> ((1, 10)),
@@ -218,14 +217,14 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
       "a" -> ((2, 11)),
     )
 
-  override protected def broadcastEmptyPairs(width: Int): DistCollection[(String, Int)] =
+  override protected def broadcastEmptyPairs(width: Int): Dataset[(String, Int)] =
     broadcastPresentPairs(width).filterKeys((_: String) => false)
-  override protected def broadcastPresentPairs(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 2, "b" -> 5, "" -> 7), width)
-  override protected def broadcastDuplicatesLeft(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "a" -> 11, "b" -> 20), width)
-  override protected def broadcastDuplicatesRight(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), width)
+  override protected def broadcastPresentPairs(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 2, "b" -> 5, "" -> 7), width)
+  override protected def broadcastDuplicatesLeft(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "a" -> 11, "b" -> 20), width)
+  override protected def broadcastDuplicatesRight(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 100, "a" -> 101, "c" -> 30), width)
   override protected def broadcastDuplicatesExpected: Iterable[Product] =
     Seq(
       "a" -> ((10, 100)),
@@ -233,42 +232,42 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
       "a" -> ((11, 100)),
       "a" -> ((11, 101)),
     )
-  override protected def broadcastNullKeysLeft(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, nullKey(99), "d" -> 40), width)
-  override protected def broadcastNullKeysRight(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 100, nullKey(7), "d" -> 8), width)
+  override protected def broadcastNullKeysLeft(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, nullKey(99), "d" -> 40), width)
+  override protected def broadcastNullKeysRight(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 100, nullKey(7), "d" -> 8), width)
   override protected def broadcastNullKeysExpected: Iterable[Product] =
     Seq("a" -> ((10, 100)), "d" -> ((40, 8)))
 
   override protected def extraBroadcastGroups(width: Int): Unit =
     broadcastAgrees(
-      DistCollection(Seq("" -> 1, nullKey(9)), width).broadcastJoin(
-        DistCollection(Seq("" -> 10, nullKey(8)), width),
+      Dataset(Seq("" -> 1, nullKey(9)), width).broadcastJoin(
+        Dataset(Seq("" -> 10, nullKey(8)), width),
       ),
       Seq("" -> ((1, 10))),
       width,
     )
     accent should not be decomposed
     broadcastAgrees(
-      DistCollection(Seq(accent -> 1), width).broadcastJoin(
-        DistCollection(Seq(decomposed -> 10), width),
+      Dataset(Seq(accent -> 1), width).broadcastJoin(
+        Dataset(Seq(decomposed -> 10), width),
       ),
       Seq.empty,
       width,
     )
     broadcastAgrees(
-      DistCollection(Seq(accent -> 1, decomposed -> 2), width).broadcastJoin(
-        DistCollection(Seq(accent -> 10, decomposed -> 20), width),
+      Dataset(Seq(accent -> 1, decomposed -> 2), width).broadcastJoin(
+        Dataset(Seq(accent -> 10, decomposed -> 20), width),
       ),
       Seq(accent -> ((1, 10)), decomposed -> ((2, 20))),
       width,
     )
 
   override protected def broadcastNullValues(width: Int): Unit =
-    val nullValuesLeft = DistCollection(
+    val nullValuesLeft = Dataset(
       Plan.Source(Seq(Partition(Seq("red" -> 10, erasedNullValue("blue"))))),
     )
-    val nullValuesRight = DistCollection(
+    val nullValuesRight = Dataset(
       Plan.Source(Seq(Partition(Seq(erasedNullValue("red"), "blue" -> 20)))),
     )
     val joined = nullValuesLeft.broadcastJoin(nullValuesRight)
@@ -278,15 +277,15 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     shown(collected) should contain theSameElementsAs shown(row(joined.collect().toList))
     tripleBatches(joined.plan).length shouldBe 1
 
-  override protected def lowerLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-  override protected def lowerRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
+  override protected def lowerLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def lowerRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "c" -> 3), 4)
 
-  override protected def budgetLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "b" -> 20), 1)
-  override protected def budgetRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), 1)
+  override protected def budgetLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "b" -> 20), 1)
+  override protected def budgetRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 100, "a" -> 101, "c" -> 30), 1)
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
       PhysicalPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
@@ -302,21 +301,21 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     )
     (rows, estimate)
 
-  override protected def hashOuterLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "b" -> 2), 2)
-  override protected def hashOuterRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "c" -> 3), 2)
+  override protected def hashOuterLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "b" -> 2), 2)
+  override protected def hashOuterRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "c" -> 3), 2)
 
   // --- agree hooks and helpers ------------------------------------------------------------
 
-  override protected def agree(joined: DistCollection[Row], expected: Iterable[Product]): Unit =
+  override protected def agree(joined: Dataset[Row], expected: Iterable[Product]): Unit =
     val columnar = joined.collect().toList
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
     PhysicalPlanner.lower(joined.plan) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _, _)) =>
         val parts = tripleBatches(joined.plan)
-        parts.length shouldBe ScarletConf.get.defaultShufflePartitions
+        parts.length shouldBe EngineConfig.get.defaultShufflePartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
         }

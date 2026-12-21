@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * An uncorrelated scalar runs once. Zero rows are null. Two or more rows fail the query. It may
@@ -78,15 +78,15 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     refused("select (select n from u) as n from t", "more than one row", tables)
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(2, 0, 4), Array(true, false, true)),
         ),
         2,
       ),
-      "u" -> DistCollection.ofColumns(
+      "u" -> Dataset.ofColumns(
         Vector(WideInput.ints("n", Array(2, 4))),
         2,
       ),
@@ -94,7 +94,7 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def rows(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = listed(sql, input, columnar = true)
     val plain = listed(sql, input, columnar = false)
@@ -103,13 +103,13 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def listed(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, input) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")

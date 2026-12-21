@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -37,7 +37,7 @@ class TestStringPairMap
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -65,7 +65,7 @@ class TestStringPairMap
   it should "keep an empty key and the two accented forms distinct" in {
     val composed = "é"
     val decomposed = "e\u0301"
-    val source = DistCollection(
+    val source = Dataset(
       Seq("" -> 1, "" -> 2, composed -> 3, decomposed -> 4, composed -> 5),
       1,
     )
@@ -94,7 +94,7 @@ class TestStringPairMap
   }
 
   it should "count a remapped string key without publishing the pair batch" in {
-    val source = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val counted = mapped.countByKey
     StringPairProject.resetPublishedForTest()
@@ -113,7 +113,7 @@ class TestStringPairMap
   }
 
   it should "count a value-dependent key and a shared projected key without publishing" in {
-    val source = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 1)
+    val source = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 1)
     val dependent =
       source.map((pair: (String, Int)) => (pair._1 + pair._2.toString, pair._2))
     val shared = source.map((pair: (String, Int)) => ("k", pair._2))
@@ -128,7 +128,7 @@ class TestStringPairMap
   }
 
   it should "lower one slot above the project, sort that project, and refuse a second slot and a second map" in {
-    val source = DistCollection(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
+    val source = Dataset(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     PhysicalPlanner
       .lower(
@@ -188,7 +188,7 @@ class TestStringPairMap
   }
 
   it should "sort a remapped string key through StringRankSplit" in {
-    val source = DistCollection(Seq("b" -> 2, "a" -> 1, "" -> 3), 1)
+    val source = Dataset(Seq("b" -> 2, "a" -> 1, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val sorted = mapped.sortByStringKey
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
@@ -205,7 +205,7 @@ class TestStringPairMap
 
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DistCollection(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
+    val accents = Dataset(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .sortByStringKey
     shown(accents.collect()) shouldBe Seq("a:2", s"$decomposed:3", s"$composed:1")
@@ -258,7 +258,7 @@ class TestStringPairMap
     )
     shown(keptNull.collect()) shouldBe Seq("null:1", ":3", "null:4", "b:2")
     shown(keptNull.collect()) shouldBe shown(row(keptNull.collect()))
-    val filteredAccents = DistCollection(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
+    val filteredAccents = Dataset(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterValues((value: Int) => value > 0)
       .sortByStringKey
@@ -306,7 +306,7 @@ class TestStringPairMap
       .filterValues((value: Int) => value > 0)
       .sortByStringKey
     PhysicalPlanner.lower(secondSlot.plan).shouldBeEmpty
-    val byIntValue = DistCollection(Seq(1 -> 2, 3 -> 4), 1)
+    val byIntValue = Dataset(Seq(1 -> 2, 3 -> 4), 1)
       .map((pair: (Int, Int)) => (pair._1, pair._2))
       .sortByIntValueDesc
     PhysicalPlanner.lower(byIntValue.plan).map(_.shape) shouldBe Some(
@@ -334,7 +334,7 @@ class TestStringPairMap
   }
 
   it should "count a remapped key after one slot without publishing the pair batch" in {
-    val source = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val counted = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -379,7 +379,7 @@ class TestStringPairMap
     columnarCalls shouldBe rowCalls
     columnarCalls shouldBe 5
     StringPairProject.publishedForTest shouldBe 0
-    val keptEmpty = DistCollection(Seq("" -> 1, "a" -> 2), 1)
+    val keptEmpty = Dataset(Seq("" -> 1, "a" -> 2), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterKeys((key: String) => !Check.same(key, "a"))
       .countByKey
@@ -389,7 +389,7 @@ class TestStringPairMap
     countsOf(row(keptEmpty.collect())) shouldBe Map("" -> 1)
     val calls = new AtomicInteger
     val keyPreds = new AtomicInteger
-    val dropped = DistCollection(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
+    val dropped = Dataset(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
       .map(projectNull(calls))
       .filterKeys { (key: String) =>
         val _ = keyPreds.incrementAndGet()
@@ -409,7 +409,7 @@ class TestStringPairMap
     calls.get() shouldBe 3
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DistCollection(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
+    val accents = Dataset(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .countByKey
@@ -422,7 +422,7 @@ class TestStringPairMap
   }
 
   it should "lower filterValues above the project and match the row path" in {
-    val source = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val counted = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
@@ -438,7 +438,7 @@ class TestStringPairMap
   }
 
   it should "lower a filter under the map and match the row path" in {
-    val source = DistCollection(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
+    val source = Dataset(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
     val filtered = source
       .filter((pair: (String, Int)) => !Check.same(pair._1, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
@@ -457,7 +457,7 @@ class TestStringPairMap
   }
 
   it should "lower two tuple maps and refuse a non-tuple map" in {
-    val source = DistCollection(Seq("a" -> 1, "b" -> 2), 1)
+    val source = Dataset(Seq("a" -> 1, "b" -> 2), 1)
     val twice = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .map((pair: (String, Int)) => (pair._1 + "?", pair._2 + 1))
@@ -472,21 +472,21 @@ class TestStringPairMap
   }
 
   it should "lower a type-changing pair map and decline it at runtime" in {
-    val source = DistCollection(Seq("aa" -> 1, "b" -> 2), 1)
+    val source = Dataset(Seq("aa" -> 1, "b" -> 2), 1)
     val widened = source.map((pair: (String, Int)) => (pair._1.length, pair._2))
     PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
     widened.collect().toList shouldBe row(widened.collect().toList)
   }
 
-  private def shownAt(collection: DistCollection[(String, Int)], batchSize: Int): Seq[String] =
-    val saved = ScarletConf.get
+  private def shownAt(collection: Dataset[(String, Int)], batchSize: Int): Seq[String] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true, columnarBatchSize = batchSize))
+      EngineConfig.set(saved.copy(columnarExecution = true, columnarBatchSize = batchSize))
       ScarletRuntime.get.shuffle.clear()
       shown(collection.collect())
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -494,20 +494,20 @@ class TestStringPairMap
     (pair._1.length, pair._2).asInstanceOf[(String, Int)]
 
   private def countsAt(
-      counted: DistCollection[(String, Int)],
+      counted: Dataset[(String, Int)],
       batchSize: Int,
   ): Map[String, Int] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true, columnarBatchSize = batchSize))
+      EngineConfig.set(saved.copy(columnarExecution = true, columnarBatchSize = batchSize))
       ScarletRuntime.get.shuffle.clear()
       countsOf(counted.collect())
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def countKept(
-      source: DistCollection[(String, Int)],
+      source: Dataset[(String, Int)],
       columnar: Boolean,
   ): (Map[String, Int], Int) =
     val calls = new AtomicInteger
@@ -515,37 +515,37 @@ class TestStringPairMap
       .map(shiftNullKey(calls))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .countByKey
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = columnar))
+      EngineConfig.set(saved.copy(columnarExecution = columnar))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       (countsOf(counted.collect()), calls.get())
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def countShifted(
-      source: DistCollection[(String, Int)],
+      source: Dataset[(String, Int)],
       columnar: Boolean,
       batchSize: Int = 8,
   ): (Map[String, Int], Int) =
     val calls = new AtomicInteger
     val counted = source.map(shiftNullKey(calls)).countByKey
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = columnar, columnarBatchSize = batchSize))
+      EngineConfig.set(saved.copy(columnarExecution = columnar, columnarBatchSize = batchSize))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       (countsOf(counted.collect()), calls.get())
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   /** A present string key witnesses the scan. Later null keys stay in the batch. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullEmptySource(): DistCollection[(String, Int)] =
-    DistCollection(
+  private def nullEmptySource(): Dataset[(String, Int)] =
+    Dataset(
       Seq(
         stringPair("b", Integer.valueOf(2)),
         stringPair(null, Integer.valueOf(1)),
@@ -556,8 +556,8 @@ class TestStringPairMap
     )
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKeySource(): DistCollection[(String, Int)] =
-    DistCollection(
+  private def nullKeySource(): Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(

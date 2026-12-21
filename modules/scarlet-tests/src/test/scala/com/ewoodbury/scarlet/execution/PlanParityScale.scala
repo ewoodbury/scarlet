@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ScarletConf, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -19,8 +19,8 @@ object PlanParityScale:
 
   def main(args: Array[String]): Unit =
     ExecutionModuleSupport.initialize()
-    val original = ScarletConf.get
-    ScarletConf.set(
+    val original = EngineConfig.get
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -86,11 +86,11 @@ object PlanParityScale:
         sys.exit(1)
     finally
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(original)
+      EngineConfig.set(original)
 
   private final case class Case(
       name: String,
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       ordered: Boolean,
       partitions: Int,
       checksum: Long,
@@ -116,8 +116,8 @@ object PlanParityScale:
       else List(s"${item.name} shape ${run.shape} wanted ${item.shape}")
     path ++ parts ++ sums ++ shapes
 
-  private def table(rows: Int, payload: Int => Int): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table(rows: Int, payload: Int => Int): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array.tabulate(rows)(identity)),
         WideInput.ints("q", Array.tabulate(rows)(payload)),

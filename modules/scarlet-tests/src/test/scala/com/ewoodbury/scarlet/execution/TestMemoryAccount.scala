@@ -3,12 +3,12 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, NonRetryable, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, MemoryLimitExceededException, NonRetryable}
 
 class TestMemoryAccount extends AnyFlatSpec with Matchers:
 
   "the default conf" should "keep spill off" in {
-    ScarletConf.get.spillEnabled shouldBe false
+    EngineConfig.get.spillEnabled shouldBe false
     QueryContext.compatibility.memory.enabled shouldBe false
   }
 

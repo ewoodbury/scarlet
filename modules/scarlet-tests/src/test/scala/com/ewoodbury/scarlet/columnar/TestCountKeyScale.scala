@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -35,7 +35,7 @@ class TestCountKeyScale
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -81,7 +81,7 @@ class TestCountKeyScale
     val keys = Array.tabulate(rows)(identity)
     val values = Array.fill(rows)(1)
     val budget = HashCount.inputRowBytes(100000L)
-    ScarletConf.set(ScarletConf.get.copy(spillEnabled = false, spillBudgetBytes = budget))
+    EngineConfig.set(EngineConfig.get.copy(spillEnabled = false, spillBudgetBytes = budget))
     HashCount.resetPeakForTest()
     val refused = the[ClosedKernelRefusal] thrownBy {
       HashCount.byKey(Vector(column(keys, values, _ => true, _ => true)), 1, 1, 8192)
@@ -128,7 +128,7 @@ class TestCountKeyScale
   }
 
   it should "refuse a grow before the next table exceeds the budget" in {
-    ScarletConf.set(ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1000L))
+    EngineConfig.set(EngineConfig.get.copy(spillEnabled = true, spillBudgetBytes = 1000L))
     HashCount.resetPeakForTest()
     val rows = 200
     val keys = Array.tabulate(rows)(identity)
@@ -236,10 +236,10 @@ class TestCountKeyScale
     }
 
   private def countAll(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
-    DistCollection
+    Dataset
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key >= 0)
       .filterValues((value: Int) => value >= 0)
@@ -248,10 +248,10 @@ class TestCountKeyScale
       .toList
 
   private def countAction(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
-    DistCollection
+    Dataset
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

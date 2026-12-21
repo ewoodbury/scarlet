@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     JoinSpill.resetForTest()
 
   "a build at the budget" should "match the in-memory join and write no files" in {
@@ -41,7 +41,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     val memory = join(probe, build)
     val dir = Files.createTempDirectory("scarlet-join-off")
     JoinSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = false,
         spillBudgetBytes = 1L,
@@ -55,7 +55,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
       JoinSpill.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       JoinSpill.resetForTest()
       deleteTree(dir)
   }
@@ -219,7 +219,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   ): Vector[ColumnBatch] =
     ColumnPipeline.broadcastJoin(probe, build, parallelism = 2, buildBudgetBytes = broadcastBudget)
 
-  private def broadcastBudget: Long = ScarletConf.get.broadcastBuildBudgetBytes
+  private def broadcastBudget: Long = EngineConfig.get.broadcastBuildBudgetBytes
 
   private def buildRows(build: Vector[ColumnBatch]): Int =
     val rows = build.foldLeft(0L)((total, batch) => total + batch.length.toLong)
@@ -244,7 +244,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-join-spill")
     JoinSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -257,7 +257,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       JoinSpill.resetForTest()
       deleteTree(dir)
 

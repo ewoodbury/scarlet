@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A group key may be one searched case or the ClickBench host replace.
@@ -90,7 +90,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
   /** Both paths. The statement's order is the assertion. */
   private def same(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = run(sql, tables, columnar = true)
     val plain = run(sql, tables, columnar = false)
@@ -99,20 +99,20 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   /** Flag 1 twice at 5, flag 0 once at 9, and a null flag that the case drops. */
-  private def flags(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def flags(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("flag", Array(1, 1, 0, 0), Array(true, true, true, false)),
         WideInput.ints("n", Array(5, 5, 9, 4)),
@@ -124,8 +124,8 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
    * Two organic rows share the referer. One paid row takes the empty arm. A null search engine
    * makes the case null, and that key is dropped.
    */
-  private def sources(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def sources(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("TraficSourceID", Array(1, 1, 1, 1)),
         WideInput
@@ -141,8 +141,8 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
    * Two hosts have two rows each. Lengths are 25 and 24. One bare referer and one null stay out of
    * the having.
    */
-  private def referers(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def referers(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "Referer",
@@ -160,8 +160,8 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
       1,
     )
 
-  private def phrases(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def phrases(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.strings("SearchPhrase", Array("a", "b", "cat"))),
       1,
     )

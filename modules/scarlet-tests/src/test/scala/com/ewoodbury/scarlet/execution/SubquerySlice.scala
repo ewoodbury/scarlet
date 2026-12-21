@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.support.Check
 object SubquerySlice:
 
   def failures(): List[String] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       List(
         agree("query 16", q16Sql, q16Tables(), Vector(1), q16Fold()),
@@ -20,7 +20,7 @@ object SubquerySlice:
         agree("query 20", q20Sql, q20Tables(), Vector(1, 3), q20Fold()),
         agree("query 21", q21Sql, q21Tables(), Vector(2, 4), q21Fold()),
       ).flatten
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private val partitions: Int = 2
 
@@ -54,9 +54,9 @@ object SubquerySlice:
       |select * from lineitem
       |where lineitem.suppkey = supplier.suppkey and receipt > commit)""".stripMargin
 
-  private def q16Tables(): Map[String, DistCollection[WideRow]] =
+  private def q16Tables(): Map[String, Dataset[Row]] =
     Map(
-      "supplier" -> DistCollection.ofColumns(
+      "supplier" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 2, 4)),
           WideInput.strings("comment", Array("ready", "ready", "Customer Complaints")),
@@ -66,9 +66,9 @@ object SubquerySlice:
       "partsupp" -> ints("suppkey", Array(2, 2, 3)),
     )
 
-  private def q17Tables(): Map[String, DistCollection[WideRow]] =
+  private def q17Tables(): Map[String, Dataset[Row]] =
     Map(
-      "line" -> DistCollection.ofColumns(
+      "line" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3, 4, 5, 6, 7)),
           WideInput.ints("part", Array(1, 1, 1, 2, 2, 2, 3, 4)),
@@ -76,7 +76,7 @@ object SubquerySlice:
         ),
         partitions,
       ),
-      "hist" -> DistCollection.ofColumns(
+      "hist" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 1, 2, 2, 2, 3, 4)),
           WideInput.nullableInts(
@@ -89,10 +89,10 @@ object SubquerySlice:
       ),
     )
 
-  private def q18Tables(): Map[String, DistCollection[WideRow]] =
+  private def q18Tables(): Map[String, Dataset[Row]] =
     Map(
       "orders" -> ints("orderkey", Array(1, 2, 3)),
-      "lineitem" -> DistCollection.ofColumns(
+      "lineitem" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(1, 1, 2, 3)),
           WideInput.ints("qty", Array(6, 6, 3, 11)),
@@ -101,10 +101,10 @@ object SubquerySlice:
       ),
     )
 
-  private def q20Tables(): Map[String, DistCollection[WideRow]] =
+  private def q20Tables(): Map[String, Dataset[Row]] =
     Map(
       "supplier" -> ints("suppkey", Array(1, 2, 3, 4)),
-      "partsupp" -> DistCollection.ofColumns(
+      "partsupp" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 1, 2, 3, 4)),
           WideInput.nullableInts(
@@ -117,10 +117,10 @@ object SubquerySlice:
       ),
     )
 
-  private def q21Tables(): Map[String, DistCollection[WideRow]] =
+  private def q21Tables(): Map[String, Dataset[Row]] =
     Map(
       "supplier" -> ints("suppkey", Array(1, 2, 3, 4)),
-      "lineitem" -> DistCollection.ofColumns(
+      "lineitem" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 1, 2, 3)),
           WideInput.longs("commit", Array(1L, 5L, 3L, 1L)),
@@ -189,7 +189,7 @@ object SubquerySlice:
   private def agree(
       name: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       pinned: Vector[Int],
       folded: Vector[Int],
   ): Option[String] =
@@ -204,21 +204,21 @@ object SubquerySlice:
   private def read(
       name: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[Int] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = columnar))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$name did not lower")
         found.collect().toVector.map(intOf).sorted
-      case SqlResult.Value(_, _) =>
+      case QueryResult.Value(_, _) =>
         throw new IllegalArgumentException(s"$name expected rows")
 
-  private def intOf(row: WideRow): Int = row.cells.headOption match
+  private def intOf(row: Row): Int = row.cells.headOption match
     case Some(Cell.Int32(value)) => value
     case _ => throw new IllegalArgumentException("expected an int column")
 
-  private def ints(name: String, values: Array[Int]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints(name, values)), partitions)
+  private def ints(name: String, values: Array[Int]): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints(name, values)), partitions)

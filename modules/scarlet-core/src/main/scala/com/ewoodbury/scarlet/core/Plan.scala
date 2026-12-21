@@ -1,8 +1,7 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * Represents the logical plan for computing a DistCollection. This is a DAG where nodes are
- * operations.
+ * Represents the logical plan for computing a Dataset. This is a DAG where nodes are operations.
  *
  * @tparam A
  *   The type of elements in the collection represented by this plan node.
@@ -75,8 +74,8 @@ object Plan {
 
   /**
    * The initial data source. It stores the `Seq[Partition[A]]` it is given and does not copy it.
-   * The `DistCollection` factories copy record data (`slice` / `fromOwned`) before those
-   * partitions are built.
+   * The `Dataset` factories copy record data (`slice` / `fromOwned`) before those partitions are
+   * built.
    *
    * @param partitions
    *   The partitions this source stores.
@@ -98,7 +97,7 @@ object Plan {
    *
    * The schema is [[TableSource.schema]]. Names are unique. An empty schema is refused.
    */
-  final case class TableScan(source: TableSource) extends Plan[WideRow]:
+  final case class TableScan(source: TableSource) extends Plan[Row]:
     require(source.schema.nonEmpty, "a table source needs a column")
     require(
       source.schema.map(_.name).distinct.size == source.schema.size,
@@ -132,7 +131,7 @@ object Plan {
    * @param f
    *   The flatMap function from A to IterableOnce[B].
    * @tparam B
-   *   The type of elements in the resulting DistCollection.
+   *   The type of elements in the resulting Dataset.
    */
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
@@ -147,7 +146,7 @@ object Plan {
    * @tparam V
    *   The value type of the source plan.
    * @tparam B
-   *   The type of elements in the resulting DistCollection.
+   *   The type of elements in the resulting Dataset.
    */
   case class FlatMapValuesOp[K, V, B](source: Plan[(K, V)], flatMapFunction: V => IterableOnce[B])
       extends Plan[(K, B)]

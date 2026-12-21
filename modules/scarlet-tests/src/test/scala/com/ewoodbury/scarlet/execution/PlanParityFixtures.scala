@@ -1,13 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /** Shared small tables for [[TestPlanParity]]. */
 private[execution] object PlanParityFixtures:
 
-  def sales: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def sales: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
         WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
@@ -15,11 +15,14 @@ private[execution] object PlanParityFixtures:
       PlanParityChecksums.SourcePartitions,
     )
 
-  def salesPairs: DistCollection[(Int, Int)] =
-    DistCollection(Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 5, 3 -> 7, 4 -> 8), PlanParityChecksums.SourcePartitions)
+  def salesPairs: Dataset[(Int, Int)] =
+    Dataset(
+      Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 5, 3 -> 7, 4 -> 8),
+      PlanParityChecksums.SourcePartitions,
+    )
 
-  def priced: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def priced: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.ints("price", Array(10, 4, 7, 8)),
@@ -28,11 +31,11 @@ private[execution] object PlanParityFixtures:
       PlanParityChecksums.SourcePartitions,
     )
 
-  def pricedPairs: DistCollection[(Int, Int)] =
-    DistCollection(Seq(10 -> 2, 4 -> 5, 7 -> 1, 8 -> 3), PlanParityChecksums.SourcePartitions)
+  def pricedPairs: Dataset[(Int, Int)] =
+    Dataset(Seq(10 -> 2, 4 -> 5, 7 -> 1, 8 -> 3), PlanParityChecksums.SourcePartitions)
 
-  def left: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def left: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2)),
         WideInput.ints("q", Array(10, 1, 4, 8)),
@@ -40,8 +43,8 @@ private[execution] object PlanParityFixtures:
       PlanParityChecksums.SourcePartitions,
     )
 
-  def right: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def right: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 2)),
         WideInput.ints("p", Array(100, 5, 0)),
@@ -49,49 +52,49 @@ private[execution] object PlanParityFixtures:
       PlanParityChecksums.SourcePartitions,
     )
 
-  def leftPairs: DistCollection[(Int, Int)] =
-    DistCollection(Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 8), PlanParityChecksums.SourcePartitions)
+  def leftPairs: Dataset[(Int, Int)] =
+    Dataset(Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 8), PlanParityChecksums.SourcePartitions)
 
-  def rightPairs: DistCollection[(Int, Int)] =
-    DistCollection(Seq(1 -> 100, 2 -> 5, 2 -> 0), PlanParityChecksums.SourcePartitions)
+  def rightPairs: Dataset[(Int, Int)] =
+    Dataset(Seq(1 -> 100, 2 -> 5, 2 -> 0), PlanParityChecksums.SourcePartitions)
 
-  def wideFilter: DistCollection[WideRow] =
+  def wideFilter: Dataset[Row] =
     sales.filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(5)))
 
-  def typedFilter: DistCollection[(Int, Int)] =
+  def typedFilter: Dataset[(Int, Int)] =
     salesPairs.filterValues((quantity: Int) => quantity >= 5)
 
-  def wideProject: DistCollection[WideRow] =
+  def wideProject: Dataset[Row] =
     priced.projectColumns(Vector((0, "id"), (1, "price")))
 
-  def wideCompute: DistCollection[WideRow] =
+  def wideCompute: Dataset[Row] =
     priced
       .compute(ColumnExpr.Mul(1, 2), "revenue")
       .projectColumns(Vector((1, "price"), (3, "revenue")))
 
-  def typedProduct: DistCollection[(Int, Int)] =
+  def typedProduct: Dataset[(Int, Int)] =
     pricedPairs.map { case (price, discount) => price -> (price * discount) }
 
-  def wideJoin: DistCollection[WideRow] =
+  def wideJoin: Dataset[Row] =
     left.joinColumns(right, 0, 0)
 
-  def typedJoin: DistCollection[(Int, (Int, Int))] =
+  def typedJoin: Dataset[(Int, (Int, Int))] =
     leftPairs.join(rightPairs)
 
-  def wideGroup: DistCollection[WideRow] =
+  def wideGroup: Dataset[Row] =
     sales.groupColumns(0, 1)
 
-  def typedGroup: DistCollection[(Int, Int, Long)] =
+  def typedGroup: Dataset[(Int, Int, Long)] =
     salesPairs.countSumByKey
 
-  def wideSort: DistCollection[WideRow] =
+  def wideSort: Dataset[Row] =
     sales.sortColumn(0, descending = false)
 
-  def typedSort: DistCollection[(Int, Int)] =
+  def typedSort: Dataset[(Int, Int)] =
     salesPairs.sortByIntKey
 
-  def wideLimit: DistCollection[WideRow] =
+  def wideLimit: Dataset[Row] =
     wideSort.limitColumns(3)
 
-  def tables: Map[String, DistCollection[WideRow]] =
+  def tables: Map[String, Dataset[Row]] =
     Map("sales" -> sales, "priced" -> priced, "lefts" -> left, "rights" -> right)

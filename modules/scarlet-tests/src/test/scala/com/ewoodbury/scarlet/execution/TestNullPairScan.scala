@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, Int32Column}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -33,7 +33,7 @@ class TestNullPairScan
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 1))
 
   "count" should "include a null value the key filter keeps and publish no batch" in {
     val kept = source.filterKeys((key: Int) => key > 0)
@@ -105,7 +105,7 @@ class TestNullPairScan
   }
 
   "join" should "keep a null value when neither side is filtered" in {
-    val right = DistCollection(Seq((2, 200), (5, 50)), 1)
+    val right = Dataset(Seq((2, 200), (5, 50)), 1)
     val joined = source.join(right)
     val (rows, batches, _) = measured(shownJoin(joined.collect()).sorted)
 
@@ -126,7 +126,7 @@ class TestNullPairScan
   }
 
   "an owned array" should "fold a filtered count without a primitive encode" in {
-    val owned = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val owned = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val (counted, batches, encodes) = measured(owned.filterKeys((key: Int) => key > 0).count())
 
     counted shouldBe 2L
@@ -135,8 +135,8 @@ class TestNullPairScan
     encodes shouldBe 0L
   }
 
-  private def source: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def source: Dataset[(Int, Int)] =
+    Dataset(
       Seq(
         (1, 10),
         erased(Some(2), None),
@@ -154,7 +154,7 @@ class TestNullPairScan
       (value, ColumnMetrics.batchCount, ColumnMetrics.primitiveEncodeCount)
     }
 
-  private def nullValueKept(data: DistCollection[(Int, Int)]): Boolean =
+  private def nullValueKept(data: Dataset[(Int, Int)]): Boolean =
     val op = PhysicalPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
     RunNarrow.pairsOf(RunColumns.interpret(op)).exists { batch =>
       val keys = int32(batch, 0)

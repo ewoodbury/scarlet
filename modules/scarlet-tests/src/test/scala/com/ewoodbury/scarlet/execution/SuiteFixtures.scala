@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
@@ -29,7 +29,7 @@ object SuiteFixtures extends Assertions:
     }
     val _ = Files.deleteIfExists(dir)
 
-  def cells(rows: Seq[WideRow]): List[Vector[Cell]] =
+  def cells(rows: Seq[Row]): List[Vector[Cell]] =
     rows.map(_.cells).toList.sortBy(_.toString)
 
   /** Boxed-key helpers for the Long-pair suites. */
@@ -52,7 +52,7 @@ object SuiteFixtures extends Assertions:
   def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   /** The optimize-on shape string of a collection lowered to a columnar plan. */
-  def shape(data: DistCollection[?]): String =
+  def shape(data: Dataset[?]): String =
     PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   /** Whether the pair's element at `ordinal` is a boxed Integer, i.e., present. */
@@ -137,8 +137,8 @@ object SuiteFixtures extends Assertions:
       case Vector(batch) => batch
       case other => fail(s"expected one batch, got ${other.length}")
 
-  def tiny(): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
+  def tiny(): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
 
   def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
     BatchCodec.stringIntPairs(rows).columns.toList match
@@ -146,31 +146,31 @@ object SuiteFixtures extends Assertions:
       case other => fail(s"expected a dictionary, found $other")
 
   /** The shape string of a lowered collection, or "none" when it stays on the row path. */
-  def shapeOrNone(collection: DistCollection[?]): String =
+  def shapeOrNone(collection: Dataset[?]): String =
     PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
 
-  def columnar[A](collection: DistCollection[A]): Seq[A] =
+  def columnar[A](collection: Dataset[A]): Seq[A] =
     val ran = TypedActs
       .tryRun(collection.plan)
       .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
     ran.flatMap(_.data).toList
 
   def row[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   /** The whole sequence as a one-partition collection. */
-  def pairs[T](rows: Seq[T]): DistCollection[T] =
-    DistCollection(rows, 1)
+  def pairs[T](rows: Seq[T]): Dataset[T] =
+    Dataset(rows, 1)
 
   /** The row path for one collection: columnar execution off, shuffle cleared around it. */
-  def rowOf[A](collection: DistCollection[A]): List[A] =
+  def rowOf[A](collection: Dataset[A]): List[A] =
     row(collection.collect().toList)
 
   /** A present key first, then a null key on both partitions. */
@@ -181,10 +181,10 @@ object SuiteFixtures extends Assertions:
       "org.wartremover.warts.Null",
     ),
   )
-  def nullKeys: DistCollection[(Int, Int)] =
+  def nullKeys: Dataset[(Int, Int)] =
     def cell(key: Any, value: Int): (Int, Int) =
       Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5))),

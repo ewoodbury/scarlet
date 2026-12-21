@@ -7,7 +7,7 @@ import scala.concurrent.duration.FiniteDuration
  * caps, a timeout, and a cooperative cancellation token. Every field defaults to today's behavior:
  * no limit, the process-wide spill caps, no timeout, no cancellation.
  *
- * Options are per query and never mutate [[ScarletConf]] for other queries. The public entry
+ * Options are per query and never mutate [[EngineConfig]] for other queries. The public entry
  * points that take them bind them for the duration of the action with `using`; pool workers
  * inherit the bound options through [[WorkerLocals]], so nested work of the same query sees them
  * too. A host can wrap any action in `using` itself.

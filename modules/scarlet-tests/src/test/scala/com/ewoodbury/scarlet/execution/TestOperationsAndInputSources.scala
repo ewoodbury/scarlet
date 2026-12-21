@@ -18,7 +18,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   // Test data
   private val testPartition = Partition(Seq(1, 2, 3))
   private val testPartitions = Seq(testPartition)
-  private val defaultPartitions = ScarletConf.get.defaultShufflePartitions
+  private val defaultPartitions = EngineConfig.get.defaultShufflePartitions
 
   "Operation ADT" should "have well-formed operation types" in {
     // Test that operation types can be created successfully
@@ -102,7 +102,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
 
     // First partition by key, then groupByKey - should bypass shuffle in groupByKey
     val partitionByPlan =
-      Plan.PartitionByOp(kvSourcePlan, ScarletConf.get.defaultShufflePartitions)
+      Plan.PartitionByOp(kvSourcePlan, EngineConfig.get.defaultShufflePartitions)
     val gbkPlan = TypedAggregate.group(partitionByPlan)
 
     // The unified builder should handle this optimization internally
@@ -224,7 +224,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // Create a source and then partition it by key
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x)) // Create key-value pairs
-    val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
+    val partitionedSource = Plan.PartitionByOp(kvSource, EngineConfig.get.defaultShufflePartitions)
     val plan = TypedAggregate.group(partitionedSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
@@ -239,7 +239,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build reduceByKey after groupByKey with shuffle bypassed" in {
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
-    val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
+    val partitionedSource = Plan.PartitionByOp(kvSource, EngineConfig.get.defaultShufflePartitions)
     val plan = TypedAggregate.reduce(
       partitionedSource,
       (a: Int, b: Int) => a + b,

@@ -6,7 +6,7 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{Join, ParenthesedSelect, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -61,10 +61,10 @@ private[sql] object SqlScalar:
       throw ScarletFailure.classified("a correlated subquery is not supported")
     else
       SqlConvert.convert(plain, outer.tables, explainOnly = false) match
-        case SqlResult.Value(result, _) => Found.Kept(SqlExpr.literalFor(result, kind))
-        case SqlResult.Rows(rows) => oneRow(rows, kind)
+        case QueryResult.Value(result, _) => Found.Kept(SqlExpr.literalFor(result, kind))
+        case QueryResult.Rows(rows) => oneRow(rows, kind)
 
-  private def oneRow(rows: DistCollection[WideRow], kind: ColumnKind): Found =
+  private def oneRow(rows: Dataset[Row], kind: ColumnKind): Found =
     rows.collect().toList match
       case Nil => Found.Unknown
       case List(row) => oneCell(row, kind)
@@ -80,12 +80,12 @@ private[sql] object SqlScalar:
       throw ScarletFailure.classified("a correlated subquery is not supported")
     else
       SqlConvert.convert(plain, frame.tables, explainOnly = false) match
-        case SqlResult.Value(result, _) =>
+        case QueryResult.Value(result, _) =>
           frame.bind(ColumnExpr.Lit(SqlExpr.literalFor(result, ColumnKind.Int64)))
-        case SqlResult.Rows(rows) => placeRows(rows, frame)
+        case QueryResult.Rows(rows) => placeRows(rows, frame)
 
   private def placeRows(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val kind = onlyKind(rows)
@@ -97,7 +97,7 @@ private[sql] object SqlScalar:
           case _ => frame.bind(ColumnExpr.Lit(native(row)))
       case _ => tooMany()
 
-  private def onlyKind(rows: DistCollection[WideRow]): ColumnKind =
+  private def onlyKind(rows: Dataset[Row]): ColumnKind =
     WideFields.known(rows.plan) match
       case Some(Vector(field)) => field.kind
       case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
@@ -122,7 +122,7 @@ private[sql] object SqlScalar:
     case ColumnKind.Binary => ColumnLiteral.Binary(BinaryBytes.empty)
     case ColumnKind.Uuid => ColumnLiteral.Uuid(0L, 0L)
 
-  private def native(row: WideRow): ColumnLiteral = row.cells match
+  private def native(row: Row): ColumnLiteral = row.cells match
     case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
     case Vector(Cell.Int64(value)) => ColumnLiteral.Int64(value)
     case Vector(Cell.Decimal(precision, scale, value)) =>
@@ -141,7 +141,7 @@ private[sql] object SqlScalar:
   private def tooMany(): Nothing =
     throw ScarletFailure.classified("a scalar subquery returned more than one row")
 
-  private def oneCell(row: WideRow, kind: ColumnKind): Found = row.cells match
+  private def oneCell(row: Row, kind: ColumnKind): Found = row.cells match
     case Vector(Cell.Null) => Found.Unknown
     case Vector(Cell.Decimal(precision, scale, value)) =>
       Found.Kept(ColumnLiteral.Decimal(precision, scale, value))
@@ -232,7 +232,7 @@ private[sql] object SqlScalar:
 
   private def innerHas(
       inner: Set[String],
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       name: String,
   ): Boolean =
     inner.exists { table =>

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -26,12 +26,12 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   }
 
   it should "number the same rows when columnar execution is off" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     numbers(numbered(ids(Array(1, 1, 2)))) shouldBe Seq((1, 1L), (1, 2L), (2, 3L))
   }
 
   it should "return no rows for an empty window when columnar execution is off" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     numbers(numbered(ids(Array.empty[Int]))) shouldBe Seq.empty[(Int, Long)]
   }
 
@@ -61,8 +61,8 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
 
   it should "keep a window over a typed distinct on Rel.Window" in {
     val rows = ids(Array(1, 1, 2))
-    val typed = DistCollection(
-      Plan.RelOp[WideRow](
+    val typed = Dataset(
+      Plan.RelOp[Row](
         Rel.Distinct(Rel.ElemScan()),
         Vector(rows.plan),
       ),
@@ -75,17 +75,17 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L))
   }
 
-  private def ids(values: Array[Int]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("k", values)), 1)
+  private def ids(values: Array[Int]): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("k", values)), 1)
 
-  private def numbered(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+  private def numbered(rows: Dataset[Row]): Dataset[Row] =
     rows.windowColumns(
       Vector.empty,
       Vector(SortKey(0, false)),
       Vector(WindowCall(WindowFn.RowNumber, "rn")),
     )
 
-  private def numbers(rows: DistCollection[WideRow]): Seq[(Int, Long)] =
+  private def numbers(rows: Dataset[Row]): Seq[(Int, Long)] =
     rows
       .collect()
       .map { row =>

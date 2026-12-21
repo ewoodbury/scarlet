@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,7 +25,7 @@ class TestWideColumnExchange
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = false,
         columnarBatchSize = 8192,
@@ -174,35 +174,35 @@ class TestWideColumnExchange
       storedCount shouldBe 0
     }
 
-  private def plain(rows: Vector[WideRow], parts: Int = 4): DistCollection[WideRow] =
+  private def plain(rows: Vector[Row], parts: Int = 4): Dataset[Row] =
     val n = math.max(parts, 1)
     val slices = Vector.tabulate(n) { index =>
       val data = rows.zipWithIndex.collect { case (row, at) if at % n == index => row }
       Partition(data)
     }
-    DistCollection(Plan.Source(slices, Plan.SourceDescriptor.Unknown))
+    Dataset(Plan.Source(slices, Plan.SourceDescriptor.Unknown))
 
-  private def sourceRows: Vector[WideRow] =
+  private def sourceRows: Vector[Row] =
     val fields = Vector(ColumnField("k", ColumnKind.Int32), ColumnField("q", ColumnKind.Int32))
     Vector(
-      WideRow(fields, Vector(Cell.Int32(1), Cell.Int32(10))),
-      WideRow(fields, Vector(Cell.Int32(1), Cell.Int32(0))),
-      WideRow(fields, Vector(Cell.Null, Cell.Int32(7))),
-      WideRow(fields, Vector(Cell.Int32(2), Cell.Int32(4))),
-      WideRow(fields, Vector(Cell.Int32(2), Cell.Int32(8))),
+      Row(fields, Vector(Cell.Int32(1), Cell.Int32(10))),
+      Row(fields, Vector(Cell.Int32(1), Cell.Int32(0))),
+      Row(fields, Vector(Cell.Null, Cell.Int32(7))),
+      Row(fields, Vector(Cell.Int32(2), Cell.Int32(4))),
+      Row(fields, Vector(Cell.Int32(2), Cell.Int32(8))),
     )
 
-  private def rightRows: Vector[WideRow] =
+  private def rightRows: Vector[Row] =
     val fields = Vector(ColumnField("k", ColumnKind.Int32), ColumnField("p", ColumnKind.Int64))
     Vector(
-      WideRow(fields, Vector(Cell.Int32(2), Cell.Int64(5L))),
-      WideRow(fields, Vector(Cell.Int32(2), Cell.Null)),
-      WideRow(fields, Vector(Cell.Int32(1), Cell.Int64(100L))),
-      WideRow(fields, Vector(Cell.Int32(1), Cell.Int64(7L))),
+      Row(fields, Vector(Cell.Int32(2), Cell.Int64(5L))),
+      Row(fields, Vector(Cell.Int32(2), Cell.Null)),
+      Row(fields, Vector(Cell.Int32(1), Cell.Int64(100L))),
+      Row(fields, Vector(Cell.Int32(1), Cell.Int64(7L))),
     )
 
-  private def decimalLeft: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def decimalLeft: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(-1, -1, 0, 2, 2, 3)),
         WideInput.ints("q", Array(10, 11, 7, 4, 8, 9)),
@@ -210,8 +210,8 @@ class TestWideColumnExchange
       4,
     )
 
-  private def decimalRight: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def decimalRight: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(-1, 2, 2, 3, 3)),
         WideInput.decimals("v", 4, 2, Array(100L, 50L, 25L, 75L, 10L)),
@@ -219,8 +219,8 @@ class TestWideColumnExchange
       4,
     )
 
-  private def source: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def source: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 1, 0, 2, 2), Array(true, true, false, true, true)),
         WideInput.ints("q", Array(10, 0, 7, 4, 8)),
@@ -228,8 +228,8 @@ class TestWideColumnExchange
       2,
     )
 
-  private def right: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def right: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),

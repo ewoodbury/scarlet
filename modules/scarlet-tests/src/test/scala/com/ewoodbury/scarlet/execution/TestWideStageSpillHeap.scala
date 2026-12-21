@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
@@ -71,7 +71,7 @@ class TestWideStageSpillHeap
       body: Path => Unit,
   ): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill-heap")
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = false,
         columnarBatchSize = 1024,
@@ -90,17 +90,17 @@ class TestWideStageSpillHeap
         body(dir)
       }
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       listed(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
 
-  private def groupSource(rows: Int): DistCollection[WideRow] =
+  private def groupSource(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
     val payload = Array.tabulate(rows)(i => payloadOf(i))
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", keys),
         WideInput.ints("q", values),
@@ -109,10 +109,10 @@ class TestWideStageSpillHeap
       4,
     )
 
-  private def sortSource(rows: Int): DistCollection[WideRow] =
+  private def sortSource(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => Integer.rotateLeft(i * 1103515245, 7))
     val payload = Array.tabulate(rows)(i => payloadOf(i))
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.strings("p", payload)),
       4,
     )

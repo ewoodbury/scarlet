@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -38,8 +38,8 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
     same(
       planned,
       List(
-        WideRow(renamed, Vector(Cell.Int32(4), Cell.Float64(3.5))),
-        WideRow(renamed, Vector(Cell.Int32(2), Cell.Float64(4.5))),
+        Row(renamed, Vector(Cell.Int32(4), Cell.Float64(3.5))),
+        Row(renamed, Vector(Cell.Int32(2), Cell.Float64(4.5))),
       ),
     )
   }
@@ -49,8 +49,8 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
     same(
       planned,
       List(
-        WideRow(kept, Vector(Cell.Int32(4), Cell.Null)),
-        WideRow(kept, Vector(Cell.Int32(2), Cell.Int64(40L))),
+        Row(kept, Vector(Cell.Int32(4), Cell.Null)),
+        Row(kept, Vector(Cell.Int32(2), Cell.Int64(40L))),
       ),
     )
   }
@@ -58,7 +58,7 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
   it should "rerun a compare the set does not name" in {
     val planned = source.filterColumn(2, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))
     PhysicalPlanner.lower(planned.plan).shouldBeEmpty
-    same(planned, List.empty[WideRow])
+    same(planned, List.empty[Row])
   }
 
   it should "rerun a predicate the set does not name" in {
@@ -74,14 +74,14 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
     same(
       planned,
       List(
-        WideRow(fields, Vector(Cell.Int32(4), Cell.Null, Cell.Float64(3.5))),
-        WideRow(fields, Vector(Cell.Int32(2), Cell.Int64(40L), Cell.Float64(4.5))),
+        Row(fields, Vector(Cell.Int32(4), Cell.Null, Cell.Float64(3.5))),
+        Row(fields, Vector(Cell.Int32(2), Cell.Int64(40L), Cell.Float64(4.5))),
       ),
     )
   }
 
-  private def source: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def source: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(1, 0, 4, 2), Array(true, false, true, true)),
         WideInput.nullableLongs("k", Array(10L, 20L, 0L, 40L), Array(true, true, false, true)),
@@ -90,9 +90,9 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
       2,
     )
 
-  private def same(planned: DistCollection[WideRow], expected: List[WideRow]): Unit =
+  private def same(planned: Dataset[Row], expected: List[Row]): Unit =
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
     columnar shouldBe expected
     rows shouldBe expected

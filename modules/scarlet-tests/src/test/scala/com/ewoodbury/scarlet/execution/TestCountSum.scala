@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey, IntPairProject}
-import com.ewoodbury.scarlet.core.{IntPairArrays, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, IntPairArrays, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -30,7 +30,7 @@ class TestCountSum
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -70,9 +70,9 @@ class TestCountSum
   }
 
   it should "match the same groups at batch size 1" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarBatchSize = 1, threadPoolSize = 4))
+      EngineConfig.set(saved.copy(columnarBatchSize = 1, threadPoolSize = 4))
       ScarletRuntime.get.shuffle.clear()
       GroupByKey.resetValueListsBuilt()
       val rows = ColumnMetrics.withSink(new CountingSink) {
@@ -84,7 +84,7 @@ class TestCountSum
       GroupByKey.valueListsBuilt shouldBe 0L
       CrossEngineShapes.tripleChecksum(rows) shouldBe 11672L
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
@@ -97,7 +97,7 @@ class TestCountSum
     val patternValue = Array(4, -3, 5)
     val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
     val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
-    val dense = DistCollection.ofIntPairs(denseKeys, denseValues, partitions)
+    val dense = Dataset.ofIntPairs(denseKeys, denseValues, partitions)
     PhysicalPlanner.lower(dense.countSumByKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -128,7 +128,7 @@ class TestCountSum
       Partition(IntPairArrays.fromOwned(Array.empty[Int], Array.empty[Int])),
       Partition(IntPairArrays.fromOwned(Array.fill(reps)(2), Array.fill(reps)(7))),
     )
-    val data = DistCollection(Plan.Source(parts, Plan.SourceDescriptor.Pairs))
+    val data = Dataset(Plan.Source(parts, Plan.SourceDescriptor.Pairs))
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -137,7 +137,7 @@ class TestCountSum
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
-    val data = DistCollection
+    val data = Dataset
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filter((pair: (Int, Int)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
@@ -153,7 +153,7 @@ class TestCountSum
   }
 
   it should "leave a generic groupByKey map on GroupedDecode" in {
-    val data = DistCollection
+    val data = Dataset
       .ofIntPairs(Array(1, 2, 1), Array(4, 5, 6), partitions)
       .filterKeys((key: Int) => key % 3 != 0)
     val mapped = data.groupByKey.map { case (key, grouped) => (key, grouped.size) }
@@ -163,13 +163,13 @@ class TestCountSum
   }
 
   it should "fold mapIntKey without publishing the pair batch" in {
-    val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.mapIntKey((key: Int) => key + 1).countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "WideGroup(MapKey(Scan))",
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
       val rows = ColumnMetrics.withSink(new CountingSink) {
@@ -192,13 +192,13 @@ class TestCountSum
   }
 
   it should "fold a pair project without publishing the pair batch" in {
-    val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.map { case (key, value) => (key + 1, value) }.countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "WideGroup(Project(Scan))",
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
       val found = ColumnMetrics.withSink(new CountingSink) {
@@ -221,7 +221,7 @@ class TestCountSum
   }
 
   it should "fold a filtered pair project from the source morsels" in {
-    val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -231,7 +231,7 @@ class TestCountSum
       "WideGroup(Project(FilterValue(FilterKey(Scan))))",
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
       val found = ColumnMetrics.withSink(new CountingSink) {
@@ -249,7 +249,7 @@ class TestCountSum
   }
 
   it should "keep a second pair map and a whole-row filter on the interpreted path" in {
-    val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val twice = data
       .map { case (key, value) => (key + 1, value) }
       .map { case (key, value) => (key * 2, value) }
@@ -287,7 +287,7 @@ class TestCountSum
       8 -> (2, 4L),
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       IntPairProject.resetPublishedForTest()
@@ -318,7 +318,7 @@ class TestCountSum
 
   it should "fold a filtered mapIntKey from the source columns" in {
     val calls = new AtomicInteger
-    val data = DistCollection.ofIntPairs(Array(1, 2, 3, 4, 6), Array(10, -1, 20, 0, 5), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 3, 4, 6), Array(10, -1, 20, 0, 5), partitions)
     val counted = data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -365,7 +365,7 @@ class TestCountSum
       8 -> (2, 4L),
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       MapIntKey.resetPublishedForTest()
@@ -398,7 +398,7 @@ class TestCountSum
   }
 
   it should "keep a second map and a whole-row filter on the interpreted path" in {
-    val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val twice =
       data.mapIntKey((key: Int) => key + 1).mapIntKey((key: Int) => key * 2).countSumByKey
     PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
@@ -446,14 +446,14 @@ class TestCountSum
 
   private val expectedGroups = Map(1 -> (1, 3L), 2 -> (1, 5L), 4 -> (1, 0L), 5 -> (1, 8L))
 
-  private def twogroup(): DistCollection[(Int, Int)] =
-    DistCollection
+  private def twogroup(): Dataset[(Int, Int)] =
+    Dataset
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
 
   /** Columnar groups. An owned scan must not copy the pair arrays. */
-  private def owned(counted: DistCollection[(Int, Int, Long)]): Map[Int, (Int, Long)] =
+  private def owned(counted: Dataset[(Int, Int, Long)]): Map[Int, (Int, Long)] =
     val rows = ColumnMetrics.withSink(new CountingSink) {
       val found = counted.collect()
       ColumnMetrics.primitiveEncodeCount shouldBe 0L
@@ -473,7 +473,7 @@ class TestCountSum
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullPairs(): DistCollection[(Int, Int)] =
+  private def nullPairs(): Dataset[(Int, Int)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(
       Seq(
@@ -481,7 +481,7 @@ class TestCountSum
         Partition(Seq(cell(5, 3), cell(2, null), cell(null, 8), cell(7, 4))),
       ),
     )
-    DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
+    Dataset(source.asInstanceOf[Plan[(Int, Int)]])
 
   /**
    * A null key stays null, so count-sum drops it. A present key is `bump`. `productElement` keeps
@@ -518,7 +518,7 @@ class TestCountSum
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullValue(): DistCollection[(Int, Int)] =
+  private def nullValue(): Dataset[(Int, Int)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(Seq(Partition(Seq(cell(1, null), cell(4, 4)))))
-    DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
+    Dataset(source.asInstanceOf[Plan[(Int, Int)]])

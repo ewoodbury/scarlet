@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
@@ -83,7 +83,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a two-key sort" should "order ties by the second key" in {
     withShuffleWidth(4) {
-      val tied = DistCollection.ofColumns(
+      val tied = Dataset.ofColumns(
         Vector(WideInput.ints("k", Array(2, 1, 2, 1)), WideInput.ints("p", Array(21, 11, 20, 10))),
         2,
       )
@@ -235,14 +235,14 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a decimal-key hash join" should "match equal decimal keys" in {
     withShuffleWidth(4) {
-      val left = DistCollection.ofColumns(
+      val left = Dataset.ofColumns(
         Vector(
           WideInput.decimals("k", 4, 2, Array(100L, 200L, 200L, 300L)),
           WideInput.ints("p", Array(10, 20, 21, 30)),
         ),
         2,
       )
-      val right = DistCollection.ofColumns(
+      val right = Dataset.ofColumns(
         Vector(
           WideInput.decimals("k", 4, 2, Array(200L, 300L, 400L)),
           WideInput.ints("b", Array(200, 300, 400)),
@@ -293,7 +293,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val valued = Array.tabulate(rows)(row => row % 13 != 0)
     val gate = Array.tabulate(rows)(row => (row * 17) % 100)
     val kept = (0 until rows).filter(row => gate(row) < 60).toArray
-    val fused = DistCollection
+    val fused = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableLongs("k", keys, keyed),
@@ -304,7 +304,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(60)))
       .groupColumns(0, 1)
-    val staged = DistCollection
+    val staged = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableLongs("k", kept.map(keys), kept.map(keyed)),
@@ -319,8 +319,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       expected.size shouldBe 613
       bag(stage(fused)) shouldBe expected
     }
-    val saved = ScarletConf.get
-    ScarletConf.set(
+    val saved = EngineConfig.get
+    EngineConfig.set(
       saved.copy(
         defaultShufflePartitions = 4,
         threadPoolSize = 2,
@@ -330,7 +330,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     try sorted(collected(fused)) shouldBe sorted(collected(staged))
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   "a group then filter" should "filter the group rows" in {
@@ -344,7 +344,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "an empty keyed group" should "emit one empty partition per shuffle bucket" in {
     withShuffleWidth(4) {
-      val empty = DistCollection.ofColumns(
+      val empty = Dataset.ofColumns(
         Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
         1,
       )
@@ -364,7 +364,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a decimal-key group" should "group equal decimal keys" in {
     withShuffleWidth(4) {
-      val planned = DistCollection
+      val planned = Dataset
         .ofColumns(
           Vector(
             WideInput.decimals("k", 4, 2, Array(100L, 100L, 250L, 1000L)),
@@ -400,19 +400,19 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "the default path" should "collect the staged rows without a shuffle write" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true))
+      EngineConfig.set(saved.copy(columnarExecution = true))
       collected(source.filterColumn(0, greater)) shouldBe Vector(i(2), i(1), i(4)).map(Vector(_))
-      val empty = DistCollection.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
+      val empty = Dataset.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
       collected(empty.filterColumn(0, greater)) shouldBe Vector.empty[Vector[Cell]]
-      val withNull = DistCollection.ofColumns(
+      val withNull = Dataset.ofColumns(
         Vector(WideInput.nullableInts("n", Array(0, 2, 0, 3), Array(false, true, true, true))),
         1,
       )
       collected(withNull.filterColumn(0, greater)) shouldBe Vector(i(2), i(3)).map(Vector(_))
       val money =
-        DistCollection.ofColumns(Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))), 1)
+        Dataset.ofColumns(Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))), 1)
       collected(money.projectColumns(Vector(0 -> "v"))) shouldBe
         Vector(dec(100L), dec(-250L)).map(Vector(_))
       collected(source.sortColumn(0, descending = true)) shouldBe
@@ -423,7 +423,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       collected(probes.broadcastJoinColumns(builds, 0, 0)) shouldBe joined
       sorted(collected(probes.hashLeftJoinColumns(builds, 0, 0))) shouldBe sorted(leftJoined)
       stored shouldBe 0
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   /** Groups of [[keyed]] by `k`, measure `q`: key, count, sum, min, max. The null key drops. */
@@ -448,23 +448,23 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def dec(unscaled: Long): Cell = Cell.Decimal(4, 2, unscaled)
 
-  private def rows(parts: Seq[Partition[WideRow]]): Vector[Vector[Cell]] =
+  private def rows(parts: Seq[Partition[Row]]): Vector[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toVector
 
-  private def bag(parts: Seq[Partition[WideRow]]): Vector[Vector[Cell]] = sorted(rows(parts))
+  private def bag(parts: Seq[Partition[Row]]): Vector[Vector[Cell]] = sorted(rows(parts))
 
   private def sorted(cells: Vector[Vector[Cell]]): Vector[Vector[Cell]] = cells.sortBy(_.toString)
 
-  private def names(parts: Seq[Partition[WideRow]]): Vector[String] =
+  private def names(parts: Seq[Partition[Row]]): Vector[String] =
     parts.iterator.flatMap(_.data.iterator).take(1).toVector.flatMap(_.fields.map(_.name))
 
-  private def collected(planned: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def collected(planned: Dataset[Row]): Vector[Vector[Cell]] =
     planned.collect().toVector.map(_.cells)
 
-  private def stage(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
+  private def stage(planned: Dataset[Row]): Seq[Partition[Row]] =
     Executor.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
 
-  private def lowered(planned: DistCollection[WideRow]): PhysicalOp =
+  private def lowered(planned: Dataset[Row]): PhysicalOp =
     PhysicalPlanner
       .lower(planned.plan, QueryContext.compatibility)
       .getOrElse(fail("did not lower"))
@@ -475,8 +475,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case _ => fail("expected LocalShuffleService")
 
   private def withShuffleWidth(width: Int)(body: => Unit): Unit =
-    val saved = ScarletConf.get
-    ScarletConf.set(
+    val saved = EngineConfig.get
+    EngineConfig.set(
       saved.copy(
         defaultShufflePartitions = width,
         threadPoolSize = 2,
@@ -485,10 +485,10 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     try body
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
-  private def keyed: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def keyed: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput
           .nullableInts("k", Array(1, 1, 0, 2, 2, 3), Array(true, true, false, true, true, true)),
@@ -497,8 +497,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def probes: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def probes: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 2, 3)),
         WideInput.ints("p", Array(10, 20, 21, 30)),
@@ -506,8 +506,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def builds: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def builds: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 3, 4)),
         WideInput.ints("b", Array(200, 300, 400)),
@@ -515,8 +515,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
 
-  private def emptyProbes: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def emptyProbes: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array.empty[Int]),
         WideInput.ints("p", Array.empty[Int]),
@@ -524,8 +524,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
 
-  private def emptyBuilds: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def emptyBuilds: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array.empty[Int]),
         WideInput.ints("b", Array.empty[Int]),
@@ -533,8 +533,8 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
 
-  private def nullable: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def nullable: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(2, 0, 0, -1, 4), Array(true, true, false, true, true)),
         WideInput.ints("id", Array(0, 1, 2, 3, 4)),
@@ -542,11 +542,11 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def phrases: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def phrases: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.strings("s", Array("b", "a", "c", "a", "d"))),
       2,
     )
 
-  private def source: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)
+  private def source: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)

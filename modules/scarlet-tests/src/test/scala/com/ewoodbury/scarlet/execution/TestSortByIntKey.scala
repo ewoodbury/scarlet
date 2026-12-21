@@ -3,9 +3,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -46,7 +46,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(0), boxedInt(7)),
       intPair(noInt, noInt),
     )
-    val source = DistCollection(rows, 3)
+    val source = Dataset(rows, 3)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)
@@ -66,11 +66,11 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(1), boxedInt(10)),
       intPair(boxedInt(2), noInt),
     )
-    val sorted = DistCollection(rows, 2).mapIntKey { (key: Int) =>
+    val sorted = Dataset(rows, 2).mapIntKey { (key: Int) =>
       val _ = calls.incrementAndGet()
       key + 1
     }.sortByIntKey
-    val onStack = DistCollection
+    val onStack = Dataset
       .ofIntPairs(Array(3, 1, 2, 0), Array(30, 10, 20, -1), 2)
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 15)
@@ -101,7 +101,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(2), noInt),
       intPair(boxedInt(3), boxedInt(0)),
     )
-    val byKey = DistCollection(rows, 2)
+    val byKey = Dataset(rows, 2)
       .mapIntKey { (key: Int) =>
         val _ = calls.incrementAndGet()
         key + 1
@@ -111,7 +111,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
         key > 0
       }
       .sortByIntKey
-    val byValue = DistCollection(
+    val byValue = Dataset(
       Seq(
         intPair(boxedInt(1), boxedInt(5)),
         intPair(noInt, boxedInt(5)),
@@ -163,7 +163,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(2), boxedInt(21)),
       intPair(boxedInt(0), boxedInt(1)),
     )
-    val source = DistCollection(rows, 2)
+    val source = Dataset(rows, 2)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
 
@@ -173,13 +173,13 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "sort an empty int-pair source into empty output partitions" in {
-    val source = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
+    val source = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
     val sorted = source.sortByIntKey
     val parts = sortedParts(sorted.plan)
 
     collect(sorted) shouldBe Seq.empty[(Int, Int)]
     rowCollect(sorted) shouldBe Seq.empty[(Int, Int)]
-    parts.length shouldBe ScarletConf.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
     parts.foreach { batch =>
       batch.length shouldBe 0
       batch.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int32)
@@ -187,8 +187,8 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "split ranks so partition sizes differ by at most one" in {
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 8))
-    val source = DistCollection.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 8))
+    val source = Dataset.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
     val parts = sortedParts(source.sortByIntKey.plan)
 
     parts.map(_.length) shouldBe Vector(1, 0, 1, 0, 0, 1, 0, 0)
@@ -197,21 +197,21 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "report range distribution, ascending order, and SortByIntKey(Scan)" in {
-    val source = DistCollection.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
+    val source = Dataset.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
     val sorted = source.sortByIntKey
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     info.distribution shouldBe Distribution.Range(
-      ScarletConf.get.defaultShufflePartitions,
+      EngineConfig.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
-    info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
+    info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
   }
 
   it should "decode the same prefix as the row path, including zero and past the end" in {
-    val source = DistCollection.ofIntPairs(
+    val source = Dataset.ofIntPairs(
       Array(3, -1, 3, 0, 2, 8, -4, 1),
       Array(1, 2, 3, 4, 5, 6, 7, 8),
       3,
@@ -234,7 +234,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(noInt, noInt),
       intPair(boxedInt(2), noInt),
     )
-    val source = DistCollection(rows, 3)
+    val source = Dataset(rows, 3)
     val sorted = source.sortByIntKey
     val full = rowCollect(sorted)
     Seq(0, 2, 4, full.length).foreach { count =>
@@ -283,7 +283,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "filter one row predicate over the sort and match the row path" in {
-    val source = DistCollection.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
+    val source = Dataset.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
     val above = source.sortByIntKey.filter((pair: (Int, Int)) => pair._2 != 20)
     val below = source.filter((pair: (Int, Int)) => pair._1 > 0).sortByIntKey
 
@@ -306,7 +306,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(0), boxedInt(8)),
     )
     val filtered =
-      DistCollection(rows, 2).sortByIntKey.filter((pair: (Int, Int)) => pair._2 < 20)
+      Dataset(rows, 2).sortByIntKey.filter((pair: (Int, Int)) => pair._2 < 20)
     val row = rowCollect(filtered)
     val keptNull = row.lift(1).getOrElse(fail("missing null-key row"))
 
@@ -324,7 +324,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "leave other parents of the sort, and a second filter, on the row path" in {
-    val source = DistCollection.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
+    val source = Dataset.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
     val sorted = source.sortByIntKey
     val mapped = source.map((pair: (Int, Int)) => (pair._1, pair._2)).sortByIntKey
     val rewritten = source.mapValues((value: Int) => value + 1).sortByIntKey
@@ -357,18 +357,18 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "write no spill file for a filter that drops rows over an in-budget sort" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true, spillEnabled = true))
+      EngineConfig.set(saved.copy(columnarExecution = true, spillEnabled = true))
       RankSplitRuns.resetForTest()
-      val source = DistCollection.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
+      val source = Dataset.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       val filtered = source.sortByIntKey.filter((pair: (Int, Int)) => pair._2 != 20)
       collect(filtered) shouldBe Seq(1 -> 10, 3 -> 30)
       // Zero files does not prove the filter ran after the sort.
       RankSplitRuns.filesWrittenForTest shouldBe 0L
     finally
       RankSplitRuns.resetForTest()
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
   }
 
   "RankSplit" should "keep cross-partition ties in input order and place ranks by r * partitions / rows" in {
@@ -479,9 +479,9 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "keep one run per input batch and one merge at 100000 rows and four threads" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(
+      EngineConfig.set(
         saved.copy(spillEnabled = true, threadPoolSize = 4, columnarExecution = true),
       )
       RankSplit.resetForTest()
@@ -497,7 +497,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
         Vector(left, right),
         partitions = 4,
         parallelism = 4,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       RankSplit.runsForTest shouldBe 2
@@ -509,11 +509,11 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     finally
       RankSplit.resetForTest()
       RankSplitRuns.resetForTest()
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
   }
 
   private def agree(rows: Seq[(Int, Int)]): Unit =
-    val source = DistCollection(rows, 4)
+    val source = Dataset(rows, 4)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)

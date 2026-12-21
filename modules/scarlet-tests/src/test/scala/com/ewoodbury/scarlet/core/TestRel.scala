@@ -4,21 +4,21 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /** A wide plan reads as Rel. The wrapper is not an execution path. */
 class TestRel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, spillEnabled = false))
+    EngineConfig.set(original.copy(columnarExecution = true, spillEnabled = false))
 
   override def afterEach(): Unit =
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   private val fields = Vector(ColumnField("n", ColumnKind.Int32))
@@ -37,10 +37,10 @@ class TestRel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a wrapped scan" should "keep its schema and refuse execution" in {
-    val planned = DistCollection[WideRow](Plan.RelOp(scan))
+    val planned = Dataset[Row](Plan.RelOp(scan))
     WideFields.known(planned.plan) shouldBe Some(fields)
     an[IllegalArgumentException] should be thrownBy planned.count()
   }
 
-  private def source: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("n", Array(1, 0))), 1)
+  private def source: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 0))), 1)

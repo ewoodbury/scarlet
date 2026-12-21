@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.IntTopN
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * An int-pair SQL top-N (value descending, then key) right above the scan's filter folds the
@@ -21,8 +21,8 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
   private val present = Array.tabulate(rows)(row => row % 97 != 0)
   private val filter = "k - k / 3 * 3 <> 0 and v >= 0"
 
-  private def table(columns: WideInput*): Map[String, DistCollection[WideRow]] =
-    Map("t" -> DistCollection.ofColumns(columns.toVector, 3))
+  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
+    Map("t" -> Dataset.ofColumns(columns.toVector, 3))
 
   private val dense = table(
     WideInput.ints("k", keys),
@@ -67,24 +67,24 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   /** Whether the columnar run built a fused take heap (a null still falls back after it). */
-  private def fused(sql: String, source: Map[String, DistCollection[WideRow]]): Boolean =
+  private def fused(sql: String, source: Map[String, Dataset[Row]]): Boolean =
     IntTopN.resetBatchesForTest()
     val _ = cells(sql, source, columnar = true)
     IntTopN.bestCallsForTest > 0
 
-  private def run(sql: String, source: Map[String, DistCollection[WideRow]]): List[Vector[Cell]] =
+  private def run(sql: String, source: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     val columnar = cells(sql, source, columnar = true)
     columnar shouldBe cells(sql, source, columnar = false)
     columnar
 
   private def cells(
       sql: String,
-      source: Map[String, DistCollection[WideRow]],
+      source: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, source) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         if columnar then PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")

@@ -6,7 +6,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -20,8 +20,8 @@ private[sql] object SqlRecursive:
 
   def rows(
       item: WithItem[?],
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val name = nameOf(item)
     val set = operation(item)
     val selects = Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
@@ -50,13 +50,13 @@ private[sql] object SqlRecursive:
 
   @tailrec
   private def iterate(
-      previous: DistCollection[WideRow],
-      accumulated: DistCollection[WideRow],
+      previous: Dataset[Row],
+      accumulated: Dataset[Row],
       name: String,
       names: Vector[String],
       step: Select,
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val next = align(read(step, tables + (name -> previous)), names)
     if next.count() == 0 then accumulated
     else iterate(next, accumulated.union(next), name, names, step, tables)
@@ -75,17 +75,17 @@ private[sql] object SqlRecursive:
 
   private def read(
       select: Select,
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val plain = select match
       case body: PlainSelect => body
       case wrapped: ParenthesedSelect if wrapped.getPlainSelect != null => wrapped.getPlainSelect
       case other => SqlConvert.unsupported(other)
     SqlConvert.convert(plain, tables, explainOnly = false) match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
 
-  private def namesOf(item: WithItem[?], seed: DistCollection[WideRow]): Vector[String] =
+  private def namesOf(item: WithItem[?], seed: Dataset[Row]): Vector[String] =
     val listed = Option(item.getWithItemList)
       .map(_.asScala.toVector)
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SelectItem[?]])
@@ -108,9 +108,9 @@ private[sql] object SqlRecursive:
     }
 
   private def align(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       names: Vector[String],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val fields = SqlConvert.fieldsOf(rows)
     if fields.size != names.size then throw ScarletFailure.classified("CTE columns disagree")
     else if fields.zip(names).forall((field, name) => field.name.equalsIgnoreCase(name)) then rows

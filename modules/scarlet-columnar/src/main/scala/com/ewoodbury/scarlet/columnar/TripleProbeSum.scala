@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Grouped sum of a triple project, updated from an int inner probe.
@@ -170,7 +170,7 @@ private[scarlet] object TripleProbeSum:
     matches.toInt
 
   private def overBudget(matches: Int): Boolean =
-    HashCount.inputRowBytes(matches.toLong) > ScarletConf.get.spillBudgetBytes
+    HashCount.inputRowBytes(matches.toLong) > EngineConfig.get.spillBudgetBytes
 
   private def declineBudget(): Nothing =
     throw new ColumnarFallback(

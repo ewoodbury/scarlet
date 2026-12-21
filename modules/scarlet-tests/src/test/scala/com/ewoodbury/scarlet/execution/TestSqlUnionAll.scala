@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -115,49 +115,49 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     refused("select id from left_ids union all select name from names", "kind", tables ++ names)
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "left_ids" -> DistCollection.ofColumns(
+      "left_ids" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 3))),
         1,
       ),
-      "right_ids" -> DistCollection.ofColumns(
+      "right_ids" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(2, 4))),
         1,
       ),
     )
 
-  private def names: Map[String, DistCollection[WideRow]] =
+  private def names: Map[String, Dataset[Row]] =
     Map(
-      "names" -> DistCollection.ofColumns(
+      "names" -> Dataset.ofColumns(
         Vector(WideInput.strings("name", Array("a", "b"))),
         1,
       ),
     )
 
-  private def emptyIds: Map[String, DistCollection[WideRow]] =
+  private def emptyIds: Map[String, Dataset[Row]] =
     Map(
       "empty_ids" -> SqlTables.ints("id", Array.empty[Int]),
     )
 
-  private def split: Map[String, DistCollection[WideRow]] =
+  private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_left" -> DistCollection.ofColumns(
+      "split_left" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 3, 5))),
         2,
       ),
-      "split_right" -> DistCollection.ofColumns(
+      "split_right" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(2, 4, 6))),
         2,
       ),
     )
 
-  private def both: Map[String, DistCollection[WideRow]] =
+  private def both: Map[String, Dataset[Row]] =
     Map(
       "both_ids" -> SqlTables.ints("id", Array(1, 2)),
     )
 
-  private def nullable: Map[String, DistCollection[WideRow]] =
+  private def nullable: Map[String, Dataset[Row]] =
     Map(
       "nullable_ids" -> SqlTables.nullableId,
     )

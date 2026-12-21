@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
@@ -32,7 +32,7 @@ class TestSqlQ14 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |and l_shipdate >= date '1995-09-01'
       |and l_shipdate < date '1995-09-01' + interval '1' month""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     val september = dayOf("1995-09-15")
     val october = dayOf("1995-10-01")
     Map(

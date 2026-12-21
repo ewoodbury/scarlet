@@ -3,33 +3,33 @@ package com.ewoodbury.scarlet.api
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Join transformations for [[DistCollection]]. Mixed into [[DistCollection]]; not a public type.
+ * Join transformations for [[Dataset]]. Mixed into [[Dataset]]; not a public type.
  */
-private[scarlet] trait DistCollectionJoins[A]:
-  self: DistCollection[A] =>
+private[scarlet] trait DatasetJoins[A]:
+  self: Dataset[A] =>
 
   /**
    * Inner join on one int or long column. The right side is the build. A known build count at or
    * under the broadcast threshold broadcasts. Anything else hashes. A null key is dropped. A null
    * payload stays. Output is every left column, then every right column except the key.
    */
-  def joinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] = wideJoin(right, leftKey, rightKey, None, outer = false)
+  private[scarlet] def joinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] = wideJoin(right, leftKey, rightKey, None, outer = false)
 
   /** Inner hash join on one int or long column. The right side is the build. */
-  def hashJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
+  private[scarlet] def hashJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
     wideJoin(right, leftKey, rightKey, Some(false), outer = false)
 
   /**
    * Broadcasts `right` as the build and probes this collection. The matched rows are the same
    * multiset as [[hashJoinColumns]].
    */
-  def broadcastJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
+  private[scarlet] def broadcastJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
     wideJoin(right, leftKey, rightKey, Some(true), outer = false)
 
   /**
@@ -37,33 +37,33 @@ private[scarlet] trait DistCollectionJoins[A]:
    * or under the broadcast threshold broadcasts. Anything else hashes. A null key is dropped. Each
    * unmatched left row is kept once. A missing partner is invalid. A stored zero stays present.
    */
-  def leftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] = wideJoin(right, leftKey, rightKey, None, outer = true)
+  private[scarlet] def leftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] = wideJoin(right, leftKey, rightKey, None, outer = true)
 
   /** Left outer hash join on one int or long column. The right side is the build. */
-  def hashLeftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
+  private[scarlet] def hashLeftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
     wideJoin(right, leftKey, rightKey, Some(false), outer = true)
 
   /**
    * Broadcasts `right` as the build and keeps unmatched rows of this collection. The rows are the
    * same multiset as [[hashLeftJoinColumns]].
    */
-  def broadcastLeftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
+  private[scarlet] def broadcastLeftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(
+      using ev: A =:= Row,
+  ): Dataset[Row] =
     wideJoin(right, leftKey, rightKey, Some(true), outer = true)
 
   private def wideJoin(
-      right: DistCollection[WideRow],
+      right: Dataset[Row],
       leftOrdinal: Int,
       rightOrdinal: Int,
       broadcast: Option[Boolean],
       outer: Boolean,
-  )(using ev: A =:= WideRow): DistCollection[WideRow] =
-    val leftPlan = DistCollectionErasure.widePlan(plan)
+  )(using ev: A =:= Row): Dataset[Row] =
+    val leftPlan = DatasetErasure.widePlan(plan)
     requireJoinKey(leftPlan, leftOrdinal)
     requireJoinKey(right.plan, rightOrdinal)
     val left = JoinKey(leftOrdinal)
@@ -71,10 +71,10 @@ private[scarlet] trait DistCollectionJoins[A]:
     val joined = WideRel.join(leftPlan, right.plan) { (leftRel, rightRel) =>
       Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
     }
-    DistCollection(joined)
+    Dataset(joined)
 
   /** Binary and uuid join keys refuse by name; other kinds keep their existing path. */
-  private def requireJoinKey(plan: Plan[WideRow], ordinal: Int): Unit =
+  private def requireJoinKey(plan: Plan[Row], ordinal: Int): Unit =
     WideFields.known(plan).foreach { fields =>
       fields.lift(ordinal).foreach { field =>
         field.kind match
@@ -90,13 +90,13 @@ private[scarlet] trait DistCollectionJoins[A]:
   /**
    * Transformation: Joins this collection with another collection by key, requiring a shuffle
    * operation. A null key is dropped on both sides and does not match, for every strategy. Returns
-   * a new DistCollection representing the joined data. Does not trigger computation.
+   * a new Dataset representing the joined data. Does not trigger computation.
    */
-  def join[K, V, W](other: DistCollection[(K, W)])(using
+  def join[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (V, W))] =
-    DistCollection(
-      TypedJoin.plan(DistCollectionErasure.kvPlan(plan), other.plan, JoinPlace.Inner, None),
+  ): Dataset[(K, (V, W))] =
+    Dataset(
+      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Inner, None),
     )
 
   /**
@@ -106,13 +106,13 @@ private[scarlet] trait DistCollectionJoins[A]:
    * right null matches nothing. Order is unspecified. The row executor always shuffle-hashes; a
    * strategy hint on the plan is ignored there. The columnar planner runs an int-pair left outer
    * join for an absent hint, a shuffle-hash hint, a broadcast hint, or an explicit sort-merge
-   * hint. Returns a new DistCollection representing the joined data. Does not trigger computation.
+   * hint. Returns a new Dataset representing the joined data. Does not trigger computation.
    */
-  def leftOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
+  def leftOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (V, Option[W]))] =
-    DistCollection(
-      TypedJoin.plan(DistCollectionErasure.kvPlan(plan), other.plan, JoinPlace.Left, None),
+  ): Dataset[(K, (V, Option[W]))] =
+    Dataset(
+      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Left, None),
     )
 
   /**
@@ -122,13 +122,13 @@ private[scarlet] trait DistCollectionJoins[A]:
    * left null matches nothing. Order is unspecified. The row executor always shuffle-hashes; a
    * strategy hint on the plan is ignored there. The columnar planner runs an int-pair right outer
    * join for an absent hint, a shuffle-hash hint, a broadcast hint, or an explicit sort-merge
-   * hint. Returns a new DistCollection representing the joined data. Does not trigger computation.
+   * hint. Returns a new Dataset representing the joined data. Does not trigger computation.
    */
-  def rightOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
+  def rightOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (Option[V], W))] =
-    DistCollection(
-      TypedJoin.plan(DistCollectionErasure.kvPlan(plan), other.plan, JoinPlace.Right, None),
+  ): Dataset[(K, (Option[V], W))] =
+    Dataset(
+      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Right, None),
     )
 
   /**
@@ -139,27 +139,27 @@ private[scarlet] trait DistCollectionJoins[A]:
    * `(Some(v), None)`, and each right null row is emitted once as `(None, Some(w))`. Order is
    * unspecified. The row executor always shuffle-hashes; a strategy hint on the plan is ignored
    * there. The columnar planner runs an int-pair full outer join for an absent hint, a
-   * shuffle-hash hint, a broadcast hint, or an explicit sort-merge hint. Returns a new
-   * DistCollection representing the joined data. Does not trigger computation.
+   * shuffle-hash hint, a broadcast hint, or an explicit sort-merge hint. Returns a new Dataset
+   * representing the joined data. Does not trigger computation.
    */
-  def fullOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
+  def fullOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (Option[V], Option[W]))] =
-    DistCollection(
-      TypedJoin.plan(DistCollectionErasure.kvPlan(plan), other.plan, JoinPlace.Full, None),
+  ): Dataset[(K, (Option[V], Option[W]))] =
+    Dataset(
+      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Full, None),
     )
 
   /**
    * Transformation: Joins this collection with another collection by key using shuffle-hash join.
-   * A null key is dropped on both sides and does not match. Returns a new DistCollection
-   * representing the joined data. Does not trigger computation.
+   * A null key is dropped on both sides and does not match. Returns a new Dataset representing the
+   * joined data. Does not trigger computation.
    */
-  def shuffleHashJoin[K, V, W](other: DistCollection[(K, W)])(using
+  private[scarlet] def shuffleHashJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (V, W))] =
-    DistCollection(
+  ): Dataset[(K, (V, W))] =
+    Dataset(
       TypedJoin.plan(
-        DistCollectionErasure.kvPlan(plan),
+        DatasetErasure.kvPlan(plan),
         other.plan,
         JoinPlace.Inner,
         Some(JoinHint.ShuffleHash),
@@ -168,15 +168,15 @@ private[scarlet] trait DistCollectionJoins[A]:
 
   /**
    * Transformation: Joins this collection with another collection by key using sort-merge join. A
-   * null key is dropped on both sides before ordering and does not match. Returns a new
-   * DistCollection representing the joined data. Does not trigger computation.
+   * null key is dropped on both sides before ordering and does not match. Returns a new Dataset
+   * representing the joined data. Does not trigger computation.
    */
-  def sortMergeJoin[K, V, W](other: DistCollection[(K, W)])(using
+  private[scarlet] def sortMergeJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (V, W))] =
-    DistCollection(
+  ): Dataset[(K, (V, W))] =
+    Dataset(
       TypedJoin.plan(
-        DistCollectionErasure.kvPlan(plan),
+        DatasetErasure.kvPlan(plan),
         other.plan,
         JoinPlace.Inner,
         Some(JoinHint.SortMerge),
@@ -186,15 +186,15 @@ private[scarlet] trait DistCollectionJoins[A]:
   /**
    * Transformation: Joins this collection with another collection by key using broadcast-hash
    * join. The result matches a shuffle-hash join in multiplicity, values, and null semantics.
-   * Order is unspecified. Returns a new DistCollection representing the joined data. Does not
-   * trigger computation.
+   * Order is unspecified. Returns a new Dataset representing the joined data. Does not trigger
+   * computation.
    */
-  def broadcastJoin[K, V, W](other: DistCollection[(K, W)])(using
+  private[scarlet] def broadcastJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (V, W))] =
-    DistCollection(
+  ): Dataset[(K, (V, W))] =
+    Dataset(
       TypedJoin.plan(
-        DistCollectionErasure.kvPlan(plan),
+        DatasetErasure.kvPlan(plan),
         other.plan,
         JoinPlace.Inner,
         Some(JoinHint.Broadcast),
@@ -213,16 +213,16 @@ private[scarlet] trait DistCollectionJoins[A]:
    * hand-written `toLong` unboxes to. A plan that is not an int inner join, and any kernel that
    * declines, stays on the row path.
    */
-  def sumJoinLeft(using ev: A =:= (Int, (Int, Int))): DistCollection[(Int, Long)] =
+  private[scarlet] def sumJoinLeft(using ev: A =:= (Int, (Int, Int))): Dataset[(Int, Long)] =
     sumJoinColumn(JoinSumColumn.Left)
 
   /** Sums the right value of an int inner join once per match, grouped by the join key. */
-  def sumJoinRight(using ev: A =:= (Int, (Int, Int))): DistCollection[(Int, Long)] =
+  private[scarlet] def sumJoinRight(using ev: A =:= (Int, (Int, Int))): Dataset[(Int, Long)] =
     sumJoinColumn(JoinSumColumn.Right)
 
   private def sumJoinColumn(column: JoinSumColumn)(using
       ev: A =:= (Int, (Int, Int)),
-  ): DistCollection[(Int, Long)] =
+  ): Dataset[(Int, Long)] =
     plan match
       case Plan.RelOp(Rel.Join(_, _, _, _, _, false, JoinPlace.Inner, hint), sources)
           if sources.size == 2 =>
@@ -233,7 +233,7 @@ private[scarlet] trait DistCollectionJoins[A]:
               ColumnField("v", ColumnKind.Int32),
             ),
           )
-        DistCollection(
+        Dataset(
           Plan.RelOp(
             Rel.Aggregate(
               Rel.Join(
@@ -254,16 +254,16 @@ private[scarlet] trait DistCollectionJoins[A]:
           ),
         )
       case _ =>
-        DistCollection(
+        Dataset(
           TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
         )
 
   /**
    * Transformation: Co-groups this collection with another collection by key, requiring a shuffle
    * operation. A null key is dropped on either side and does not form a group. Returns a new
-   * DistCollection representing the co-grouped data. Does not trigger computation.
+   * Dataset representing the co-grouped data. Does not trigger computation.
    */
-  def cogroup[K, V, W](other: DistCollection[(K, W)])(using
+  def cogroup[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, (Iterable[V], Iterable[W]))] =
-    DistCollection(Plan.CoGroupOp(DistCollectionErasure.kvPlan(plan), other.plan))
+  ): Dataset[(K, (Iterable[V], Iterable[W]))] =
+    Dataset(Plan.CoGroupOp(DatasetErasure.kvPlan(plan), other.plan))

@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.support.Check
@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.support.Check
 class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   private val plus: (Int, Int) => Int = (left, right) => left + right
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     StringHashReduceSpill.resetForTest()
 
   "retained bytes" should "be zero for an empty bucket and charge the dictionary once" in {
@@ -150,7 +150,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
     val memory = reduce(batches)
     val dir = Files.createTempDirectory("scarlet-string-reduce-off")
     StringHashReduceSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = false,
         spillBudgetBytes = 1L,
@@ -162,7 +162,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
       StringHashReduceSpill.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashReduceSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -186,7 +186,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
     val cap = 4
     val dir = Files.createTempDirectory("scarlet-string-reduce-cap")
     StringHashReduceSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
@@ -199,14 +199,14 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
         bucket,
         parallelism = 1,
         batchSize = 16,
-        ScarletConf.get,
+        EngineConfig.get,
         plus,
       )
       groups(Vector(reduced)).size shouldBe 64
       StringHashReduceSpill.filesWrittenForTest should be > cap.toLong
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashReduceSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -217,7 +217,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
   "a spill write that exceeds the byte cap" should "leave no file behind" in {
     val dir = Files.createTempDirectory("scarlet-string-reduce-cap-bytes")
     StringHashReduceSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
@@ -229,7 +229,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
       an[IllegalStateException] should be thrownBy reduce(twoPasses)
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashReduceSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -295,7 +295,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
   private def withConf(budget: Long)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-string-reduce-spill")
     StringHashReduceSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -306,7 +306,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashReduceSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -13,15 +13,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * `filterKeys`, and `filterValues` stacks between the source and the count. These tests assert no
  * route, so they hold on either side of the move to the SQL grouped count path.
  */
-class TestCountByGroupResult
-    extends CountByKeySupport
-    with BeforeAndAfterEach
-    with ConfLifecycle:
+class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -35,10 +32,10 @@ class TestCountByGroupResult
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
-  private def ints: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 4)
+  private def ints: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 4)
 
-  private def filtered: DistCollection[(Int, Int)] =
+  private def filtered: Dataset[(Int, Int)] =
     ints
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -60,7 +57,7 @@ class TestCountByGroupResult
     }
 
   private def assertCounted(
-      source: DistCollection[(Int, Int)],
+      source: Dataset[(Int, Int)],
       expected: Map[Int, Int],
   ): Unit =
     val counted = source.countByKey
@@ -69,7 +66,7 @@ class TestCountByGroupResult
     found shouldBe countsOf(row(counted.collect()))
 
   private def assertLongCounted(
-      source: DistCollection[(Long, Long)],
+      source: Dataset[(Long, Long)],
       expected: Map[Long, Int],
   ): Unit =
     val counted = source.countByKey
@@ -79,7 +76,7 @@ class TestCountByGroupResult
 
   "countByKey" should "count the value-countbykey shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      val source = DistCollection.ofIntPairs(keys, values, parts)
+      val source = Dataset.ofIntPairs(keys, values, parts)
       assertCounted(
         source.filterValues((value: Int) => value >= 0),
         reference(keepValue, identity),
@@ -89,7 +86,7 @@ class TestCountByGroupResult
 
   it should "count the filter-countbykey shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      val source = DistCollection.ofIntPairs(keys, values, parts)
+      val source = Dataset.ofIntPairs(keys, values, parts)
       assertCounted(
         source
           .filterKeys((key: Int) => key % 3 != 0)
@@ -137,15 +134,15 @@ class TestCountByGroupResult
 
   it should "count an empty source in one and four partitions" in {
     assertCounted(
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1),
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 1),
       Map.empty[Int, Int],
     )
     assertCounted(
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
+      Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
       Map.empty[Int, Int],
     )
     assertLongCounted(
-      DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
+      Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
       Map.empty[Long, Int],
     )
   }
@@ -154,14 +151,14 @@ class TestCountByGroupResult
     val wide = 1L << 32
     List(1, 4).foreach { parts =>
       assertLongCounted(
-        DistCollection.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), parts),
+        Dataset.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), parts),
         Map(1L -> 2, 2L -> 1, wide -> 1),
       )
     }
   }
 
   it should "drop a null long key and count a null long value" in {
-    val source = DistCollection(
+    val source = Dataset(
       Seq(
         longPair(longRef(1L), longRef(2L)),
         longPair(longRef(1L), absent),
@@ -174,7 +171,7 @@ class TestCountByGroupResult
   }
 
   it should "lower a long-pair filter stack and match the row path" in {
-    val source = DistCollection.ofLongPairs(
+    val source = Dataset.ofLongPairs(
       Array(1L, -2L, 3L, 1L, 4L),
       Array(1L, 8L, -4L, 5L, 0L),
       4,
@@ -192,7 +189,7 @@ class TestCountByGroupResult
     val groups = 1024
     val bigKeys = Array.tabulate(count)(row => row % groups)
     val bigValues = Array.fill(count)(1)
-    val source = DistCollection
+    val source = Dataset
       .ofIntPairs(bigKeys, bigValues, 1)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -202,8 +199,8 @@ class TestCountByGroupResult
       .map(key => key -> (if key < count % groups then count / groups + 1 else count / groups))
       .toMap
     List(1, 4).foreach { parts =>
-      ScarletConf.set(
-        ScarletConf.get.copy(
+      EngineConfig.set(
+        EngineConfig.get.copy(
           columnarBatchSize = 8192,
           threadPoolSize = 4,
           defaultShufflePartitions = parts,

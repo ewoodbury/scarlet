@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{Assertions, BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -33,28 +33,28 @@ trait IntLongJoinSupport
     case Missing, NullLong
     case Value(n: Long)
 
-  protected val original: ScarletConf = ScarletConf.get
+  protected val original: EngineConfig = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
-  protected def widened(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Long)] =
-    DistCollection.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
+  protected def widened(keys: Array[Int], values: Array[Int]): Dataset[(Int, Long)] =
+    Dataset.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
 
-  protected def pairs(rows: Seq[(Int, Int)]): DistCollection[(Int, Int)] =
-    DistCollection(rows, 1)
+  protected def pairs(rows: Seq[(Int, Int)]): Dataset[(Int, Int)] =
+    Dataset(rows, 1)
 
   protected def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
 
-  protected def shape(collection: DistCollection[?]): String =
+  protected def shape(collection: Dataset[?]): String =
     shape(collection.plan)
 
   protected def columnar(plan: Plan[?]): Seq[Any] =
@@ -64,7 +64,7 @@ trait IntLongJoinSupport
       .flatMap(_.data)
       .toList
 
-  protected def columnar[A](collection: DistCollection[A]): Seq[A] =
+  protected def columnar[A](collection: Dataset[A]): Seq[A] =
     columnar(collection.plan).asInstanceOf[Seq[A]]
 
   protected def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
@@ -132,7 +132,7 @@ trait IntLongPairSupport extends ConfLifecycle with Assertions:
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
 
   protected def absentInt: java.lang.Integer = null

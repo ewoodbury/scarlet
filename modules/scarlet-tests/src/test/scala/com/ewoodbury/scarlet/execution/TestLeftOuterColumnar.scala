@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import SortMergeOuterFixture.*
@@ -30,7 +30,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
     )
     cases.foreach { case (label, (leftParts, rightParts, expected)) =>
       withClue(s"$label: ") {
-        ScarletConf.set(originalConf.copy(columnarExecution = true))
+        EngineConfig.set(originalConf.copy(columnarExecution = true))
         val plan = outerPlan(leftParts, rightParts)
         val columnar = canonical(collect(plan, columnar = true))
         columnar should contain theSameElementsAs expected
@@ -55,7 +55,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       Vector(probe),
       Vector(build),
       parallelism = 1,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     parts.length shouldBe 1
     val batch = parts.headOption.getOrElse(fail("missing probe batch"))
@@ -107,7 +107,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       numPartitions = 4,
       parallelism = 4,
       batchSize = 8,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     parts.length shouldBe 4
     val rows = parts.zipWithIndex.flatMap { (batch, part) =>
@@ -184,7 +184,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       Vector(probe),
       Vector(build),
       parallelism = 1,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
     val batch = parts.headOption.getOrElse(fail("missing probe batch"))
     batch.length should be > 3
@@ -232,7 +232,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       source(Seq(rightRows)),
       TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
     )
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     TypedActs.tryRun(plan).isDefined shouldBe true
     val row = collect(plan, columnar = false)
     val spilled = withSpill(budget) { _ =>
@@ -264,7 +264,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
             probe,
             build,
             parallelism = 1,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            EngineConfig.get.broadcastBuildBudgetBytes,
           )
       case Plan.JoinStrategy.ShuffleHash => hashLeft
       case Plan.JoinStrategy.SortMerge => sortMergeLeft
@@ -296,7 +296,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       numPartitions = 4,
       parallelism = 1,
       batchSize = 8,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      EngineConfig.get.broadcastBuildBudgetBytes,
     )
 
   override protected def assertSortMergeShape(

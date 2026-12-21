@@ -8,9 +8,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -42,7 +42,7 @@ class TestFusedPairFold
 
   "an empty owned partition" should "count and sum zero without calling the predicate" in {
     val calls = new AtomicInteger
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
       .filterKeys { (key: Int) =>
         val _ = calls.incrementAndGet()
@@ -65,10 +65,10 @@ class TestFusedPairFold
 
   "one owned row" should "count a match and drop a miss" in {
     arm(batch = 8, threads = 1)
-    val kept = DistCollection
+    val kept = Dataset
       .ofIntPairs(Array(4), Array(5), 1)
       .filterValues((value: Int) => value >= 0)
-    val dropped = DistCollection
+    val dropped = Dataset
       .ofIntPairs(Array(4), Array(-1), 1)
       .filterValues((value: Int) => value >= 0)
 
@@ -83,7 +83,7 @@ class TestFusedPairFold
   }
 
   "a widened int" should "add Int.MaxValue and a negative without wrapping" in {
-    val mixed = DistCollection
+    val mixed = Dataset
       .ofIntPairs(Array(1, 2, 3), Array(Int.MaxValue, -5, Int.MaxValue), 1)
       .filterKeys((key: Int) => key % 3 != 0)
     val mixedSum = Int.MaxValue.toLong - 5L
@@ -94,13 +94,13 @@ class TestFusedPairFold
     mixed.values.sum shouldBe twoPassSum(mixed, 1)
     mixed.keys.sum shouldBe twoPassSum(mixed, 0)
 
-    val both = DistCollection
+    val both = Dataset
       .ofIntPairs(Array(1, 2), Array(Int.MaxValue, Int.MaxValue), 1)
       .filterValues((_: Int) => true)
     both.values.sum shouldBe Int.MaxValue.toLong * 2L
     both.values.sum shouldBe twoPassSum(both, 1)
 
-    val dropped = DistCollection
+    val dropped = Dataset
       .ofIntPairs(Array(3), Array(Int.MaxValue), 1)
       .filterKeys((key: Int) => key % 3 != 0)
     dropped.values.sum shouldBe 0L
@@ -110,10 +110,10 @@ class TestFusedPairFold
   "an owned scan" should "keep every row or no row" in {
     val keys = Array(1, 2, 3, 4)
     val values = Array(10, -2, 0, 7)
-    val all = DistCollection
+    val all = Dataset
       .ofIntPairs(keys, values, 1)
       .filterKeys((_: Int) => true)
-    val none = DistCollection
+    val none = Dataset
       .ofIntPairs(keys, values, 1)
       .filterKeys((_: Int) => false)
 
@@ -211,7 +211,7 @@ class TestFusedPairFold
 
     List(1, 4).foreach { threads =>
       arm(batch, threads)
-      val filtered = DistCollection
+      val filtered = Dataset
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0)
@@ -285,19 +285,19 @@ class TestFusedPairFold
 
       arm(batch, threads)
       val filtered = mode match
-        case 0 => DistCollection.ofIntPairs(keys, values, parts).filterKeys(keepKey)
-        case 1 => DistCollection.ofIntPairs(keys, values, parts).filterValues(keepValue)
+        case 0 => Dataset.ofIntPairs(keys, values, parts).filterKeys(keepKey)
+        case 1 => Dataset.ofIntPairs(keys, values, parts).filterValues(keepValue)
         case 2 =>
-          DistCollection
+          Dataset
             .ofIntPairs(keys, values, parts)
             .filterKeys(keepKey)
             .filterValues(keepValue)
         case 3 =>
-          DistCollection.ofIntPairs(keys, values, parts).filter { case (key, value) =>
+          Dataset.ofIntPairs(keys, values, parts).filter { case (key, value) =>
             keepRow(key, value)
           }
         case _ =>
-          DistCollection
+          Dataset
             .ofIntPairs(keys, values, parts)
             .filterKeys(keepKey)
             .filterValues(keepValue)
@@ -353,7 +353,7 @@ class TestFusedPairFold
         else (keys(row), values(row))
       }
       arm(batch = 3, threads = if (seed % 2 == 0) then 1 else 4)
-      val filtered = DistCollection(boxed, parts)
+      val filtered = Dataset(boxed, parts)
         .filterKeys((key: Int) => key % 2 != 0)
         .filterValues((value: Int) => value >= 0)
 
@@ -377,7 +377,7 @@ class TestFusedPairFold
     arm(batch, threads = 4)
     val keys = Array.tabulate(rows)(row => row % 1024)
     val values = lcgValues(rows)
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -403,14 +403,14 @@ class TestFusedPairFold
   }
 
   "a non-int component" should "fall back to the row path" in {
-    val badValue = DistCollection(
+    val badValue = Dataset(
       Seq((1, 2), erasedCells(Int.box(3), "nope")),
       1,
     ).filterKeys((_: Int) => true)
     TypedActs.tryCount(badValue.plan).shouldBeEmpty
     badValue.count() shouldBe 2L
 
-    val badKey = DistCollection(
+    val badKey = Dataset(
       Seq((1, 2), erasedCells("nope", Int.box(4))),
       1,
     ).filterValues((_: Int) => true)
@@ -418,8 +418,8 @@ class TestFusedPairFold
   }
 
   /** Same rows as [[TestNullPairScan]]. The null value sits on a key the key filter keeps. */
-  private def boxedSource: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def boxedSource: Dataset[(Int, Int)] =
+    Dataset(
       Seq(
         (1, 10),
         erased(Some(2), None),
@@ -433,7 +433,7 @@ class TestFusedPairFold
 
   private def arm(batch: Int, threads: Int): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = batch,
@@ -462,7 +462,7 @@ class TestFusedPairFold
     }
 
   /**
-   * Same split as [[DistCollection.ofIntPairs]]: the first `rows % parts` partitions are longer.
+   * Same split as [[Dataset.ofIntPairs]]: the first `rows % parts` partitions are longer.
    */
   private def visitTotal(rows: Int, parts: Int, batch: Int): Long =
     val base = rows / parts
@@ -518,7 +518,7 @@ class TestFusedPairFold
       )
       .toInt
 
-  private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
+  private def twoPassCount(filtered: Dataset[(Int, Int)]): Long =
     val op = lowered(filtered.plan)
     val steps = countSteps(op)
     val batches = SourceEncode.encodePairs(pairScan(op), ColumnUse.ordinals(op))
@@ -526,7 +526,7 @@ class TestFusedPairFold
       Selection.count(morsel.batch, morsel.start, morsel.length, steps)
     }
 
-  private def twoPassSum(filtered: DistCollection[(Int, Int)], ordinal: Int): Long =
+  private def twoPassSum(filtered: Dataset[(Int, Int)], ordinal: Int): Long =
     val op = lowered(filtered.plan)
     val steps = sumSteps(op)
     val batches = SourceEncode.encodeGroupedPairs(pairScan(op))

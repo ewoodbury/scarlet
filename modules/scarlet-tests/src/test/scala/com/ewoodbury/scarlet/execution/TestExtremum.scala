@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.GroupByKey
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,7 +20,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -53,20 +53,20 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   }
 
   it should "fold locally when the pairs are already hashed" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false, defaultShufflePartitions = 2))
+      EngineConfig.set(saved.copy(columnarExecution = false, defaultShufflePartitions = 2))
       ScarletRuntime.get.shuffle.clear()
       val hashed = pairs().partitionBy(2)
       hashed.minByKey.collect().toMap shouldBe Map(1 -> 3, 2 -> -4, 3 -> 0)
       hashed.maxByKey.collect().toMap shouldBe Map(1 -> 9, 2 -> 8, 3 -> 0)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
   it should "keep the extreme int" in {
-    val data = DistCollection.ofIntPairs(
+    val data = Dataset.ofIntPairs(
       Array(1, 1, 2, 2),
       Array(Int.MinValue, 1, Int.MaxValue, -1),
       2,
@@ -86,8 +86,8 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
       case other => fail(s"groupByKey became $other")
   }
 
-  private def pairs(): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(
+  private def pairs(): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(
       Array(1, 2, 1, 3, 2, 1),
       Array(5, 8, 3, 0, -4, 9),
       2,
@@ -100,7 +100,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullPairs(): DistCollection[(Int, Int)] =
+  private def nullPairs(): Dataset[(Int, Int)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(
       Seq(
@@ -108,14 +108,14 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
         Partition(Seq(cell(5, 3), cell(2, null), cell(null, 8), cell(7, null))),
       ),
     )
-    DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
+    Dataset(source.asInstanceOf[Plan[(Int, Int)]])
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

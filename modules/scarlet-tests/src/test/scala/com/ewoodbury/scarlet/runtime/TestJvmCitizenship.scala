@@ -14,13 +14,13 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.{MorselExecutors, Partition, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors, Partition}
 import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, SuiteFixtures}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * JVM good-citizen pins: every Scarlet worker thread is a daemon, a runtime that owns its pools
@@ -29,7 +29,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
   private val originalRuntime = ScarletRuntime.get
 
   override def beforeEach(): Unit =
@@ -39,15 +39,15 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   override def afterEach(): Unit =
     ScarletRuntime.clearThreadLocal()
     ScarletRuntime.set(originalRuntime)
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   it should "leave every scarlet worker a daemon after typed, wide, and SQL queries" in {
     val seen = new ConcurrentLinkedQueue[String]()
 
     // Typed query: a shuffle reduce runs its op on the row pool.
-    ScarletConf.set(originalConf.copy(columnarExecution = false))
-    val typed = DistCollection(Vector.range(1, 65), 8)
+    EngineConfig.set(originalConf.copy(columnarExecution = false))
+    val typed = Dataset(Vector.range(1, 65), 8)
       .map(value => (value % 4, value))
       .reduceByKey { (left, right) =>
         val _ = seen.add(Thread.currentThread.getName)
@@ -56,8 +56,8 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     typed.collect().toSeq.length shouldBe 4
 
     // Wide query: the columnar kernel dispatches on the morsel pool.
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    val wide = DistCollection(Vector.range(1, 65), 8).map { value =>
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
+    val wide = Dataset(Vector.range(1, 65), 8).map { value =>
       val _ = seen.add(Thread.currentThread.getName)
       value + 2
     }
@@ -65,8 +65,8 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
     // SQL query: the group-by runs on the same two pools.
     Sql.run("select id, count(*) from tiny group by id", Map("tiny" -> SuiteFixtures.tiny())) match
-      case SqlResult.Rows(rows) => rows.collect().size shouldBe 4
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Rows(rows) => rows.collect().size shouldBe 4
+      case QueryResult.Value(_, _) => fail("expected rows")
 
     val scarlet = liveThreads.filter { thread =>
       thread.getName.startsWith("scarlet-task-") || thread.getName.startsWith("scarlet-morsel-")

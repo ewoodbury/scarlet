@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -74,21 +74,21 @@ class TestJoinBench
   }
 
   "join settings" should "restore the threshold and the sort-merge flag when the body throws" in {
-    val beforeThreshold = ScarletConf.get.broadcastJoinThreshold
-    val beforeSort = ScarletConf.get.enableSortMergeJoin
+    val beforeThreshold = EngineConfig.get.broadcastJoinThreshold
+    val beforeSort = EngineConfig.get.enableSortMergeJoin
     intercept[IllegalStateException] {
       JoinBench
         .withJoinSettings[Unit](threshold = 1L, sortMerge = false, threads = 1, columnar = true) {
-          ScarletConf.get.broadcastJoinThreshold shouldBe 1L
-          ScarletConf.get.enableSortMergeJoin shouldBe false
-          ScarletConf.set(
-            ScarletConf.get.copy(broadcastJoinThreshold = 42L, enableSortMergeJoin = true),
+          EngineConfig.get.broadcastJoinThreshold shouldBe 1L
+          EngineConfig.get.enableSortMergeJoin shouldBe false
+          EngineConfig.set(
+            EngineConfig.get.copy(broadcastJoinThreshold = 42L, enableSortMergeJoin = true),
           )
           throw new IllegalStateException("stop")
         }
     }
-    ScarletConf.get.broadcastJoinThreshold shouldBe beforeThreshold
-    ScarletConf.get.enableSortMergeJoin shouldBe beforeSort
+    EngineConfig.get.broadcastJoinThreshold shouldBe beforeThreshold
+    EngineConfig.get.enableSortMergeJoin shouldBe beforeSort
   }
 
   "broadcast-shaped" should "keep the broadcast hint and lower to a broadcast join" in {

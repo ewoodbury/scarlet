@@ -96,7 +96,7 @@ private[scarlet] object WideBatch:
     val columns = ordinals.map(columnAt(batch, _))
     new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
 
-  def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[WideRow] =
+  def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[Row] =
     require(
       batch.columns.size == fields.size,
       s"batch width ${batch.columns.size} does not match ${fields.size} fields",
@@ -108,7 +108,7 @@ private[scarlet] object WideBatch:
       )
     }
     Vector.tabulate(batch.length) { row =>
-      WideRow(fields, Vector.tabulate(fields.size)(ordinal => cellAt(batch, fields, ordinal, row)))
+      Row(fields, Vector.tabulate(fields.size)(ordinal => cellAt(batch, fields, ordinal, row)))
     }
 
   private def encodeColumn(column: WideColumn): Column = column match

@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -21,12 +21,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  */
 class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 2,
@@ -40,11 +40,11 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
     RankSplitRuns.resetForTest()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "sortByIntValueDesc" should "sort one int mapValues through IntTopN" in {
-    val shifted = DistCollection
+    val shifted = Dataset
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapValues((value: Int) => value + 1)
       .sortByIntValueDesc
@@ -55,7 +55,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     shifted.take(2) shouldBe row(shifted.take(2))
     collectAt(shifted, 1) shouldBe collectAt(shifted, 8192)
 
-    val under = DistCollection
+    val under = Dataset
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -95,7 +95,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntTopN.batchCallsForTest should be > 0
 
     val calls = new AtomicInteger
-    val nulls = DistCollection(
+    val nulls = Dataset(
       Seq(
         intPair(boxedInt(1), boxedInt(5)),
         intPair(boxedInt(2), noInt),
@@ -122,7 +122,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     nullFound.exists(pair => !present(pair, 1)) shouldBe true
 
     // A null key is not unboxed by mapValues. It orders as zero and stays null on both paths.
-    val nullKey = DistCollection(
+    val nullKey = Dataset(
       Seq(
         intPair(boxedInt(2), boxedInt(1)),
         intPair(noInt, boxedInt(5)),
@@ -138,7 +138,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "sort one slot above an int pair project through IntTopN" in {
-    val valueSlot = DistCollection
+    val valueSlot = Dataset
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterKeys((key: Int) => key > 1)
@@ -150,7 +150,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     valueSlot.take(1) shouldBe row(valueSlot.take(1))
     collectAt(valueSlot, 1) shouldBe collectAt(valueSlot, 8192)
 
-    val byValue = DistCollection
+    val byValue = Dataset
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterValues((value: Int) => value > 20)
@@ -180,7 +180,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntPairProject.publishedForTest should be > 0
     IntTopN.batchCallsForTest should be > 0
 
-    val nulls = DistCollection(
+    val nulls = Dataset(
       Seq(
         intPair(boxedInt(1), boxedInt(5)),
         intPair(boxedInt(2), noInt),
@@ -198,17 +198,17 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     shown(collectAt(nulls, 1)) shouldBe shown(collectAt(nulls, 8192))
   }
 
-  private def collect(data: DistCollection[(Int, Int)]): Seq[(Int, Int)] =
+  private def collect(data: Dataset[(Int, Int)]): Seq[(Int, Int)] =
     ScarletRuntime.get.shuffle.clear()
     data.collect().toSeq
 
-  private def collectAt(data: DistCollection[(Int, Int)], batch: Int): Seq[(Int, Int)] =
-    val saved = ScarletConf.get
+  private def collectAt(data: Dataset[(Int, Int)], batch: Int): Seq[(Int, Int)] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarBatchSize = batch))
+      EngineConfig.set(saved.copy(columnarBatchSize = batch))
       collect(data)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))

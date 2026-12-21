@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * An inner join drops the right key and keeps the left one. TPC-H 21 still names the right key.
@@ -43,7 +43,7 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = cells(sql, tables, columnar = true)
     val plain = cells(sql, tables, columnar = false)
@@ -52,13 +52,13 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def aliased: String =
     """select l1.l_suppkey, s_name
@@ -100,7 +100,7 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
       |group by s_name
       |order by numwait desc, s_name""".stripMargin
 
-  private def pair: Map[String, DistCollection[WideRow]] =
+  private def pair: Map[String, Dataset[Row]] =
     Map(
       "supplier" -> columns(
         WideInput.ints("s_suppkey", Array(10, 11)),
@@ -111,7 +111,7 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def named: Map[String, DistCollection[WideRow]] =
+  private def named: Map[String, Dataset[Row]] =
     Map(
       "a" -> columns(
         WideInput.ints("id", Array(1, 2)),
@@ -123,7 +123,7 @@ class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def waiting: Map[String, DistCollection[WideRow]] =
+  private def waiting: Map[String, Dataset[Row]] =
     Map(
       "supplier" -> columns(
         WideInput.ints("s_suppkey", Array(10, 11, 12)),

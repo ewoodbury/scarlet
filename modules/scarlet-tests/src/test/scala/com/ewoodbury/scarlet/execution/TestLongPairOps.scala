@@ -5,9 +5,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, LogicalType}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, columnar, longRef, pair}
 
 /**
@@ -47,7 +47,7 @@ class TestLongPairOps
   }
 
   they should "match the row path for an empty partition" in {
-    val empty = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 2)
+    val empty = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2)
     val calls = new AtomicInteger
     val filtered = empty.filter { (pair: (Long, Long)) =>
       calls.incrementAndGet()
@@ -153,7 +153,7 @@ class TestLongPairOps
   }
 
   "keys and values" should "publish one column and not read the other" in {
-    val owned = DistCollection.ofLongPairs(Array(1L, 0L, 1L), Array(10L, 20L, 5L), 1)
+    val owned = Dataset.ofLongPairs(Array(1L, 0L, 1L), Array(10L, 20L, 5L), 1)
     assertOneColumn(owned.keys, Set(0), Seq(1L, 0L, 1L))
     assertOneColumn(owned.values, Set(1), Seq(10L, 20L, 5L))
 
@@ -202,7 +202,7 @@ class TestLongPairOps
   }
 
   "filterKeys and filterValues" should "lower to the key and value kernels" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
     val keyed = source.filterKeys[Long, Long](_ > 0L)
     val valued = source.filterValues[Long, Long](_ > 0L)
 
@@ -212,8 +212,8 @@ class TestLongPairOps
     columnar(valued) shouldBe row(valued.collect().toList)
   }
 
-  private def wide: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(
+  private def wide: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(
       Array(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L),
       Array(10L, 20L, 30L, 40L, 50L, 60L, 70L, 80L),
       1,
@@ -239,11 +239,11 @@ class TestLongPairOps
   private def rows(
       pairs: Seq[(Long, Long)],
       partitions: Int = 1,
-  ): DistCollection[(Long, Long)] =
-    DistCollection(pairs, partitions)
+  ): Dataset[(Long, Long)] =
+    Dataset(pairs, partitions)
 
   private def assertOneColumn(
-      collection: DistCollection[Long],
+      collection: Dataset[Long],
       ordinals: Set[Int],
       expected: Seq[Long],
   ): Unit =
@@ -258,7 +258,7 @@ class TestLongPairOps
     columnar(collection) shouldBe expected
 
   private def withConf(batchSize: Int, threads: Int): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -280,12 +280,12 @@ class TestLongPairOps
    * other side declines. The `Iterable` cast does not touch the elements.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def sideSource(kept: Long, ordinal: Int): DistCollection[(Long, Long)] =
+  private def sideSource(kept: Long, ordinal: Int): Dataset[(Long, Long)] =
     val second: AnyRef =
       if (ordinal == 0) then Tuple2(longRef(kept), "unused")
       else Tuple2("unused", longRef(kept))
     val elements: Vector[AnyRef] = Vector(pair(longRef(4L), longRef(8L)), second)
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(Partition(elements.asInstanceOf[Iterable[(Long, Long)]])),
         Plan.SourceDescriptor.Unknown,

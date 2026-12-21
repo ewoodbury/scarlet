@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** GROUP BY may name one select alias when that name is not a column of the frame. */
 class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -186,7 +186,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   /** Both paths, ordered by the group key so partition order is not the assertion. */
   private def same(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = run(sql, tables, columnar = true)
     val plain = run(sql, tables, columnar = false)
@@ -195,24 +195,24 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells).sortBy(keyOf)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def keyOf(cells: Vector[Cell]): Long = cells.lift(0) match
     case Some(Cell.Int32(value)) => value.toLong
     case Some(Cell.Int64(value)) => value
     case _ => fail("a group key is the first cell")
 
-  private val departments: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private val departments: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("dept", Array(1, 2, 2, 3, 3, 3)),
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
@@ -228,8 +228,8 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       1,
     )
 
-  private def hits(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def hits(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("EventTime", Array(0L, 60L, 61L, 120L)),
         WideInput.longs("UserID", Array(7L, 7L, 8L, 8L)),

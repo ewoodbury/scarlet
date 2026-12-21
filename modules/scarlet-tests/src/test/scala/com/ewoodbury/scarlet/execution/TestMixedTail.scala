@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -23,15 +23,15 @@ class TestMixedTail
     with BeforeAndAfterEach
     with MixedPairSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     ()
 
   "countByKey under mapPartitions" should "publish the count batch and match rows" in {
@@ -93,7 +93,7 @@ class TestMixedTail
   }
 
   /** One added to each count. The row function has to run; the raw counts are not this map. */
-  private def bump(counts: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  private def bump(counts: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     counts.mapPartitions { (rows: Iterator[(Int, Int)]) =>
       rows.map { case (key, count) => (key, count + 1) }
     }

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
@@ -37,7 +37,7 @@ class TestSqlQ13 extends AnyFlatSpec with TpchQuerySuite with SqlQueryCheck:
       |group by c_count
       |order by custdist desc, c_count desc""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "customer" -> columns(WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5, 6, 7))),
       "orders" -> columns(

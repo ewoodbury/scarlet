@@ -2,10 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /** Searched CASE and a literal IN list, on both paths. */
@@ -15,7 +15,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val keys = Array(1, 2, 3, 0)
     val present = Array(true, true, true, false)
     val table = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.nullableInts("k", keys, present)),
         2,
       ),
@@ -42,7 +42,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val keys = Array(1, 2, 3, 0)
     val present = Array(true, true, true, false)
     val table = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.nullableInts("k", keys, present)),
         2,
       ),
@@ -317,7 +317,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private def pair(counts: Map[String, (Long, Long)], mode: String): (Long, Long) =
     counts.getOrElse(mode, fail(s"missing $mode"))
 
-  private def armOf(rows: List[WideRow], id: Int): Cell =
+  private def armOf(rows: List[Row], id: Int): Cell =
     rows
       .collectFirst {
         case row if Check.same(Check.at(row.cells, 0), Cell.Int32(id)) =>
@@ -325,8 +325,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       }
       .getOrElse(fail(s"missing $id"))
 
-  private def flagsOf(flags: Vector[Option[Int]]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def flagsOf(flags: Vector[Option[Int]]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "flag",
@@ -337,8 +337,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def hitsOf(hits: Vector[Hit]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def hitsOf(hits: Vector[Hit]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", hits.map(_.id).toArray),
         WideInput.nullableInts(
@@ -357,8 +357,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   // One partition. A wide join cannot concatenate string columns with different dictionaries.
-  private def ordersOf(rows: Vector[Order]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def ordersOf(rows: Vector[Order]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", rows.map(_.key).toArray),
         WideInput.nullableStrings(
@@ -370,8 +370,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       1,
     )
 
-  private def linesOf(rows: Vector[Line]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def linesOf(rows: Vector[Line]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", rows.map(_.key).toArray),
         WideInput.nullableStrings(
@@ -384,8 +384,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       1,
     )
 
-  private def partsOf(rows: Vector[Part]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def partsOf(rows: Vector[Part]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("price", rows.map(_.price).toArray),
         WideInput.longs("discount", rows.map(_.discount).toArray),
@@ -403,8 +403,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def names(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def names(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "name",
@@ -415,8 +415,8 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def mixedArms(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def mixedArms(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2)),
         WideInput.longs("n", Array(1L, 2L)),
@@ -424,7 +424,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def value(sql: String, tables: Map[String, DistCollection[WideRow]]): Long =
+  private def value(sql: String, tables: Map[String, Dataset[Row]]): Long =
     val columnar = once(sql, tables, columnar = true)
     val rows = once(sql, tables, columnar = false)
     columnar shouldBe rows
@@ -432,21 +432,21 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def once(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Long =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def rowsOf(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): List[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): List[Row] =
     val columnar = listed(sql, tables, columnar = true)
     val rows = listed(sql, tables, columnar = false)
     columnar.map(_.cells) shouldBe rows.map(_.cells)
@@ -454,20 +454,20 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def listed(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
-  ): List[WideRow] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+  ): List[Row] =
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def named(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       node: String,
   ): Unit =
     refused(sql, node, tables)

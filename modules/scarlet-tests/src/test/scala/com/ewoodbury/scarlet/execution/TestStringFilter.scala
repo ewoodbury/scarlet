@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 
@@ -22,7 +22,7 @@ class TestStringFilter
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 4,
@@ -39,8 +39,8 @@ class TestStringFilter
   )
   private val ids = WideInput.ints("id", Array(1, 2, 3, 4, 5))
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(ids, phrases), 2)
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(Vector(ids, phrases), 2)
 
   "equality" should "keep the present matches" in {
     val planned = table.filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("a")))
@@ -83,15 +83,15 @@ class TestStringFilter
     idsOf(planned) shouldBe Vector(2, 4, 5)
   }
 
-  private def idsOf(planned: DistCollection[WideRow]): Vector[Int] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def idsOf(planned: Dataset[Row]): Vector[Int] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = ids(planned)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = ids(planned)
     columnar shouldBe rows
     columnar
 
-  private def ids(planned: DistCollection[WideRow]): Vector[Int] =
+  private def ids(planned: Dataset[Row]): Vector[Int] =
     planned
       .collect()
       .map(row => Check.first(row.cells))

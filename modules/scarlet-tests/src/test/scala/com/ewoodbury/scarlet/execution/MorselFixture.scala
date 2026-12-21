@@ -5,15 +5,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Helpers for the morsel scan and range-scan suites. */
 trait MorselFixture extends Matchers with Assertions:
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
   protected val poison = 999
 
   // Rows [0, 4) are present, so a prefix check of that width looks dense. The morsel starts at 6.
@@ -242,7 +242,7 @@ trait MorselFixture extends Matchers with Assertions:
       value > 0L
 
   protected def checkRegroup[A](
-      collection: DistCollection[A],
+      collection: Dataset[A],
       expected: Seq[Seq[A]],
       visits: Int,
   ): Unit =
@@ -257,41 +257,41 @@ trait MorselFixture extends Matchers with Assertions:
     collected.visits shouldBe visits.toLong
     collected.result shouldBe rowCollect(collection)
 
-  protected def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
+  protected def rowCollect[A](collection: Dataset[A]): Seq[A] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       collection.collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   protected def morselCuts(rows: Int, batchSize: Int): Int =
     ColumnBatches.cuts(rows, batchSize).length
 
-  protected def intSource(partitions: Seq[Seq[Int]]): DistCollection[Int] =
-    DistCollection(
+  protected def intSource(partitions: Seq[Seq[Int]]): Dataset[Int] =
+    Dataset(
       Plan.Source(partitions.map(rows => Partition(rows)), Plan.SourceDescriptor.Ints),
     )
 
-  protected def longSource(partitions: Seq[Seq[Int]]): DistCollection[Long] =
-    DistCollection(
+  protected def longSource(partitions: Seq[Seq[Int]]): Dataset[Long] =
+    Dataset(
       Plan.Source(
         partitions.map(rows => Partition(rows.map(_.toLong))),
         Plan.SourceDescriptor.Longs,
       ),
     )
 
-  protected def sixInts(source: DistCollection[Int]): DistCollection[Int] =
+  protected def sixInts(source: Dataset[Int]): Dataset[Int] =
     source.filter(_ > 0).map(_ * 10).map(_ + 1).map(_ + 1).map(_ + 1).map(_ + 1)
 
-  protected def sixLongs(source: DistCollection[Long]): DistCollection[Long] =
+  protected def sixLongs(source: Dataset[Long]): Dataset[Long] =
     source.filter(_ > 0L).map(_ * 10L).map(_ + 1L).map(_ + 1L).map(_ + 1L).map(_ + 1L)
 
   protected def arm(batchSize: Int, threads: Int = 1): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,

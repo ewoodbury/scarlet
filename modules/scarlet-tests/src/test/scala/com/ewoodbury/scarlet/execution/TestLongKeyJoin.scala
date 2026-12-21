@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -23,8 +23,8 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
   override protected def innerSmLabel: String = "long inner"
 
   it should "match the row path when either side is empty" in {
-    val empty = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
-    val present = DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), 4)
+    val empty = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    val present = Dataset.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), 4)
     val noRows = Seq.empty[(Long, (Long, Long))]
     agree(empty.join(present), noRows)
     agree(present.join(empty), noRows)
@@ -34,7 +34,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
 
   // The first row is a present pair, so classification witnesses `(Long, Long)` before any null.
   it should "drop a null key on each side" in {
-    val left = DistCollection(
+    val left = Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absent, longRef(99L)),
@@ -42,7 +42,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       ),
       4,
     )
-    val right = DistCollection(
+    val right = Dataset(
       Seq(
         pair(longRef(1L), longRef(100L)),
         pair(absent, longRef(7L)),
@@ -55,18 +55,18 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
   }
 
   it should "drop a key present on only one side" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+    val left = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+    val right = Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
     agree(left.join(right), Seq((1L, (10L, 100L))))
   }
 
   it should "match negative keys and Long.MinValue across four partitions" in {
-    val left = DistCollection.ofLongPairs(
+    val left = Dataset.ofLongPairs(
       Array(Long.MinValue, -4L, -1L, 0L, 7L),
       Array(1L, 2L, 3L, 4L, 5L),
       4,
     )
-    val right = DistCollection.ofLongPairs(
+    val right = Dataset.ofLongPairs(
       Array(Long.MinValue, -4L, -1L, 8L),
       Array(10L, 20L, 30L, 80L),
       4,
@@ -92,8 +92,8 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
 
   it should "keep distinct keys that share a hash code in one partition" in {
     java.lang.Long.hashCode(1L) shouldBe java.lang.Long.hashCode(wide)
-    val left = DistCollection.ofLongPairs(Array(1L, wide, 2L), Array(10L, 11L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, wide, wide), Array(100L, 200L, 201L), 4)
+    val left = Dataset.ofLongPairs(Array(1L, wide, 2L), Array(10L, 11L, 20L), 4)
+    val right = Dataset.ofLongPairs(Array(1L, wide, wide), Array(100L, 200L, 201L), 4)
     val expected = Seq(
       (1L, (10L, 100L)),
       (wide, (11L, 200L)),
@@ -112,11 +112,11 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
   }
 
   it should "report the hash layout and keep take on the row path" in {
-    val left = DistCollection.ofLongPairs(Array(1L, -4L), Array(10L, 20L), 2)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 2)
+    val left = Dataset.ofLongPairs(Array(1L, -4L), Array(10L, 20L), 2)
+    val right = Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 2)
     val joined = left.join(right)
     val hinted = left.shuffleHashJoin(right)
-    val layout = Layout.Columnar(ScarletConf.get.columnarBatchSize)
+    val layout = Layout.Columnar(EngineConfig.get.columnarBatchSize)
     val info = PartitioningInfo(
       Distribution.Hash(4, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Unsorted,
@@ -139,14 +139,14 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
   // The first row of each source is a present pair, so classification witnesses (Long, Long).
   // Each null value is a later row and shares its key with the other side.
   it should "keep a matched null value" in {
-    val left = DistCollection(
+    val left = Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(longRef(2L), absent),
       ),
       1,
     )
-    val right = DistCollection(
+    val right = Dataset(
       Seq(
         pair(longRef(2L), longRef(20L)),
         pair(longRef(1L), absent),
@@ -177,10 +177,10 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
 
   // --- shared-case data ------------------------------------------------------------------
 
-  override protected def duplicateLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), 4)
-  override protected def duplicateRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 4)
+  override protected def duplicateLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), 4)
+  override protected def duplicateRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 4)
   override protected def duplicateExpected: Iterable[Product] =
     Seq(
       (1L, (10L, 100L)),
@@ -189,17 +189,17 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       (1L, (11L, 101L)),
     )
 
-  override protected def broadcastEmptyPairs(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
-  override protected def broadcastPresentPairs(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
-  override protected def broadcastDuplicatesLeft(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), width)
-  override protected def broadcastDuplicatesRight(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), width)
+  override protected def broadcastEmptyPairs(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
+  override protected def broadcastPresentPairs(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
+  override protected def broadcastDuplicatesLeft(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), width)
+  override protected def broadcastDuplicatesRight(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), width)
   override protected def broadcastDuplicatesExpected: Iterable[Product] = duplicateExpected
-  override protected def broadcastNullKeysLeft(width: Int): DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def broadcastNullKeysLeft(width: Int): Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absent, longRef(99L)),
@@ -207,8 +207,8 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       ),
       width,
     )
-  override protected def broadcastNullKeysRight(width: Int): DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def broadcastNullKeysRight(width: Int): Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(100L)),
         pair(absent, longRef(7L)),
@@ -220,14 +220,14 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
     Seq((1L, (10L, 100L)), (4L, (40L, 8L)))
 
   override protected def broadcastNullValues(width: Int): Unit =
-    val nullValuesLeft = DistCollection(
+    val nullValuesLeft = Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(longRef(2L), absent),
       ),
       width,
     )
-    val nullValuesRight = DistCollection(
+    val nullValuesRight = Dataset(
       Seq(
         pair(longRef(2L), longRef(20L)),
         pair(longRef(1L), absent),
@@ -244,26 +244,26 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
     collected should contain theSameElementsAs row(joined.collect().toList)
     tripleBatches(joined.plan).length shouldBe width
 
-  override protected def lowerLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-  override protected def lowerRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+  override protected def lowerLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def lowerRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
 
-  override protected def budgetLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
-  override protected def budgetRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 1)
+  override protected def budgetLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+  override protected def budgetRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 1)
   override protected def budgetEstimate: (Int, Long) = (3, LongHashJoin.retainedBuildBytes(3))
 
-  override protected def hashOuterLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-  override protected def hashOuterRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+  override protected def hashOuterLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def hashOuterRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
 
   // --- agree hooks and helpers ------------------------------------------------------------
 
   override protected def agree(
-      joined: DistCollection[Row],
+      joined: Dataset[Row],
       expected: Iterable[Product],
   ): Unit =
     val columnar = joined.collect().toList

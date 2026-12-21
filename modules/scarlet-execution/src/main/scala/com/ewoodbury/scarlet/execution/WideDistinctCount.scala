@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.WideDistinct
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
 
 /**
  * Exact distinct count of one int, long, or string column.
@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
  */
 private[execution] object WideDistinctCount:
 
-  def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+  def count(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Long] =
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |

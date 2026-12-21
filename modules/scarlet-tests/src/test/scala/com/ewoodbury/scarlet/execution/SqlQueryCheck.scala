@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Shared check / path / rows / refused / sameRows helpers for SQL tests. Per-test tables, expected
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 trait SqlQueryCheck extends Matchers:
 
-  protected def nums: Map[String, DistCollection[WideRow]] =
+  protected def nums: Map[String, Dataset[Row]] =
     Map(
       "nums" -> SqlTables.numsKq,
     )
@@ -22,7 +22,7 @@ trait SqlQueryCheck extends Matchers:
   final def check(
       sql: String,
       expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Unit =
     agreePaths(sql, expected, input) should include("WideCompute")
 
@@ -30,7 +30,7 @@ trait SqlQueryCheck extends Matchers:
   final def agreePaths(
       sql: String,
       expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): String =
     val (columnar, shape) = duckPaths(sql, input)
     columnar shouldBe expected
@@ -42,7 +42,7 @@ trait SqlQueryCheck extends Matchers:
    */
   final def samePaths(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
       rowPath: Boolean = true,
   ): (List[Vector[Cell]], String) =
     val (columnar, shape) = rows(sql, input, optimize = true)
@@ -56,7 +56,7 @@ trait SqlQueryCheck extends Matchers:
   /** [[samePaths]] plus the DuckDB oracle; dates names the int columns DuckDB reads as dates. */
   final def duckPaths(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
       rowPath: Boolean = true,
       dates: Set[String] = Set.empty,
   ): (List[Vector[Cell]], String) =
@@ -66,21 +66,21 @@ trait SqlQueryCheck extends Matchers:
 
   final def rows(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
       optimize: Boolean,
       columnar: Boolean = true,
   ): (List[Vector[Cell]], String) =
-    ScarletConf.set(ScarletConf.get.copy(optimize = optimize, columnarExecution = columnar))
+    EngineConfig.set(EngineConfig.get.copy(optimize = optimize, columnarExecution = columnar))
     Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
 
   final def refused(
       sql: String,
       node: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Unit =
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(sql, input)
@@ -90,13 +90,13 @@ trait SqlQueryCheck extends Matchers:
   final def refusedAtCollect(
       sql: String,
       node: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Unit =
     val thrown = the[IllegalArgumentException] thrownBy {
       Sql.run(sql, input) match
-        case SqlResult.Rows(result) =>
+        case QueryResult.Rows(result) =>
           val _ = result.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(_, _) => fail("expected rows")
     }
     thrown.getMessage should include(node)
 
@@ -132,7 +132,7 @@ trait SqlQueryCheck extends Matchers:
 trait SqlFixtureCheck extends SqlQueryCheck:
 
   /** The suite's pinned input fixture. */
-  protected def tables: Map[String, DistCollection[WideRow]]
+  protected def tables: Map[String, Dataset[Row]]
 
   /** [[SqlQueryCheck.agreePaths]] over the suite's tables. */
   protected def same(sql: String, expected: List[Vector[Cell]]): String =

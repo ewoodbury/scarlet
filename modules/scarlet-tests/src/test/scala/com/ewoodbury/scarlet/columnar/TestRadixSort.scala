@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -18,11 +18,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  */
 class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
     ScarletRuntime.get.shuffle.clear()
     RadixPass.resetForTest()
     RankSplit.resetForTest()
@@ -31,7 +31,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletRuntime.get.shuffle.clear()
     RadixPass.resetForTest()
     RankSplit.resetForTest()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "an int radix split" should "order negative, duplicate, and extreme keys like a stable sort" in {
@@ -179,15 +179,15 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val random = new scala.util.Random(58)
     val keys = random.shuffle((0 until 240).toVector).toArray
     val values = Array.tabulate(240)(index => index % 17)
-    ScarletConf.set(
-      ScarletConf.get.copy(
+    EngineConfig.set(
+      EngineConfig.get.copy(
         columnarExecution = true,
         spillEnabled = false,
         threadPoolSize = 4,
         defaultShufflePartitions = 4,
       ),
     )
-    val source = DistCollection.ofIntPairs(keys, values, 4)
+    val source = Dataset.ofIntPairs(keys, values, 4)
     val sorted = source.filterKeys((key: Int) => key % 3 != 0).sortByIntKey
     RadixPass.resetForTest()
     val columnar = sorted.collect().toSeq
@@ -293,7 +293,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "match the row sort on filtered long pairs" in {
     val keys = Array.tabulate(180)(index => (index.toLong * 13L) % 40L - 15L)
     val values = Array.tabulate(180)(index => index.toLong)
-    val source = DistCollection.ofLongPairs(keys, values, 3)
+    val source = Dataset.ofLongPairs(keys, values, 3)
     val sorted = source.filterKeys((key: Long) => key % 3L != 0L).sortByLongKey
     RadixPass.resetForTest()
     val columnar = sorted.collect().toSeq
@@ -403,12 +403,12 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       rows.length,
     )
 
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
+  private def rowCollect[A](collection: Dataset[A]): Seq[A] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       collection.collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

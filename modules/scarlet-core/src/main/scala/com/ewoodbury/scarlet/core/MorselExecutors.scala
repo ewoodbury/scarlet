@@ -43,7 +43,7 @@ object MorselExecutors:
           val again = installed
           if again != null then again
           else
-            val created = factory(ScarletConf.get.threadPoolSize)
+            val created = factory(EngineConfig.get.threadPoolSize)
             if created eq Inline then created
             else
               installed = created

@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
@@ -26,7 +26,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
 
   test("ParquetWriter and ParquetReader round-trip a wide collection with nulls") {
     withFile { path =>
-      val collection = DistCollection.ofColumns(
+      val collection = Dataset.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(1, 2, 3), Array(true, false, true)),
           WideInput
@@ -49,7 +49,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       ColumnField("moment", ColumnKind.Timestamp),
     )
     withFile { path =>
-      val collection = DistCollection.ofColumns(
+      val collection = Dataset.ofColumns(
         Vector(
           WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
           WideInput.nullableTimestamps(
@@ -72,14 +72,14 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
   test("ParquetReader.batches streams one row group at a time") {
     withFile { path =>
       val ids = (1 to 10).toArray
-      val collection = DistCollection.ofColumns(Vector(WideInput.ints("id", ids)), 1)
+      val collection = Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1)
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val iterator = ParquetReader.batches(
         path,
         Vector(ColumnField("id", ColumnKind.Int32)),
       )
       try
-        val sizes = iterator.toList.map(batch => DistCollection.ofColumns(batch, 1).collect().size)
+        val sizes = iterator.toList.map(batch => Dataset.ofColumns(batch, 1).collect().size)
         sizes shouldBe List(4, 4, 2)
       finally iterator.close()
     }

@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -29,23 +29,23 @@ class TestKeyValueComposition
   override def beforeEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
 
-  private def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)
+  private def pairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)
 
-  private def other: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 9), Array(100, 200, 900), 2)
+  private def other: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 9), Array(100, 200, 900), 2)
 
   private def bothOn[S, A](
-      source: DistCollection[S],
-  )(body: DistCollection[S] => DistCollection[A]): List[A] =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+      source: Dataset[S],
+  )(body: Dataset[S] => Dataset[A]): List[A] =
+    EngineConfig.set(saved.copy(columnarExecution = true))
     val columnar = body(source).collect().toList
-    ScarletConf.set(saved.copy(columnarExecution = false))
+    EngineConfig.set(saved.copy(columnarExecution = false))
     val rows = body(source).collect().toList
     rows shouldBe columnar
     columnar
 
-  private def bothWays[A](body: DistCollection[(Int, Int)] => DistCollection[A]): List[A] =
+  private def bothWays[A](body: Dataset[(Int, Int)] => Dataset[A]): List[A] =
     bothOn(pairs)(body)
 
   "keys and values" should "collect on a plain pair source" in {
@@ -80,7 +80,7 @@ class TestKeyValueComposition
   }
 
   it should "agree on empty, distinct, set, and join compositions" in {
-    val empty = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val empty = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     bothOn(empty)(_.keys) shouldBe List.empty[Int]
     bothOn(empty)(_.values) shouldBe List.empty[Int]
     bothWays(_.keys.distinct()).sorted shouldBe List(1, 2, 3)
@@ -94,7 +94,7 @@ class TestKeyValueComposition
   }
 
   it should "agree on a string key with a null" in {
-    val strings = DistCollection(Seq(("a", 1), (null: String, 2), ("a", 3), ("b", 4)), 2)
+    val strings = Dataset(Seq(("a", 1), (null: String, 2), ("a", 3), ("b", 4)), 2)
     bothOn(strings)(data => data.keys.map(key => Option(key).getOrElse("NULL"))).sorted shouldBe
       List("NULL", "a", "a", "b")
   }

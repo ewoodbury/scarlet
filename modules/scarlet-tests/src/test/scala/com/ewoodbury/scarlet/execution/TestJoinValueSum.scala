@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -22,11 +22,11 @@ class TestJoinValueSum
     with BeforeAndAfterEach
     with JoinCrossSupport:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
@@ -37,7 +37,7 @@ class TestJoinValueSum
     )
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     ()
 
@@ -83,19 +83,19 @@ class TestJoinValueSum
   }
 
   it should "skip a null value and keep a present partner" in {
-    val left = DistCollection(
+    val left = Dataset(
       Seq(intPair(boxedInt(1), boxedInt(10)), intPair(boxedInt(1), absentInt)),
       1,
     )
-    val right = DistCollection.ofIntPairs(Array(1), Array(7), 1)
+    val right = Dataset.ofIntPairs(Array(1), Array(7), 1)
     val joined = left.join(right)
 
     // A null left value is a match. SUM skips it. The row path would unbox that null to 0.
     JoinValueSum.of(joined) shouldBe 10L * 31L + 7L
     joined.count() shouldBe 2L
 
-    val present = DistCollection.ofIntPairs(Array(1), Array(10), 1)
-    val probe = DistCollection(
+    val present = Dataset.ofIntPairs(Array(1), Array(10), 1)
+    val probe = Dataset(
       Seq(intPair(boxedInt(1), boxedInt(7)), intPair(boxedInt(1), absentInt)),
       1,
     )
@@ -105,15 +105,15 @@ class TestJoinValueSum
   }
 
   it should "sum duplicate build keys" in {
-    val left = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val left = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
+    val right = Dataset.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     JoinValueSum.of(left.join(right)) shouldBe 1704L
-    val empty = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    val empty = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
     JoinValueSum.of(left.join(empty)) shouldBe 0L
   }
 
-  private def interpreted(joined: DistCollection[(Int, (Int, Int))]) =
+  private def interpreted(joined: Dataset[(Int, (Int, Int))]) =
     val op = PhysicalPlanner.lower(joined.plan).getOrElse(fail("join did not lower"))
     RunColumns.interpret(op) match
       case Executor.Columns.Triples(parts) => parts

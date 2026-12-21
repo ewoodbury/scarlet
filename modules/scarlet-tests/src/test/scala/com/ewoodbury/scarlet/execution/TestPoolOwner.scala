@@ -11,9 +11,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.{MorselPoolClosed, Partition, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, MorselPoolClosed, Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -24,13 +24,13 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  */
 class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
   private val originalRuntime = ScarletRuntime.get
 
   override def afterEach(): Unit =
     ScarletRuntime.clearThreadLocal()
     ScarletRuntime.set(originalRuntime)
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
 
   it should "release owned non-daemon threads after close" in {
     val taskPrefix = "scarlet-task-close-"
@@ -72,7 +72,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "dispatch morsel work on the explicit context's pool" in {
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 1,
@@ -83,7 +83,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val scheduler = new LocalTaskScheduler(2, daemon = true, namePrefix = "scarlet-task-owned-")
     val morsels = new MorselScheduler(4, daemon = true, namePrefix = prefix)
     val runtime = originalRuntime.copy(scheduler = scheduler, morsels = morsels)
-    val query = QueryContext.of(ScarletConf.get, runtime)
+    val query = QueryContext.of(EngineConfig.get, runtime)
     try
       val direct = query.mapMorsels(Vector.fill(16)(1), 4) { (_, _) =>
         Thread.currentThread.getName
@@ -97,7 +97,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       }
 
       val seen = new ConcurrentLinkedQueue[String]()
-      val plan = DistCollection(Vector.range(1, 65), 8).map { value =>
+      val plan = Dataset(Vector.range(1, 65), 8).map { value =>
         val _ = seen.add(Thread.currentThread.getName)
         value + 1
       }.plan

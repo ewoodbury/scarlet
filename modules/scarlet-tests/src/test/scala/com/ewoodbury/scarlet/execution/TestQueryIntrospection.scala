@@ -8,9 +8,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.SpillStore
-import com.ewoodbury.scarlet.core.{ScarletConf, WideInput}
+import com.ewoodbury.scarlet.core.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
@@ -21,14 +21,14 @@ import com.ewoodbury.scarlet.sql.Sql
  */
 class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "explain of a typed columnar plan" should "render the plan and the physical tree" in {
@@ -157,16 +157,16 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "explain" should "run no user function, be deterministic, and honor columnar off" in {
     val ran = AtomicInteger(0)
-    val planned = DistCollection(Seq(1, 2, 3), 2).map { value =>
+    val planned = Dataset(Seq(1, 2, 3), 2).map { value =>
       val _ = ran.incrementAndGet()
       value + 1
     }
     planned.explain() should include("path:")
     ran.get() shouldBe 0
     wideGroup.explain() shouldBe wideGroup.explain()
-    ScarletConf.set(originalConf.copy(columnarExecution = false))
+    EngineConfig.set(originalConf.copy(columnarExecution = false))
     try wideGroup.explain() should include("path: row fallback")
-    finally ScarletConf.set(originalConf)
+    finally EngineConfig.set(originalConf)
   }
 
   "a measured collect" should "match the plain collect and report rows, batches, and the path" in {
@@ -242,14 +242,14 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
     }
   }
 
-  private def typedChain: DistCollection[Int] =
-    DistCollection(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
+  private def typedChain: Dataset[Int] =
+    Dataset(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
 
-  private def rowFallback: DistCollection[Int] =
-    DistCollection(Seq(1, 2, 3), 2).mapPartitions(rows => rows.map(_ * 2))
+  private def rowFallback: Dataset[Int] =
+    Dataset(Seq(1, 2, 3), 2).mapPartitions(rows => rows.map(_ * 2))
 
-  private def wideGroup: DistCollection[com.ewoodbury.scarlet.core.WideRow] =
-    DistCollection
+  private def wideGroup: Dataset[com.ewoodbury.scarlet.core.Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -259,9 +259,9 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
       )
       .groupColumns(0, 1)
 
-  private def salesTables: Map[String, DistCollection[com.ewoodbury.scarlet.core.WideRow]] =
+  private def salesTables: Map[String, Dataset[com.ewoodbury.scarlet.core.Row]] =
     Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),
@@ -278,7 +278,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
       Files.deleteIfExists(dir)
 
   private def withSpillConf(dir: Path)(body: => Unit): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 1024,
@@ -293,4 +293,4 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
       ),
     )
     try body
-    finally ScarletConf.set(originalConf)
+    finally EngineConfig.set(originalConf)

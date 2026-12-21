@@ -8,8 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Plan, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Plan, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -77,7 +77,9 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "keep a delimiter, CR, LF, or end of input valid after a closing quote" in {
     cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema)).size shouldBe 1
-    cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema)).size shouldBe 2
+    cellsOf(
+      read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema),
+    ).size shouldBe 2
     cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"", schema)).size shouldBe 1
   }
 
@@ -136,7 +138,8 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "refuse a decimal whose digits overflow the unscaled Long" in {
     val decimals = Vector(ColumnField("d", ColumnKind.Decimal(18, 2)))
-    val thrown = the[IllegalArgumentException] thrownBy read("d\n184467440737095516.17\n", decimals)
+    val thrown =
+      the[IllegalArgumentException] thrownBy read("d\n184467440737095516.17\n", decimals)
     thrown.getMessage should include("line 2, column d")
     thrown.getMessage should include("does not fit precision 18")
   }
@@ -182,7 +185,8 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "honor a custom delimiter and hasHeader = false" in {
     val tabbed = "id\tname\n1\tada\n"
-    val tabSchema = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("name", ColumnKind.Utf8))
+    val tabSchema =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("name", ColumnKind.Utf8))
     cellsOf(read(tabbed, tabSchema, delimiter = '\t')) shouldBe
       Vector(Vector(Cell.Int32(1), Cell.Utf8("ada")))
     val headerless = "1,1.5,ada,true\n"
@@ -203,7 +207,8 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "name the record and the column on a malformed value" in {
-    val bad = the[IllegalArgumentException] thrownBy read("id,score,name,active\nx,1.5,ada,true\n", schema)
+    val bad =
+      the[IllegalArgumentException] thrownBy read("id,score,name,active\nx,1.5,ada,true\n", schema)
     bad.getMessage shouldBe "line 2, column id: 'x': not a decimal digit"
     val overflow = the[IllegalArgumentException] thrownBy
       read("id,score,name,active\n99999999999,1.5,ada,true\n", schema)
@@ -281,7 +286,14 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "refuse reads after close" in {
     val iterator =
-      CsvReader.batches(new ByteArrayInputStream(basic.getBytes(StandardCharsets.UTF_8)), schema, 1, ',', hasHeader = true, None)
+      CsvReader.batches(
+        new ByteArrayInputStream(basic.getBytes(StandardCharsets.UTF_8)),
+        schema,
+        1,
+        ',',
+        hasHeader = true,
+        None,
+      )
     iterator.close()
     the[IllegalStateException] thrownBy iterator.hasNext
   }
@@ -295,7 +307,14 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "the reader" should "close the stream when the read fails" in {
     val stream = tracking("id,score,name,active\nx,1.5,ada,true\n")
-    the[IllegalArgumentException] thrownBy CsvReader.read(stream, schema, 1, ',', hasHeader = true, None)
+    the[IllegalArgumentException] thrownBy CsvReader.read(
+      stream,
+      schema,
+      1,
+      ',',
+      hasHeader = true,
+      None,
+    )
     stream.closes.get() shouldBe 1
   }
 
@@ -332,7 +351,11 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         |2,bob,2.5,false,also,
         |3000000000,carol,3.5,true,more,
         |""".stripMargin
-    CsvReader.infer(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), ',', 1000) shouldBe
+    CsvReader.infer(
+      new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
+      ',',
+      1000,
+    ) shouldBe
       Vector(
         ColumnField("id", ColumnKind.Int64),
         ColumnField("name", ColumnKind.Utf8),
@@ -345,7 +368,11 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "make a header-only file all Utf8 and refuse a file with no header" in {
     val headerOnly = "id,name\n"
-    CsvReader.infer(new ByteArrayInputStream(headerOnly.getBytes(StandardCharsets.UTF_8)), ',', 1000) shouldBe
+    CsvReader.infer(
+      new ByteArrayInputStream(headerOnly.getBytes(StandardCharsets.UTF_8)),
+      ',',
+      1000,
+    ) shouldBe
       Vector(ColumnField("id", ColumnKind.Utf8), ColumnField("name", ColumnKind.Utf8))
     val empty = the[IllegalArgumentException] thrownBy
       CsvReader.infer(new ByteArrayInputStream(Array.emptyByteArray), ',', 1000)
@@ -369,7 +396,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       delimiter: Char = ',',
       hasHeader: Boolean = true,
       projection: Option[Vector[String]] = None,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     CsvReader.read(
       new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
       table,
@@ -382,7 +409,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def readBytes(bytes: Array[Byte], table: Vector[ColumnField]) =
     CsvReader.read(new ByteArrayInputStream(bytes), table, 1, ',', hasHeader = true, None)
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def tracking(text: String): TrackingStream =

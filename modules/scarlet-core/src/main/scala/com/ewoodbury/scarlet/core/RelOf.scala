@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.core
  */
 private[scarlet] object RelOf:
 
-  def fromWide(plan: Plan[WideRow]): Option[Rel] = plan match
+  def fromWide(plan: Plan[Row]): Option[Rel] = plan match
     case Plan.RelOp(rel, _) => Some(rel)
     case Plan.TableScan(source) =>
       Some(Rel.Scan(Schema(source.schema), source.estimatedRows))

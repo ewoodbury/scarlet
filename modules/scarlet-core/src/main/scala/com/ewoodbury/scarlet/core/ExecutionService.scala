@@ -36,28 +36,28 @@ trait ExecutionService {
    * Sums one long column of a wide row. A null slot contributes nothing. The total wraps. Empty
    * input returns zero.
    */
-  def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long
+  def sumWideLong(plan: Plan[Row], ordinal: Int): Long
 
   /**
    * Minimum of one int column of a wide row. A null slot contributes nothing. An empty column, or
    * a column of only nulls, returns zero.
    */
-  def minWideInt(plan: Plan[WideRow], ordinal: Int): Int
+  def minWideInt(plan: Plan[Row], ordinal: Int): Int
 
   /** Maximum of one int column. The empty rule matches [[minWideInt]]. */
-  def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int
+  def maxWideInt(plan: Plan[Row], ordinal: Int): Int
 
   /** Minimum of one long column. The empty rule matches [[minWideInt]]. */
-  def minWideLong(plan: Plan[WideRow], ordinal: Int): Long
+  def minWideLong(plan: Plan[Row], ordinal: Int): Long
 
   /** Maximum of one long column. The empty rule matches [[minWideInt]]. */
-  def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long
+  def maxWideLong(plan: Plan[Row], ordinal: Int): Long
 
   /**
    * Exact distinct count of one int, long, or string column. A null slot contributes nothing. An
    * empty string counts. Empty input, and a column of only nulls, return zero.
    */
-  def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long
+  def countWideDistinct(plan: Plan[Row], ordinal: Int): Long
 
   /**
    * Sums a `Double` plan. Empty input returns zero.
@@ -138,37 +138,37 @@ object ExecutionService {
       )
     }
 
-    def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long = {
+    def sumWideLong(plan: Plan[Row], ordinal: Int): Long = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )
     }
 
-    def minWideInt(plan: Plan[WideRow], ordinal: Int): Int = {
+    def minWideInt(plan: Plan[Row], ordinal: Int): Int = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )
     }
 
-    def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int = {
+    def maxWideInt(plan: Plan[Row], ordinal: Int): Int = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )
     }
 
-    def minWideLong(plan: Plan[WideRow], ordinal: Int): Long = {
+    def minWideLong(plan: Plan[Row], ordinal: Int): Long = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )
     }
 
-    def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long = {
+    def maxWideLong(plan: Plan[Row], ordinal: Int): Long = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )
     }
 
-    def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long = {
+    def countWideDistinct(plan: Plan[Row], ordinal: Int): Long = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )

@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -29,7 +29,7 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   /** The node-name prefix of a lowered shape, e.g. "Long". */
   protected def shapePrefix: String
 
-  override protected def runningConf: ScarletConf =
+  override protected def runningConf: EngineConfig =
     originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
 
   override def beforeEach(): Unit =
@@ -46,46 +46,46 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   protected def hashSpillFiles(): Long
 
   /** The suite's agree tail: partition placement and presentness of one published result. */
-  protected def agree(joined: DistCollection[Row], expected: Iterable[Product]): Unit
+  protected def agree(joined: Dataset[Row], expected: Iterable[Product]): Unit
 
   /** The suite's triples columns of one lowered plan. */
   protected def tripleBatches(plan: Plan[?]): Vector[ColumnBatch]
 
   /** The cartesian case's inputs and expected rows. */
-  protected def duplicateLeft: DistCollection[(K, V)]
-  protected def duplicateRight: DistCollection[(K, V)]
+  protected def duplicateLeft: Dataset[(K, V)]
+  protected def duplicateRight: Dataset[(K, V)]
   protected def duplicateExpected: Iterable[Product]
 
   /** The broadcast-hint case's groups. The accent groups and the null-value block are hooks. */
-  protected def broadcastEmptyPairs(width: Int): DistCollection[(K, V)]
-  protected def broadcastPresentPairs(width: Int): DistCollection[(K, V)]
-  protected def broadcastDuplicatesLeft(width: Int): DistCollection[(K, V)]
-  protected def broadcastDuplicatesRight(width: Int): DistCollection[(K, V)]
+  protected def broadcastEmptyPairs(width: Int): Dataset[(K, V)]
+  protected def broadcastPresentPairs(width: Int): Dataset[(K, V)]
+  protected def broadcastDuplicatesLeft(width: Int): Dataset[(K, V)]
+  protected def broadcastDuplicatesRight(width: Int): Dataset[(K, V)]
   protected def broadcastDuplicatesExpected: Iterable[Product]
-  protected def broadcastNullKeysLeft(width: Int): DistCollection[(K, V)]
-  protected def broadcastNullKeysRight(width: Int): DistCollection[(K, V)]
+  protected def broadcastNullKeysLeft(width: Int): Dataset[(K, V)]
+  protected def broadcastNullKeysRight(width: Int): Dataset[(K, V)]
   protected def broadcastNullKeysExpected: Iterable[Product]
   protected def extraBroadcastGroups(width: Int): Unit = ()
   protected def broadcastNullValues(width: Int): Unit
 
   /** The broadcast-lowering and outer-hint cases' join inputs. */
-  protected def lowerLeft: DistCollection[(K, V)]
-  protected def lowerRight: DistCollection[(K, V)]
+  protected def lowerLeft: Dataset[(K, V)]
+  protected def lowerRight: Dataset[(K, V)]
 
   /** The over-budget case's inputs and the rows/estimate its message pins. */
-  protected def budgetLeft: DistCollection[(K, V)]
-  protected def budgetRight: DistCollection[(K, V)]
+  protected def budgetLeft: Dataset[(K, V)]
+  protected def budgetRight: Dataset[(K, V)]
   protected def budgetEstimate: (Int, Long)
 
   /** The sort-merge case's inputs and its name fragment, e.g. "long inner" or "inner". */
-  protected def hashOuterLeft: DistCollection[(K, V)]
-  protected def hashOuterRight: DistCollection[(K, V)]
+  protected def hashOuterLeft: Dataset[(K, V)]
+  protected def hashOuterRight: Dataset[(K, V)]
   protected def innerSmLabel: String
 
   // --- shared helper ----------------------------------------------------------------
 
   protected def broadcastAgrees(
-      joined: DistCollection[Row],
+      joined: Dataset[Row],
       expected: Iterable[Product],
       width: Int,
   ): Unit =
@@ -145,7 +145,7 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
     val (rows, estimate) = budgetEstimate
     estimate should be > 1L
     resetHashSpill()
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastBuildBudgetBytes = estimate - 1L))
     val plan = left.broadcastJoin(right).plan
     val thrown = intercept[IllegalStateException] {
       val _ = TypedActs.tryRun(plan)
@@ -162,11 +162,11 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   it should s"keep a broadcast hint on a $joinName outer join on the same nodes" in {
     val hint = Some(Plan.JoinStrategy.Broadcast)
     val leftOuter =
-      DistCollection(TypedJoin.leftOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      Dataset(TypedJoin.leftOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     val rightOuter =
-      DistCollection(TypedJoin.rightOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      Dataset(TypedJoin.rightOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     val fullOuter =
-      DistCollection(TypedJoin.fullOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      Dataset(TypedJoin.fullOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     PhysicalPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastLeftOuter(Scan, Scan)")
     PhysicalPlanner.lower(rightOuter.plan).map(_.shape) shouldBe

@@ -4,9 +4,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 
 /** Checks shared by [[TestCountByKey]]. */
 trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
@@ -17,7 +17,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
    * below compares the collect against the same kernel run directly.
    */
   protected def assertGrouped(
-      filtered: DistCollection[(Int, Int)],
+      filtered: Dataset[(Int, Int)],
       expected: Map[Int, Int],
   ): Unit =
     val counted = filtered.countByKey
@@ -36,7 +36,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       case None => false
 
   /** The count batches the grouped-count kernel publishes over the plan's own stack. */
-  protected def groupedCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
+  protected def groupedCounted(counted: Dataset[(Int, Int)]): List[(Int, Int)] =
     PhysicalPlanner.lower(counted.plan) match
       case Some(group: PhysicalOp.WideGroup) if CountByGroup.decodes(group) =>
         CountByGroup.columns(
@@ -127,9 +127,9 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       "org.wartremover.warts.Null",
     ),
   )
-  protected def nullKeySource(): DistCollection[(Any, Any)] =
+  protected def nullKeySource(): Dataset[(Any, Any)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
@@ -154,7 +154,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def anyCounts(rows: Iterable[(Any, Int)]): Map[Int, Int] =
     countsOf(rows.map { case (key, count) => (key.asInstanceOf[Int], count) })
 
-  protected def assertInt(source: DistCollection[(Int, Int)], expected: Map[Int, Int]): Unit =
+  protected def assertInt(source: Dataset[(Int, Int)], expected: Map[Int, Int]): Unit =
     val counted = source.countByKey
     assertColumnar(counted.plan, "WideGroup(Scan)")
     val found = countsOf(counted.collect())
@@ -163,7 +163,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     counted.count() shouldBe expected.size.toLong
 
   protected def assertString(
-      source: DistCollection[(String, Int)],
+      source: Dataset[(String, Int)],
       expected: Map[String, Int],
   ): Unit =
     val counted = source.countByKey
@@ -171,13 +171,13 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
     PhysicalPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
-      Layout.StringPair(ScarletConf.get.columnarBatchSize),
+      Layout.StringPair(EngineConfig.get.columnarBatchSize),
     )
     val found = countsOf(counted.collect())
     found shouldBe countsOf(row(counted.collect()))
     found shouldBe expected
 
-  protected def assertLong(source: DistCollection[(Long, Long)], expected: Map[Long, Int]): Unit =
+  protected def assertLong(source: Dataset[(Long, Long)], expected: Map[Long, Int]): Unit =
     val counted = source.countByKey
     val lowered = PhysicalPlanner.lower(counted.plan)
     lowered.map(_.shape) shouldBe Some("WideGroup(Scan)")
@@ -185,7 +185,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     // bridge publishes its keys as Int64, which the collect below decodes as long keys.
     lowered.map(CountByGroup.longKeyed) shouldBe Some(true)
     PhysicalPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
-      Layout.Columnar(ScarletConf.get.columnarBatchSize),
+      Layout.Columnar(EngineConfig.get.columnarBatchSize),
     )
     val found = counted.collect().toList
     found should contain theSameElementsAs row(counted.collect().toList)
@@ -195,7 +195,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def assertColumnar(plan: Plan[?], shape: String): Unit =
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     PhysicalPlanner.partitioning(plan).map(_.layout) shouldBe Some(
-      Layout.Columnar(ScarletConf.get.columnarBatchSize),
+      Layout.Columnar(EngineConfig.get.columnarBatchSize),
     )
 
   protected def countsOf[K](rows: Iterable[(K, Int)]): Map[K, Int] =
@@ -225,8 +225,8 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     )
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
-  protected def lateNullSource(): DistCollection[(Any, Any)] =
-    DistCollection(
+  protected def lateNullSource(): Dataset[(Any, Any)] =
+    Dataset(
       Plan.Source(Seq(Partition(Seq[(Any, Any)]((1, 2), (1, null), (2, 3))))),
     )
 
@@ -330,7 +330,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       "org.wartremover.warts.Null",
     ),
   )
-  protected def nullLongKeySource(): DistCollection[(Long, Long)] =
+  protected def nullLongKeySource(): Dataset[(Long, Long)] =
     def cell(key: Any, value: Long): (Long, Long) =
       Tuple2(key, Long.box(value)).asInstanceOf[(Long, Long)]
     val first = Seq(
@@ -340,7 +340,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       cell(longRef(2L), -1L),
     )
     val second = Seq(cell(longRef(2L), 6L), cell(null, 8L))
-    DistCollection(Plan.Source(Seq(Partition(first), Partition(second))))
+    Dataset(Plan.Source(Seq(Partition(first), Partition(second))))
 
   @SuppressWarnings(
     Array(
@@ -349,10 +349,10 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       "org.wartremover.warts.Null",
     ),
   )
-  protected def nullLongValueSource(): DistCollection[(Long, Long)] =
+  protected def nullLongValueSource(): Dataset[(Long, Long)] =
     def cell(key: Long, value: Any): (Long, Long) =
       Tuple2(Long.box(key), value).asInstanceOf[(Long, Long)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
+    Dataset(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   protected def nullKey(value: Int): (String, Int) = (null: String) -> value

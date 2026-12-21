@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, HashJoin}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * The lowered side publishes a batch and [[HashJoin]] does not run. A whole-plan row rerun matches
  * the rows and publishes nothing. A null key or null value on the lowered side has to collect the
- * same rows as the row join: [[TypedActs.tryRun]] returns `None` on a null `Int32` pair, and
- * a lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
+ * same rows as the row join: [[TypedActs.tryRun]] returns `None` on a null `Int32` pair, and a
+ * lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
  * returns `None` for that side. Outer joins keep unmatched keys that sit on the `flatMap` side,
  * including a `flatMap` that emits nothing and one that emits two rows.
  */
@@ -25,16 +25,16 @@ class TestMixedJoin
     with BeforeAndAfterEach
     with MixedPairSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     HashJoin.resetKernelCallsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     HashJoin.resetKernelCallsForTest()
     ()
 
@@ -110,7 +110,7 @@ class TestMixedJoin
 
   "a null value on the columnar side" should "fall back and match the row join" in {
     TypedActs.tryRun(nullValue.plan).shouldBeEmpty
-    val joined = DistCollection.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
+    val joined = Dataset.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
@@ -126,7 +126,7 @@ class TestMixedJoin
 
   "filterKeys of a null value" should "keep the value the row join keeps" in {
     val filtered = nullValue.filterKeys((key: Int) => key >= 0)
-    val joined = DistCollection.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(filtered)
+    val joined = Dataset.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(filtered)
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
@@ -138,7 +138,7 @@ class TestMixedJoin
     agree(joined, published = false)
   }
 
-  private def agree[A](joined: DistCollection[A], published: Boolean): Seq[String] =
+  private def agree[A](joined: Dataset[A], published: Boolean): Seq[String] =
     if published then
       ScarletRuntime.get.shuffle.clear()
       RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe true
@@ -154,11 +154,11 @@ class TestMixedJoin
     found.sorted shouldBe expected.sorted
     found
 
-  private def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 30), 2)
+  private def pairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1), Array(10, 20, 30), 2)
 
-  private def others: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 3), Array(100, 300), 2)
+  private def others: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 3), Array(100, 300), 2)
 
   private def none(row: (Int, Int)): Seq[(Int, Int)] =
     val _ = row

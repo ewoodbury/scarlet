@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared post-exchange spill shell for one keyed bucket.
@@ -39,7 +39,7 @@ private[columnar] final class BucketSpillCore:
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       estimated: Long,
       partitionAll: (ColumnBatch, Int, Int) => Vector[ColumnBatch],
       reduceOne: ColumnBatch => ColumnBatch,

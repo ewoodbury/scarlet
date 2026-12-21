@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{LongPairArrays, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, LongPairArrays, Partition, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair, published}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -23,13 +23,13 @@ class TestLongPairReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     ScarletRuntime.get.shuffle.clear()
 
   "reduceByKey" should "match the row path for extreme keys across four partitions" in {
     val keys = Array(-1L, -4L, Long.MinValue, Long.MaxValue, wide, 7L, 7L, 1L)
     val values = Array(1L, 2L, 3L, 4L, 5L, 6L, 8L, 9L)
-    val rows = DistCollection.ofLongPairs(keys, values, 4)
+    val rows = Dataset.ofLongPairs(keys, values, 4)
     val reduced = rows.reduceByKey[Long, Long](_ + _)
     val columnar = reduced.collect().toList
     val expected = row(rows.reduceByKey[Long, Long](_ + _).collect().toList)
@@ -77,7 +77,7 @@ class TestLongPairReduce
       pair(longRef(4L), absent),
       pair(longRef(4L), absent),
     )
-    val rows = DistCollection(input, 1)
+    val rows = Dataset(input, 1)
     val reduced = rows.reduceByKey[Long, Long](_ + _)
     val columnar = reduced.collect().toList
     val expected = Seq(
@@ -105,7 +105,7 @@ class TestLongPairReduce
       pair(longRef(4L), absent),
       pair(longRef(4L), longRef(8L)),
     )
-    val rows = DistCollection(input, 1)
+    val rows = Dataset(input, 1)
     val multiplied = rows.reduceByKey[Long, Long](_ * _)
     val kept = rows.reduceByKey[Long, Long]((left, _) => left)
 
@@ -132,12 +132,12 @@ class TestLongPairReduce
   }
 
   it should "match the row path when morsels split one partition" in {
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 2, threadPoolSize = 2),
     )
     val keys = Array.tabulate(20)(index => (index % 5).toLong)
     val values = Array.tabulate(20)(index => index.toLong + 1L)
-    val rows = DistCollection.ofLongPairs(keys, values, 4)
+    val rows = Dataset.ofLongPairs(keys, values, 4)
     val columnar = rows.reduceByKey[Long, Long](_ + _).collect().toList
 
     columnar should contain theSameElementsAs row(
@@ -209,10 +209,10 @@ class TestLongPairReduce
   }
 
   private def checkMissingMerge(c: MissingMerge): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
     )
-    val rows = DistCollection(c.input, c.partitions)
+    val rows = Dataset(c.input, c.partitions)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reduced =
       if c.filtered then keepKeys(rows).reduceByKey[Long, Long](combine)
@@ -250,7 +250,7 @@ class TestLongPairReduce
       pair(longRef(4L), absent),
       pair(longRef(4L), longRef(5L)),
     )
-    val rows = DistCollection(input, 1)
+    val rows = Dataset(input, 1)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reduced = keepKeys(rows).reduceByKey[Long, Long](combine)
     val columnar = reduced.collect().toList
@@ -272,7 +272,7 @@ class TestLongPairReduce
   }
 
   it should "skip the two compacted copies a chained reduce would publish" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 4L), Array(10L, 20L, 5L, 1L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 4L), Array(10L, 20L, 5L, 1L), 1)
     val filtered = keepKeys(source)
     val reduced = filtered.reduceByKey[Long, Long](_ + _)
     val encode = published {
@@ -310,7 +310,7 @@ class TestLongPairReduce
   it should "match the row path for a dense key domain and a sparse one without copying" in {
     val denseKeys = Array.tabulate(64)(row => (row % 8).toLong)
     val denseValues = Array.tabulate(64)(row => (row + 1).toLong)
-    val dense = DistCollection
+    val dense = Dataset
       .ofLongPairs(denseKeys, denseValues, 2)
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -325,7 +325,7 @@ class TestLongPairReduce
 
     val sparseKeys = Array.tabulate(32)(row => row.toLong * 1000L + 7L)
     val sparseValues = Array.tabulate(32)(row => row.toLong + 1L)
-    val sparseSource = DistCollection.ofLongPairs(sparseKeys, sparseValues, 4)
+    val sparseSource = Dataset.ofLongPairs(sparseKeys, sparseValues, 4)
     val sparse = sparseSource
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -351,7 +351,7 @@ class TestLongPairReduce
   }
 
   it should "collect an empty source as no rows and four empty batches" in {
-    val rows = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    val rows = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
     val reduced = rows.reduceByKey[Long, Long](_ + _)
 
     reduced.collect() shouldEqual Seq.empty[(Long, Long)]
@@ -365,7 +365,7 @@ class TestLongPairReduce
   }
 
   "take" should "return the same long-pair prefix as the row path, in partition order" in {
-    val rows = DistCollection(
+    val rows = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq((10L, 1L), (1L, 2L))),
@@ -392,7 +392,7 @@ class TestLongPairReduce
   }
 
   "a long-pair source" should "lower keys, values, mapValues, and filter and match the row path" in {
-    val rows = DistCollection.ofLongPairs(Array(1L, -2L, 1L), Array(10L, 20L, 5L), 4)
+    val rows = Dataset.ofLongPairs(Array(1L, -2L, 1L), Array(10L, 20L, 5L), 4)
     val keyed = rows.keys
     val valued = rows.values
     val mapped = rows.mapValues[Long, Long, Long](_ + 1L)
@@ -457,7 +457,7 @@ class TestLongPairReduce
   private def valueMissing(row: (Long, Long)): Boolean =
     row.productElement(1).asInstanceOf[AnyRef] eq null
 
-  private def keepKeys(rows: DistCollection[(Long, Long)]): DistCollection[(Long, Long)] =
+  private def keepKeys(rows: Dataset[(Long, Long)]): Dataset[(Long, Long)] =
     rows
       .filterKeys[Long, Long]((key: Long) => key >= Long.MinValue)
       .filterKeys[Long, Long]((key: Long) => key <= Long.MaxValue)

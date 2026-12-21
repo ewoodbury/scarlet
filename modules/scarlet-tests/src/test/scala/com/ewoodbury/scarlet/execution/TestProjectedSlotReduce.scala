@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -32,7 +32,7 @@ class TestProjectedSlotReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
     HashReduce.resetByKeyForTest()
@@ -45,7 +45,7 @@ class TestProjectedSlotReduce
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterKey(Project(Scan))))"
     val expected = Map(3 -> 20, 4 -> 40)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
       HashReduce.resetByKeyForTest()
@@ -74,7 +74,7 @@ class TestProjectedSlotReduce
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterValue(Project(Scan))))"
     val expected = Map(2 -> 30, 3 -> 20, 4 -> 40)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
       HashReduce.resetByKeyForTest()
@@ -99,7 +99,7 @@ class TestProjectedSlotReduce
       .reduceByKey[Int, Int](_ + _)
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterKey(Project(Scan))))"
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       IntPairProject.resetPublishedForTest()
@@ -129,7 +129,7 @@ class TestProjectedSlotReduce
       .reduceByKey[Int, Int](_ + _)
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterKey(Project(Scan))))"
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -163,7 +163,7 @@ class TestProjectedSlotReduce
       }
       .reduceByKey[Int, Int](_ + _)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -192,7 +192,7 @@ class TestProjectedSlotReduce
       }
       .reduceByKey[Int, Int](_ + _)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -291,7 +291,7 @@ class TestProjectedSlotReduce
     shape(reduced) shouldBe "HashAggregate(Exchange(FilterKey(MapKey(Scan))))"
     val expected = Map(3 -> 20, 4 -> 40)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
       IntPairProject.resetPublishedForTest()
@@ -315,7 +315,7 @@ class TestProjectedSlotReduce
     shape(byValue) shouldBe "HashAggregate(Exchange(FilterValue(MapKey(Scan))))"
     val values = Map(2 -> 30, 3 -> 20, 4 -> 40)
     val atValue = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
       HashReduce.resetByKeyForTest()
@@ -484,11 +484,11 @@ class TestProjectedSlotReduce
     whole.collect().toMap shouldBe row(whole.collect().toMap)
   }
 
-  private def pairs(): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+  private def pairs(): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
 
   /** The arm did not run: the project was published and nothing was fused into the reduce. */
-  private def collectPublished(reduced: DistCollection[(Int, Int)]): Map[Int, Int] =
+  private def collectPublished(reduced: Dataset[(Int, Int)]): Map[Int, Int] =
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
     HashReduce.resetByKeyForTest()
@@ -498,7 +498,7 @@ class TestProjectedSlotReduce
     sink.fusedCount shouldBe 0L
     found
 
-  private def shape(collection: DistCollection[?]): String =
+  private def shape(collection: Dataset[?]): String =
     PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)

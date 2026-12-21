@@ -5,9 +5,9 @@ import java.util.concurrent.CancellationException
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Public columnar results and owned ingest from outside `com.ewoodbury.scarlet`: owned `WideInput`
@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ownedInts("id", Array(1, 2, 3, 4)),
         WideInput.ownedNullableLongs(
@@ -74,7 +74,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
   }
 
   test("a time column exposes times through columnar batches") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.nullableTimes(
@@ -110,16 +110,18 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
   }
 
   test("wide and SQL row results expose columnar batches") {
-    val filtered = table
-      .filterColumn(0, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(2)))
-      .projectColumns(Vector(0 -> "id", 2 -> "score"))
+    val filtered = table.filter { row =>
+      row.cells.headOption match
+        case Some(Cell.Int32(id)) => id >= 2
+        case _ => false
+    }
     rowsOf(filtered.collectColumns()) shouldBe filtered.collect().toVector
     rowsOf(filtered.openColumns().toVector) shouldBe filtered.collect().toVector
     val sqlRows = Sql.run(
       "select id, count(*) as n from sales where id >= 2 group by id",
       Map("sales" -> table),
     ) match
-      case SqlResult.Rows(rows) => rows
+      case QueryResult.Rows(rows) => rows
       case other => fail(s"expected rows, got $other")
     rowsOf(sqlRows.collectColumns()) shouldBe sqlRows.collect().toVector
     rowsOf(sqlRows.openColumns().toVector) shouldBe sqlRows.collect().toVector
@@ -143,7 +145,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
       Map("sales" -> table),
       QueryOptions(cancellation = Some(token)),
     ) match
-      case SqlResult.Rows(rows) => rows
+      case QueryResult.Rows(rows) => rows
       case other => fail(s"expected rows, got $other")
     an[CancellationException] should be thrownBy sqlRows.collectColumns()
     sqlRows.collectColumns(QueryOptions()).map(_.length).sum shouldBe 4
@@ -161,13 +163,13 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     val ids = Array(1, 2, 3)
     val copied = WideInput.ints("id", ids)
     ids(0) = 99
-    val rows = DistCollection.ofColumns(Vector(copied), 1).collect().map(_.cells).toVector
+    val rows = Dataset.ofColumns(Vector(copied), 1).collect().map(_.cells).toVector
     rows shouldBe Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
     )
-    val dense = DistCollection
+    val dense = Dataset
       .ofColumns(
         Vector(
           WideInput.ownedLongs("l", Array(1L, 2L)),
@@ -194,7 +196,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
       WideInput.ownedNullableDecimals("m", 2, 3, Array(1L), Array(true))
   }
 
-  private def rowsOf(batches: Vector[ColumnarBatch]): Vector[WideRow] =
+  private def rowsOf(batches: Vector[ColumnarBatch]): Vector[Row] =
     batches.flatMap { batch =>
       val columns: Array[Array[Cell]] = batch.fields.zipWithIndex.map { (field, ordinal) =>
         val present = batch.presence(ordinal)
@@ -262,6 +264,6 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
             }
       }.toArray
       Vector.tabulate(batch.length) { row =>
-        WideRow(batch.fields, columns.iterator.map(column => column(row)).toVector)
+        Row(batch.fields, columns.iterator.map(column => column(row)).toVector)
       }
     }
