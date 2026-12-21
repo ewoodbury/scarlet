@@ -527,7 +527,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * partition before the shuffle and again after; applying `op` in a different grouping must not
    * change the result. A null key is dropped and is not reduced.
    */
-  private[scarlet] def reduceByKey[K, V](using
+  def reduceByKey[K, V](using
       ev: A =:= (K, V),
   )(op: (V, V) => V): Dataset[(K, V)] =
     Dataset(TypedAggregate.reduce(DatasetErasure.kvPlan(plan), op))

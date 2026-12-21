@@ -28,14 +28,11 @@ class TestExternalUser extends AnyFunSuite with Matchers:
     val totals = orders
       .filter { case (_, amount) => amount >= 10 }
       .map { case (customer, amount) => customer -> amount.toLong }
-      .collect()
-      .toSeq
-      .groupMapReduce(_._1)(_._2)(_ + _)
-      .toSeq
+      .reduceByKey(_ + _)
 
     val loyal = totals.filter { case (_, spent) => spent >= 50 }
 
-    loyal.sortBy(_._1) shouldBe Seq("ada" -> 55L, "grace" -> 100L)
+    loyal.collect().toSeq.sortBy(_._1) shouldBe Seq("ada" -> 55L, "grace" -> 100L)
     loyal.map { case (_, spent) => spent }.sum shouldBe 155L
   }
 
