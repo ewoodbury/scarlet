@@ -2,7 +2,7 @@
 
 `filter`, `filterColumn`, `filterStringIn`, `filterKeys`, `filterValues`,
 `filterJoinKey`, `filterJoinLeft`, and `filterJoinRight`. Checked on `origin/main`
-(`aed93133`). Method rows are in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
+(`ae475c65`). Method rows are in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
 The compare set, NaN, and column kinds are in [COLUMN-KINDS.md](COLUMN-KINDS.md).
 `WHERE` is in [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
@@ -28,49 +28,66 @@ dropped, and a compare the closed set does not name stays on the row path (`:41-
 The planner builds `PhysicalOp.WideFilter` only when the child fields name the ordinal and
 `compare.allows(field.kind)` (`PhysicalPlanner.scala:370-378`). Otherwise the row fallback
 keeps a row when `row.cells.lift(column).exists(compare.matches)` (`:248-254`). `matches`
-returns false for `Cell.Null` and swallows `IllegalArgumentException` (`WideSchema.scala:150-154`),
+returns false for `Cell.Null` and swallows `IllegalArgumentException` (`WideSchema.scala:161-165`),
 so a missing ordinal or a present cell of another kind drops the row. `keep` still throws
-`$this does not apply to $cell` for that present cell (`:142-144`, `:210-211`).
+`$this does not apply to $cell` for that present cell (`:153-155`, `:230-231`).
 
 `WideBatch.filter` requires `allows` and throws `$compare does not apply to $kind column
 $ordinal` when it does not (`WideBatch.scala:31-36`). An ordinal past the batch width throws
-`column $ordinal outside width $n` (`:134-138`). The arms are the narrow pipeline for
+`column $ordinal outside width $n` (`:138-142`). The arms are the narrow pipeline for
 `Int32`, `Int64`, `Float64`, and `Bool` scalars (`:47-52`), `WideDecimal.filter` for a
 decimal scalar (`:53-54`), dictionary codes for `Utf8` `Eq` and `Ne` (`:55-58`), the
-dictionary string for `Utf8` order and `LIKE` (`:59-60`, `:211-217`), `ColumnCompare.keep`
-for a `Float32` scalar (`:61-62`), and `WideMembers.filter` for list equality (`:63-64`).
-Any other pair throws `no columnar compare for $kind column $ordinal` (`:65-66`). The narrow
+dictionary string for `Utf8` order and `LIKE` (`:59-60`, `:215-221`), `ColumnCompare.keep`
+for a `Float32` scalar (`:61-62`), `WideMembers.filterDate` for a `Date` scalar
+(`:63-64`), `WideMembers.filterTimestamp` for a `Timestamp` scalar (`:65-66`), and
+`WideMembers.filter` for list equality, including `Dates` and `Timestamps` (`:67-68`).
+Any other pair throws `no columnar compare for $kind column $ordinal` (`:69-70`). The narrow
 pipeline skips its kernel when `keepsAbsent` is true (`NarrowPipeline.scala:372-377`).
 
 A null string literal is refused at construction with `a string literal must not be null`
-(`WideSchema.scala:80-84`, `:99-102`). A decimal literal that does not fit throws
-`decimal value does not fit precision $precision` (`:93-94`).
+(`WideSchema.scala:86-91`, `:99-100`). A decimal literal that does not fit throws
+`decimal value does not fit precision $precision` (`:99-100`).
 
 ## Nulls and NaN
 
 A null in the predicate column is dropped and the predicate is not called, except the
 absence compare (`WideBatch.scala:7-12`). A null in another column stays null. The absence
 compare is `Ne` of `Bool(false)` on any kind other than `Bool`: `allows` is true
-(`WideSchema.scala:126`) and `keepsAbsent` is true (`:133-136`). `AbsentFilter.keep` gathers
+(`WideSchema.scala:137`) and `keepsAbsent` is true (`:144-147`). `AbsentFilter.keep` gathers
 only the rows whose predicate column is invalid (`AbsentFilter.scala:14-24`, `:39`). A
 present value does not pass. On a known schema this is the path `filterColumn` takes, so
 the null is kept. The row fallback's `matches` still returns false for `Cell.Null`, which
 is why a compare that does not lower drops that null instead.
 
 `Float32` returns false for every numeric operator, including `Ne`, when either side is
-NaN (`WideSchema.scala:213-216`). A `Float32` list `Eq` also rejects a NaN cell
-(`:196-197`). `Float64` uses the raw operators (`:169-178`), so `NaN != x` is true and the
+NaN (`WideSchema.scala:233-236`). A `Float32` list `Eq` also rejects a NaN cell
+(`:207-208`). `Float64` uses the raw operators (`:180-189`), so `NaN != x` is true and the
 other `NaN` compares are false. A `Float64` list uses `contains`, which is the same `==`.
 [COLUMN-KINDS.md](COLUMN-KINDS.md) records the same split.
 
 ## Date and timestamp
 
-`Date` and `Timestamp` sit outside the compare set (`WideSchema.scala:17-19`). There is no
-`ColumnLiteral` for either kind. `allows` is false for them except the absence compare,
-which is legal on every non-bool kind (`:126`). That compare lowers and `AbsentFilter`
-keeps the null rows. Any other compare does not lower. `filterColumn` does not throw; the
-row fallback drops each row. SQL refuses that compare before `filterColumn`, with
-`$op on $kind is not supported` (`SqlConvert.scala:739-743`).
+`Date` and `Timestamp` compare against a literal of the same kind since #1023. The
+`ColumnCompare` comment still says both kinds sit outside the compare set
+(`WideSchema.scala:17-20`), but `allows` accepts `Gt`, `Ge`, `Lt`, `Le`, `Eq`, and `Ne`
+of a `Date` literal on a `Date` column and of a `Timestamp` literal on a `Timestamp`
+column (`:132-134`), and `Eq` of a `Dates` or `Timestamps` list (`:135-136`). `Like` and
+`Unlike` are not numeric (`:247-249`), so `allows` is false for them. The comparison is
+signed order of the stored day count or microsecond count (`:221-229`). The literals are
+`ColumnLiteral.Date`, `Timestamp`, `Dates`, and `Timestamps` (`:66-67`, `:74-75`).
+
+A legal temporal compare lowers to `WideMembers.filterDate` or
+`WideMembers.filterTimestamp`, and a list to `WideMembers.filter` (`WideBatch.scala:63-68`).
+A null in the predicate column is dropped. The absence compare is legal on both kinds
+(`WideSchema.scala:137`) and keeps the null rows.
+
+A literal of another kind, such as an `Int32` literal on a `Date` column, is not allowed.
+`filterColumn` does not throw; the row fallback keeps a row only when `matches` is true,
+and `matches` is false when the literal does not apply, so every row is dropped. SQL does not
+bind a date or timestamp constant as a `Date` or `Timestamp` literal (`SqlDate.scala:55-59`), so a
+`WHERE` comparison on a `Date` column becomes a computed boolean column. That expression is refused
+with `$expr does not apply to $kinds`, for example `Compare(Gt,0,2) does not apply to
+[Date,Int32,Int32]` (`ColumnExpr.scala:249-256`). `IS NULL` on a `Date` column still works.
 
 ## filterStringIn
 
