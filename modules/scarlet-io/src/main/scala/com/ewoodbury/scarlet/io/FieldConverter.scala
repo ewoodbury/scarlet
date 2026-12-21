@@ -31,8 +31,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) => builder.add(NumberCodecs.int32(bytes, from, until)),
           ),
         )
@@ -41,8 +40,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) => builder.add(NumberCodecs.int64(bytes, from, until)),
           ),
         )
@@ -51,8 +49,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               requireShape(bytes, from, until)
               builder.add(NumberCodecs.double(bytes, from, until)),
@@ -63,8 +60,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               requireShape(bytes, from, until)
               builder.add(NumberCodecs.float(bytes, from, until)),
@@ -75,8 +71,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               new String(bytes, from, until, StandardCharsets.UTF_8) match
                 case "true" => builder.add(true)
@@ -89,8 +84,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               builder.add(new String(bytes, from, until, StandardCharsets.UTF_8)),
           ),
@@ -100,8 +94,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               builder.add(NumberCodecs.decimal(bytes, from, until, precision, scale)),
           ),
@@ -111,8 +104,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               builder.add(
                 TemporalCodec.day(new String(bytes, from, until, StandardCharsets.UTF_8)),
@@ -124,8 +116,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               builder.add(
                 TemporalCodec.micros(new String(bytes, from, until, StandardCharsets.UTF_8)),
@@ -137,8 +128,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               builder.add(
                 TemporalCodec.time(new String(bytes, from, until, StandardCharsets.UTF_8)),
@@ -150,8 +140,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) => builder.add(BinaryCodec.decode(bytes, from, until)),
             quotedEmptyPresent = true,
           ),
@@ -161,8 +150,7 @@ private[io] object FieldConverter:
         (
           builder,
           of(
-            field.name,
-            () => builder.addAbsent(),
+            builder,
             (bytes, from, until) =>
               val (msb, lsb) =
                 UuidRule.parse(new String(bytes, from, until, StandardCharsets.UTF_8))
@@ -171,12 +159,11 @@ private[io] object FieldConverter:
         )
 
   private def of(
-      name: String,
-      addAbsent: () => Unit,
+      builder: ColumnBuilder,
       addPresent: (Array[Byte], Int, Int) => Unit,
       quotedEmptyPresent: Boolean = false,
   ): FieldConverter =
-    new FieldConverterImpl(name, addAbsent, addPresent, quotedEmptyPresent)
+    new FieldConverterImpl(builder, addPresent, quotedEmptyPresent)
 
   private def requireShape(
       bytes: Array[Byte],
@@ -187,20 +174,20 @@ private[io] object FieldConverter:
       throw new IllegalArgumentException("not a number")
 
   private final class FieldConverterImpl(
-      name: String,
-      addAbsent: () => Unit,
+      builder: ColumnBuilder,
       addPresent: (Array[Byte], Int, Int) => Unit,
       quotedEmptyPresent: Boolean,
   ) extends FieldConverter:
     def convert(bytes: Array[Byte], length: Int, line: Int, quoted: Boolean): Unit =
       if length == 0 then
-        if quoted && quotedEmptyPresent then addPresent(bytes, 0, 0) else addAbsent()
+        if quoted && quotedEmptyPresent then addPresent(bytes, 0, 0) else builder.addAbsent()
       else
         try addPresent(bytes, 0, length)
         catch
           case error: IllegalArgumentException =>
             throw new IllegalArgumentException(
-              s"line $line, column $name: ${preview(bytes, length)}: ${error.getMessage}",
+              s"line $line, column ${builder.field.name}: ${preview(bytes, length)}: " +
+                error.getMessage,
               error,
             )
 

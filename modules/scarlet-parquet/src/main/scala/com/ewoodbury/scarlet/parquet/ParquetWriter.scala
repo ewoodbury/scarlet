@@ -119,56 +119,64 @@ object ParquetWriter:
     var minBytes = Option.empty[Array[Byte]]
     var maxBytes = Option.empty[Array[Byte]]
     field.kind match
-      case ColumnKind.Int32 =>
-        val values = gather(where, "Int32", groupRows, column, levels, int32Pick)
+      case ColumnKind.Int32 | ColumnKind.Date =>
+        val expected = if field.kind == ColumnKind.Date then "Date" else "Int32"
+        val values = gather(where, expected, groupRows, column, levels) {
+          case Cell.Int32(value) => value
+          case Cell.Date(value) => value
+        }
         PlainCodecs.int32(valueOut, values)
         val bounds = intBounds(values)(PlainCodecs.statInt32)
         minBytes = bounds._1
         maxBytes = bounds._2
-      case ColumnKind.Int64 =>
-        val values = gather(where, "Int64", groupRows, column, levels, int64Pick)
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+        val expected = if field.kind == ColumnKind.Timestamp then "Timestamp" else "Int64"
+        val values = gather(where, expected, groupRows, column, levels) {
+          case Cell.Int64(value) => value
+          case Cell.Timestamp(value) => value
+        }
         PlainCodecs.int64(valueOut, values)
         val bounds = intBounds(values)(PlainCodecs.statInt64)
         minBytes = bounds._1
         maxBytes = bounds._2
       case ColumnKind.Float64 =>
-        val values = gather(where, "Float64", groupRows, column, levels, doublePick)
+        val values = gather(where, "Float64", groupRows, column, levels) {
+          case Cell.Float64(value) => value
+        }
         PlainCodecs.double(valueOut, values)
       case ColumnKind.Float32 =>
-        val values = gather(where, "Float32", groupRows, column, levels, floatPick)
+        val values = gather(where, "Float32", groupRows, column, levels) {
+          case Cell.Float32(value) => value
+        }
         PlainCodecs.float(valueOut, values)
       case ColumnKind.Bool =>
-        val values = gather(where, "Bool", groupRows, column, levels, boolPick)
+        val values = gather(where, "Bool", groupRows, column, levels) { case Cell.Bool(value) =>
+          value
+        }
         PlainCodecs.bool(valueOut, values)
       case ColumnKind.Utf8 =>
-        val values = gather(where, "Utf8", groupRows, column, levels, textPick)
+        val values = gather(where, "Utf8", groupRows, column, levels) { case Cell.Utf8(value) =>
+          value
+        }
         PlainCodecs.byteArray(valueOut, values.map(_.getBytes(StandardCharsets.UTF_8)))
         val bounds = textBounds(values)
-        minBytes = bounds._1
-        maxBytes = bounds._2
-      case ColumnKind.Date =>
-        val values = gather(where, "Date", groupRows, column, levels, datePick)
-        PlainCodecs.int32(valueOut, values)
-        val bounds = intBounds(values)(PlainCodecs.statInt32)
-        minBytes = bounds._1
-        maxBytes = bounds._2
-      case ColumnKind.Timestamp =>
-        val values = gather(where, "Timestamp", groupRows, column, levels, timestampPick)
-        PlainCodecs.int64(valueOut, values)
-        val bounds = intBounds(values)(PlainCodecs.statInt64)
         minBytes = bounds._1
         maxBytes = bounds._2
       case ColumnKind.Time =>
         throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Binary =>
-        val values = gather(where, "Binary", groupRows, column, levels, binaryPick)
+        val values = gather(where, "Binary", groupRows, column, levels) {
+          case Cell.Binary(value) => value
+        }
         val raw = values.map(_.toArray)
         PlainCodecs.byteArray(valueOut, raw)
         val bounds = bytesBounds(raw)
         minBytes = bounds._1
         maxBytes = bounds._2
       case ColumnKind.Uuid =>
-        val values = gather(where, "Uuid", groupRows, column, levels, uuidPick)
+        val values = gather(where, "Uuid", groupRows, column, levels) { case Cell.Uuid(msb, lsb) =>
+          (msb, lsb)
+        }
         values.foreach { (msb, lsb) =>
           PlainCodecs.fixed(valueOut, msb, 8)
           PlainCodecs.fixed(valueOut, lsb, 8)
@@ -177,8 +185,9 @@ object ParquetWriter:
         minBytes = bounds._1
         maxBytes = bounds._2
       case ColumnKind.Decimal(precision, _) =>
-        val values =
-          gather(where, s"Decimal($precision)", groupRows, column, levels, decimalPick(precision))
+        val values = gather(where, s"Decimal($precision)", groupRows, column, levels) {
+          case Cell.Decimal(found, _, value) if found == precision => value
+        }
         val physical = ParquetFormat.decimalPhysical(precision)
         if physical == ParquetFormat.TypeInt32 then
           values.foreach(value => PlainCodecs.int32(valueOut, Array(value.toInt)))
@@ -337,51 +346,6 @@ object ParquetWriter:
     meta.stop()
     meta.bytes
 
-  private def int32Pick(cell: Cell): Option[Int] = cell match
-    case Cell.Int32(value) => Some(value)
-    case _ => None
-
-  private def int64Pick(cell: Cell): Option[Long] = cell match
-    case Cell.Int64(value) => Some(value)
-    case _ => None
-
-  private def datePick(cell: Cell): Option[Int] = cell match
-    case Cell.Date(value) => Some(value)
-    case _ => None
-
-  private def timestampPick(cell: Cell): Option[Long] = cell match
-    case Cell.Timestamp(value) => Some(value)
-    case _ => None
-
-  private def doublePick(cell: Cell): Option[Double] = cell match
-    case Cell.Float64(value) => Some(value)
-    case _ => None
-
-  private def floatPick(cell: Cell): Option[Float] = cell match
-    case Cell.Float32(value) => Some(value)
-    case _ => None
-
-  private def boolPick(cell: Cell): Option[Boolean] = cell match
-    case Cell.Bool(value) => Some(value)
-    case _ => None
-
-  private def textPick(cell: Cell): Option[String] = cell match
-    case Cell.Utf8(value) => Some(value)
-    case _ => None
-
-  private def binaryPick(cell: Cell): Option[BinaryBytes] = cell match
-    case Cell.Binary(value) => Some(value)
-    case _ => None
-
-  private def uuidPick(cell: Cell): Option[(Long, Long)] = cell match
-    case Cell.Uuid(msb, lsb) => Some((msb, lsb))
-    case _ => None
-
-  private def decimalPick(precision: Int): Cell => Option[Long] = cell =>
-    cell match
-      case Cell.Decimal(found, _, value) if found == precision => Some(value)
-      case _ => None
-
   /**
    * Walks the group's rows: present cells fill `levels` and the gathered values, null cells mark
    * the level absent, anything else refuses by name.
@@ -393,13 +357,15 @@ object ParquetWriter:
       rows: Vector[Row],
       column: Int,
       levels: Array[Int],
-      pick: Cell => Option[A],
-  ): Array[A] =
+  )(pick: PartialFunction[Cell, A]): Array[A] =
     val values = ArrayBuffer.empty[A]
     rows.zipWithIndex.foreach { (row, index) =>
-      val cells = row.cells.toArray
-      val cell = cells(column)
-      pick(cell) match
+      val cell = row.cells
+        .lift(column)
+        .getOrElse(
+          throw new IllegalArgumentException(s"$where: row has no column $column"),
+        )
+      pick.lift(cell) match
         case Some(value) =>
           levels(index) = 1
           values += value
@@ -423,11 +389,7 @@ object ParquetWriter:
         values.foldLeft(first)((acc, value) => if ordering.gt(value, acc) then value else acc)
       (Some(bound(min)), Some(bound(max)))
 
-  /**
-   * Text bounds compare by UTF-8 bytes, the way the format orders strings. The running min and max
-   * are `var`s because one pass over the encoded values is the whole point.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  /** Text bounds compare by UTF-8 bytes, the way the format orders strings. */
   private def textBounds(values: Array[String]): (Option[Array[Byte]], Option[Array[Byte]]) =
     if values.isEmpty then (None, None)
     else

@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.parquet
 
 import scala.collection.mutable.ArrayBuffer
+import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 
@@ -9,69 +10,54 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInp
  * out as a [[WideInput]] at the end. The buffers grow by doubling while the row groups decode;
  * that is the only mutable state, and the arrays handed to `WideInput` are exact-size copies.
  */
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] sealed trait ColumnBuffer:
+private[parquet] trait ColumnBuffer:
   def name: String
   def rows: Int
   def addAbsent(): Unit
   def input: WideInput
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class Int32Buffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Int]
+private[parquet] abstract class ValueBuffer[A: ClassTag](
+    val name: String,
+    absent: A,
+) extends ColumnBuffer:
+  private val values = ArrayBuffer.empty[A]
   private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0
-    present += false
-  def add(value: Int): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableInts(name, values.toArray, present.toArray)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class Int64Buffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Long]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0L
+  final def rows: Int = present.size
+  final def addAbsent(): Unit =
+    values += absent
     present += false
-  def add(value: Long): Unit =
+  def add(value: A): Unit =
     values += value
     present += true
-  def input: WideInput = WideInput.nullableLongs(name, values.toArray, present.toArray)
+  final def input: WideInput = build(values.toArray, present.toArray)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class DateBuffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Int]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0
-    present += false
-  def add(value: Int): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableDates(name, values.toArray, present.toArray)
+  protected def build(values: Array[A], present: Array[Boolean]): WideInput
+
+private[parquet] final class Int32Buffer(name: String) extends ValueBuffer[Int](name, 0):
+  protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
+    WideInput.nullableInts(name, values, present)
+
+private[parquet] final class Int64Buffer(name: String) extends ValueBuffer[Long](name, 0L):
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.nullableLongs(name, values, present)
+
+private[parquet] final class DateBuffer(name: String) extends ValueBuffer[Int](name, 0):
+  protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
+    WideInput.nullableDates(name, values, present)
 
 /**
  * A TIMESTAMP column. A leaf in milliseconds scales by an exact x1000 on the way in; a value whose
  * x1000 would leave the micros range is a refusal, never a wrap.
  */
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class TimestampBuffer(val name: String, millis: Boolean)
-    extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Long]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0L
-    present += false
-  def add(value: Long): Unit =
-    values += (if millis then scaledToMicros(value) else value)
-    present += true
-  def input: WideInput = WideInput.nullableTimestamps(name, values.toArray, present.toArray)
+private[parquet] final class TimestampBuffer(name: String, millis: Boolean)
+    extends ValueBuffer[Long](name, 0L):
+  override def add(value: Long): Unit =
+    super.add(if millis then scaledToMicros(value) else value)
+
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.nullableTimestamps(name, values, present)
 
   private def scaledToMicros(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
@@ -80,70 +66,26 @@ private[parquet] final class TimestampBuffer(val name: String, millis: Boolean)
       )
     else value * 1000L
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class Float64Buffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Double]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0.0
-    present += false
-  def add(value: Double): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableDoubles(name, values.toArray, present.toArray)
+private[parquet] final class Float64Buffer(name: String) extends ValueBuffer[Double](name, 0.0):
+  protected def build(values: Array[Double], present: Array[Boolean]): WideInput =
+    WideInput.nullableDoubles(name, values, present)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class Float32Buffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Float]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0.0f
-    present += false
-  def add(value: Float): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableFloats(name, values.toArray, present.toArray)
+private[parquet] final class Float32Buffer(name: String) extends ValueBuffer[Float](name, 0.0f):
+  protected def build(values: Array[Float], present: Array[Boolean]): WideInput =
+    WideInput.nullableFloats(name, values, present)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class BoolBuffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Boolean]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += false
-    present += false
-  def add(value: Boolean): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableBools(name, values.toArray, present.toArray)
+private[parquet] final class BoolBuffer(name: String) extends ValueBuffer[Boolean](name, false):
+  protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
+    WideInput.nullableBools(name, values, present)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class Utf8Buffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[String]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += ""
-    present += false
-  def add(value: String): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableStrings(name, values.toArray, present.toArray)
+private[parquet] final class Utf8Buffer(name: String) extends ValueBuffer[String](name, ""):
+  protected def build(values: Array[String], present: Array[Boolean]): WideInput =
+    WideInput.nullableStrings(name, values, present)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class BinaryBuffer(val name: String) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[BinaryBytes]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += BinaryBytes.empty
-    present += false
-  def add(value: BinaryBytes): Unit =
-    values += value
-    present += true
-  def input: WideInput = WideInput.nullableBinaries(name, values.toArray, present.toArray)
+private[parquet] final class BinaryBuffer(name: String)
+    extends ValueBuffer[BinaryBytes](name, BinaryBytes.empty):
+  protected def build(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
+    WideInput.nullableBinaries(name, values, present)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
@@ -162,23 +104,13 @@ private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
   def input: WideInput =
     WideInput.nullableUuids(name, msbs.toArray, lssbs.toArray, present.toArray)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class DecimalBuffer(
-    val name: String,
-    val precision: Int,
-    val scale: Int,
-) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[Long]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
-  def addAbsent(): Unit =
-    values += 0L
-    present += false
-  def add(value: Long): Unit =
-    values += value
-    present += true
-  def input: WideInput =
-    WideInput.nullableDecimals(name, precision, scale, values.toArray, present.toArray)
+    name: String,
+    precision: Int,
+    scale: Int,
+) extends ValueBuffer[Long](name, 0L):
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.nullableDecimals(name, precision, scale, values, present)
 
 private[parquet] object ColumnBuffer:
 

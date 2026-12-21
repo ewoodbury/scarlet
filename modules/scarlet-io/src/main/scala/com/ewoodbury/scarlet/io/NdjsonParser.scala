@@ -42,16 +42,20 @@ private[io] final class NdjsonParser(
     at += 1
     var done = false
     var afterValue = false
+    var afterComma = false
     while !done do
       skipSpaces()
       charAt() match
         case '}' =>
+          if afterComma then fail("trailing comma in the JSON object")
           at += 1
           done = true
         case ',' if afterValue =>
           at += 1
           afterValue = false
+          afterComma = true
         case '"' if !afterValue =>
+          afterComma = false
           val key = parseString()
           skipSpaces()
           if charAt() != ':' then fail(s"expected ':' after key '$key'")

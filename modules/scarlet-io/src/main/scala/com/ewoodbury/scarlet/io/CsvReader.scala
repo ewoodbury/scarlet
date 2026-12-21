@@ -76,7 +76,9 @@ object CsvReader:
         require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
         Prepared.of(schema, projection, delimiter)
       catch case error => closeAfterFailure(in, error)
-    val scanner = new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
+    val scanner =
+      try new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
+      catch case error => closeAfterFailure(in, error)
     try
       if hasHeader then checkHeader(scanner, schema)
       while scanner.readRecord() do ()
@@ -130,7 +132,9 @@ object CsvReader:
         require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
         Prepared.of(schema, projection, delimiter)
       catch case error => closeAfterFailure(in, error)
-    val scanner = new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
+    val scanner =
+      try new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
+      catch case error => closeAfterFailure(in, error)
     val iterator = new CsvBatches(scanner, prepared.builders, chunkRows)
     try
       if hasHeader then checkHeader(scanner, schema)

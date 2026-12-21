@@ -113,7 +113,7 @@ private[parquet] final class ParquetFileReader(
           s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
         )
       file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow, (chunkEnd - offset).toInt))
+      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
       val read = file.read(window)
       if read < window.length then
         throw new IllegalArgumentException(s"$where: the file ends inside a page header")

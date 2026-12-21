@@ -90,6 +90,43 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
+  it should "quote values containing the delimiter and round-trip them" in {
+    val schema = Vector(
+      ColumnField("n", ColumnKind.Int32),
+      ColumnField("d", ColumnKind.Decimal(6, 2)),
+      ColumnField("day", ColumnKind.Date),
+      ColumnField("clock", ColumnKind.Time),
+    )
+    val table = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("n", Array(-5, 6)),
+        WideInput.decimals("d", 6, 2, Array(-125L, 250L)),
+        WideInput.dates("day", Array(-1, 0)),
+        WideInput.times("clock", Array(3723_000_000L, 0L)),
+      ),
+      1,
+    )
+    val cells = Vector(
+      Vector(Cell.Int32(-5), Cell.Decimal(6, 2, -125L), Cell.Date(-1), Cell.Time(3723_000_000L)),
+      Vector(Cell.Int32(6), Cell.Decimal(6, 2, 250L), Cell.Date(0), Cell.Time(0L)),
+    )
+    withTempPath { path =>
+      CsvWriter.write(table, path, delimiter = '-', includeHeader = true)
+      val text = Files.readString(path, StandardCharsets.UTF_8)
+      text should include("\"-5\"")
+      text should include("\"1969-12-31\"")
+      val read = CsvReader.read(path, schema, delimiter = '-', hasHeader = true)
+      read.collect().map(_.cells).toVector shouldBe cells
+    }
+    withTempPath { path =>
+      CsvWriter.write(table, path, delimiter = '.', includeHeader = true)
+      val text = Files.readString(path, StandardCharsets.UTF_8)
+      text should include("\"-1.25\"")
+      val read = CsvReader.read(path, schema, delimiter = '.', hasHeader = true)
+      read.collect().map(_.cells).toVector shouldBe cells
+    }
+  }
+
   "the NDJSON writer" should "write one object per row with keys in schema order and nulls" in {
     output(out => NdjsonWriter.write(sample, out)) shouldBe
       "{\"id\":1,\"name\":\"ada\",\"note\":\"a,b\"}\n" +
