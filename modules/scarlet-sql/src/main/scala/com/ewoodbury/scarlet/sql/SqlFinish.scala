@@ -249,16 +249,40 @@ private[sql] object SqlFinish:
 
   private def readCount(expr: Expression, node: AnyRef, negative: String): Int =
     if expr == null then SqlConvert.unsupported(node)
+    val label = if negative == negativeOffset then "offset" else "limit"
     val value = SqlConvert.unwrap(expr) match
       case long: LongValue => long.getValue
       case signed: SignedExpression if signed.getSign == '-' =>
         signed.getExpression match
           case long: LongValue => -long.getValue
+          case parameter: JdbcParameter => readParameter(parameter, negative = true, label)
           case other => SqlConvert.unsupported(other)
+      case signed: SignedExpression if signed.getSign == '+' =>
+        signed.getExpression match
+          case long: LongValue => long.getValue
+          case parameter: JdbcParameter => readParameter(parameter, negative = false, label)
+          case other => SqlConvert.unsupported(other)
+      case parameter: JdbcParameter => readParameter(parameter, negative = false, label)
       case other => SqlConvert.unsupported(other)
     if value < 0L then throw ScarletFailure.user(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
+
+  private def readParameter(
+      parameter: JdbcParameter,
+      negative: Boolean,
+      label: String,
+  ): Long =
+    SqlParams.get(parameter) match
+      case SqlParam.Int(value) =>
+        if negative then
+          try Math.negateExact(value)
+          catch
+            case _: ArithmeticException =>
+              throw ScarletFailure.user(s"$label is out of range")
+        else value
+      case SqlParam.Null => throw ScarletFailure.user(s"$label must not be null")
+      case _ => throw ScarletFailure.user(s"$label must be an integer")
 
   private val negativeOffset: String = "offset must not be negative"
 

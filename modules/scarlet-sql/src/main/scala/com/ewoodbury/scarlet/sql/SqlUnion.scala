@@ -225,9 +225,37 @@ private[sql] object SqlUnion:
       negative: String,
   ): Int =
     if expr == null then SqlConvert.unsupported(node)
+    val label = if negative.startsWith("offset") then "offset" else "limit"
     val value = SqlConvert.unwrap(expr) match
       case long: net.sf.jsqlparser.expression.LongValue => long.getValue
+      case signed: net.sf.jsqlparser.expression.SignedExpression
+          if signed.getSign == '-' || signed.getSign == '+' =>
+        val negativeSign = signed.getSign == '-'
+        signed.getExpression match
+          case long: net.sf.jsqlparser.expression.LongValue =>
+            if negativeSign then -long.getValue else long.getValue
+          case parameter: net.sf.jsqlparser.expression.JdbcParameter =>
+            countParameter(parameter, negativeSign, label)
+          case other => SqlConvert.unsupported(other)
+      case parameter: net.sf.jsqlparser.expression.JdbcParameter =>
+        countParameter(parameter, negative = false, label)
       case other => SqlConvert.unsupported(other)
     if value < 0L then throw ScarletFailure.user(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
+
+  private def countParameter(
+      parameter: net.sf.jsqlparser.expression.JdbcParameter,
+      negative: Boolean,
+      label: String,
+  ): Long =
+    SqlParams.get(parameter) match
+      case SqlParam.Int(value) =>
+        if negative then
+          try Math.negateExact(value)
+          catch
+            case _: ArithmeticException =>
+              throw ScarletFailure.user(s"$label is out of range")
+        else value
+      case SqlParam.Null => throw ScarletFailure.user(s"$label must not be null")
+      case _ => throw ScarletFailure.user(s"$label must be an integer")

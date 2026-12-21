@@ -27,6 +27,8 @@ private object SqlPred:
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case not: NotExpression => negate(not.getExpression, frame)
       case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = false)
+      case _: JdbcParameter =>
+        throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE condition")
       case other => compare(other, frame)
 
   private def negate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
@@ -78,6 +80,8 @@ private object SqlPred:
       case function: Function if boolFunction(function) =>
         val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case _: JdbcParameter =>
+        throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
       case other => SqlConvert.unsupported(other)
 
   private def likeFrame(
@@ -227,6 +231,8 @@ private object SqlPred:
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
+      case _: JdbcParameter =>
+        throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
       case other => SqlConvert.unsupported(other)
 
   private def boolFunction(function: Function): Boolean =
