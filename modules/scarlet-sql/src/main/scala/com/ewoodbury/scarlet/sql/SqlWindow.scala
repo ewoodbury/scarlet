@@ -373,6 +373,7 @@ private[sql] object SqlWindow:
         .getOrElse(SqlConvert.unsupported(analytic))
       SqlConvert.unwrap(expr) match
         case _: NullValue => None
+        case param: JdbcParameter if SqlParams.isNull(param) => None
         case other =>
           SqlExpr.typedLiteral(other, kind) match
             case Some(literal) => Some(literal)

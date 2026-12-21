@@ -230,6 +230,7 @@ private[sql] object SqlIn:
         case Some(expr) =>
           SqlConvert.unwrap(expr) match
             case _: NullValue => (acc, true)
+            case param: JdbcParameter if SqlParams.isNull(param) => (acc, true)
             case _ =>
               one(expr, kind) match
                 case Some(literal) if !acc.contains(literal) => (acc :+ literal, hadNull)

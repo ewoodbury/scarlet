@@ -168,14 +168,16 @@ private object SqlPred:
       ordinal: Int,
   ): Option[SqlConvert.Frame] =
     val kind = SqlConvert.kindAt(frame, ordinal)
-    SqlExpr.typedLiteral(expr, kind) match
-      case Some(literal) => Some(frame.filter(ordinal, ColumnCompare(op, literal)))
-      case None =>
-        SqlCorrelate.compare(expr, frame, ordinal, op).orElse {
-          SqlScalar
-            .found(expr, frame, kind)
-            .map(found => SqlScalar.apply(frame, ordinal, op, found))
-        }
+    if SqlParams.isNull(expr) then Some(dropUnknown(frame))
+    else
+      SqlExpr.typedLiteral(expr, kind) match
+        case Some(literal) => Some(frame.filter(ordinal, ColumnCompare(op, literal)))
+        case None =>
+          SqlCorrelate.compare(expr, frame, ordinal, op).orElse {
+            SqlScalar
+              .found(expr, frame, kind)
+              .map(found => SqlScalar.apply(frame, ordinal, op, found))
+          }
 
   /** A correlated sum, min, max, or average. Every other shape stays a literal. */
   private def minOn(
@@ -246,9 +248,11 @@ private object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
-    val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
-    rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+    if SqlParams.isNull(left) || SqlParams.isNull(right) then SqlParams.unknownBool(frame)
+    else
+      val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
+      val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
+      rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
    * A string beside a string column stays text, including a date-shaped literal. A canonical uuid
@@ -262,6 +266,7 @@ private object SqlPred:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
+      case parameter: JdbcParameter => SqlParams.place(parameter, peer, frame)
       case value: StringValue if textPeer(peer, frame) =>
         val text = value.getValue
         if text == null then SqlConvert.unsupported(value)
@@ -298,6 +303,7 @@ private object SqlPred:
           case value: StringValue =>
             if value.getValue == null then SqlConvert.unsupported(value)
             else SqlExpr.typedLiteral(value, ColumnKind.Uuid)
+          case _: JdbcParameter => SqlExpr.typedLiteral(expr, ColumnKind.Uuid)
           case _ => None
       case _ => None
 
@@ -314,10 +320,19 @@ private object SqlPred:
     SqlConvert.plainColumn(peer, frame).flatMap { ordinal =>
       SqlConvert.kindAt(frame, ordinal) match
         case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
-            if SqlDate.binds(expr) =>
+            if SqlDate.binds(expr) || paramExpr(expr) =>
           SqlExpr.typedLiteral(expr, kind).filter(_.kind == kind)
         case _ => None
     }
+
+  /** A null parameter compared with a column is unknown, so the filter keeps no row. */
+  private def dropUnknown(frame: SqlConvert.Frame): SqlConvert.Frame =
+    val (built, flag) = SqlParams.unknownBool(frame)
+    built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+
+  private def paramExpr(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
+    case _: JdbcParameter => true
+    case _ => false
 
   private def textPeer(peer: Expression, frame: SqlConvert.Frame): Boolean =
     SqlConvert.plainColumn(peer, frame).exists { ordinal =>

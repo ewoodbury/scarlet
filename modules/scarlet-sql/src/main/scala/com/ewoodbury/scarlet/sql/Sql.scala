@@ -83,6 +83,45 @@ object Sql:
     engine.scoped(run(statement, tables, options))
 
   /**
+   * Like [[run]], binding each `?` from `params` in index order. A value is compared as data. It
+   * is not parsed as SQL. The count must match the placeholders.
+   */
+  def run(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): QueryResult =
+    withParams(statement, params)(run(statement, tables))
+
+  /** Like [[run]] with `params`, under per-query `options`. */
+  def run(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+      options: QueryOptions,
+  ): QueryResult =
+    withParams(statement, params)(run(statement, tables, options))
+
+  /** Like [[run]] with `params`, under `engine`. */
+  def run(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): QueryResult =
+    engine.scoped(run(statement, tables, params))
+
+  /** Like [[run]] with `params` and `options`, under `engine`. */
+  def run(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+      options: QueryOptions,
+  ): QueryResult =
+    engine.scoped(run(statement, tables, params, options))
+
+  /**
    * Introspection: Returns the stable, readable description of what `statement` will run — the
    * plan, and the path the planner chooses for it (columnar with its physical operator tree, or
    * row fallback with the refusal reason). This executes nothing: no action runs. A statement
@@ -94,6 +133,17 @@ object Sql:
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlConvert.explainable(statement, tables).explain()
 
+  /**
+   * Like [[explain]], with `params` bound the same way [[run]] binds them. The description shows
+   * those bound values. It does not leave `?` in the plan.
+   */
+  def explain(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): String =
+    withParams(statement, params)(explain(statement, tables))
+
   /** Like [[explain]], planned under `engine`'s conf. */
   def explain(
       engine: ScarletEngine,
@@ -101,6 +151,15 @@ object Sql:
       tables: Map[String, Dataset[Row]],
   ): String =
     engine.scoped(explain(statement, tables))
+
+  /** Like [[explain]] with `params`, planned under `engine`'s conf. */
+  def explain(
+      engine: ScarletEngine,
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): String =
+    engine.scoped(explain(statement, tables, params))
 
   /**
    * Like [[run]], with every table a lazy [[com.ewoodbury.scarlet.core.TableSource]]. Existing
@@ -190,6 +249,11 @@ object Sql:
   @targetName("explainMixed")
   def explain(statement: String, tables: Map[String, SqlTable]): String =
     explain(statement, mixed(tables))
+
+  private def withParams[A](statement: String, params: Seq[SqlParam])(body: => A): A =
+    if statement.isEmpty then
+      throw ScarletFailure.user("requirement failed: sql must not be empty")
+    SqlParams.checked(statement, params)(body)
 
   private def collections(
       tables: Map[String, TableSource],
