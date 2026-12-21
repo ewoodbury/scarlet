@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import DistinctKernel.LongSet
 
 /**
- * Exact distinct count of one int, long, or string column.
+ * Exact distinct count of one int, long, string, date, or timestamp column.
  *
  * Nulls are skipped. An empty string counts. `"é"` and `"e\u0301"` stay distinct because the set
  * stores the string, not the dictionary code. Empty input, and a column of only nulls, count as
@@ -17,7 +17,7 @@ private[scarlet] object WideDistinct:
 
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
     kind match
-      case ColumnKind.Int32 | ColumnKind.Int64 =>
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
         val seen = new LongSet(4)
         batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
         seen.count
@@ -63,6 +63,20 @@ private[scarlet] object WideDistinct:
                 throw new IllegalStateException(
                   s"column $ordinal is ${other.logicalType}, expected Int32",
                 )
+          case ColumnKind.Date =>
+            column match
+              case dates: DateColumn => dates.values(row).toLong
+              case other =>
+                throw new IllegalStateException(
+                  s"column $ordinal is ${other.logicalType}, expected Date",
+                )
+          case ColumnKind.Timestamp =>
+            column match
+              case stamps: TimestampColumn => stamps.values(row)
+              case other =>
+                throw new IllegalStateException(
+                  s"column $ordinal is ${other.logicalType}, expected Timestamp",
+                )
           case _ =>
             column match
               case longs: Int64Column => longs.values(row)
@@ -95,6 +109,8 @@ private[scarlet] object WideDistinct:
     WideGroup.columnAt(batch, ordinal) match
       case column: Int32Column => column.values(row).toLong
       case column: Int64Column => column.values(row)
+      case column: DateColumn => column.values(row).toLong
+      case column: TimestampColumn => column.values(row)
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected a key")
 
@@ -206,6 +222,20 @@ private[scarlet] object WideDistinct:
               case other =>
                 throw new IllegalStateException(
                   s"column $distinct is ${other.logicalType}, expected Int64",
+                )
+          case ColumnKind.Date =>
+            column match
+              case dates: DateColumn => dates.values(row).toLong
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected Date",
+                )
+          case ColumnKind.Timestamp =>
+            column match
+              case stamps: TimestampColumn => stamps.values(row)
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected Timestamp",
                 )
           case other =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")

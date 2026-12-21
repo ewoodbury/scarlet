@@ -108,7 +108,9 @@ private[execution] object WideLowering:
   private def joinKey(kind: com.ewoodbury.scarlet.core.ColumnKind): Boolean = kind match
     case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
         com.ewoodbury.scarlet.core.ColumnKind.Int64 |
-        com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
+        com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) |
+        com.ewoodbury.scarlet.core.ColumnKind.Date |
+        com.ewoodbury.scarlet.core.ColumnKind.Timestamp =>
       true
     case _ => false
 

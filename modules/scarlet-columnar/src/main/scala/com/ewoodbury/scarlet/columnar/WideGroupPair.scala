@@ -139,7 +139,7 @@ private[scarlet] object WideGroupPair:
           if (valid) then texts(row) = column.dictionary(column.codes(row))
           row += 1
         }
-      case ColumnKind.Int32 =>
+      case ColumnKind.Int32 | ColumnKind.Date =>
         val column = intColumn(batch, ordinal)
         var row = 0
         while (row < batch.length) {
@@ -148,7 +148,7 @@ private[scarlet] object WideGroupPair:
           if (valid) then values(row) = column.values(row).toLong
           row += 1
         }
-      case ColumnKind.Int64 =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
         val column = longColumn(batch, ordinal)
         var row = 0
         while (row < batch.length) {
@@ -158,7 +158,9 @@ private[scarlet] object WideGroupPair:
           row += 1
         }
       case other =>
-        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+        throw new IllegalArgumentException(
+          s"group key $other is not int, long, string, date, or timestamp",
+        )
     new KeyLongs(values, texts, present)
 
   /** All-valid key column of `kind` from the first `rows` longs, or the strings. */
@@ -179,5 +181,17 @@ private[scarlet] object WideGroupPair:
       Int32Column.of(ints, Validity.allValid(rows), rows)
     case ColumnKind.Int64 =>
       Int64Column.of(values, Validity.allValid(rows), rows)
+    case ColumnKind.Date =>
+      val days = new Array[Int](rows)
+      var day = 0
+      while (day < rows) {
+        days(day) = values(day).toInt
+        day += 1
+      }
+      DateColumn.of(days, Validity.allValid(rows), rows)
+    case ColumnKind.Timestamp =>
+      TimestampColumn.of(values, Validity.allValid(rows), rows)
     case other =>
-      throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+      throw new IllegalArgumentException(
+        s"group key $other is not int, long, string, date, or timestamp",
+      )

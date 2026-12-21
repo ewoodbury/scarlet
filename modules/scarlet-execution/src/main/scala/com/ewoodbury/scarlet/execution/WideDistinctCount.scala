@@ -14,7 +14,8 @@ private[execution] object WideDistinctCount:
   def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+            ColumnKind.Timestamp =>
           Some(WideDistinct.count(Executor.batches(op, query), ordinal, kind))
         case _ => None
     }

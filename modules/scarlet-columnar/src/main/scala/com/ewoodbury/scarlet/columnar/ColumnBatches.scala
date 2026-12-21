@@ -442,8 +442,14 @@ private[scarlet] object ColumnBatches:
         )
       case decimal: DecimalColumn =>
         DecimalColumn.slice(decimal, start, length)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case date: DateColumn =>
+        val values = new Array[Int](length)
+        System.arraycopy(date.values, start, values, 0, length)
+        DateColumn.of(values, validityRange(date.validity, start, length), length)
+      case stamp: TimestampColumn =>
+        val values = new Array[Long](length)
+        System.arraycopy(stamp.values, start, values, 0, length)
+        TimestampColumn.of(values, validityRange(stamp.validity, start, length), length)
 
   private def append(columns: Vector[Column], total: Int, memo: DictionaryMemo): Column =
     columns.headOption match
@@ -461,8 +467,10 @@ private[scarlet] object ColumnBatches:
         appendUtf8(columns.collect { case column: DictUtf8Column => column }, total, memo)
       case Some(first: DecimalColumn) =>
         appendDecimal(columns.collect { case column: DecimalColumn => column }, total, first)
-      case Some(other) =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case Some(_: DateColumn) =>
+        appendDate(columns.collect { case column: DateColumn => column }, total)
+      case Some(_: TimestampColumn) =>
+        appendTimestamp(columns.collect { case column: TimestampColumn => column }, total)
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 
@@ -529,6 +537,30 @@ private[scarlet] object ColumnBatches:
     }
     require(written == total, s"copied $written rows into $total")
     DecimalColumn.of(first.precision, first.scale, values, Validity.fromWords(words, total), total)
+
+  private def appendDate(columns: Vector[DateColumn], total: Int): DateColumn =
+    val values = new Array[Int](total)
+    val words = Validity.allocate(total)
+    val written = columns.foldLeft(0) { (offset, column) =>
+      val length = column.length
+      System.arraycopy(column.values, 0, values, offset, length)
+      copyBits(column.validity, 0, words, offset, length)
+      offset + length
+    }
+    require(written == total, s"copied $written rows into $total")
+    DateColumn.of(values, Validity.fromWords(words, total), total)
+
+  private def appendTimestamp(columns: Vector[TimestampColumn], total: Int): TimestampColumn =
+    val values = new Array[Long](total)
+    val words = Validity.allocate(total)
+    val written = columns.foldLeft(0) { (offset, column) =>
+      val length = column.length
+      System.arraycopy(column.values, 0, values, offset, length)
+      copyBits(column.validity, 0, words, offset, length)
+      offset + length
+    }
+    require(written == total, s"copied $written rows into $total")
+    TimestampColumn.of(values, Validity.fromWords(words, total), total)
 
   private def appendFloat64(columns: Vector[Float64Column], total: Int): Float64Column =
     val values = new Array[Double](total)
@@ -808,5 +840,11 @@ private[scarlet] object ColumnBatches:
         DictUtf8Column.of(source.dictionary, codes, validity, count)
       case source: DecimalColumn =>
         DecimalColumn.gather(source, rows, count, capacity)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+      case source: DateColumn =>
+        val values = new Array[Int](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        DateColumn.of(values, validity, count)
+      case source: TimestampColumn =>
+        val values = new Array[Long](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        TimestampColumn.of(values, validity, count)

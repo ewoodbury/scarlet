@@ -123,7 +123,9 @@ final case class DistCollection[A](plan: Plan[A])
         throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
       }
       field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ()
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+            ColumnKind.Timestamp =>
+          ()
         case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
     }
     DistCollection.service.countWideDistinct(DistCollectionErasure.widePlan(plan), ordinal)

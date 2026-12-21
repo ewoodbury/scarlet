@@ -63,12 +63,16 @@ enum ColumnLiteral:
   case Bool(value: Boolean)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Utf8(value: String)
+  case Date(days: Int)
+  case Timestamp(micros: Long)
   case Int32s(values: Vector[Int])
   case Int64s(values: Vector[Long])
   case Float64s(values: Vector[Double])
   case Float32s(values: Vector[Float])
   case Bools(values: Vector[Boolean])
   case Utf8s(values: Vector[String])
+  case Dates(values: Vector[Int])
+  case Timestamps(values: Vector[Long])
   case Decimals(precision: Int, scale: Int, values: Vector[Long])
 
   def kind: ColumnKind = this match
@@ -77,6 +81,8 @@ enum ColumnLiteral:
     case _: Float64 | _: Float64s => ColumnKind.Float64
     case _: Float32 | _: Float32s => ColumnKind.Float32
     case _: Bool | _: Bools => ColumnKind.Bool
+    case _: Date | _: Dates => ColumnKind.Date
+    case _: Timestamp | _: Timestamps => ColumnKind.Timestamp
     case Utf8(value) =>
       require(value != null, "a string literal must not be null")
       ColumnKind.Utf8
@@ -123,6 +129,11 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Bool, _: ColumnLiteral.Bools, CompareOp.Eq) => true
     case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s, CompareOp.Eq) => true
     case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimals, CompareOp.Eq) => true
+    case (ColumnKind.Date, _: ColumnLiteral.Date, operator) if numeric(operator) => true
+    case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp, operator) if numeric(operator) =>
+      true
+    case (ColumnKind.Date, _: ColumnLiteral.Dates, CompareOp.Eq) => true
+    case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamps, CompareOp.Eq) => true
     case (column, ColumnLiteral.Bool(false), CompareOp.Ne) if column != ColumnKind.Bool => true
     case _ => false
 
@@ -207,6 +218,15 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       constants.exists { constant =>
         DecimalRules.compare(value, valueScale, constant, scale) == 0
       }
+    case (operator, ColumnLiteral.Date(constant), Cell.Date(value)) if numeric(operator) =>
+      relateSigned(operator, java.lang.Integer.compare(value, constant))
+    case (operator, ColumnLiteral.Timestamp(constant), Cell.Timestamp(value))
+        if numeric(operator) =>
+      relateSigned(operator, java.lang.Long.compare(value, constant))
+    case (CompareOp.Eq, ColumnLiteral.Dates(constants), Cell.Date(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Timestamps(constants), Cell.Timestamp(value)) =>
+      constants.contains(value)
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
 
@@ -228,6 +248,17 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case CompareOp.Like | CompareOp.Unlike => false
     case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le | CompareOp.Eq | CompareOp.Ne =>
       true
+
+  /** `order` is `Integer.compare` or `Long.compare`. Like and unlike are not ordered. */
+  private def relateSigned(op: CompareOp, order: Int): Boolean = op match
+    case CompareOp.Gt => order > 0
+    case CompareOp.Ge => order >= 0
+    case CompareOp.Lt => order < 0
+    case CompareOp.Le => order <= 0
+    case CompareOp.Eq => order == 0
+    case CompareOp.Ne => order != 0
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
 
   private def sameBool(left: Boolean, right: Boolean): Boolean = (left, right) match
     case (true, true) | (false, false) => true

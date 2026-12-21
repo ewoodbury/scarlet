@@ -131,7 +131,8 @@ private[execution] object WideGroupRows:
     val parts = keys.map { ordinal =>
       fields.lift(ordinal).map(_.kind) match
         case Some(
-              ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _),
+              ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+              ColumnKind.Date | ColumnKind.Timestamp,
             ) =>
           ()
         case _ =>
@@ -140,12 +141,14 @@ private[execution] object WideGroupRows:
           )
       cellAt(row.cells, ordinal) match
         case Cell.Null => None
-        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some((cell, cell))
+        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
+            Cell.Timestamp(_)) =>
+          Some((cell, cell))
         case cell @ Cell.Decimal(_, scale, value) =>
           Some((cell, DecimalRules.keyCell(value, scale)))
         case other =>
           throw new IllegalArgumentException(
-            s"group key $other is not int, long, string, or decimal",
+            s"group key $other is not int, long, string, decimal, date, or timestamp",
           )
     }
     if parts.exists(_.isEmpty) then None
@@ -179,7 +182,8 @@ private[execution] object WideGroupRows:
       case Measure.Max(_) => listExtreme(present, kind, least = false)
       case Measure.Distinct(_) =>
         kind match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+              ColumnKind.Timestamp =>
             Cell.Int64(present.distinct.size.toLong)
           case ColumnKind.Decimal(_, _) =>
             Cell.Int64(
@@ -198,7 +202,8 @@ private[execution] object WideGroupRows:
       case Measure.Present(_) =>
         kind match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-              ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+              ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
+              ColumnKind.Timestamp =>
             Cell.Int64(present.size.toLong)
           case other =>
             throw new IllegalArgumentException(s"count of $other is not supported")
@@ -258,6 +263,8 @@ private[execution] object WideGroupRows:
             case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
             case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
               DecimalRules.compare(a, s1, b, s2)
+            case (Cell.Date(a), Cell.Date(b)) => Integer.compare(a, b)
+            case (Cell.Timestamp(a), Cell.Timestamp(b)) => java.lang.Long.compare(a, b)
             case (a, _) => throw new IllegalArgumentException(s"measure $a does not aggregate")
           if least then if compared <= 0 then Some(left) else Some(right)
           else if compared >= 0 then Some(left)
@@ -279,6 +286,8 @@ private[execution] object WideGroupRows:
     case (Cell.Float32(_), ColumnKind.Float32) => true
     case (Cell.Utf8(_), ColumnKind.Utf8) => true
     case (Cell.Decimal(_, scale, _), ColumnKind.Decimal(_, kindScale)) => scale == kindScale
+    case (Cell.Date(_), ColumnKind.Date) => true
+    case (Cell.Timestamp(_), ColumnKind.Timestamp) => true
     case _ => false
 
   private def ordinalOf(measure: Measure): Int = measure match
@@ -343,7 +352,7 @@ private[execution] object WideGroupRows:
       distinctValues.foreach { values =>
         cell match
           case Cell.Null => ()
-          case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) =>
+          case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) =>
             val _ = values.add(cell)
           case Cell.Float64(_) =>
             throw new IllegalArgumentException("distinct of Float64 is not supported")
@@ -353,10 +362,6 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException("distinct of Bool is not supported")
           case Cell.Decimal(_, scale, value) =>
             val _ = values.add(DecimalRules.keyCell(value, scale))
-          case Cell.Date(_) =>
-            throw new IllegalArgumentException("distinct of Date is not supported")
-          case Cell.Timestamp(_) =>
-            throw new IllegalArgumentException("distinct of Timestamp is not supported")
       }
 
     def distinctCount: Option[Long] = distinctValues.map(seen => seen.size.toLong)
@@ -496,11 +501,13 @@ private[execution] object WideGroupRows:
   private def keptKey(row: WideRow, ordinal: Int): Option[Cell] =
     cellAt(row, ordinal) match
       case Cell.Null => None
-      case value @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(value)
+      case value @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
+          Cell.Timestamp(_)) =>
+        Some(value)
       case Cell.Decimal(_, scale, value) => Some(DecimalRules.keyCell(value, scale))
       case other =>
         throw new IllegalArgumentException(
-          s"group key $other is not int, long, string, or decimal",
+          s"group key $other is not int, long, string, decimal, date, or timestamp",
         )
 
   private def addMeasure(acc: Acc, cell: Cell): Unit = cell match
@@ -510,6 +517,8 @@ private[execution] object WideGroupRows:
     case Cell.Float64(value) => acc.addDouble(value)
     case Cell.Float32(value) => acc.addFloat(value)
     case Cell.Utf8(value) => acc.addText(value)
+    case Cell.Date(value) => acc.addInt(value)
+    case Cell.Timestamp(value) => acc.addLong(value)
     case other =>
       throw new IllegalArgumentException(s"measure $other does not aggregate")
 
@@ -542,6 +551,12 @@ private[execution] object WideGroupRows:
       case ColumnKind.Utf8 =>
         if (!acc.seen) then Vector(Cell.Null, Cell.Null)
         else Vector(Cell.Utf8(acc.textMin), Cell.Utf8(acc.textMax))
+      case ColumnKind.Date =>
+        if (!acc.seen) then Vector(Cell.Null, Cell.Null)
+        else Vector(Cell.Date(acc.intMin), Cell.Date(acc.intMax))
+      case ColumnKind.Timestamp =>
+        if (!acc.seen) then Vector(Cell.Null, Cell.Null)
+        else Vector(Cell.Timestamp(acc.longMin), Cell.Timestamp(acc.longMax))
       case _ if !acc.seen => Vector(Cell.Null, Cell.Null, Cell.Null)
       case ColumnKind.Int32 =>
         Vector(Cell.Int64(acc.longSum), Cell.Int32(acc.intMin), Cell.Int32(acc.intMax))

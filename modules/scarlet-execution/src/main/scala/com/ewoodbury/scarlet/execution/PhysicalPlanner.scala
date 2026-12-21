@@ -482,7 +482,7 @@ private[scarlet] object PhysicalPlanner:
     fields.lift(ordinal).exists { field =>
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-            ColumnKind.Decimal(_, _) =>
+            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
           true
         case _ => false
     }

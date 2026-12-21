@@ -159,10 +159,10 @@ private[scarlet] object GroupShape:
     fields.lift(ordinal)
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
-        ColumnKind.Timestamp =>
-      false
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+        ColumnKind.Date | ColumnKind.Timestamp =>
+      true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
@@ -173,18 +173,18 @@ private[scarlet] object GroupShape:
 
   private def comparable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
       true
-    case ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp => false
+    case ColumnKind.Bool => false
 
   private def presentKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
       true
-    case ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp => false
+    case ColumnKind.Bool => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Date |
-        ColumnKind.Timestamp =>
-      false
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+        ColumnKind.Date | ColumnKind.Timestamp =>
+      true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false

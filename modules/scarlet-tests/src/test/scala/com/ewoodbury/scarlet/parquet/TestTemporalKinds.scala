@@ -15,7 +15,8 @@ import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonWriter}
 
 /**
  * DATE is days since 1970-01-01. TIMESTAMP is microseconds since 1970-01-01T00:00:00 and has no
- * zone. Both round-trip through collect, and the operations a later stage owns refuse by name.
+ * zone. Both round-trip through collect. Compare, sort, group, join, min, and max use the int and
+ * long paths. Sum, average, writers, and spill still refuse by name.
  */
 class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -89,26 +90,319 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     Schema.sameKind(ColumnKind.Date, ColumnKind.Int32) shouldBe false
   }
 
-  "grouping a date" should "refuse by name" in {
-    val table = DistCollection.ofColumns(
-      Vector(WideInput.dates("d", Array(1, 2)), WideInput.ints("n", Array(10, 20))),
-      1,
+  "a date compare" should "keep ordered days and drop a null" in {
+    val table = dates(
+      Array(-2, 0, 3, 0),
+      Array(true, true, true, false),
+      Array(1, 2, 3, 4),
     )
+    ordered(table.filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Date(0)))) shouldBe
+      List(Vector(Cell.Date(3), Cell.Int32(3)))
+    ordered(table.filterColumn(0, ColumnCompare(CompareOp.Lt, ColumnLiteral.Date(0)))) shouldBe
+      List(Vector(Cell.Date(-2), Cell.Int32(1)))
+    ordered(
+      table.filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Dates(Vector(-2, 3)))),
+    ) shouldBe List(
+      Vector(Cell.Date(-2), Cell.Int32(1)),
+      Vector(Cell.Date(3), Cell.Int32(3)),
+    )
+  }
+
+  "a timestamp compare" should "keep ordered microseconds and drop a null" in {
+    val table = timestamps(
+      Array(-2L, 0L, 3L, 0L),
+      Array(true, true, true, false),
+      Array(1, 2, 3, 4),
+    )
+    ordered(
+      table.filterColumn(0, ColumnCompare(CompareOp.Ge, ColumnLiteral.Timestamp(0L))),
+    ) shouldBe List(
+      Vector(Cell.Timestamp(0L), Cell.Int32(2)),
+      Vector(Cell.Timestamp(3L), Cell.Int32(3)),
+    )
+    ordered(
+      table.filterColumn(
+        0,
+        ColumnCompare(CompareOp.Eq, ColumnLiteral.Timestamps(Vector(-2L, 3L))),
+      ),
+    ) shouldBe List(
+      Vector(Cell.Timestamp(-2L), Cell.Int32(1)),
+      Vector(Cell.Timestamp(3L), Cell.Int32(3)),
+    )
+  }
+
+  "a date pattern" should "not be an ordered compare" in {
+    ColumnCompare(CompareOp.Like, ColumnLiteral.Date(1)).allows(ColumnKind.Date) shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = table.groupColumns(Vector(0), Vector(Measure.Sum(1))).collect()
+      val _ = ColumnCompare(CompareOp.Like, ColumnLiteral.Date(1)).keep(Cell.Date(1))
     }
+    thrown.getMessage should include("does not apply")
     thrown.getMessage should include("Date")
   }
 
-  "grouping a timestamp" should "refuse by name" in {
+  "a date sort" should "order signed days and leave nulls last" in {
+    val table = dates(
+      Array(1, -5, 1, 0),
+      Array(true, true, true, false),
+      Array(0, 1, 2, 3),
+    )
+    ordered(table.sortColumn(0, descending = false)) shouldBe List(
+      Vector(Cell.Date(-5), Cell.Int32(1)),
+      Vector(Cell.Date(1), Cell.Int32(0)),
+      Vector(Cell.Date(1), Cell.Int32(2)),
+      Vector(Cell.Null, Cell.Int32(3)),
+    )
+    ordered(table.sortColumn(0, descending = true)) shouldBe List(
+      Vector(Cell.Date(1), Cell.Int32(0)),
+      Vector(Cell.Date(1), Cell.Int32(2)),
+      Vector(Cell.Date(-5), Cell.Int32(1)),
+      Vector(Cell.Null, Cell.Int32(3)),
+    )
+  }
+
+  "a timestamp sort" should "order signed microseconds and leave nulls last" in {
+    val table = timestamps(
+      Array(1L, -5L, 1L, 0L),
+      Array(true, true, true, false),
+      Array(0, 1, 2, 3),
+    )
+    ordered(table.sortColumn(0, descending = false)) shouldBe List(
+      Vector(Cell.Timestamp(-5L), Cell.Int32(1)),
+      Vector(Cell.Timestamp(1L), Cell.Int32(0)),
+      Vector(Cell.Timestamp(1L), Cell.Int32(2)),
+      Vector(Cell.Null, Cell.Int32(3)),
+    )
+    ordered(table.sortColumn(0, descending = true)) shouldBe List(
+      Vector(Cell.Timestamp(1L), Cell.Int32(0)),
+      Vector(Cell.Timestamp(1L), Cell.Int32(2)),
+      Vector(Cell.Timestamp(-5L), Cell.Int32(1)),
+      Vector(Cell.Null, Cell.Int32(3)),
+    )
+  }
+
+  "grouping a date" should "sum the int measure and drop a null key" in {
     val table = DistCollection.ofColumns(
-      Vector(WideInput.timestamps("t", Array(1L, 2L)), WideInput.ints("n", Array(10, 20))),
+      Vector(
+        WideInput.nullableDates("d", Array(1, 1, -3, 0), Array(true, true, true, false)),
+        WideInput.ints("n", Array(10, 20, 5, 7)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(Vector(0), Vector(Measure.Sum(1)))) shouldBe Set(
+      Vector(Cell.Date(1), Cell.Int64(2L), Cell.Int64(30L)),
+      Vector(Cell.Date(-3), Cell.Int64(1L), Cell.Int64(5L)),
+    )
+  }
+
+  "grouping a timestamp" should "sum the int measure and drop a null key" in {
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableTimestamps("t", Array(1L, 1L, -3L, 0L), Array(true, true, true, false)),
+        WideInput.ints("n", Array(10, 20, 5, 7)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(Vector(0), Vector(Measure.Sum(1)))) shouldBe Set(
+      Vector(Cell.Timestamp(1L), Cell.Int64(2L), Cell.Int64(30L)),
+      Vector(Cell.Timestamp(-3L), Cell.Int64(1L), Cell.Int64(5L)),
+    )
+  }
+
+  "min and max of a date" should "emit count without a sum" in {
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 1, 2)),
+        WideInput.nullableDates("d", Array(5, -2, 0, 4), Array(true, true, false, true)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(0, 1)) shouldBe Set(
+      Vector(Cell.Int32(1), Cell.Int64(3L), Cell.Date(-2), Cell.Date(5)),
+      Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Date(4), Cell.Date(4)),
+    )
+  }
+
+  "min and max of a timestamp" should "emit count without a sum" in {
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1)),
+        WideInput.timestamps("t", Array(8L, -4L)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(0, 1)) shouldBe Set(
+      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Timestamp(-4L), Cell.Timestamp(8L)),
+    )
+  }
+
+  "a date min" should "group through the list fold" in {
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("d", Array(1, 1, -4, 0), Array(true, true, true, false)),
+        WideInput.dates("v", Array(5, -2, 3, 9)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(Vector(0), Vector(Measure.Min(1)))) shouldBe Set(
+      Vector(Cell.Date(1), Cell.Int64(2L), Cell.Date(-2)),
+      Vector(Cell.Date(-4), Cell.Int64(1L), Cell.Date(3)),
+    )
+  }
+
+  "two temporal keys" should "group an int measure" in {
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.dates("d", Array(1, 1, 1)),
+        WideInput.timestamps("t", Array(10L, 10L, 11L)),
+        WideInput.ints("n", Array(4, 6, 1)),
+      ),
+      1,
+    )
+    gathered(table.groupColumns(0, 1, 2)) shouldBe Set(
+      Vector(
+        Cell.Date(1),
+        Cell.Timestamp(10L),
+        Cell.Int64(2L),
+        Cell.Int64(10L),
+        Cell.Int32(4),
+        Cell.Int32(6),
+      ),
+      Vector(
+        Cell.Date(1),
+        Cell.Timestamp(11L),
+        Cell.Int64(1L),
+        Cell.Int64(1L),
+        Cell.Int32(1),
+        Cell.Int32(1),
+      ),
+    )
+  }
+
+  "a sum of a date" should "refuse by name" in {
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1)), WideInput.dates("d", Array(1))),
       1,
     )
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = table.groupColumns(Vector(0), Vector(Measure.Sum(1))).collect()
+      val _ = table.groupColumns(Vector(0), Vector(Measure.Sum(1)))
+    }
+    thrown.getMessage should include("Date")
+    val summed = the[IllegalArgumentException] thrownBy {
+      val _ = WindowFn.outputKind(WindowFn.Sum(0), Vector(ColumnField("d", ColumnKind.Date)))
+    }
+    summed.getMessage should include("sum of Date")
+    val averaged = the[IllegalArgumentException] thrownBy {
+      val _ = WindowFn.outputKind(WindowFn.Avg(0), Vector(ColumnField("d", ColumnKind.Date)))
+    }
+    averaged.getMessage should include("avg of Date")
+  }
+
+  "a sum of a timestamp" should "refuse by name" in {
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1)), WideInput.timestamps("t", Array(1L))),
+      1,
+    )
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = table.groupColumns(Vector(0), Vector(Measure.Sum(1)))
     }
     thrown.getMessage should include("Timestamp")
+    val summed = the[IllegalArgumentException] thrownBy {
+      val _ =
+        WindowFn.outputKind(WindowFn.Sum(0), Vector(ColumnField("t", ColumnKind.Timestamp)))
+    }
+    summed.getMessage should include("sum of Timestamp")
+  }
+
+  "distinct dates" should "skip nulls" in {
+    val table = dates(Array(1, 1, -4, 0), Array(true, true, true, false), Array(0, 1, 2, 3))
+    table.countDistinctColumn(0) shouldBe 2L
+    val grouped = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 1, 1)),
+        WideInput.ints("n", Array(10, 20, 30, 40)),
+        WideInput.nullableDates("d", Array(5, 5, -1, 0), Array(true, true, true, false)),
+      ),
+      1,
+    )
+    gathered(grouped.groupDistinct(0, 1, 2)) shouldBe Set(
+      Vector(
+        Cell.Int32(1),
+        Cell.Int64(4L),
+        Cell.Int64(100L),
+        Cell.Int32(10),
+        Cell.Int32(40),
+        Cell.Int64(2L),
+      ),
+    )
+  }
+
+  "distinct timestamps" should "skip nulls" in {
+    val table =
+      timestamps(Array(5L, 5L, -1L, 0L), Array(true, true, true, false), Array(0, 1, 2, 3))
+    table.countDistinctColumn(0) shouldBe 2L
+  }
+
+  "a date key" should "join and keep a pre-1970 day" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("k", Array(1, 1, -2, 0), Array(true, true, true, false)),
+        WideInput.ints("a", Array(10, 11, 20, 30)),
+      ),
+      1,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.dates("k", Array(1, -2, 9)),
+        WideInput.ints("b", Array(100, 200, 300)),
+      ),
+      1,
+    )
+    gathered(left.joinColumns(right, 0, 0)) shouldBe Set(
+      Vector(Cell.Date(1), Cell.Int32(10), Cell.Int32(100)),
+      Vector(Cell.Date(1), Cell.Int32(11), Cell.Int32(100)),
+      Vector(Cell.Date(-2), Cell.Int32(20), Cell.Int32(200)),
+    )
+  }
+
+  "a timestamp key" should "join and keep a pre-1970 instant" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.timestamps("k", Array(-8L, 4L)),
+        WideInput.ints("a", Array(1, 2)),
+      ),
+      1,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.timestamps("k", Array(4L, -8L)),
+        WideInput.ints("b", Array(20, 10)),
+      ),
+      1,
+    )
+    gathered(left.joinColumns(right, 0, 0)) shouldBe Set(
+      Vector(Cell.Timestamp(-8L), Cell.Int32(1), Cell.Int32(10)),
+      Vector(Cell.Timestamp(4L), Cell.Int32(2), Cell.Int32(20)),
+    )
+  }
+
+  "an int key" should "keep a date payload" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2)),
+        WideInput.dates("d", Array(7, -1)),
+      ),
+      1,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1)),
+        WideInput.ints("n", Array(8)),
+      ),
+      1,
+    )
+    gathered(left.joinColumns(right, 0, 0)) shouldBe Set(
+      Vector(Cell.Int32(1), Cell.Date(7), Cell.Int32(8)),
+    )
   }
 
   "writers" should "refuse a date by name" in {
@@ -208,3 +502,35 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
     left.joinColumns(right, 0, 0).collect().toVector.isEmpty shouldBe true
   }
+
+  private def dates(
+      days: Array[Int],
+      present: Array[Boolean],
+      ids: Array[Int],
+  ): DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("d", days, present),
+        WideInput.ints("id", ids),
+      ),
+      1,
+    )
+
+  private def timestamps(
+      micros: Array[Long],
+      present: Array[Boolean],
+      ids: Array[Int],
+  ): DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableTimestamps("t", micros, present),
+        WideInput.ints("id", ids),
+      ),
+      1,
+    )
+
+  private def ordered(table: DistCollection[WideRow]): List[Vector[Cell]] =
+    table.collect().toList.map(_.cells)
+
+  private def gathered(table: DistCollection[WideRow]): Set[Vector[Cell]] =
+    table.collect().map(_.cells).toSet
