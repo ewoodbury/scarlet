@@ -179,5 +179,5 @@ private object SqlExists:
     val names = fields.map(_.name)
     if names.distinct.size != names.size then
       throw ScarletFailure.user("exists inequality needs unique column names")
-    val spec = fields.zipWithIndex.map { (field, ordinal) => (ordinal, field.name) }
+    val spec = SqlConvert.identitySpec(fields)
     rows.projectColumns(spec)

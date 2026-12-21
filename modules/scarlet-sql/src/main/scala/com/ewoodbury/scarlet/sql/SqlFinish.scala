@@ -6,7 +6,7 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
-import net.sf.jsqlparser.statement.select.{Fetch, Limit, OrderByElement, PlainSelect}
+import net.sf.jsqlparser.statement.select.{Fetch, Limit, Offset, OrderByElement, PlainSelect}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
@@ -60,7 +60,7 @@ private[sql] object SqlFinish:
       rows: Dataset[Row],
       node: AnyRef,
   ): Vector[(Int, String)] =
-    fieldsOf(rows, node).zipWithIndex.map((field, ordinal) => (ordinal, field.name))
+    SqlConvert.identitySpec(fieldsOf(rows, node))
 
   private def order(
       plain: PlainSelect,
@@ -131,12 +131,7 @@ private[sql] object SqlFinish:
           SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
         (bound.rows, ordinal)
 
-  private def sortable(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-        ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid =>
-      true
-    case _ => false
+  private def sortable(kind: ColumnKind): Boolean = SqlConvert.sortableKind(kind)
 
   private def aliasOrdinal(column: Column, spec: Vector[(Int, String)]): Option[Int] =
     val name = column.getColumnName
@@ -204,16 +199,22 @@ private[sql] object SqlFinish:
       if identity then rows else rows.projectColumns(spec)
 
   private def limit(plain: PlainSelect, rows: Dataset[Row]): Dataset[Row] =
-    val skip = skipOf(plain)
-    val node = plain.getLimit
-    val fetch = plain.getFetch
-    if node != null && fetch != null then SqlConvert.unsupported(fetch)
-    if uncapped(node) && fetch == null && skip == 0 then rows
+    applyLimit(rows, plain.getLimit, plain.getFetch, plain.getOffset)
+
+  private[sql] def applyLimit(
+      rows: Dataset[Row],
+      limit: Limit,
+      fetch: Fetch,
+      offset: Offset,
+  ): Dataset[Row] =
+    val skip = skipOf(limit, offset)
+    if limit != null && fetch != null then SqlConvert.unsupported(fetch)
+    if uncapped(limit) && fetch == null && skip == 0 then rows
     else
       val count =
         if fetch != null then fetchCount(fetch)
-        else if uncapped(node) then Int.MaxValue
-        else limitCount(node)
+        else if uncapped(limit) then Int.MaxValue
+        else limitCount(limit)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
   private[sql] def fetchCount(node: Fetch): Int =
@@ -222,16 +223,15 @@ private[sql] object SqlFinish:
     if params.exists(param => param != "row" && param != "rows" && param != "only") then
       SqlConvert.unsupported(node)
     val expr = node.getExpression
-    if expr == null then 1 else readCount(expr, node, "limit must not be negative")
+    if expr == null then 1 else readCount(expr, node, "limit")
 
-  private def skipOf(plain: PlainSelect): Int =
-    val fromPlain =
-      Option(plain.getOffset).map(offset => readCount(offset.getOffset, offset, negativeOffset))
-    val fromLimit = Option(plain.getLimit).flatMap { limit =>
-      Option(limit.getOffset).map(expr => readCount(expr, limit, negativeOffset))
-    }
-    (fromPlain, fromLimit) match
-      case (Some(_), Some(_)) => SqlConvert.unsupported(plain.getLimit)
+  private def skipOf(limit: Limit, offset: Offset): Int =
+    val fromOffset = Option(offset).map(node => readCount(node.getOffset, node, "offset"))
+    val fromLimit = Option(limit).flatMap(node =>
+      Option(node.getOffset).map(expr => readCount(expr, node, "offset")),
+    )
+    (fromOffset, fromLimit) match
+      case (Some(_), Some(_)) => SqlConvert.unsupported(limit)
       case (Some(value), None) => value
       case (None, Some(value)) => value
       case (None, None) => 0
@@ -245,11 +245,10 @@ private[sql] object SqlFinish:
   private def limitCount(node: Limit): Int =
     val by = node.getByExpressions
     if by != null && by.size > 0 then SqlConvert.unsupported(node)
-    readCount(node.getRowCount, node, "limit must not be negative")
+    readCount(node.getRowCount, node, "limit")
 
-  private def readCount(expr: Expression, node: AnyRef, negative: String): Int =
+  private def readCount(expr: Expression, node: AnyRef, label: String): Int =
     if expr == null then SqlConvert.unsupported(node)
-    val label = if negative == negativeOffset then "offset" else "limit"
     val value = SqlConvert.unwrap(expr) match
       case long: LongValue => long.getValue
       case signed: SignedExpression if signed.getSign == '-' =>
@@ -264,7 +263,7 @@ private[sql] object SqlFinish:
           case other => SqlConvert.unsupported(other)
       case parameter: JdbcParameter => readParameter(parameter, negative = false, label)
       case other => SqlConvert.unsupported(other)
-    if value < 0L then throw ScarletFailure.user(negative)
+    if value < 0L then throw ScarletFailure.user(s"$label must not be negative")
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
 
@@ -283,8 +282,6 @@ private[sql] object SqlFinish:
         else value
       case SqlParam.Null => throw ScarletFailure.user(s"$label must not be null")
       case _ => throw ScarletFailure.user(s"$label must be an integer")
-
-  private val negativeOffset: String = "offset must not be negative"
 
   private def fieldsOf(rows: Dataset[Row], node: AnyRef): Vector[ColumnField] =
     WideFields.known(rows.plan).getOrElse(SqlConvert.unsupported(node))

@@ -338,13 +338,9 @@ private object MinMatch:
         ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       false
 
-  private def decimalKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Decimal(_, _) => true
-    case _ => false
+  private def decimalKind(kind: ColumnKind): Boolean = SqlConvert.decimalKind(kind)
 
-  private def temporalKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
-    case _ => false
+  private def temporalKind(kind: ColumnKind): Boolean = SqlConvert.temporalKind(kind)
 
   private def floatKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Float32 | ColumnKind.Float64 => true

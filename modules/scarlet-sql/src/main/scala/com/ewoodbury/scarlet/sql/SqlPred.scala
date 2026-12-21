@@ -33,42 +33,22 @@ private object SqlPred:
 
   private def negate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
     SqlConvert.unwrap(expr) match
-      case eq: EqualsTo =>
-        wideOrBool(CompareOp.Ne, eq.getLeftExpression, eq.getRightExpression, frame)
-      case ne: NotEqualsTo =>
-        wideOrBool(CompareOp.Eq, ne.getLeftExpression, ne.getRightExpression, frame)
-      case gt: GreaterThan =>
-        wideOrBool(CompareOp.Le, gt.getLeftExpression, gt.getRightExpression, frame)
-      case ge: GreaterThanEquals =>
-        wideOrBool(CompareOp.Lt, ge.getLeftExpression, ge.getRightExpression, frame)
-      case lt: MinorThan =>
-        wideOrBool(CompareOp.Ge, lt.getLeftExpression, lt.getRightExpression, frame)
-      case le: MinorThanEquals =>
-        wideOrBool(CompareOp.Gt, le.getLeftExpression, le.getRightExpression, frame)
       case like: LikeExpression =>
         val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
         likeFrame(flipped, like, frame)
       case between: Between => SqlBetween.predicate(between, frame, outerNot = true)
       case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
       case other =>
-        val (built, ordinal) = boolExpr(other, frame)
-        val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
-        negated.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+        comparison(other) match
+          case Some((op, left, right)) =>
+            wideOrBool(negatedOp(op), left, right, frame)
+          case None =>
+            val (built, ordinal) = boolExpr(other, frame)
+            val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
+            negated.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   private def compare(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
     SqlConvert.unwrap(expr) match
-      case eq: EqualsTo =>
-        wideOrBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
-      case ne: NotEqualsTo =>
-        wideOrBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
-      case gt: GreaterThan =>
-        wideOrBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
-      case ge: GreaterThanEquals =>
-        wideOrBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
-      case lt: MinorThan =>
-        wideOrBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
-      case le: MinorThanEquals =>
-        wideOrBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
       case like: LikeExpression =>
         val op = if like.isNot then CompareOp.Unlike else CompareOp.Like
         likeFrame(op, like, frame)
@@ -82,7 +62,35 @@ private object SqlPred:
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE comparison")
-      case other => SqlConvert.unsupported(other)
+      case other =>
+        comparison(other) match
+          case Some((op, left, right)) => wideOrBool(op, left, right, frame)
+          case None => SqlConvert.unsupported(other)
+
+  private def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
+    SqlConvert.unwrap(expr) match
+      case node: EqualsTo =>
+        Some((CompareOp.Eq, node.getLeftExpression, node.getRightExpression))
+      case node: NotEqualsTo =>
+        Some((CompareOp.Ne, node.getLeftExpression, node.getRightExpression))
+      case node: GreaterThan =>
+        Some((CompareOp.Gt, node.getLeftExpression, node.getRightExpression))
+      case node: GreaterThanEquals =>
+        Some((CompareOp.Ge, node.getLeftExpression, node.getRightExpression))
+      case node: MinorThan =>
+        Some((CompareOp.Lt, node.getLeftExpression, node.getRightExpression))
+      case node: MinorThanEquals =>
+        Some((CompareOp.Le, node.getLeftExpression, node.getRightExpression))
+      case _ => None
+
+  private def negatedOp(op: CompareOp): CompareOp = op match
+    case CompareOp.Eq => CompareOp.Ne
+    case CompareOp.Ne => CompareOp.Eq
+    case CompareOp.Gt => CompareOp.Le
+    case CompareOp.Ge => CompareOp.Lt
+    case CompareOp.Lt => CompareOp.Ge
+    case CompareOp.Le => CompareOp.Gt
+    case CompareOp.Like | CompareOp.Unlike => op
 
   private def likeFrame(
       op: CompareOp,
@@ -215,25 +223,16 @@ private object SqlPred:
             val (inner, ordinal) = boolExpr(not.getExpression, frame)
             inner.bind(ColumnExpr.Not(ordinal))
       case like: LikeExpression => likeBool(like, frame)
-      case eq: EqualsTo =>
-        compareBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
-      case ne: NotEqualsTo =>
-        compareBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
-      case gt: GreaterThan =>
-        compareBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
-      case ge: GreaterThanEquals =>
-        compareBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
-      case lt: MinorThan =>
-        compareBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
-      case le: MinorThanEquals =>
-        compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
       case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported as a boolean condition")
-      case other => SqlConvert.unsupported(other)
+      case other =>
+        comparison(other) match
+          case Some((op, left, right)) => compareBool(op, left, right, frame)
+          case None => SqlConvert.unsupported(other)
 
   private def boolFunction(function: Function): Boolean =
     SqlTextCall.boolean(function)

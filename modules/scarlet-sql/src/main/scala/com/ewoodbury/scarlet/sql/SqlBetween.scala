@@ -102,10 +102,7 @@ private[sql] object SqlBetween:
       literalNull(between.getBetweenExpressionEnd)
 
   private def literalNull(expr: Expression): Boolean =
-    expr != null && (SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case param: JdbcParameter if SqlParams.isNull(param) => true
-      case _ => false)
+    expr != null && (SqlString.isNull(expr) || SqlParams.isNull(expr))
 
   /**
    * `NULL` on the value makes the whole predicate unknown, including `NOT BETWEEN`. A null bound
@@ -117,7 +114,7 @@ private[sql] object SqlBetween:
       outerNot: Boolean,
   ): (SqlConvert.Frame, Int) =
     val left = between.getLeftExpression
-    if left == null || literalNull(left) then unknownBool(frame)
+    if left == null || literalNull(left) then SqlParams.unknownBool(frame)
     else
       val low = between.getBetweenExpressionStart
       val high = between.getBetweenExpressionEnd
@@ -140,7 +137,7 @@ private[sql] object SqlBetween:
       expr: Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if literalNull(expr) then unknownBool(frame)
+    if literalNull(expr) then SqlParams.unknownBool(frame)
     else
       val (withBound, boundAt) =
         temporalBound(expr, ordinal, frame).getOrElse(SqlExpr.side(expr, frame))
@@ -159,12 +156,6 @@ private[sql] object SqlBetween:
           .typedLiteral(SqlConvert.unwrap(expr), kind)
           .map(literal => frame.bind(ColumnExpr.Lit(literal)))
       case _ => None
-
-  /** A false condition with no else arm. Every row is unknown, never true. */
-  private def unknownBool(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    val (withTrue, yes) = withFalse.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-    withTrue.bind(ColumnExpr.Case(no, Some(yes), None))
 
   private def inside(found: Bounds, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (lowFrame, lowFlag) = compared(CompareOp.Ge, found.ordinal, found.low, frame)

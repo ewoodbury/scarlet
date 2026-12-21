@@ -206,17 +206,10 @@ private[sql] object SqlCorrelate:
   ): Dataset[Row] =
     val withFalse = rows.compute(ColumnExpr.Lit(ColumnLiteral.Bool(false)), "corrNo")
     val no = widthOf(withFalse) - 1
-    val withSample = withFalse.compute(ColumnExpr.Lit(sampleOf(kind)), "corrSample")
+    val withSample = withFalse.compute(ColumnExpr.Lit(SqlParams.sampleLiteral(kind)), "corrSample")
     val sample = widthOf(withSample) - 1
     val cased = withSample.compute(ColumnExpr.Case(no, Some(sample), None), "corr")
     cased.projectColumns(spec :+ ((widthOf(cased) - 1, "corr")))
-
-  private def sampleOf(kind: ColumnKind): ColumnLiteral = kind match
-    case ColumnKind.Int32 => ColumnLiteral.Int32(0)
-    case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
-    case ColumnKind.Decimal(precision, scale) =>
-      ColumnLiteral.Decimal(precision, scale, 0L)
-    case other => throw ScarletFailure.unsupported(s"correlation of $other is not supported")
 
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true
@@ -229,9 +222,7 @@ private[sql] object SqlCorrelate:
     case _ => false
 
   private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
-    SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
-      (ordinal, field.name)
-    }
+    SqlConvert.identitySpec(SqlConvert.schema(frame))
 
   private def named(rows: Dataset[Row], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)

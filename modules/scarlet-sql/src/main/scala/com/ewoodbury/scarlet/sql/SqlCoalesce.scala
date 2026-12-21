@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.{Expression, Function}
 
 import com.ewoodbury.scarlet.core.*
 
@@ -86,8 +86,5 @@ private[sql] object SqlCoalesce:
     val (condFrame, cond) = bothFrame.bind(ColumnExpr.And(both, eqAt))
     condFrame.bind(ColumnExpr.Case(cond, None, Some(leftCol)))
 
-  private def nullLiteral(expr: Expression): Boolean = expr match
-    case _: NullValue => true
-    case _ => false
-
-  private def nullArg(expr: Expression): Boolean = nullLiteral(expr) || SqlParams.isNull(expr)
+  private def nullArg(expr: Expression): Boolean =
+    SqlString.isNull(expr) || SqlParams.isNull(expr)
