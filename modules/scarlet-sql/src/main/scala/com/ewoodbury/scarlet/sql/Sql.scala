@@ -24,8 +24,8 @@ enum QueryResult:
   case Rows(rows: Dataset[Row])
 
   /**
-   * Reads each row as case class `A`. Columns match field names, in any order. A scalar result is
-   * refused.
+   * Reads each row as case class `A`. Columns match field names, in any order. The read runs under
+   * options retained by the SQL run that produced this result. A scalar result is refused.
    */
   inline def as[A <: Product](using Mirror.ProductOf[A]): List[A] =
     Products.read(QueryResult.rowsOf(this))

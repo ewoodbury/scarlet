@@ -102,6 +102,17 @@ public final class RecordBridgeTest {
                         List.of(new When(Instant.ofEpochSecond(1, 1500)))));
     }
 
+    /** A record this package cannot reflect on is a user failure, not a raw access error. */
+    public static void inaccessible() {
+        List<Secret> rows = List.of(new Secret(1));
+        user("is not accessible", () -> Table.fromRecords(Secret.class, rows));
+
+        Table people = Table.fromRecords(Named.class, List.of(new Named(1, "ada")));
+        user(
+                "is not accessible",
+                () -> Sql.run("select id from people", Map.of("people", people)).as(Secret.class));
+    }
+
     /** An empty table keeps its schema, and mixed decimal scales align upward. */
     public static void emptyAndScales() {
         List<Named> none = List.of();
@@ -158,6 +169,9 @@ public final class RecordBridgeTest {
     }
 
     public record Empty() {
+    }
+
+    private record Secret(int id) {
     }
 
     public static final class Plain {

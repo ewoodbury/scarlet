@@ -30,7 +30,7 @@ private[javaapi] object Records:
     val iterator = rows.iterator
     while iterator.hasNext do
       val arguments = ColumnCodec.arguments(names, codecs, indexes, iterator.next().cells)
-      val _ = out.add(recordClass.cast(ctor.newInstance(arguments*)))
+      val _ = out.add(recordClass.cast(construct(ctor, arguments)))
     out
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
@@ -86,7 +86,9 @@ private[javaapi] object Records:
         if row == null then throw ScarletFailure.user(s"${recordClass.getName} row is null")
         if !recordClass.isInstance(row) then
           throw ScarletFailure.user(s"${recordClass.getName} row is a ${row.getClass.getName}")
-        val values = Vector.tabulate(accessors.length)(index => accessors(index).invoke(row))
+        val values = Vector.tabulate(accessors.length) { index =>
+          accessible(accessors(index).getName, accessors(index).invoke(row))
+        }
         walk(iterator, values :: acc)
     walk(rows.iterator, Nil).toVector
 
@@ -95,3 +97,12 @@ private[javaapi] object Records:
       components: Array[RecordComponent],
   ): Constructor[R] =
     recordClass.getDeclaredConstructor(components.map(_.getType)*)
+
+  private def construct[R](ctor: Constructor[R], arguments: Array[Object]): R =
+    accessible(ctor.getDeclaringClass.getName, ctor.newInstance(arguments*))
+
+  private def accessible[A](member: String, body: => A): A =
+    try body
+    catch
+      case denied: IllegalAccessException =>
+        throw ScarletFailure.user(s"$member is not accessible", denied)

@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.{Row, ScarletFailure, WideFields}
 /** Case-class bridge. Column codecs stay here; the public entry points are inline. */
 private[scarlet] object Products:
 
-  inline def fromProducts[A <: Product](
+  inline def fromRecords[A <: Product](
       values: Iterable[A],
   )(using mirror: Mirror.ProductOf[A]): Dataset[Row] =
     build(namesOf[A](using mirror), codecsOf[A](using mirror), values)
@@ -98,8 +98,15 @@ private[scarlet] object Products:
   private def extracted[A <: Product](values: Iterable[A], arity: Int): Vector[Vector[Object]] =
     values.iterator.map(value => extract(value, arity)).toVector
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+    ),
+  )
   private def extract(value: Product, arity: Int): Vector[Object] =
+    if value == null then throw ScarletFailure.user("a case class row is null")
     // `Product.productElement` is declared as `Any`.
     Vector.tabulate(arity)(index => value.productElement(index).asInstanceOf[Object])
 

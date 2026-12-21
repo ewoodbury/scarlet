@@ -682,13 +682,14 @@ object Dataset:
 
   /**
    * A table of case-class values. Columns are the fields of `A`, in declaration order, including
-   * when `values` is empty. `Option` fields are nullable. A null anywhere else, or a field type
-   * this bridge does not map, is refused and the message names the field.
+   * when `values` is empty. `Option` fields are nullable. A null element is refused. A null
+   * anywhere else, or a field type this bridge does not map, is refused and the message names the
+   * field.
    */
-  inline def fromProducts[A <: Product](
+  inline def fromRecords[A <: Product](
       values: Iterable[A],
   )(using Mirror.ProductOf[A]): Dataset[Row] =
-    Products.fromProducts(values)
+    Products.fromRecords(values)
 
   /**
    * A table built from copying [[Column]] factories. `numPartitions` defaults to one. Each

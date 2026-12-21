@@ -1,11 +1,17 @@
 package externaluser
 
 import java.time.LocalDateTime
+import java.util.concurrent.CancellationException
 
 import org.scalatest.funsuite.AnyFunSuite
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{ScarletUnsupportedFailure, ScarletUserFailure}
+import com.ewoodbury.scarlet.core.{
+  CancellationToken,
+  QueryOptions,
+  ScarletUnsupportedFailure,
+  ScarletUserFailure,
+}
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
@@ -36,7 +42,7 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
       "select payload, boxed, token, clock, instant, local, day, amount, price, nickname, " +
         "name, active, ratio, score, qty, id from people"
     val back = Sql
-      .run(sql, Map("people" -> Dataset.fromProducts(rows)))
+      .run(sql, Map("people" -> Dataset.fromRecords(rows)))
       .as[BridgeSamples.Person]
     back match
       case first :: second :: Nil =>
@@ -51,14 +57,14 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
 
   test("an unsupported case-class field names the field") {
     val caught = intercept[ScarletUnsupportedFailure] {
-      Dataset.fromProducts(List.empty[BridgeSamples.Site])
+      Dataset.fromRecords(List.empty[BridgeSamples.Site])
     }
     assert(caught.getMessage.contains("field site of type java.net.URI is not supported"))
   }
 
   test("case-class schema mismatches, an empty table, and a scalar name the failure") {
-    val table = Dataset.fromProducts(List(BridgeSamples.Named(1, "ada")))
-    val wide = Dataset.fromProducts(List(BridgeSamples.present))
+    val table = Dataset.fromRecords(List(BridgeSamples.Named(1, "ada")))
+    val wide = Dataset.fromRecords(List(BridgeSamples.present))
     val extra = Sql
       .run("select name, id, qty from people", Map("people" -> wide))
       .as[BridgeSamples.Named]
@@ -79,7 +85,7 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
     }
     assert(scalar.getMessage.contains("scalar"))
 
-    val empty = Dataset.fromProducts(List.empty[BridgeSamples.Named])
+    val empty = Dataset.fromRecords(List.empty[BridgeSamples.Named])
     val none = Sql
       .run("select id, name from people", Map("people" -> empty))
       .as[BridgeSamples.Named]
@@ -90,9 +96,39 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
     assert(emptyMissing.getMessage.contains("field name is missing"))
 
     val noField = intercept[ScarletUserFailure] {
-      Dataset.fromProducts(List.empty[BridgeSamples.Empty])
+      Dataset.fromRecords(List.empty[BridgeSamples.Empty])
     }
     assert(noField.getMessage.contains("needs a field"))
+  }
+
+  test("Dataset.fromRecords refuses a null element") {
+    nullElement()
+  }
+
+  test("QueryResult.as applies options retained by the SQL run") {
+    val token = CancellationToken()
+    token.cancel()
+    val table = Dataset.fromRecords(
+      List(BridgeSamples.Named(1, "ada"), BridgeSamples.Named(2, "bea")),
+    )
+    val tables = Map("people" -> table)
+    intercept[CancellationException] {
+      Sql
+        .run(
+          "select id, name from people",
+          tables,
+          QueryOptions(cancellation = Some(token)),
+        )
+        .as[BridgeSamples.Named]
+    }
+    val kept = Sql
+      .run("select id, name from people", tables, QueryOptions())
+      .as[BridgeSamples.Named]
+    assert(kept == List(BridgeSamples.Named(1, "ada"), BridgeSamples.Named(2, "bea")))
+  }
+
+  test("an inaccessible Java record is refused") {
+    RecordBridgeTest.inaccessible()
   }
 
   test(
@@ -101,7 +137,7 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
     val rows =
       List(BridgeSamples.Money(BigDecimal("1.50")), BridgeSamples.Money(BigDecimal("2.5")))
     val back = Sql
-      .run("select price from people", Map("people" -> Dataset.fromProducts(rows)))
+      .run("select price from people", Map("people" -> Dataset.fromRecords(rows)))
       .as[BridgeSamples.Money]
     back match
       case low :: high :: Nil =>
@@ -112,27 +148,35 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
       case _ => fail(s"expected two prices, found ${back.size}")
 
     val nanos = intercept[ScarletUserFailure] {
-      Dataset.fromProducts(List(BridgeSamples.Moment(LocalDateTime.of(2020, 1, 1, 0, 0, 0, 1500))))
+      Dataset.fromRecords(List(BridgeSamples.Moment(LocalDateTime.of(2020, 1, 1, 0, 0, 0, 1500))))
     }
     assert(nanos.getMessage.contains("does not fit a timestamp"))
   }
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
+  private def nullElement(): Unit =
+    val rows = List(null.asInstanceOf[BridgeSamples.Named])
+    val caught = intercept[ScarletUserFailure] {
+      Dataset.fromRecords(rows)
+    }
+    assert(caught.getMessage.contains("row is null"))
+
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullFields(): Unit =
     val bare = intercept[ScarletUserFailure] {
-      Dataset.fromProducts(List(BridgeSamples.Named(1, null)))
+      Dataset.fromRecords(List(BridgeSamples.Named(1, null)))
     }
     assert(bare.getMessage.contains("field name is null"))
 
     val option = intercept[ScarletUserFailure] {
-      Dataset.fromProducts(List(BridgeSamples.Nick(null)))
+      Dataset.fromRecords(List(BridgeSamples.Nick(null)))
     }
     assert(option.getMessage.contains("field nickname is null"))
 
     val back = Sql
       .run(
         "select id from people",
-        Map("people" -> Dataset.fromProducts(List(BridgeSamples.Boxed(null)))),
+        Map("people" -> Dataset.fromRecords(List(BridgeSamples.Boxed(null)))),
       )
       .as[BridgeSamples.Boxed]
     back match
