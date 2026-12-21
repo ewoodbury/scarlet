@@ -1,7 +1,7 @@
 # Sort and limit
 
 `sortColumn`, the typed `sortBy*` plans, `limitColumns`, and the actions `take` and `first`.
-Checked on `origin/main` (`26b5d245`). The method rows are in
+Checked on `origin/main` (`c93c5a57`). The method rows are in
 [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). `ORDER BY` and `LIMIT` are in
 [SQL-REFERENCE.md](SQL-REFERENCE.md). Spill budgets are in
 [SPILL-AND-NULLS.md](SPILL-AND-NULLS.md).
@@ -151,8 +151,8 @@ Put `sortColumn` first when the limit should see sorted rows. The fusion above k
 matrix and the select-shape rules are in [SQL-REFERENCE.md](SQL-REFERENCE.md) (lines 102,
 104-105, 142-153, and 491). This section is only how that finish reaches the methods above.
 
-Sortable SQL kinds are `Int32`, `Int64`, `Float64`, `Utf8`, and `Decimal` (`:133-137`). `Bool`,
-`Float32`, `Date`, and `Timestamp` are not. `NULLS` ordering and MySQL `WITH ROLLUP` name the
+Sortable SQL kinds are `Int32`, `Int64`, `Float64`, `Utf8`, `Decimal`, `Date`, and
+`Timestamp` (`:133-137`). `Bool` and `Float32` are not. `NULLS` ordering and MySQL `WITH ROLLUP` name the
 element (`:87-88`).
 
 `applySort` (`:167-188`) calls `sortColumn` for one key, and for two keys when the second is
