@@ -223,11 +223,7 @@ private object SqlFrom:
     val leftKind = leftFields.lift(leftKey).map(_.kind).getOrElse(SqlConvert.unsupported(equation))
     val rightField = rightFields.lift(rightKey).getOrElse(SqlConvert.unsupported(equation))
     val rightKind = rightField.kind
-    if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
-          s"a binary, or a uuid, found $leftKind and $rightKind",
-      )
+    requireJoinKey(leftKind, rightKind)
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
     val joined =
@@ -422,6 +418,13 @@ private object SqlFrom:
       true
     case _ => false
 
+  private[sql] def requireJoinKey(leftKind: ColumnKind, rightKind: ColumnKind): Unit =
+    if !joinKey(leftKind) || !joinKey(rightKind) then
+      throw ScarletFailure.user(
+        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
+          s"a binary, or a uuid, found $leftKind and $rightKind",
+      )
+
   /**
    * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
    * repeated match does not multiply the outer row. One `<>` of another outer column uses the
@@ -461,11 +464,7 @@ private object SqlFrom:
       case _ => throw ScarletFailure.user("exists needs one outer column")
     val leftKind = SqlConvert.kindAt(frame, outerKey)
     val rightKind = SqlConvert.kindAt(inner, innerKey)
-    if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
-          s"a binary, or a uuid, found $leftKind and $rightKind",
-      )
+    requireJoinKey(leftKind, rightKind)
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then
         throw ScarletFailure.unsupported("a nested subquery is not supported")

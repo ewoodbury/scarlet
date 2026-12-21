@@ -133,9 +133,7 @@ private[sql] object SqlString:
       }
 
   private[sql] def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (emptyFrame, empty) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("")))
-    val (flagFrame, flag) = emptyFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-    flagFrame.bind(ColumnExpr.Case(flag, None, Some(empty)))
+    SqlParams.nullColumn(ColumnKind.Utf8, frame)
 
   private[sql] def isNull(expr: Expression): Boolean =
     SqlConvert.unwrap(expr) match

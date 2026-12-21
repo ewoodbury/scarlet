@@ -212,13 +212,8 @@ private[sql] object SqlTextCall:
       case _ => SqlConvert.unsupported(function)
 
   private def nullOf(result: Result, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    result match
-      case Result.Text => SqlString.nullText(frame)
-      case Result.Bool => fallback(frame, ColumnLiteral.Bool(false))
-      case Result.Int32 => fallback(frame, ColumnLiteral.Int32(0))
-
-  /** A null of `default`'s kind: a case with a true flag, no arm, and `default` as else. */
-  private def fallback(frame: SqlConvert.Frame, default: ColumnLiteral): (SqlConvert.Frame, Int) =
-    val (flagFrame, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-    val (valueFrame, value) = flagFrame.bind(ColumnExpr.Lit(default))
-    valueFrame.bind(ColumnExpr.Case(flag, None, Some(value)))
+    val kind = result match
+      case Result.Text => ColumnKind.Utf8
+      case Result.Bool => ColumnKind.Bool
+      case Result.Int32 => ColumnKind.Int32
+    SqlParams.nullColumn(kind, frame)

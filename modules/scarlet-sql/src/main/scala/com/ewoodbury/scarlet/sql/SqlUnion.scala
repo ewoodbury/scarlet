@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.{AllValue, LongValue, NullValue}
+import net.sf.jsqlparser.expression.LongValue
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
@@ -121,10 +121,7 @@ private[sql] object SqlUnion:
     if !leftFields.zip(rightFields).forall((a, b) => Schema.sameKind(a.kind, b.kind)) then
       throw ScarletFailure.user("union column kinds disagree")
     if Schema.same(leftFields, rightFields) then right
-    else
-      right.projectColumns(leftFields.zipWithIndex.map { (field, ordinal) =>
-        (ordinal, field.name)
-      })
+    else right.projectColumns(SqlConvert.identitySpec(leftFields))
 
   private def order(
       set: SetOperationList,
@@ -143,8 +140,7 @@ private[sql] object SqlUnion:
       val sorted =
         Dataset(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
-      else
-        sorted.projectColumns(output.zipWithIndex.map((field, ordinal) => (ordinal, field.name)))
+      else sorted.projectColumns(SqlConvert.identitySpec(output))
 
   private def sortKey(
       element: OrderByElement,
@@ -171,91 +167,11 @@ private[sql] object SqlUnion:
         val (bound, computed) = SqlExpr.side(expr, SqlConvert.frameOf(rows))
         (bound.rows, computed)
     SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
-      case Some(
-            ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-            ColumnKind.Binary | ColumnKind.Uuid,
-          ) =>
-        (next, (ordinal, !element.isAsc))
+      case Some(kind) if SqlConvert.sortableKind(kind) => (next, (ordinal, !element.isAsc))
       case _ => SqlConvert.unsupported(element)
 
   private def limit(
       set: SetOperationList,
       rows: Dataset[Row],
   ): Dataset[Row] =
-    val skip = skipOf(set)
-    val node = set.getLimit
-    val fetch = set.getFetch
-    if node != null && fetch != null then SqlConvert.unsupported(fetch)
-    if uncapped(node) && fetch == null && skip == 0 then rows
-    else
-      val count =
-        if fetch != null then SqlFinish.fetchCount(fetch)
-        else if uncapped(node) then Int.MaxValue
-        else limitCount(node)
-      if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
-
-  private def skipOf(set: SetOperationList): Int =
-    val fromPlain =
-      Option(set.getOffset).map(offset =>
-        countOf(offset.getOffset, offset, "offset must not be negative"),
-      )
-    val fromLimit = Option(set.getLimit).flatMap { limit =>
-      Option(limit.getOffset).map(expr => countOf(expr, limit, "offset must not be negative"))
-    }
-    (fromPlain, fromLimit) match
-      case (Some(_), Some(_)) => SqlConvert.unsupported(set.getLimit)
-      case (Some(value), None) => value
-      case (None, Some(value)) => value
-      case (None, None) => 0
-
-  private def uncapped(node: net.sf.jsqlparser.statement.select.Limit): Boolean =
-    node == null || (node.getRowCount match
-      case _: AllValue | _: NullValue => true
-      case _ => false)
-
-  private def limitCount(node: net.sf.jsqlparser.statement.select.Limit): Int =
-    val by = node.getByExpressions
-    if by != null && by.size > 0 then SqlConvert.unsupported(node)
-    countOf(node.getRowCount, node, "limit must not be negative")
-
-  private def countOf(
-      expr: net.sf.jsqlparser.expression.Expression,
-      node: AnyRef,
-      negative: String,
-  ): Int =
-    if expr == null then SqlConvert.unsupported(node)
-    val label = if negative.startsWith("offset") then "offset" else "limit"
-    val value = SqlConvert.unwrap(expr) match
-      case long: net.sf.jsqlparser.expression.LongValue => long.getValue
-      case signed: net.sf.jsqlparser.expression.SignedExpression
-          if signed.getSign == '-' || signed.getSign == '+' =>
-        val negativeSign = signed.getSign == '-'
-        signed.getExpression match
-          case long: net.sf.jsqlparser.expression.LongValue =>
-            if negativeSign then -long.getValue else long.getValue
-          case parameter: net.sf.jsqlparser.expression.JdbcParameter =>
-            countParameter(parameter, negativeSign, label)
-          case other => SqlConvert.unsupported(other)
-      case parameter: net.sf.jsqlparser.expression.JdbcParameter =>
-        countParameter(parameter, negative = false, label)
-      case other => SqlConvert.unsupported(other)
-    if value < 0L then throw ScarletFailure.user(negative)
-    if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
-    value.toInt
-
-  private def countParameter(
-      parameter: net.sf.jsqlparser.expression.JdbcParameter,
-      negative: Boolean,
-      label: String,
-  ): Long =
-    SqlParams.get(parameter) match
-      case SqlParam.Int(value) =>
-        if negative then
-          try Math.negateExact(value)
-          catch
-            case _: ArithmeticException =>
-              throw ScarletFailure.user(s"$label is out of range")
-        else value
-      case SqlParam.Null => throw ScarletFailure.user(s"$label must not be null")
-      case _ => throw ScarletFailure.user(s"$label must be an integer")
+    SqlFinish.applyLimit(rows, set.getLimit, set.getFetch, set.getOffset)

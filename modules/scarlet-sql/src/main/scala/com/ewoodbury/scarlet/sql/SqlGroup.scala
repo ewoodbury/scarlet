@@ -225,29 +225,17 @@ private[sql] object SqlGroup:
       !keys.exists(ordinal => binaryOrUuidKind(frame, ordinal))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
-    bound.source.exists { ordinal =>
-      SqlConvert.kindAt(frame, ordinal) match
-        case ColumnKind.Decimal(_, _) => true
-        case _ => false
-    }
+    bound.source.exists(ordinal => SqlConvert.decimalKind(SqlConvert.kindAt(frame, ordinal)))
 
   /** A temporal sum has no kernel, so a temporal key or source leaves the classic bundle. */
   private def temporalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
-    bound.source.exists { ordinal =>
-      SqlConvert.kindAt(frame, ordinal) match
-        case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
-        case _ => false
-    }
+    bound.source.exists(ordinal => SqlConvert.temporalKind(SqlConvert.kindAt(frame, ordinal)))
 
   private def decimalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
-    SqlConvert.kindAt(frame, ordinal) match
-      case ColumnKind.Decimal(_, _) => true
-      case _ => false
+    SqlConvert.decimalKind(SqlConvert.kindAt(frame, ordinal))
 
   private def temporalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
-    SqlConvert.kindAt(frame, ordinal) match
-      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
-      case _ => false
+    SqlConvert.temporalKind(SqlConvert.kindAt(frame, ordinal))
 
   /** A binary or uuid classic bundle emits count only, so SQL aligns it as an exact list. */
   private def binaryOrUuidKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =

@@ -62,32 +62,31 @@ private object SqlExpr:
       case like: LikeExpression => SqlPred.condition(like, frame)
       case other => SqlConvert.unsupported(other)
 
+  private val extractParts: Vector[(Vector[String], Int => ColumnExpr, String)] = Vector(
+    (Vector("year"), ColumnExpr.Year.apply, "year"),
+    (Vector("month"), ColumnExpr.Month.apply, "month"),
+    (Vector("day"), ColumnExpr.Day.apply, "day"),
+    (Vector("hour"), ColumnExpr.Hour.apply, "hour"),
+    (Vector("second"), ColumnExpr.Second.apply, "second"),
+    (Vector("dow", "dayofweek"), ColumnExpr.Dow.apply, "dow"),
+    (Vector("doy", "dayofyear"), ColumnExpr.Doy.apply, "doy"),
+    (Vector("quarter"), ColumnExpr.Quarter.apply, "quarter"),
+    (Vector("week"), ColumnExpr.Week.apply, "week"),
+    (Vector("isodow"), ColumnExpr.Isodow.apply, "isodow"),
+    (Vector("isoyear"), ColumnExpr.Isoyear.apply, "isoyear"),
+  )
+
   private[sql] def extractOf(
       extract: ExtractExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val name = extract.getName
-    if SqlString.named(name, "year") then datePart(extract, frame, ColumnExpr.Year.apply, "year")
-    else if SqlString.named(name, "month") then
-      datePart(extract, frame, ColumnExpr.Month.apply, "month")
-    else if SqlString.named(name, "day") then datePart(extract, frame, ColumnExpr.Day.apply, "day")
-    else if SqlString.named(name, "hour") then
-      datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
-    else if SqlString.named(name, "second") then
-      datePart(extract, frame, ColumnExpr.Second.apply, "second")
-    else if SqlString.named(name, "dow") || SqlString.named(name, "dayofweek") then
-      datePart(extract, frame, ColumnExpr.Dow.apply, "dow")
-    else if SqlString.named(name, "doy") || SqlString.named(name, "dayofyear") then
-      datePart(extract, frame, ColumnExpr.Doy.apply, "doy")
-    else if SqlString.named(name, "quarter") then
-      datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
-    else if SqlString.named(name, "week") then
-      datePart(extract, frame, ColumnExpr.Week.apply, "week")
-    else if SqlString.named(name, "isodow") then
-      datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
-    else if SqlString.named(name, "isoyear") then
-      datePart(extract, frame, ColumnExpr.Isoyear.apply, "isoyear")
-    else minuteOf(extract, frame)
+    extractParts
+      .collectFirst {
+        case (names, part, label) if names.exists(SqlString.named(name, _)) => (part, label)
+      } match
+      case Some((part, label)) => datePart(extract, frame, part, label)
+      case None => minuteOf(extract, frame)
 
   private def datePart(
       extract: ExtractExpression,
