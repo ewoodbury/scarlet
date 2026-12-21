@@ -89,7 +89,6 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
     withFile { path =>
       val collection = Dataset.fromColumns(
         Vector(Column.nullableInt32("id", ids.toArray, present)),
-        1,
       )
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
@@ -121,7 +120,6 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
     withFile { path =>
       val collection = Dataset.fromColumns(
         Vector(Column.int32("id", (1 to 8).toArray)),
-        1,
       )
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))

@@ -335,7 +335,6 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
           Column.int32("a", rows.map(_._1).toArray),
           Column.utf8("b", rows.map(_._2).toArray),
         ),
-        1,
       )
     val eagerTables = Map("t" -> eager(pairs), "u" -> eager(rightPairs))
     def rowsOfSql(sql: String): Set[Vector[Cell]] =
