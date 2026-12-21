@@ -68,21 +68,38 @@ object ParquetReader:
   def source(path: Path, fields: Vector[ColumnField]): TableSource =
     new TableSource:
       def schema: Vector[ColumnField] = fields
+
       def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
-        val names = projection.map { columns =>
-          val listed = columns.toVector
-          require(listed.nonEmpty, "projection must name a column")
-          require(listed.distinct.size == listed.size, "projection names must be unique")
-          listed.foreach { name =>
-            if !fields.exists(_.name == name) then
-              throw new IllegalArgumentException(s"column $name is not in the table")
-          }
-          listed
-        }
-        limit.foreach { rows =>
-          require(rows >= 0L, s"limit $rows must not be negative")
-        }
-        BatchCursor.fromInputs(openBatches(path, fields, names), limit)
+        openCursor(path, fields, projection, limit, None)
+
+      override def scan(
+          projection: Option[Seq[String]],
+          limit: Option[Long],
+          predicate: Option[TablePredicate],
+      ): ColumnarCursor =
+        openCursor(path, fields, projection, limit, predicate)
+
+  private def openCursor(
+      path: Path,
+      fields: Vector[ColumnField],
+      projection: Option[Seq[String]],
+      limit: Option[Long],
+      predicate: Option[TablePredicate],
+  ): ColumnarCursor =
+    val names = projection.map { columns =>
+      val listed = columns.toVector
+      require(listed.nonEmpty, "projection must name a column")
+      require(listed.distinct.size == listed.size, "projection names must be unique")
+      listed.foreach { name =>
+        if !fields.exists(_.name == name) then
+          throw new IllegalArgumentException(s"column $name is not in the table")
+      }
+      listed
+    }
+    limit.foreach { rows =>
+      require(rows >= 0L, s"limit $rows must not be negative")
+    }
+    BatchCursor.fromInputs(openBatches(path, fields, names, predicate), limit)
 
   /** Opens `path` for chunked reads; one column batch per row group, in file order. */
   def batches(
@@ -96,13 +113,19 @@ object ParquetReader:
       path: Path,
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
+      predicate: Option[TablePredicate] = None,
   ): ParquetBatches =
     val file = open(path)
     try
       val meta = ParquetMeta.readFooter(file)
       validate(meta.leaves, schema)
       val indices = projected(schema, projection)
-      new ParquetBatches(new ParquetFileReader(path, file, meta), schema, indices)
+      new ParquetBatches(
+        new ParquetFileReader(path, file, meta),
+        schema,
+        indices,
+        predicate,
+      )
     catch
       case error: RuntimeException =>
         file.close()
@@ -164,5 +187,77 @@ object ParquetReader:
         if names.distinct.length != names.length then
           throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
         names.map(name => schema.indexWhere(_.name == name))
+
+  /**
+   * Sound row-group pruning for a pushed [[TablePredicate]]. A predicate returns `true` whenever
+   * the file's statistics cannot prove the group empty, so a matching row is never dropped. Only
+   * integer-like columns with min/max bounds and null counts are used; nulls never pass a numeric
+   * compare, and `NOT` is never pruned.
+   */
+  private[parquet] object PredicatePrune:
+
+    def mayMatch(
+        predicate: TablePredicate,
+        schema: Vector[ColumnField],
+        stats: Vector[ColumnStatistics],
+    ): Boolean = predicate match
+      case TablePredicate.Compare(column, op, value) =>
+        compareMayMatch(column, op, value, schema, stats)
+      case TablePredicate.IsNull(column) =>
+        stats.find(_.name == column) match
+          case Some(found) => !found.nullCount.contains(0L)
+          case None => true
+      case TablePredicate.IsNotNull(column) =>
+        stats.find(_.name == column) match
+          case Some(found) => !found.allNull
+          case None => true
+      case TablePredicate.And(left, right) =>
+        mayMatch(left, schema, stats) && mayMatch(right, schema, stats)
+      case TablePredicate.Or(left, right) =>
+        mayMatch(left, schema, stats) || mayMatch(right, schema, stats)
+      case TablePredicate.Not(_) => true
+
+    private def compareMayMatch(
+        column: String,
+        op: TableCompareOp,
+        value: Cell,
+        schema: Vector[ColumnField],
+        stats: Vector[ColumnStatistics],
+    ): Boolean =
+      val decided =
+        for
+          field <- schema.find(_.name == column)
+          bound <- numericBound(field.kind, value)
+          found <- stats.find(_.name == column)
+        yield compareStats(op, bound, found)
+      decided.getOrElse(true)
+
+    private def compareStats(
+        op: TableCompareOp,
+        bound: Long,
+        stats: ColumnStatistics,
+    ): Boolean =
+      if stats.allNull then false
+      else
+        op match
+          case TableCompareOp.Gt => stats.max.forall(_ > bound)
+          case TableCompareOp.Ge => stats.max.forall(_ >= bound)
+          case TableCompareOp.Lt => stats.min.forall(_ < bound)
+          case TableCompareOp.Le => stats.min.forall(_ <= bound)
+          case TableCompareOp.Eq =>
+            stats.min.forall(_ <= bound) && stats.max.forall(_ >= bound)
+          case TableCompareOp.Ne =>
+            !(stats.min.contains(bound) && stats.max.contains(bound))
+          case TableCompareOp.Like | TableCompareOp.Unlike => true
+
+    private def numericBound(kind: ColumnKind, value: Cell): Option[Long] =
+      (kind, value) match
+        case (ColumnKind.Int32, Cell.Int32(v)) => Some(v.toLong)
+        case (ColumnKind.Int64, Cell.Int64(v)) => Some(v)
+        case (ColumnKind.Date, Cell.Date(days)) => Some(days.toLong)
+        case (ColumnKind.Timestamp, Cell.Timestamp(micros)) => Some(micros)
+        case (ColumnKind.Decimal(_, scale), Cell.Decimal(_, cellScale, v)) if scale == cellScale =>
+          Some(v)
+        case _ => None
 
 end ParquetReader

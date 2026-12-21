@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, IntJoinTriplePredicate}
-import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Schema, WideColumns}
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.FunctionWitness
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -36,12 +37,15 @@ private[execution] object PlanNarrow:
       case _ => None
 
   def classify(source: Plan.Source[?]): Option[PhysicalOp.Kind] =
-    source.descriptor match
-      case Plan.SourceDescriptor.Columns => classifyColumns(source)
-      case Plan.SourceDescriptor.Unknown => classifyData(source.partitions)
-      case descriptor =>
-        val inferred = classifyData(source.partitions)
-        classifyDescribed(source, descriptor, inferred)
+    source.partitions match
+      case _: StreamedPartitions => Some(PhysicalOp.Kind.Columns)
+      case _ =>
+        source.descriptor match
+          case Plan.SourceDescriptor.Columns => classifyColumns(source)
+          case Plan.SourceDescriptor.Unknown => classifyData(source.partitions)
+          case descriptor =>
+            val inferred = classifyData(source.partitions)
+            classifyDescribed(source, descriptor, inferred)
 
   private def classifyDescribed(
       source: Plan.Source[?],
@@ -62,18 +66,21 @@ private[execution] object PlanNarrow:
             None
 
   private def classifyColumns(source: Plan.Source[?]): Option[PhysicalOp.Kind] =
-    val tables = source.partitions.map(_.data).collect { case columns: WideColumns => columns }
-    if (tables.size != source.partitions.size) then
-      LoweringTrace.note(source, "ScanLowering")
-      None
-    else
-      val agreed = tables.headOption match
-        case Some(head) => tables.forall(table => Schema.same(table.fields, head.fields))
-        case None => false
-      if (agreed) then Some(PhysicalOp.Kind.Columns)
-      else
-        LoweringTrace.note(source, "ScanLowering")
-        None
+    source.partitions match
+      case _: StreamedPartitions => Some(PhysicalOp.Kind.Columns)
+      case _ =>
+        val tables = source.partitions.map(_.data).collect { case columns: WideColumns => columns }
+        if (tables.size != source.partitions.size) then
+          LoweringTrace.note(source, "ScanLowering")
+          None
+        else
+          val agreed = tables.headOption match
+            case Some(head) => tables.forall(table => Schema.same(table.fields, head.fields))
+            case None => false
+          if (agreed) then Some(PhysicalOp.Kind.Columns)
+          else
+            LoweringTrace.note(source, "ScanLowering")
+            None
 
   private def kindOf(descriptor: Plan.SourceDescriptor): Option[PhysicalOp.Kind] = descriptor match
     // Boundary guard: classify returns on Unknown before this match.

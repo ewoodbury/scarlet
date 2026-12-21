@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.StreamedPartitions
+
 /**
  * Picks broadcast for an unhinted inner join when the build side's row count is already known.
  *
@@ -27,6 +29,7 @@ private[execution] object JoinCost:
   private[execution] def knownRows(op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.WideFilter(child, _, _) => knownRows(child)
     case PhysicalOp.WideProject(child, _, _) => knownRows(child)
+    case PhysicalOp.Scan(_, _: StreamedPartitions) => None
     case PhysicalOp.Scan(_, partitions) =>
       partitions.foldLeft(Option(0L)) { (acc, part) =>
         acc.flatMap { total =>

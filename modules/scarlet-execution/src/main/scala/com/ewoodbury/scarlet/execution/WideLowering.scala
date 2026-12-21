@@ -12,6 +12,8 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideLowering:
 
   private[execution] def fieldsOf(op: PhysicalOp): Option[Vector[ColumnField]] = op match
+    case PhysicalOp.Scan(PhysicalOp.Kind.Columns, stream: StreamedPartitions) =>
+      Some(stream.schema)
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, partitions) =>
       schema(partitions)
     case PhysicalOp.WideFilter(child, _, _) =>

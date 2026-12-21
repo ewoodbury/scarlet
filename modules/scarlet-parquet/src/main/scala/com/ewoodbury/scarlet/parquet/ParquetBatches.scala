@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
-import com.ewoodbury.scarlet.core.{ColumnField, WideInput}
+import com.ewoodbury.scarlet.core.{ColumnField, TablePredicate, WideInput}
 
 /**
  * The chunked Parquet read: an iterator of column batches, one per row group, in file order. Each
@@ -15,6 +15,7 @@ private[parquet] final class ParquetBatches private[parquet] (
     reader: ParquetFileReader,
     schema: Vector[ColumnField],
     indices: Vector[Int],
+    predicate: Option[TablePredicate],
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
@@ -44,17 +45,26 @@ private[parquet] final class ParquetBatches private[parquet] (
       reader.close()
 
   private def fill(): Unit =
-    if nextGroup >= reader.groupCount then
-      exhausted = true
-      close()
-    else
-      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
-      try reader.readRowGroup(nextGroup, indices, buffers)
-      catch
-        case scala.util.control.NonFatal(error) =>
-          // A malformed page can surface as a bounds or buffer error; still release the file.
-          close()
-          throw error
-      pending = Some(buffers.map(_.input))
-      nextGroup += 1
+    while pending.isEmpty && !closed do
+      if nextGroup >= reader.groupCount then
+        exhausted = true
+        close()
+      else
+        val group = nextGroup
+        nextGroup += 1
+        if kept(group) then
+          val buffers =
+            indices.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
+          try reader.readRowGroup(group, indices, buffers)
+          catch
+            case scala.util.control.NonFatal(error) =>
+              // A malformed page can surface as a bounds or buffer error; still release the file.
+              close()
+              throw error
+          pending = Some(buffers.map(_.input))
+
+  private def kept(group: Int): Boolean = predicate match
+    case None => true
+    case Some(pushed) =>
+      ParquetReader.PredicatePrune.mayMatch(pushed, schema, reader.statisticsOf(group))
 end ParquetBatches

@@ -500,8 +500,9 @@ private[scarlet] object PhysicalPlanner:
     case PhysicalOp.Scan(_, parts) => emptyParts(parts)
     case _ => false
 
-  private def emptyParts(parts: Seq[Partition[?]]): Boolean =
-    parts.forall(part => !part.data.iterator.hasNext)
+  private def emptyParts(parts: Seq[Partition[?]]): Boolean = parts match
+    case _: StreamedPartitions => false
+    case _ => parts.forall(part => !part.data.iterator.hasNext)
 
   private def rowsOf(parts: Seq[Partition[?]]): Vector[Row] =
     parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector
@@ -849,20 +850,23 @@ private[scarlet] object PhysicalPlanner:
     PlanNarrow.classify(source).contains(PhysicalOp.Kind.Pairs) || nullablePairWitness(source)
 
   private def nullablePairWitness(source: Plan.Source[?]): Boolean =
-    val values = source.partitions.iterator.flatMap(_.data.iterator)
-    source.descriptor match
-      case Plan.SourceDescriptor.Unknown =>
-        values.nextOption().exists(IntPairCells.isNullablePair)
-      case Plan.SourceDescriptor.Pairs =>
-        values.nextOption() match
-          case None => false
-          case Some(first) =>
-            IntPairCells.isNullablePair(first) && values.forall(IntPairCells.isNullablePair)
-      case Plan.SourceDescriptor.Ints | Plan.SourceDescriptor.Longs |
-          Plan.SourceDescriptor.Doubles | Plan.SourceDescriptor.Bools |
-          Plan.SourceDescriptor.Strings | Plan.SourceDescriptor.LongPairs |
-          Plan.SourceDescriptor.Float32s | Plan.SourceDescriptor.Columns =>
-        false
+    source.partitions match
+      case _: StreamedPartitions => false
+      case _ =>
+        val values = source.partitions.iterator.flatMap(_.data.iterator)
+        source.descriptor match
+          case Plan.SourceDescriptor.Unknown =>
+            values.nextOption().exists(IntPairCells.isNullablePair)
+          case Plan.SourceDescriptor.Pairs =>
+            values.nextOption() match
+              case None => false
+              case Some(first) =>
+                IntPairCells.isNullablePair(first) && values.forall(IntPairCells.isNullablePair)
+          case Plan.SourceDescriptor.Ints | Plan.SourceDescriptor.Longs |
+              Plan.SourceDescriptor.Doubles | Plan.SourceDescriptor.Bools |
+              Plan.SourceDescriptor.Strings | Plan.SourceDescriptor.LongPairs |
+              Plan.SourceDescriptor.Float32s | Plan.SourceDescriptor.Columns =>
+            false
 
   private[execution] def accepted(
       plan: Plan[?],

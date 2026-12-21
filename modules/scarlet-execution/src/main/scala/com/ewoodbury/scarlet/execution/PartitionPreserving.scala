@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.StreamedPartitions
+
 /**
  * How many partitions a narrow plan keeps from its scan.
  *
@@ -10,6 +12,7 @@ package com.ewoodbury.scarlet.execution
 private[execution] object PartitionPreserving:
 
   def of(op: PhysicalOp): Option[Int] = op match
+    case PhysicalOp.Scan(_, _: StreamedPartitions) => None
     case PhysicalOp.Scan(_, partitions) => Some(partitions.length)
     case PhysicalOp.Filter(child, _, _) => of(child)
     case PhysicalOp.Project(child, _) => of(child)
