@@ -500,12 +500,12 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
   "right and full outer joins" should "be refused by name" in {
     refused(
       "select l.lid from l right join r on l.k = r.k",
-      "Join is not supported",
+      "JOIN is not supported",
       int32.tables,
     )
     refused(
       "select l.lid from l full outer join r on l.k = r.k",
-      "Join is not supported",
+      "JOIN is not supported",
       int32.tables,
     )
   }

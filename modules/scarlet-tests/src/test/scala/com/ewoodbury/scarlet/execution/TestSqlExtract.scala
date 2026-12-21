@@ -148,7 +148,7 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "extract decade" should "name the node" in {
-    refused("select extract(decade from ts) from stamps", "ExtractExpression", stamps)
+    refused("select extract(decade from ts) from stamps", "EXTRACT", stamps)
   }
 
   private def calendar: Map[String, Dataset[Row]] =

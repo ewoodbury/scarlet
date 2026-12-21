@@ -81,7 +81,7 @@ class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureC
         tables,
       )
     }
-    failed.getMessage should include("Join")
+    failed.getMessage should include("JOIN")
   }
 
   /** Columnar and row. The statement's order is the assertion. */

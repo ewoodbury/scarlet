@@ -175,18 +175,18 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a searched case" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named("select case when id = 1 then 1 end from tiny", table, "CaseExpression")
-    named("select case id when 1 then 1 end from tiny", table, "CaseExpression")
+    named("select case when id = 1 then 1 end from tiny", table, "CASE")
+    named("select case id when 1 then 1 end from tiny", table, "CASE")
     named(
       "select case when id = 1 then id else n end from t",
       Map("t" -> mixedArms()),
-      "CaseExpression",
+      "CASE",
     )
   }
 
   "an in-list" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named("select count(*) from tiny where id not in (1)", table, "InExpression")
+    named("select count(*) from tiny where id not in (1)", table, "IN")
     named("select count(*) from tiny where id in (1, 'a')", table, "a is not an int")
   }
 

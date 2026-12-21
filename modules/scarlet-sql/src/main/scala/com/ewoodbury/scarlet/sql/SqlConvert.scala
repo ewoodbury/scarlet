@@ -74,16 +74,33 @@ import com.ewoodbury.scarlet.core.*
  * BY / ORDER BY append a running aggregate: the whole partition when there is no ORDER BY,
  * otherwise RANGE unbounded preceding to the current row, with peers included. A named window
  * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window
- * function names the node. Anything else names its node. Joins live in SqlFrom, filters in
- * SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * function names the SQL construct. Anything else names its SQL construct. Joins live in SqlFrom,
+ * filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in
+ * SqlFinish.
  */
 private object SqlConvert:
 
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
-    SqlSubstring.parse(statement) match
-      case plain: PlainSelect => convert(plain, tables, explainOnly = false)
-      case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
-      case other => unsupported(other)
+    dispatch(SqlSubstring.parse(statement), tables, explainOnly = false)
+
+  /** Converts a statement that was already parsed. Does not call the parser. */
+  private[sql] def runParsed(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+  ): QueryResult =
+    dispatch(parsed, tables, explainOnly = false)
+
+  private def dispatch(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+      explainOnly: Boolean,
+  ): QueryResult =
+    parsed.synchronized {
+      parsed match
+        case plain: PlainSelect => convert(plain, tables, explainOnly)
+        case set: SetOperationList => SqlUnion(set, tables, explainOnly)
+        case other => unsupported(other)
+    }
 
   /**
    * The rows `explain` describes for a statement: the same conversion with the scalar branches
@@ -94,10 +111,14 @@ private object SqlConvert:
       statement: String,
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
-    val result = SqlSubstring.parse(statement) match
-      case plain: PlainSelect => convert(plain, tables, explainOnly = true)
-      case set: SetOperationList => SqlUnion(set, tables, explainOnly = true)
-      case other => unsupported(other)
+    explainParsed(SqlSubstring.parse(statement), tables)
+
+  /** The rows `explain` describes for a statement that was already parsed. */
+  private[sql] def explainParsed(
+      parsed: net.sf.jsqlparser.statement.Statement,
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
+    val result = dispatch(parsed, tables, explainOnly = true)
     SqlBind(result) match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(_, _) =>
@@ -756,7 +777,7 @@ private object SqlConvert:
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in this position")
       case _ =>
-        throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
+        throw ScarletFailure.unsupported(s"${SqlFault.phrase(node)} is not supported")
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:

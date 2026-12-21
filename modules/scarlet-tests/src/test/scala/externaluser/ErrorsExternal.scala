@@ -58,7 +58,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     thrown shouldBe a[ScarletUnsupportedException]
     thrown shouldBe a[ScarletUnsupportedFailure]
     thrown shouldBe a[NonRetryable]
-    thrown.getMessage shouldBe "Delete is not supported"
+    thrown.getMessage shouldBe "DELETE is not supported"
   }
 
   test("a missing column is a user error, not an unsupported request") {

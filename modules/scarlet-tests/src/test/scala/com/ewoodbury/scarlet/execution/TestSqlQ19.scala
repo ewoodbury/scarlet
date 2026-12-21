@@ -22,7 +22,7 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(split, tables)
     }
-    failed.getMessage should include("Join")
+    failed.getMessage should include("JOIN")
   }
 
   private def value(text: String): Long =

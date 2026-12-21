@@ -110,7 +110,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a frame on a ranking window" should "name the node" in {
     refused(
       "select k, row_number() over (order by k rows between unbounded preceding and current row) as rn from sales",
-      "AnalyticExpression",
+      "a window function",
       sales,
     )
   }
@@ -143,7 +143,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "an unknown named window" should "name the node" in {
-    refused("select k, row_number() over w as rn from sales", "AnalyticExpression", sales)
+    refused("select k, row_number() over w as rn from sales", "a window function", sales)
   }
 
   "a named window with extra clauses" should "name the node" in {
@@ -155,7 +155,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "rank without order" should "name the node" in {
-    refused("select k, rank() over () as rk from sales", "AnalyticExpression", sales)
+    refused("select k, rank() over () as rk from sales", "a window function", sales)
   }
 
   "a running sum" should "include peers with the same order key" in {
@@ -383,7 +383,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a RANGE offset on two keys" should "name the node" in {
     refused(
       "select k, sum(q) over (order by k, q range between 1 preceding and current row) as total from sales",
-      "AnalyticExpression",
+      "a window function",
       sales,
     )
   }
@@ -391,7 +391,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a RANGE offset on a string key" should "name the node" in {
     refused(
       "select grp, sum(k) over (order by grp range between 1 preceding and current row) as total from grouped",
-      "AnalyticExpression",
+      "a window function",
       grouped,
     )
   }
@@ -549,7 +549,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "ignore nulls on sum" should "name the node" in {
     refused(
       "select k, sum(q ignore nulls) over (order by k) as total from sales",
-      "AnalyticExpression",
+      "a window function",
       sales,
     )
   }
@@ -557,7 +557,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a frame on lag" should "name the node" in {
     refused(
       "select k, lag(q) over (order by k rows between unbounded preceding and current row) as prev from sales",
-      "AnalyticExpression",
+      "a window function",
       sales,
     )
   }
@@ -565,7 +565,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a non-literal lag offset" should "name the node" in {
     refused(
       "select k, lag(q, k) over (order by k) as prev from sales",
-      "AnalyticExpression",
+      "a window function",
       sales,
     )
   }

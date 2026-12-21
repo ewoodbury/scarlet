@@ -78,7 +78,11 @@ class TestSqlMatchTables extends SqlStringFixture:
       "contains of Int32 is not supported",
       containsHaystacks,
     )
-    refused("select contains(w) from haystacks", "Function is not supported", containsHaystacks)
+    refused(
+      "select contains(w) from haystacks",
+      "that function is not supported",
+      containsHaystacks,
+    )
   }
 
   private def containsHaystacks: Map[String, Dataset[Row]] =
@@ -285,9 +289,13 @@ class TestSqlMatchTables extends SqlStringFixture:
       "ends_with of Int32 is not supported",
       startsAffixes,
     )
-    refused("select starts_with(w) from affixes", "Function is not supported", startsAffixes)
-    refused("select startswith(w, p) from affixes", "Function is not supported", startsAffixes)
-    refused("select endswith(w, f) from affixes", "Function is not supported", startsAffixes)
+    refused("select starts_with(w) from affixes", "that function is not supported", startsAffixes)
+    refused(
+      "select startswith(w, p) from affixes",
+      "that function is not supported",
+      startsAffixes,
+    )
+    refused("select endswith(w, f) from affixes", "that function is not supported", startsAffixes)
   }
 
   private def startsAffixes: Map[String, Dataset[Row]] =
@@ -353,15 +361,15 @@ class TestSqlMatchTables extends SqlStringFixture:
   }
 
   "position a bad argument" should "name the kind or the function" in {
-    refused("select position(n, w) from finds", "Function is not supported", positionFinds)
+    refused("select position(n, w) from finds", "that function is not supported", positionFinds)
     refused(
       "select position(k in w) from finds",
       "position of Int32 is not supported",
       positionFinds,
     )
     refused("select strpos(w, k) from finds", "strpos of Int32 is not supported", positionFinds)
-    refused("select instr(w) from finds", "Function is not supported", positionFinds)
-    refused("select locate(n, w) from finds", "Function is not supported", positionFinds)
+    refused("select instr(w) from finds", "that function is not supported", positionFinds)
+    refused("select locate(n, w) from finds", "that function is not supported", positionFinds)
   }
 
   private def positionFinds: Map[String, Dataset[Row]] =

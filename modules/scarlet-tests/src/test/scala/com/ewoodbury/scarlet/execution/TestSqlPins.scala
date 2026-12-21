@@ -268,7 +268,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select id + interval '1' month from tiny", Map("tiny" -> tiny()))
     }
-    thrown.getMessage should include("IntervalExpression")
+    thrown.getMessage should include("an interval")
   }
 
   "dated hits" should "place 1984 EventDate values in July 2013" in {
@@ -475,14 +475,14 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select *, id from tiny", Map("tiny" -> tiny()))
     }
-    thrown.getMessage should include("AllColumns")
+    thrown.getMessage should include("a star")
   }
 
   "a qualified star" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select nope.* from tiny", Map("tiny" -> tiny()))
     }
-    thrown.getMessage should include("AllTableColumns")
+    thrown.getMessage should include("a qualified star")
   }
 
   private def counted(sql: String, tables: Map[String, Dataset[Row]]): Long =

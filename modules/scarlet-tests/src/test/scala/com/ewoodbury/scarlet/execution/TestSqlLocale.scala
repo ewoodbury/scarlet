@@ -31,7 +31,7 @@ class TestSqlLocale extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   it should "handle FETCH FIRST ... ROWS ONLY and reject WITH TIES" in {
     withTurkishLocale {
       same("SELECT id FROM ids ORDER BY id FETCH FIRST 3 ROWS ONLY", ints(1, 2, 3))
-      refused("SELECT id FROM ids ORDER BY id FETCH FIRST 3 ROWS WITH TIES", "Fetch", tables)
+      refused("SELECT id FROM ids ORDER BY id FETCH FIRST 3 ROWS WITH TIES", "FETCH", tables)
     }
   }
 

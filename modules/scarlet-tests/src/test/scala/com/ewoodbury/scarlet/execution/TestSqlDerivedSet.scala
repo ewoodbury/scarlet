@@ -146,7 +146,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "a derived set operation without an alias" should "name the node" in {
     refused(
       "select id from (select id from dups except select id from others) where id > 1",
-      "ParenthesedSelect",
+      "a parenthesized query",
       tables,
     )
   }
@@ -190,7 +190,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "a lateral values list" should "name the node" in {
     refused(
       "select * from lateral (values (1)) t",
-      "LateralSubSelect",
+      "LATERAL",
       tables,
     )
   }
@@ -198,7 +198,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "a pivot" should "name the node" in {
     refused(
       "select * from dups pivot (count(id) for id in (1, 2)) p",
-      "Pivot",
+      "PIVOT",
       tables,
     )
   }

@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql as ScalaSql, SqlParam}
  * overload runs the statement and any row actions on the returned [[QueryResult]] under the
  * engine's conf and runtime without touching the process globals.
  *
- * A statement outside the closed set throws, and the message names the node. See
+ * A statement outside the closed set throws, and the message names the SQL construct. See
  * `docs/SQL-REFERENCE.md` for the supported grammar.
  */
 object Sql:
@@ -152,6 +152,12 @@ object Sql:
     catch
       case _: ArithmeticException =>
         throw ScarletFailure.user("a timestamp parameter does not fit")
+
+  private[sql] def scalaTables(
+      tables: java.util.Map[String, Table],
+  ): Map[String, Dataset[Row]] = toScala(tables)
+
+  private[sql] def scalaParams(params: java.util.List[?]): Seq[SqlParam] = decodeAll(params)
 
   private def toScala(
       tables: java.util.Map[String, Table],

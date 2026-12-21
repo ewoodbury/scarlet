@@ -452,17 +452,17 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   it should "refuse a number beside a temporal kind and a malformed string" in {
     refused(
       "select k, cast(k as date) as d from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       "select k, cast(d as int) as d from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       "select k, cast(k as timestamp) as ts from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(

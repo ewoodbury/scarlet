@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.javaapi;
 
+import com.ewoodbury.scarlet.javaapi.sql.Engine;
+import com.ewoodbury.scarlet.javaapi.sql.PreparedQuery;
 import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
 import com.ewoodbury.scarlet.javaapi.sql.Sql;
 
@@ -242,6 +244,77 @@ public final class JavaApiInteropTest {
             check(!pool.isShutdown(), "a borrowed pool keeps running after close");
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    /**
+     * Prepares one statement, binds two parameter lists, explains it, and refuses empty SQL, mixed
+     * placeholders, and a delete without naming a parser class.
+     */
+    public static void preparedSqlBindsWithoutReparsing() {
+        Table orders = Table.builder()
+                .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
+                .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
+                .build();
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("orders", orders);
+
+        Engine engine = Engine.create(2);
+        try {
+            PreparedQuery prepared = engine.prepare(
+                    "select customer, amount from orders where amount > ? order by amount");
+            QueryResult above20 = prepared.run(tables, java.util.List.of(20L));
+            Row[] rows = above20.rows();
+            checkEquals(3, rows.length, "amount above 20");
+            checkEquals("a", rows[0].values()[0], "first customer above 20");
+            checkEquals(Long.valueOf(30L), rows[0].values()[1], "first amount above 20");
+            QueryResult above40 = prepared.run(tables, java.util.List.of(40L));
+            checkEquals(1, above40.rows().length, "amount above 40");
+
+            String plan = prepared.explain(tables, java.util.List.of(20L));
+            check(!plan.isEmpty(), "prepared explain");
+
+            try {
+                engine.prepare("");
+                throw new AssertionError("expected an empty statement");
+            } catch (IllegalArgumentException failed) {
+                checkEquals("requirement failed: sql must not be empty", failed.getMessage(),
+                        "empty prepare");
+            }
+            try {
+                engine.prepare("select customer from orders where customer = ? and amount = ?1");
+                throw new AssertionError("expected mixed placeholders");
+            } catch (IllegalArgumentException failed) {
+                checkEquals("a sql statement cannot mix ? and ?n parameters", failed.getMessage(),
+                        "mixed placeholders");
+            }
+            PreparedQuery deleted = engine.prepare("delete from orders");
+            try {
+                deleted.run(tables);
+                throw new AssertionError("expected delete to be refused");
+            } catch (IllegalArgumentException failed) {
+                checkEquals("DELETE is not supported", failed.getMessage(), "delete message");
+                check(!failed.getMessage().contains("Delete"), "delete hides the parser class");
+                check(!failed.getMessage().contains("PlainSelect"), "delete hides PlainSelect");
+            }
+            try {
+                engine.prepare("this is not sql");
+                throw new AssertionError("expected a syntax error");
+            } catch (IllegalArgumentException failed) {
+                check(!failed.getMessage().contains("PlainSelect"), "syntax error hides PlainSelect");
+                check(!failed.getMessage().isEmpty(), "syntax error has a message");
+            }
+
+            PreparedQuery all = engine.prepare("select customer from orders");
+            QueryOptions tight = QueryOptions.builder().maxResultRows(1L).build();
+            try {
+                all.run(tables, tight).rows();
+                throw new AssertionError("expected a result row limit");
+            } catch (IllegalArgumentException failed) {
+                check(failed.getMessage().contains("result row limit exceeded"), "row limit");
+            }
+        } finally {
+            engine.close();
         }
     }
 

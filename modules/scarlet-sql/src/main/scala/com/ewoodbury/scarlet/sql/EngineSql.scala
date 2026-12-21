@@ -10,6 +10,10 @@ import com.ewoodbury.scarlet.core.{QueryOptions, Row}
  */
 extension (engine: ScarletEngine)
 
+  /** Parses `statement` once. Later runs stay on this engine and do not parse again. */
+  def prepare(statement: String): PreparedQuery =
+    PreparedQuery.prepare(engine, statement)
+
   /** Runs `statement` over `tables` under this engine's conf and runtime. */
   def sql(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     Sql.run(engine, statement, tables)

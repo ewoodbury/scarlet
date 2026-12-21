@@ -377,7 +377,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     unsupportedError(
       "select id from items limit ?",
       Seq(SqlParam.Int(Long.MaxValue)),
-      "Limit is not supported",
+      "LIMIT is not supported",
     )
   }
 
@@ -467,7 +467,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     unsupportedError(
       "select id, coalesce(?, ?) as x from items where id = 1",
       Seq(SqlParam.Null, SqlParam.Null),
-      "Function is not supported",
+      "that function is not supported",
     )
   }
 

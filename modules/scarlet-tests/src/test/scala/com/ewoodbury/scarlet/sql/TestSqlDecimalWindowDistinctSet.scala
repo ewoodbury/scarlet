@@ -324,12 +324,12 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
     fixtures.foreach { f =>
       refused(
         "select id, min(v) over (partition by grp) from d",
-        "AnalyticExpression",
+        "a window function",
         f.tables,
       )
       refused(
         "select id, max(v) over (partition by grp) from d",
-        "AnalyticExpression",
+        "a window function",
         f.tables,
       )
     }
