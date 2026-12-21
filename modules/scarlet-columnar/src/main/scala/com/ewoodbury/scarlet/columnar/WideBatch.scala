@@ -162,7 +162,7 @@ private[scarlet] object WideBatch:
     while (row < length) {
       if (column.isPresent(row)) then
         val value = column.values(row)
-        System.arraycopy(value.toArray, 0, bytes, write, value.length)
+        value.copyInto(bytes, write)
         write += value.length
       row += 1
     }

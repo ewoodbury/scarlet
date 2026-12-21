@@ -16,6 +16,10 @@ final class BinaryBytes private (private val store: Array[Byte]):
   /** A fresh copy of the stored bytes. */
   def toArray: Array[Byte] = store.clone()
 
+  /** Copies the stored bytes into `destination` at `offset` without an intermediate array. */
+  private[scarlet] def copyInto(destination: Array[Byte], offset: Int): Unit =
+    System.arraycopy(store, 0, destination, offset, store.length)
+
   override def equals(other: Any): Boolean = other match
     case that: BinaryBytes => java.util.Arrays.equals(store, that.store)
     case _ => false

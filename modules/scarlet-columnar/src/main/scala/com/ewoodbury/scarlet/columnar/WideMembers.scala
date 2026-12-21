@@ -61,7 +61,7 @@ private[scarlet] object WideMembers:
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def filterFloat(batch: ColumnBatch, ordinal: Int, predicate: Float => Boolean): ColumnBatch =
-    val column = float32(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val column = typed[Float32Column](ColumnKernel.columnAt(batch, ordinal), ordinal, "Float32")
     val length = column.length
     val in = column.values
     val words = column.validity.words
@@ -89,7 +89,7 @@ private[scarlet] object WideMembers:
 
   /** Keeps rows whose date passes `predicate`. A null does not, and is not passed in. */
   def filterDate(batch: ColumnBatch, ordinal: Int, predicate: Int => Boolean): ColumnBatch =
-    val column = dateOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val column = typed[DateColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Date")
     keepInts(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         DateColumn.of(values, Validity.prefixValid(column.length, count), count)
@@ -101,7 +101,8 @@ private[scarlet] object WideMembers:
       ordinal: Int,
       predicate: Long => Boolean,
   ): ColumnBatch =
-    val column = timestampOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val column =
+      typed[TimestampColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Timestamp")
     keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         TimestampColumn.of(values, Validity.prefixValid(column.length, count), count)
@@ -109,7 +110,7 @@ private[scarlet] object WideMembers:
 
   /** Keeps rows whose time passes `predicate`. A null does not, and is not passed in. */
   def filterTime(batch: ColumnBatch, ordinal: Int, predicate: Long => Boolean): ColumnBatch =
-    val column = timeOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val column = typed[TimeColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Time")
     keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         TimeColumn.of(values, Validity.prefixValid(column.length, count), count)
@@ -119,53 +120,57 @@ private[scarlet] object WideMembers:
    * Keeps rows whose binary passes `predicate`. A null does not, and is not passed in. Each
    * present row's bytes are copied once, and the predicate owns the copy.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def filterBinary(
       batch: ColumnBatch,
       ordinal: Int,
       predicate: BinaryBytes => Boolean,
   ): ColumnBatch =
-    val column = binaryOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    val length = column.length
-    val words = column.validity.words
-    val selection = new Array[Int](length)
-    var count = 0
-    var row = 0
-    while (row < length) {
-      if (Validity.isSet(words, row)) then
-        val value = BinaryBytes.ofStored(column.value(row))
-        if (predicate(value)) then
-          selection(count) = row
-          count += 1
-      row += 1
-    }
-    val filtered = BinaryColumn.gather(column, selection, count, length)
-    replace(batch, ordinal, filtered, selection, count, length)
+    val column = typed[BinaryColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Binary")
+    keepBySelection(
+      batch,
+      ordinal,
+      column.validity,
+      column.length,
+      row => predicate(BinaryBytes.ofStored(column.value(row))),
+    )((selection, count) => BinaryColumn.gather(column, selection, count, column.length))
 
   /**
    * Keeps rows whose uuid passes `predicate`. A null does not, and is not passed in. The predicate
    * receives the two longs of the row.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def filterUuid(
       batch: ColumnBatch,
       ordinal: Int,
       predicate: (Long, Long) => Boolean,
   ): ColumnBatch =
-    val column = uuidOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    val length = column.length
-    val words = column.validity.words
+    val column = typed[UuidColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Uuid")
+    keepBySelection(
+      batch,
+      ordinal,
+      column.validity,
+      column.length,
+      row => predicate(column.msbs(row), column.lssbs(row)),
+    )((selection, count) => UuidColumn.gather(column, selection, count, column.length))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def keepBySelection(
+      batch: ColumnBatch,
+      ordinal: Int,
+      validity: Validity,
+      length: Int,
+      accept: Int => Boolean,
+  )(build: (Array[Int], Int) => Column): ColumnBatch =
+    val words = validity.words
     val selection = new Array[Int](length)
     var count = 0
     var row = 0
     while (row < length) {
-      if (Validity.isSet(words, row)) then
-        if (predicate(column.msbs(row), column.lssbs(row))) then
-          selection(count) = row
-          count += 1
+      if (Validity.isSet(words, row) && accept(row)) then
+        selection(count) = row
+        count += 1
       row += 1
     }
-    val filtered = UuidColumn.gather(column, selection, count, length)
+    val filtered = build(selection, count)
     replace(batch, ordinal, filtered, selection, count, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -236,44 +241,15 @@ private[scarlet] object WideMembers:
       }
       new ColumnBatch(batch.schema, columns, count)
 
-  private def dateOf(column: Column, ordinal: Int): DateColumn = column match
-    case values: DateColumn => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Date",
-      )
-
-  private def timestampOf(column: Column, ordinal: Int): TimestampColumn = column match
-    case values: TimestampColumn => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Timestamp",
-      )
-
-  private def timeOf(column: Column, ordinal: Int): TimeColumn = column match
-    case values: TimeColumn => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Time",
-      )
-
-  private def binaryOf(column: Column, ordinal: Int): BinaryColumn = column match
-    case values: BinaryColumn => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Binary",
-      )
-
-  private def uuidOf(column: Column, ordinal: Int): UuidColumn = column match
-    case values: UuidColumn => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Uuid",
-      )
-
-  private def float32(column: Column, ordinal: Int): Float32Column = column match
-    case values: Float32Column => values
-    case other =>
-      throw new IllegalArgumentException(
-        s"column $ordinal is ${other.logicalType}, expected Float32",
+  private def typed[A <: Column](
+      column: Column,
+      ordinal: Int,
+      expected: String,
+  )(using tag: scala.reflect.ClassTag[A]): A =
+    tag
+      .unapply(column)
+      .getOrElse(
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${column.logicalType}, expected $expected",
+        ),
       )

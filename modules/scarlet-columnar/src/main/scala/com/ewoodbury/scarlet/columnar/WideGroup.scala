@@ -8,8 +8,9 @@ import scala.reflect.ClassTag
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Groups one int, long, or string column. A numeric measure emits count, sum, min, and max. A
- * string measure emits count, min, and max, and has no sum. `textMin` appends one more string min.
+ * Groups one int, long, string, date, timestamp, or time key. A numeric measure emits count, sum,
+ * min, and max. A string measure emits count, min, and max, and has no sum. `textMin` appends one
+ * more string min.
  *
  * One pass over each batch. A null key is dropped. A null measure increments count and does not
  * change sum, min, or max. A key whose measures are all null still emits a row, with those
@@ -65,35 +66,25 @@ private[scarlet] object WideGroup:
       else if temporalMeasure then Vector((0, 2), (0, 3))
       else Vector.empty[(Int, Int)]
     val measureKind = fieldKind(fields, measure)
-    if (measureKind == ColumnKind.Binary || measureKind == ColumnKind.Uuid) then
-      // Binary and uuid measures emit count only: the classic bundle is the keys and the group
-      // row count, with an optional distinct count appended.
-      val counted = WideGroupList.aggregate(batches, fields, key +: key2.toVector, Vector.empty)
-      distinct match
-        case None => (out, counted._2)
-        case Some(ordinal) =>
-          val full =
-            WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
-              throw new IllegalArgumentException(
-                s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
-              )
-            }
-          (full, WideDistinct.attach(counted._2, batches, fields, key, key2, ordinal))
-    else
-      val built =
+    // Binary and uuid measures emit count only: the classic bundle is the keys and the group row
+    // count, with an optional distinct count appended.
+    val counted =
+      if (measureKind == ColumnKind.Binary || measureKind == ColumnKind.Uuid) then
+        (out, WideGroupList.aggregate(batches, fields, key +: key2.toVector, Vector.empty)._2)
+      else
         (
           out,
           table(batches, fields, key +: key2.toVector, Vector(measure) ++ textMin, false, picks),
         )
-      distinct.fold(built) { ordinal =>
-        val full =
-          WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
-            throw new IllegalArgumentException(
-              s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
-            )
-          }
-        (full, WideDistinct.attach(built._2, batches, fields, key, key2, ordinal))
-      }
+    distinct.fold(counted) { ordinal =>
+      val full =
+        WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
+          throw new IllegalArgumentException(
+            s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
+          )
+        }
+      (full, WideDistinct.attach(counted._2, batches, fields, key, key2, ordinal))
+    }
 
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)

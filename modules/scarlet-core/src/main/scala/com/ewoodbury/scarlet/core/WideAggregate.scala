@@ -11,7 +11,7 @@ package com.ewoodbury.scarlet.core
  * strings compare with JVM `compareTo`. `textMin` appends the min of one other string column after
  * max. A bool measure is not in this set. A null key is dropped. A null measure is counted and is
  * not a sum, min, or max. A binary or uuid measure emits count only. `distinct` appends one long
- * column when that source column is an int, a long, or a string.
+ * column when that source column is an int, a long, a string, a date, a timestamp, or a time.
  */
 private[scarlet] object WideAggregate:
 
