@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -179,6 +180,83 @@ public final class FacadeV2Test {
         check(refused, "a scalar has no row stream");
     }
 
+    /**
+     * Projection and limit are forwarded, and the limit is enforced while pulling even when the
+     * source ignores it. A limit past one batch still stops before the rest of the source.
+     */
+    public static void projectionAndLimit() {
+        Probe limited = new Probe(10_000);
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("people", Table.from(limited));
+        Row[] rows = Sql.run("select name from people limit 3", tables).rows();
+        checkEquals(3, rows.length, "limited rows");
+        checkEquals("n0", rows[0].values()[0], "first limited name");
+        checkEquals("n2", rows[2].values()[0], "third limited name");
+        checkEquals(1, limited.reads, "one limited scan");
+        check(limited.projection != null, "projection forwarded");
+        checkEquals(1, limited.projection.length, "one projected column");
+        checkEquals("name", limited.projection[0], "projected name");
+        checkEquals(Long.valueOf(3L), limited.limit, "limit forwarded");
+        checkEquals(3, limited.pulls, "did not read past the limit");
+
+        Probe across = new Probe(10_000);
+        tables = new HashMap<>();
+        tables.put("people", Table.from(across));
+        Row[] more = Sql.run("select name from people limit 4097", tables).rows();
+        checkEquals(4097, more.length, "rows across a batch");
+        checkEquals("n4096", more[4096].values()[0], "name past the first batch");
+        checkEquals(4097, across.pulls, "stopped one row past a full batch");
+        checkEquals(Long.valueOf(4097L), across.limit, "batch-boundary limit forwarded");
+    }
+
+    /** An AutoCloseable iterator is closed when the scan finishes, stops early, or fails. */
+    public static void closesIterator() {
+        Probe finished = new Probe(4101);
+        Row[] rows = collect(Table.from(finished));
+        checkEquals(4101, rows.length, "rows across batches");
+        checkEquals(Integer.valueOf(4100), rows[4100].values()[0], "last id");
+        checkEquals("n4100", rows[4100].values()[1], "last name");
+        checkEquals(4101, finished.pulls, "finished scan pulled every row");
+        checkEquals(1, finished.closes, "finished scan closed the iterator");
+
+        Probe early = new Probe(10_000);
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("people", Table.from(early));
+        Row[] stopped = Sql.run("select name from people limit 2", tables).rows();
+        checkEquals(2, stopped.length, "early rows");
+        checkEquals(2, early.pulls, "early scan stopped pulling");
+        checkEquals(1, early.closes, "early scan closed the iterator");
+
+        Probe broken = new Probe(10);
+        broken.failAt = 1;
+        tables = new HashMap<>();
+        tables.put("people", Table.from(broken));
+        boolean failed = false;
+        try {
+            Sql.run("select name from people", tables).rows();
+        } catch (RuntimeException error) {
+            failed = mentionsBoom(error);
+        }
+        check(failed, "a failing source fails the scan");
+        checkEquals(1, broken.closes, "a failing scan closed the iterator");
+    }
+
+    /** stream().limit(1) yields one row and closes the source iterator with the stream. */
+    public static void streamClosesEarly() {
+        Probe source = new Probe(8);
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("people", Table.from(source));
+        QueryResult result = Sql.run("select name from people", tables);
+        try (Stream<Row> rows = result.stream().limit(1)) {
+            Row row = rows.findFirst().orElseThrow();
+            checkEquals("n0", row.values()[0], "first streamed name");
+        }
+        checkEquals(1, source.closes, "closing the stream closed the iterator");
+        try (Stream<Row> again = result.stream().limit(1)) {
+            checkEquals(1L, again.count(), "a second early stream still yields one row");
+        }
+    }
+
     /** Measured actions return the value and a query id, and a listener observes the run. */
     public static void measuredAndListener() {
         Table people = Table.builder().int32("id", new int[] {1, 2, 3}).build();
@@ -229,6 +307,17 @@ public final class FacadeV2Test {
         }
     }
 
+    private static boolean mentionsBoom(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (String.valueOf(current.getMessage()).contains("boom")) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
     private static void checkEquals(Object expected, Object found, String message) {
         if (expected == null ? found != null : !expected.equals(found)) {
             throw new AssertionError(message + ": expected " + expected + " but found " + found);
@@ -264,6 +353,73 @@ public final class FacadeV2Test {
                 projected[row] = cells;
             }
             return Arrays.asList(projected).iterator();
+        }
+    }
+
+    /**
+     * Rows {@code n0}..{@code n(rows-1)}. Ignores the limit hint. Counts pulls and closes when the
+     * iterator is {@code AutoCloseable}.
+     */
+    private static final class Probe extends TableSource {
+
+        private final int rows;
+        private int reads;
+        private int pulls;
+        private int closes;
+        private int failAt = -1;
+        private String[] projection;
+        private Long limit;
+
+        private Probe(int rows) {
+            this.rows = rows;
+        }
+
+        @Override
+        public Columns columns() {
+            return Columns.builder().int32("id").utf8("name").build();
+        }
+
+        @Override
+        public Iterator<Object[]> read(String[] projection, Long limit) {
+            reads += 1;
+            this.projection = projection == null ? null : projection.clone();
+            this.limit = limit;
+            return new Gate();
+        }
+
+        /** Yields every row, then records one close. */
+        private final class Gate implements Iterator<Object[]>, AutoCloseable {
+
+            private int index;
+
+            @Override
+            public boolean hasNext() {
+                return index < rows;
+            }
+
+            @Override
+            public Object[] next() {
+                if (index >= rows) {
+                    throw new NoSuchElementException("probe is exhausted");
+                }
+                if (failAt >= 0 && index == failAt) {
+                    throw new IllegalStateException("boom");
+                }
+                int id = index;
+                index += 1;
+                pulls += 1;
+                String[] names = projection == null ? new String[] {"id", "name"} : projection;
+                Object[] cells = new Object[names.length];
+                for (int column = 0; column < names.length; column++) {
+                    cells[column] = "name".equals(names[column]) ? "n" + id : Integer.valueOf(id);
+                }
+                return cells;
+            }
+
+            @Override
+            public void close() {
+                closes += 1;
+            }
         }
     }
 

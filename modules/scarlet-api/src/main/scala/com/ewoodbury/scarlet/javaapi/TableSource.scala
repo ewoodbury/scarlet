@@ -1,5 +1,9 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
+
+import scala.util.control.NonFatal
+
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 
@@ -9,8 +13,10 @@ import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
  * Subclass it, name the columns with [[columns]], and return boxed rows from [[read]]. Register
  * the subclass with [[Table.from]]. A scan runs when an action runs. `projection` is null when
  * every column is read, and otherwise the names in the order to return. `limit` is null when there
- * is no hint; a source may ignore it. Each row is one `Object[]` of cells in that column order,
- * and a null cell is Java null. The engine closes the scan.
+ * is no hint; a source may ignore it. The adapter still stops after that many rows, and it pulls
+ * the next batch only when the engine asks. Each row is one `Object[]` of cells in that column
+ * order, and a null cell is Java null. The engine closes the scan. An `AutoCloseable` iterator is
+ * closed with the cursor, including when the scan stops early or fails.
  */
 abstract class TableSource:
 
@@ -55,7 +61,7 @@ private[javaapi] object TableSources:
       val names = if projection.isEmpty then null else selected.map(_.name).toArray
       val iterator = source.read(names, hinted)
       if iterator == null then throw new IllegalArgumentException("a table scan must not be null")
-      cursor(selected, take(iterator, limit))
+      new BatchCursor(selected, iterator, limit)
 
   private def pick(fields: Vector[ColumnField], names: Seq[String]): Vector[ColumnField] =
     val listed = names.toVector
@@ -67,50 +73,119 @@ private[javaapi] object TableSources:
         .getOrElse(throw new IllegalArgumentException(s"column $name is not in the table"))
     }
 
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def take(
+  /** Rows pulled into one columnar batch before the engine asks for the next. */
+  private val BatchRows: Int = 4096
+
+  /**
+   * Pulls [[BatchRows]] rows at a time, stops at `limit`, and closes an `AutoCloseable` iterator
+   * when the cursor closes, the limit is reached, the iterator is exhausted, or a pull fails.
+   */
+  private final class BatchCursor(
+      fields: Vector[ColumnField],
       iterator: java.util.Iterator[Array[Object]],
       limit: Option[Long],
-  ): java.util.List[Array[Object]] =
-    val rows = new java.util.ArrayList[Array[Object]]
-    val cap = limit match
-      case Some(rows) => rows
-      case None => Long.MaxValue
-    while iterator.hasNext && rows.size().toLong < cap do
-      val row = iterator.next()
-      if row == null then throw new IllegalArgumentException("a scanned row must not be null")
-      val _ = rows.add(row)
-    rows
+  ) extends ColumnarCursor:
 
-  private def cursor(
-      fields: Vector[ColumnField],
-      rows: java.util.List[Array[Object]],
-  ): ColumnarCursor =
-    if rows.isEmpty then ColumnarCursor.of(Vector.empty)
-    else
+    private val open = new AtomicBoolean(true)
+    private val drained = new AtomicBoolean(false)
+    private val iteratorClosed = new AtomicBoolean(false)
+    private val produced = new AtomicLong(0L)
+    private val loaded = new AtomicReference[Load](Load.Idle)
+
+    private enum Load:
+      case Idle
+      case Ready(batch: ColumnarBatch)
+      case Finished
+
+    def hasNext: Boolean =
+      if !open.get() then false
+      else
+        prime()
+        loaded.get() match
+          case Load.Ready(_) => true
+          case _ => false
+
+    def next(): ColumnarBatch =
+      if !open.get() then throw new NoSuchElementException("columnar cursor is closed")
+      if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
+      loaded.get() match
+        case Load.Ready(batch) =>
+          loaded.set(Load.Idle)
+          if drained.get() then close()
+          batch
+        case _ => throw new NoSuchElementException("columnar cursor is exhausted")
+
+    def close(): Unit =
+      if open.compareAndSet(true, false) then
+        loaded.set(Load.Finished)
+        closeIterator()
+
+    private def prime(): Unit =
+      loaded.get() match
+        case Load.Idle =>
+          try loaded.set(pull())
+          catch case NonFatal(error) => fail(error)
+        case _ => ()
+
+    private def fail(error: Throwable): Nothing =
+      try close()
+      catch case NonFatal(closing) => error.addSuppressed(closing)
+      throw error
+
+    private def pull(): Load =
+      if drained.get() then
+        closeIterator()
+        Load.Finished
+      else
+        val cap = room()
+        if cap == 0 || !iterator.hasNext then finish()
+        else
+          val rows = fill(cap)
+          if rows.isEmpty then finish()
+          else
+            val batch = pack(rows)
+            if room() == 0 || !iterator.hasNext then drained.set(true)
+            if drained.get() then closeIterator()
+            Load.Ready(batch)
+
+    private def finish(): Load =
+      drained.set(true)
+      closeIterator()
+      Load.Finished
+
+    private def room(): Int =
+      val left = limit.fold(Long.MaxValue)(cap => cap - produced.get())
+      if left <= 0L then 0 else math.min(BatchRows.toLong, left).toInt
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null"))
+    private def fill(cap: Int): java.util.List[Array[Object]] =
+      val rows = new java.util.ArrayList[Array[Object]]
+      while iterator.hasNext && rows.size() < cap do
+        val row = iterator.next()
+        if row == null then throw new IllegalArgumentException("a scanned row must not be null")
+        if row.length < fields.length then
+          val index = produced.get() + rows.size().toLong
+          throw new IllegalArgumentException(
+            s"row $index has ${row.length} cells, the schema has ${fields.length}",
+          )
+        val _ = rows.add(row)
+      val _ = produced.addAndGet(rows.size().toLong)
+      rows
+
+    private def pack(rows: java.util.List[Array[Object]]): ColumnarBatch =
       val columns = fields.zipWithIndex.map { (field, ordinal) =>
-        rowsMatch(field, rows, ordinal)
         Column.ofCells(
           field,
-          Vector.tabulate(rows.size())(row => cell(field, rows.get(row)(ordinal))),
+          Vector.tabulate(rows.size())(index => cell(field, rows.get(index)(ordinal))),
         )
       }
-      ColumnarCursor.of(Vector(Column.batch(columns)))
+      Column.batch(columns)
 
-  private def rowsMatch(
-      field: ColumnField,
-      rows: java.util.List[Array[Object]],
-      ordinal: Int,
-  ): Unit =
-    def check(index: Int): Unit =
-      if index < rows.size() then
-        val row = rows.get(index)
-        if ordinal >= row.length then
-          throw new IllegalArgumentException(
-            s"row $index has ${row.length} cells, the schema has ${field.name} at $ordinal",
-          )
-        check(index + 1)
-    check(0)
+    private def closeIterator(): Unit =
+      if iteratorClosed.compareAndSet(false, true) then
+        iterator match
+          case closeable: AutoCloseable => closeable.close()
+          case _ => ()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def cell(field: ColumnField, value: Object): Cell =

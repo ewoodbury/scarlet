@@ -28,6 +28,18 @@ class TestExternalUserFacadeV2 extends AnyFunSuite:
     FacadeV2Test.rowStream()
   }
 
+  test("a TableSource scan forwards projection and limit and stops pulling") {
+    FacadeV2Test.projectionAndLimit()
+  }
+
+  test("a TableSource closes an AutoCloseable iterator when the scan ends") {
+    FacadeV2Test.closesIterator()
+  }
+
+  test("a row stream closes its cursor when the caller stops after one row") {
+    FacadeV2Test.streamClosesEarly()
+  }
+
   test("measured actions and a metrics listener observe the run") {
     FacadeV2Test.measuredAndListener()
   }
