@@ -42,9 +42,9 @@ trait ScarletUserException extends ScarletException
 trait ScarletUnsupportedException extends ScarletException
 
 /**
- * A resource limit. [[MemoryLimitExceededException]] is the public one. A spill that cannot split
- * a hot key is the same trait and is still an [[IllegalArgumentException]]; its class is
- * `private[scarlet]`.
+ * A resource limit. [[MemoryLimitExceededException]] and [[RowLimitExceededException]] are the
+ * public ones. A spill that cannot split a hot key is the same trait and is still an
+ * [[IllegalArgumentException]]; its class is `private[scarlet]`.
  *
  * Catch this, or [[IllegalArgumentException]]. Retrying it does not succeed.
  */
