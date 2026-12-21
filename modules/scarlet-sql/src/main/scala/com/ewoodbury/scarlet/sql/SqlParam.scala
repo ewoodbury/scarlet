@@ -47,24 +47,32 @@ private[sql] object SqlParams:
         case None => scoped.remove()
 
   /**
-   * Refuses a count or index mismatch, then runs `body` with `params` bound. The statement is
-   * parsed once here for the check and again by the converter.
+   * Refuses a count or index mismatch, then runs `body` with `params` bound. Parsing goes through
+   * the shared cache, so a repeated statement does not call the parser again.
    */
   def checked[A](statement: String, params: Seq[SqlParam])(body: => A): A =
-    val found = placeholders(SqlSubstring.parse(statement))
-    val bare = found.exists((_, fixed) => !fixed)
-    val indexed = found.exists((_, fixed) => fixed)
+    bind(placeholders(SqlSubstring.parse(statement)), params)(body)
+
+  /** Refuses mixed `?` / `?n` placeholders and a repeated index. */
+  def shape(slots: Vector[(Int, Boolean)]): Unit =
+    val bare = slots.exists((_, fixed) => !fixed)
+    val indexed = slots.exists((_, fixed) => fixed)
     if bare && indexed then
       throw ScarletFailure.user("a sql statement cannot mix ? and ?n parameters")
-    val indexes = found.map(_._1)
+    val indexes = slots.map(_._1)
+    if indexes.distinct.size != indexes.size then
+      throw ScarletFailure.user("a sql parameter index is repeated")
+
+  /** Checks [[shape]] and the parameter count, then runs `body` with `params` bound. */
+  def bind[A](slots: Vector[(Int, Boolean)], params: Seq[SqlParam])(body: => A): A =
+    shape(slots)
+    val indexes = slots.map(_._1)
     if indexes.size != params.size then
       throw ScarletFailure.user(s"parameter count must be ${indexes.size}, found ${params.size}")
     indexes.foreach { index =>
       if index < 1 || index > params.size then
         throw ScarletFailure.user(s"parameter index $index is outside 1 to ${params.size}")
     }
-    if indexes.distinct.size != indexes.size then
-      throw ScarletFailure.user("a sql parameter index is repeated")
     using(params)(body)
 
   /** True when `expr` is a placeholder, a signed placeholder, or a null literal. */
@@ -331,7 +339,12 @@ private[sql] object SqlParams:
     case SqlParam.Time(_) => "time"
     case SqlParam.Uuid(_, _) => "uuid"
 
-  private def placeholders(statement: Statement): Vector[(Int, Boolean)] =
+  private[sql] def placeholders(statement: Statement): Vector[(Int, Boolean)] =
+    statement.synchronized {
+      walk(statement)
+    }
+
+  private def walk(statement: Statement): Vector[(Int, Boolean)] =
     val found = new java.util.ArrayList[java.lang.Integer]()
     val fixed = new java.util.ArrayList[java.lang.Boolean]()
     val buffer = new java.lang.StringBuilder

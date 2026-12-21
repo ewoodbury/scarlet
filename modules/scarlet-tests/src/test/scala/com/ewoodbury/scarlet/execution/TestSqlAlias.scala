@@ -78,7 +78,7 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select p.partkey from part p (partkey)", parts)
     }
-    failed.getMessage should include("Alias")
+    failed.getMessage should include("an alias")
   }
 
   private def lines: Map[String, Dataset[Row]] =

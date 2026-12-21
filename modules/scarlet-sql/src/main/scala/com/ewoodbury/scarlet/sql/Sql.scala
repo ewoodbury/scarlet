@@ -42,9 +42,16 @@ object QueryResult:
  * Turns one SELECT into the wide builders.
  *
  * The parser dependency stays in this module. A statement outside the closed set throws, and the
- * message names the node.
+ * message names the SQL construct.
  */
 object Sql:
+
+  /**
+   * Parses `statement` once. Later [[PreparedQuery.run]] calls bind parameters without parsing
+   * again.
+   */
+  def prepare(statement: String): PreparedQuery =
+    PreparedQuery.prepare(statement)
 
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     if statement.isEmpty then

@@ -352,12 +352,12 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   it should "refuse a number beside a time kind and a malformed string" in {
     refused(
       "select k, cast(k as time) as t from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(
       "select k, cast(t as int) as t from events order by k",
-      "CastExpression is not supported",
+      "CAST is not supported",
       tables,
     )
     refused(

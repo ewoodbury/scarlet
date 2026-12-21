@@ -35,7 +35,7 @@ class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlFix
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select c_custkey from (select c_custkey from customer)", tables)
     }
-    failed.getMessage should include("ParenthesedSelect")
+    failed.getMessage should include("a parenthesized query")
   }
 
   "a different width" should "name the width" in {

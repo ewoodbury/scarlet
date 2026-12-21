@@ -33,7 +33,7 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   }
 
   it should "name an out-of-range position" in {
-    refused("select v from t order by 2", "OrderByElement", tables)
+    refused("select v from t order by 2", "ORDER BY", tables)
   }
 
   "an ordered expression over a union all" should "sort by the computed key and drop it" in {
@@ -50,7 +50,7 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   }
 
   it should "name an out-of-range position" in {
-    refused("select v from t union all select v from t order by 2", "OrderByElement", tables)
+    refused("select v from t union all select v from t order by 2", "ORDER BY", tables)
   }
 
   // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1

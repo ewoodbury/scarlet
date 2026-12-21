@@ -195,7 +195,7 @@ class TestSqlTextTables extends SqlStringFixture:
   "concat an int column" should "name the kind" in {
     refused("select concat(k) from parts", "concat of Int32 is not supported", concatParts)
     refused("select k || a from parts", "|| of Int32 is not supported", concatParts)
-    refused("select concat() from parts", "Function is not supported", concatParts)
+    refused("select concat() from parts", "that function is not supported", concatParts)
   }
 
   private def concatParts: Map[String, Dataset[Row]] =
@@ -234,10 +234,14 @@ class TestSqlTextTables extends SqlStringFixture:
   }
 
   "concatWs a bad argument" should "name the kind or the function" in {
-    refusedAtCollect("select concat_ws() from joined", "Function is not supported", concatWsJoined)
+    refusedAtCollect(
+      "select concat_ws() from joined",
+      "that function is not supported",
+      concatWsJoined,
+    )
     refusedAtCollect(
       "select concat_ws(s) from joined",
-      "Function is not supported",
+      "that function is not supported",
       concatWsJoined,
     )
     refusedAtCollect(
@@ -307,8 +311,8 @@ class TestSqlTextTables extends SqlStringFixture:
   "replace a bad argument" should "name the kind or the function" in {
     refused("select replace(k, f, t) from subs", "replace of Int32 is not supported", replaceSubs)
     refused("select replace(w, k, t) from subs", "replace of Int32 is not supported", replaceSubs)
-    refused("select replace(w, f) from subs", "Function is not supported", replaceSubs)
-    refused("select replace(w) from subs", "Function is not supported", replaceSubs)
+    refused("select replace(w, f) from subs", "that function is not supported", replaceSubs)
+    refused("select replace(w) from subs", "that function is not supported", replaceSubs)
   }
 
   private def replaceSubs: Map[String, Dataset[Row]] =
@@ -374,7 +378,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   "reverse a bad argument" should "name the kind or the function" in {
     refused("select reverse(k) from flipped", "reverse of Int32 is not supported", reverseFlipped)
-    refused("select reverse(w, w) from flipped", "Function is not supported", reverseFlipped)
+    refused("select reverse(w, w) from flipped", "that function is not supported", reverseFlipped)
   }
 
   private def reverseFlipped: Map[String, Dataset[Row]] =
@@ -434,8 +438,8 @@ class TestSqlTextTables extends SqlStringFixture:
       "translate of Int32 is not supported",
       translateMaps,
     )
-    refused("select translate(w, f) from maps", "Function is not supported", translateMaps)
-    refused("select translate(w) from maps", "Function is not supported", translateMaps)
+    refused("select translate(w, f) from maps", "that function is not supported", translateMaps)
+    refused("select translate(w) from maps", "that function is not supported", translateMaps)
   }
 
   private def translateMaps: Map[String, Dataset[Row]] =

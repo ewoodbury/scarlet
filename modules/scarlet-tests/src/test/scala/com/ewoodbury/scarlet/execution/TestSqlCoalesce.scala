@@ -63,5 +63,5 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with SqlBatch with SqlQu
   }
 
   "a lone coalesce" should "name the node" in {
-    refused("select coalesce(q) from nums", "Function", nums)
+    refused("select coalesce(q) from nums", "that function", nums)
   }

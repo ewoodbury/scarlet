@@ -130,7 +130,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       "select cast(cast(k as double) as varchar) from nums" -> nums,
       "select cast(k as varchar(3)) from nums" -> nums,
     ).foreach { (sql, input) =>
-      refused(sql, "CastExpression", input)
+      refused(sql, "CAST", input)
     }
   }
 
@@ -141,8 +141,8 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val asBigint = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run("select cast(price as bigint) from prices", prices)
     }
-    asInt.getMessage should include("CastExpression")
-    asBigint.getMessage should include("CastExpression")
+    asInt.getMessage should include("CAST")
+    asBigint.getMessage should include("CAST")
   }
 
   private def mixed: Map[String, Dataset[Row]] =

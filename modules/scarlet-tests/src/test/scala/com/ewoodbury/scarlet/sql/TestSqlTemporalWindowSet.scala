@@ -191,9 +191,9 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
   }
 
   "a min or max window" should "name the node" in {
-    refused("select min(d) over (partition by k) from marks", "AnalyticExpression", tables)
-    refused("select max(ts) over (order by k) from marks", "AnalyticExpression", tables)
-    refused("select max(t) over (partition by k) from marks", "AnalyticExpression", tables)
+    refused("select min(d) over (partition by k) from marks", "a window function", tables)
+    refused("select max(ts) over (order by k) from marks", "a window function", tables)
+    refused("select max(t) over (partition by k) from marks", "a window function", tables)
   }
 
   "a sum of a temporal column" should "name the kind" in {

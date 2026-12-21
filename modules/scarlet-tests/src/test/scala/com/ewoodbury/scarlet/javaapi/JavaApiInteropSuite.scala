@@ -34,6 +34,10 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
     JavaApiInteropTest.engineCloseSemantics()
   }
 
+  test("prepares SQL once and binds later parameters from Java") {
+    JavaApiInteropTest.preparedSqlBindsWithoutReparsing()
+  }
+
   test("exposes a time column as Long micros in cursor batches and rows") {
     ExecutionModuleSupport.initialize()
     val fields = Vector(

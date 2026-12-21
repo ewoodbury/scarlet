@@ -653,15 +653,15 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
     refusedAll(
       "select id, case when id = 1 then b end as x from events order by id",
-      "CaseExpression is not supported",
+      "CASE is not supported",
     )
     refusedAll(
       "select id, case when id = 1 then u end as x from events order by id",
-      "CaseExpression is not supported",
+      "CASE is not supported",
     )
     refusedAll(
       "select id, case when id = 1 then b else u end as x from events order by id",
-      "CaseExpression is not supported",
+      "CASE is not supported",
     )
     checked(
       "select id, coalesce(b, b2) as x from events order by id",
@@ -685,11 +685,11 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
     refusedAll(
       "select id, coalesce(b, u) as x from events order by id",
-      "Function is not supported",
+      "that function is not supported",
     )
     refusedAll(
       "select id, coalesce(b, s) as x from events order by id",
-      "Function is not supported",
+      "that function is not supported",
     )
     checked(
       "select id, nullif(b, b2) as x from events order by id",
@@ -723,7 +723,7 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
     refusedAll(
       "select id, nullif(b, u) as x from events order by id",
-      "Function is not supported",
+      "that function is not supported",
     )
   }
 

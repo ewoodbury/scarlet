@@ -1,0 +1,215 @@
+package com.ewoodbury.scarlet.sql
+
+import java.util.concurrent.{Executors, TimeUnit}
+
+import com.example.MemoryTable
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlBatch
+
+/**
+ * Prepared SQL parses once. Later runs bind parameters without calling the parser, including from
+ * several threads. Ad-hoc [[Sql.run]] reuses the same bounded cache. Refusals name the SQL
+ * construct and do not name a parser class.
+ */
+class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
+
+  private val items: Dataset[Row] = Dataset.ofColumns(
+    Vector(
+      WideInput.ints("id", Array(1, 2, 3)),
+      WideInput.strings("name", Array("a", "b", "c")),
+    ),
+    2,
+  )
+
+  private val tables: Map[String, Dataset[Row]] = Map("items" -> items)
+
+  private val banned = Vector(
+    "EqualsTo",
+    "PlainSelect",
+    "ParenthesedSelect",
+    "LongValue",
+    "CaseExpression",
+    "CastExpression",
+    "AnalyticExpression",
+    "InExpression",
+    "LikeExpression",
+    "LateralSubSelect",
+    "AllColumns",
+    "AllTableColumns",
+    "IntervalExpression",
+    "OrderByElement",
+    "SignedExpression",
+    "StringValue",
+    "ExtractExpression",
+    "Function",
+    "Delete",
+    "Join",
+  )
+
+  "prepare" should "parse once and bind later parameters without the parser" in {
+    val before = SqlParse.parserCalls
+    val prepared = Sql.prepare("select id from items where id = ?")
+    val parsed = SqlParse.parserCalls
+    (parsed - before) should be <= 1L
+    runIds(prepared, 1) shouldBe List(Vector(Cell.Int32(1)))
+    runIds(prepared, 3) shouldBe List(Vector(Cell.Int32(3)))
+    SqlParse.parserCalls shouldBe parsed
+  }
+
+  it should "keep an engine-bound statement on that engine" in {
+    val engine = ScarletEngine(base)
+    try
+      val before = SqlParse.parserCalls
+      val prepared = engine.prepare("select id from items where id = ? and name <> ''")
+      val parsed = SqlParse.parserCalls
+      parsed should be > before
+      val found = prepared.run(tables, Seq(SqlParam.Int(2))) match
+        case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
+        case QueryResult.Value(_, _) => fail("expected rows")
+      found shouldBe List(Vector(Cell.Int32(2)))
+      SqlParse.parserCalls shouldBe parsed
+    finally engine.close()
+  }
+
+  it should "run the same prepared statement from several threads" in {
+    val engine = ScarletEngine(base)
+    val pool = Executors.newFixedThreadPool(4)
+    try
+      val prepared = engine.prepare("select id from items where id = ?")
+      val before = SqlParse.parserCalls
+      val futures = (0 until 4).map { worker =>
+        val job: Runnable = () =>
+          (0 until 3).foreach { round =>
+            val id = (worker + round) % 3 + 1
+            val found = prepared.run(tables, Seq(SqlParam.Int(id.toLong))) match
+              case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
+              case QueryResult.Value(_, _) => fail("expected rows")
+            found shouldBe List(Vector(Cell.Int32(id)))
+          }
+        pool.submit(job)
+      }
+      futures.foreach { future =>
+        val _ = future.get(60L, TimeUnit.SECONDS)
+      }
+      SqlParse.parserCalls shouldBe before
+    finally
+      pool.shutdownNow()
+      engine.close()
+  }
+
+  it should "refuse empty SQL, syntax errors, and mixed placeholders before a run" in {
+    val before = SqlParse.parserCalls
+    val empty = the[ScarletUserFailure] thrownBy Sql.prepare("")
+    empty.getMessage shouldBe "requirement failed: sql must not be empty"
+    SqlParse.parserCalls shouldBe before
+
+    val syntax = the[ScarletUserFailure] thrownBy Sql.prepare("this is not sql")
+    syntax.getMessage.nonEmpty shouldBe true
+    refuseLeaks(syntax.getMessage)
+    val parsed = SqlParse.parserCalls
+    parsed should be > before
+    val again = the[ScarletUserFailure] thrownBy Sql.prepare("this is not sql")
+    again.getMessage shouldBe syntax.getMessage
+    SqlParse.parserCalls should be > parsed
+
+    val mixedText = "select id from items where id = ? and id = ?1"
+    val mixed = the[ScarletUserFailure] thrownBy Sql.prepare(mixedText)
+    mixed.getMessage shouldBe "a sql statement cannot mix ? and ?n parameters"
+    val mixedOnce = SqlParse.parserCalls
+    val mixedAgain = the[ScarletUserFailure] thrownBy Sql.prepare(mixedText)
+    mixedAgain.getMessage shouldBe mixed.getMessage
+    SqlParse.parserCalls shouldBe mixedOnce
+  }
+
+  it should "explain a prepared statement without parsing again" in {
+    val prepared = Sql.prepare("select id from items where id = ?")
+    val before = SqlParse.parserCalls
+    val described = prepared.explain(tables, Seq(SqlParam.Int(1)))
+    described.nonEmpty shouldBe true
+    prepared.explain(tables, Seq(SqlParam.Int(2))).nonEmpty shouldBe true
+    SqlParse.parserCalls shouldBe before
+  }
+
+  it should "apply query options to a prepared run" in {
+    val prepared = Sql.prepare("select id from items")
+    val thrown = the[RowLimitExceededException] thrownBy {
+      prepared.run(tables, QueryOptions(maxResultRows = Some(1L))) match
+        case QueryResult.Rows(rows) =>
+          val _ = rows.collect()
+        case QueryResult.Value(_, _) => fail("expected rows")
+    }
+    thrown.getMessage should include("result row limit exceeded")
+  }
+
+  it should "run over a table source" in {
+    val source = new MemoryTable(Vector((1, "a"), (2, "b")))
+    val prepared = Sql.prepare("select a from t where a = ?")
+    val before = SqlParse.parserCalls
+    val found = prepared.run(Map("t" -> source), Seq(SqlParam.Int(2))) match
+      case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail("expected rows")
+    found shouldBe List(Vector(Cell.Int32(2)))
+    SqlParse.parserCalls shouldBe before
+  }
+
+  "an ad-hoc statement" should "hit the parse cache on the second run" in {
+    val sql = "select id from items where id = ? and name = name"
+    val before = SqlParse.parserCalls
+    runAdHoc(sql, 1) shouldBe List(Vector(Cell.Int32(1)))
+    val once = SqlParse.parserCalls
+    once shouldBe before + 1
+    runAdHoc(sql, 3) shouldBe List(Vector(Cell.Int32(3)))
+    SqlParse.parserCalls shouldBe once
+  }
+
+  it should "drop the oldest entry after the cache fills" in {
+    val first = "select 100000"
+    val _ = Sql.prepare(first)
+    val afterFirst = SqlParse.parserCalls
+    (1 to SqlParse.Capacity).foreach { index =>
+      val _ = Sql.prepare(s"select ${100000 + index}")
+    }
+    val filled = SqlParse.parserCalls
+    filled shouldBe afterFirst + SqlParse.Capacity.toLong
+    val _ = Sql.prepare(first)
+    SqlParse.parserCalls shouldBe filled + 1
+  }
+
+  "a refused statement" should "name the construct and hide the parser class" in {
+    val samples = Vector(
+      "delete from items" -> "DELETE is not supported",
+      "select case when id = 1 then 1 end from items" -> "CASE is not supported",
+      "select cast(id as varchar(3)) from items" -> "CAST is not supported",
+      "select count(*) from items limit 1" -> "LIMIT is not supported",
+      "select sum(distinct id) from items" -> "that function is not supported",
+      "select id from (select id from items)" -> "a parenthesized query is not supported",
+    )
+    samples.foreach { (sql, expected) =>
+      val thrown = the[ScarletUnsupportedFailure] thrownBy {
+        val _ = Sql.run(sql, tables)
+      }
+      thrown.getMessage shouldBe expected
+      refuseLeaks(thrown.getMessage)
+    }
+  }
+
+  private def runIds(prepared: PreparedQuery, id: Int): List[Vector[Cell]] =
+    prepared.run(tables, Seq(SqlParam.Int(id.toLong))) match
+      case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail("expected rows")
+
+  private def runAdHoc(sql: String, id: Int): List[Vector[Cell]] =
+    Sql.run(sql, tables, Seq(SqlParam.Int(id.toLong))) match
+      case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail("expected rows")
+
+  private def refuseLeaks(message: String): Unit =
+    banned.foreach { name =>
+      withClue(s"$message contains $name") {
+        message should not include name
+      }
+    }
