@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.parquet
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 
 import org.scalatest.BeforeAndAfterEach
@@ -11,12 +12,12 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
-import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonWriter}
+import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
 
 /**
  * DATE is days since 1970-01-01. TIMESTAMP is microseconds since 1970-01-01T00:00:00 and has no
  * zone. Both round-trip through collect. Compare, sort, group, join, min, and max use the int and
- * long paths. Sum, average, writers, and spill still refuse by name.
+ * long paths. Sum, average, and spill still refuse by name; the writers and readers carry both.
  */
 class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -405,54 +406,154 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
   }
 
-  "writers" should "refuse a date by name" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.dates("d", Array(1))), 1)
-    val csv = the[IllegalArgumentException] thrownBy {
-      CsvWriter.write(table, new ByteArrayOutputStream, ',', false)
-    }
-    csv.getMessage should include("Date")
-    val json = the[IllegalArgumentException] thrownBy {
-      NdjsonWriter.write(table, new ByteArrayOutputStream)
-    }
-    json.getMessage should include("Date")
-    val parquet = the[IllegalArgumentException] thrownBy {
-      ParquetWriter.write(table, new ByteArrayOutputStream, 16)
-    }
-    parquet.getMessage should include("Date")
-    val buffer = the[IllegalArgumentException] thrownBy {
-      ColumnBuffer.of(ColumnField("d", ColumnKind.Date))
-    }
-    buffer.getMessage should include("Date")
+  "writers" should "carry a date column through CSV, NDJSON, Parquet, and the buffer" in {
+    val present = Array(true, false, true)
+    // The id column keeps the null-date row from becoming an empty CSV line, which the
+    // scanner skips; the date null itself still rides every format.
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableDates("d", Array(1, 0, -1), present),
+      ),
+      1,
+    )
+    val schema =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("d", ColumnKind.Date))
+    val expected = Vector(
+      Vector(Cell.Int32(1), Cell.Date(1)),
+      Vector(Cell.Int32(2), Cell.Null),
+      Vector(Cell.Int32(3), Cell.Date(-1)),
+    )
+    val csv = new ByteArrayOutputStream
+    CsvWriter.write(table, csv, ',', false)
+    CsvReader
+      .read(new ByteArrayInputStream(csv.toByteArray), schema, 1, ',', false, None)
+      .collect()
+      .map(_.cells)
+      .toVector shouldBe expected
+    val json = new ByteArrayOutputStream
+    NdjsonWriter.write(table, json)
+    NdjsonReader
+      .read(new ByteArrayInputStream(json.toByteArray), schema, 1, None)
+      .collect()
+      .map(_.cells)
+      .toVector shouldBe expected
+    val parquet = Files.createTempFile("scarlet-date-parquet", ".parquet")
+    try
+      ParquetWriter.write(table, parquet, 16)
+      ParquetReader.read(parquet, schema).collect().map(_.cells).toVector shouldBe expected
+    finally Files.deleteIfExists(parquet)
+    ColumnBuffer.of(
+      ColumnField("d", ColumnKind.Date),
+      LeafSchema(
+        "d",
+        ParquetFormat.TypeInt32,
+        optional = true,
+        None,
+        Some(ParquetFormat.ConvertedDate),
+        None,
+        None,
+        None,
+        None,
+      ),
+    ) shouldBe a[DateBuffer]
   }
 
-  it should "refuse a timestamp by name" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.timestamps("t", Array(1L))), 1)
-    val csv = the[IllegalArgumentException] thrownBy {
-      CsvWriter.write(table, new ByteArrayOutputStream, ',', false)
-    }
-    csv.getMessage should include("Timestamp")
-    val json = the[IllegalArgumentException] thrownBy {
-      NdjsonWriter.write(table, new ByteArrayOutputStream)
-    }
-    json.getMessage should include("Timestamp")
-    val parquet = the[IllegalArgumentException] thrownBy {
-      ParquetWriter.write(table, new ByteArrayOutputStream, 16)
-    }
-    parquet.getMessage should include("Timestamp")
+  it should "carry a timestamp column through CSV, NDJSON, and Parquet" in {
+    val present = Array(true, true, false)
+    // As above: the id column keeps the null-timestamp row out of the scanner's empty-line skip.
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableTimestamps("t", Array(1_000_000L, -500_000L, 0L), present),
+      ),
+      1,
+    )
+    val schema =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("t", ColumnKind.Timestamp))
+    val expected = Vector(
+      Vector(Cell.Int32(1), Cell.Timestamp(1_000_000L)),
+      Vector(Cell.Int32(2), Cell.Timestamp(-500_000L)),
+      Vector(Cell.Int32(3), Cell.Null),
+    )
+    val csv = new ByteArrayOutputStream
+    CsvWriter.write(table, csv, ',', false)
+    CsvReader
+      .read(new ByteArrayInputStream(csv.toByteArray), schema, 1, ',', false, None)
+      .collect()
+      .map(_.cells)
+      .toVector shouldBe expected
+    val json = new ByteArrayOutputStream
+    NdjsonWriter.write(table, json)
+    NdjsonReader
+      .read(new ByteArrayInputStream(json.toByteArray), schema, 1, None)
+      .collect()
+      .map(_.cells)
+      .toVector shouldBe expected
+    val parquet = Files.createTempFile("scarlet-timestamp-parquet", ".parquet")
+    try
+      ParquetWriter.write(table, parquet, 16)
+      ParquetReader.read(parquet, schema).collect().map(_.cells).toVector shouldBe expected
+    finally Files.deleteIfExists(parquet)
+    ColumnBuffer.of(
+      ColumnField("t", ColumnKind.Timestamp),
+      LeafSchema(
+        "t",
+        ParquetFormat.TypeInt64,
+        optional = true,
+        None,
+        Some(ParquetFormat.ConvertedTimestampMicros),
+        None,
+        None,
+        None,
+        None,
+      ),
+    ) shouldBe a[TimestampBuffer]
   }
 
-  "a csv read" should "refuse a date schema by name" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      CsvReader.read(
-        new ByteArrayInputStream(Array.emptyByteArray),
+  it should "scale a MILLIS timestamp buffer by an exact x1000" in {
+    val buffer = ColumnBuffer.of(
+      ColumnField("t", ColumnKind.Timestamp),
+      LeafSchema(
+        "t",
+        ParquetFormat.TypeInt64,
+        optional = true,
+        None,
+        Some(ParquetFormat.ConvertedTimestampMillis),
+        None,
+        None,
+        None,
+        None,
+      ),
+    )
+    buffer shouldBe a[TimestampBuffer]
+    buffer match
+      case timestamp: TimestampBuffer =>
+        timestamp.add(2L)
+        timestamp.addAbsent()
+        DistCollection
+          .ofColumns(Vector(timestamp.input), 1)
+          .collect()
+          .map(_.cells)
+          .toVector shouldBe
+          Vector(Vector(Cell.Timestamp(2000L)), Vector(Cell.Null))
+      case _ => fail("expected a TimestampBuffer")
+  }
+
+  "a csv read" should "carry a date schema's text into day counts" in {
+    val rows = CsvReader
+      .read(
+        new ByteArrayInputStream("1970-01-02\n1969-12-31\n".getBytes(StandardCharsets.UTF_8)),
         Vector(ColumnField("d", ColumnKind.Date)),
         1,
         ',',
         false,
         None,
       )
-    }
-    thrown.getMessage should include("Date")
+      .collect()
+      .map(_.cells)
+      .toVector
+    rows shouldBe Vector(Vector(Cell.Date(1)), Vector(Cell.Date(-1)))
   }
 
   "spill" should "refuse a date column and publish no file" in {

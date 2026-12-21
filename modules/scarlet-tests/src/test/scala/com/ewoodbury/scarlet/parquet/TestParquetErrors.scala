@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
  * Pins the reader's refusals: a footer that is not there, a footer that lies, a schema that does
- * not match the file column for column, a projection the file cannot honour, and a batch
- * iterator that closes itself when a decode fails and refuses reads afterwards.
+ * not match the file column for column, a projection the file cannot honour, and a batch iterator
+ * that closes itself when a decode fails and refuses reads afterwards.
  */
 class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -83,28 +83,41 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       count.getMessage should include("the file has 2 columns, the schema declares 3")
 
       val name = intercept[IllegalArgumentException](
-        ParquetReader.read(path, Vector(
-          ColumnField("identifier", ColumnKind.Int32),
-          ColumnField("name", ColumnKind.Utf8),
-        )),
+        ParquetReader.read(
+          path,
+          Vector(
+            ColumnField("identifier", ColumnKind.Int32),
+            ColumnField("name", ColumnKind.Utf8),
+          ),
+        ),
       )
-      name.getMessage should include("column 0 is 'id' in the file, the schema expects 'identifier'")
+      name.getMessage should include(
+        "column 0 is 'id' in the file, the schema expects 'identifier'",
+      )
 
       val kind = intercept[IllegalArgumentException](
-        ParquetReader.read(path, Vector(
-          ColumnField("id", ColumnKind.Int64),
-          ColumnField("name", ColumnKind.Utf8),
-        )),
+        ParquetReader.read(
+          path,
+          Vector(
+            ColumnField("id", ColumnKind.Int64),
+            ColumnField("name", ColumnKind.Utf8),
+          ),
+        ),
       )
       kind.getMessage should include("column 'id' is Int32 in the file, the schema expects Int64")
 
       val decimal = intercept[IllegalArgumentException](
-        ParquetReader.read(path, Vector(
-          ColumnField("id", ColumnKind.Int32),
-          ColumnField("name", ColumnKind.Decimal(9, 2)),
-        )),
+        ParquetReader.read(
+          path,
+          Vector(
+            ColumnField("id", ColumnKind.Int32),
+            ColumnField("name", ColumnKind.Decimal(9, 2)),
+          ),
+        ),
       )
-      decimal.getMessage should include("column 'name' is Utf8 in the file, the schema expects Decimal(9, 2)")
+      decimal.getMessage should include(
+        "column 'name' is Utf8 in the file, the schema expects Decimal(9, 2)",
+      )
     }
   }
 
@@ -118,7 +131,9 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val failure = intercept[IllegalArgumentException](
         ParquetReader.read(path, Vector(ColumnField("amt", ColumnKind.Decimal(9, 3)))),
       )
-      failure.getMessage should include("Decimal(9, 2) in the file, the schema expects Decimal(9, 3)")
+      failure.getMessage should include(
+        "Decimal(9, 2) in the file, the schema expects Decimal(9, 3)",
+      )
     }
   }
 
@@ -166,6 +181,65 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       iterator.close()
     }
   }
+
+  "a temporal annotation" should "map DATE and TIMESTAMP, and refuse NANOS and INT96 by name" in {
+    val date = leaf("d", ParquetFormat.TypeInt32, Some(ParquetFormat.ConvertedDate), None, None)
+    date.kind shouldBe ColumnKind.Date
+    leaf("d", ParquetFormat.TypeInt32, None, Some(ParquetFormat.LogicalDate), None).kind shouldBe
+      ColumnKind.Date
+
+    val micros =
+      leaf("t", ParquetFormat.TypeInt64, Some(ParquetFormat.ConvertedTimestampMicros), None, None)
+    micros.kind shouldBe ColumnKind.Timestamp
+    micros.timestampMillis shouldBe false
+    val millis =
+      leaf("t", ParquetFormat.TypeInt64, Some(ParquetFormat.ConvertedTimestampMillis), None, None)
+    millis.kind shouldBe ColumnKind.Timestamp
+    millis.timestampMillis shouldBe true
+
+    leaf(
+      "t",
+      ParquetFormat.TypeInt64,
+      None,
+      Some(ParquetFormat.LogicalTimestamp),
+      Some(ParquetFormat.UnitMicros),
+    ).kind shouldBe ColumnKind.Timestamp
+    leaf(
+      "t",
+      ParquetFormat.TypeInt64,
+      None,
+      Some(ParquetFormat.LogicalTimestamp),
+      Some(ParquetFormat.UnitMillis),
+    ).timestampMillis shouldBe true
+
+    val nanos = intercept[IllegalArgumentException](
+      leaf(
+        "t",
+        ParquetFormat.TypeInt64,
+        None,
+        Some(ParquetFormat.LogicalTimestamp),
+        Some(ParquetFormat.UnitNanos),
+      ).kind,
+    )
+    nanos.getMessage should include("TIMESTAMP(NANOS)")
+    val unitless = intercept[IllegalArgumentException](
+      leaf("t", ParquetFormat.TypeInt64, None, Some(ParquetFormat.LogicalTimestamp), None).kind,
+    )
+    unitless.getMessage should include("without a readable unit")
+    val int96 = intercept[IllegalArgumentException](
+      leaf("t", ParquetFormat.TypeInt96, None, None, None).kind,
+    )
+    int96.getMessage should include("INT96")
+  }
+
+  private def leaf(
+      name: String,
+      physical: Int,
+      converted: Option[Int],
+      logical: Option[Int],
+      unit: Option[Int],
+  ): LeafSchema =
+    LeafSchema(name, physical, optional = true, None, converted, logical, None, None, unit)
 
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-errors")

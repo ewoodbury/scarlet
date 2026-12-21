@@ -25,6 +25,11 @@ private[parquet] final class ParquetFileReader(
 
   def numRows(groupIndex: Int): Long = groupArray(groupIndex).numRows
 
+  /**
+   * The file's leaf for a column index, so a buffer can pick its decode from the file's own type.
+   */
+  def leafOf(index: Int): LeafSchema = leafArray(index)
+
   /** Reads one row group's columns, by leaf index, into the caller's buffers. */
   def readRowGroup(
       groupIndex: Int,
@@ -367,6 +372,7 @@ private[parquet] final class ParquetFileReader(
     buffer match
       case typed: Int32Buffer => typed.add(value)
       case typed: DecimalBuffer => typed.add(value.toLong)
+      case typed: DateBuffer => typed.add(value)
       case _ =>
         throw new IllegalArgumentException(s"$where: INT32 data meets ${buffer.name}'s kind")
 
@@ -374,6 +380,7 @@ private[parquet] final class ParquetFileReader(
     buffer match
       case typed: Int64Buffer => typed.add(value)
       case typed: DecimalBuffer => typed.add(value)
+      case typed: TimestampBuffer => typed.add(value)
       case _ =>
         throw new IllegalArgumentException(s"$where: INT64 data meets ${buffer.name}'s kind")
 

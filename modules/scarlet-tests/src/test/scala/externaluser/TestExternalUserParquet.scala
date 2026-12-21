@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 
 /**
- * The Parquet surface from a package outside `com.ewoodbury.scarlet`: write a wide collection to
- * a path, read it back cell for cell with its nulls, and stream the same file one row group at a
+ * The Parquet surface from a package outside `com.ewoodbury.scarlet`: write a wide collection to a
+ * path, read it back cell for cell with its nulls, and stream the same file one row group at a
  * time through the batch iterator.
  */
 class TestExternalUserParquet extends AnyFunSuite with Matchers:
@@ -29,7 +29,8 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       val collection = DistCollection.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(1, 2, 3), Array(true, false, true)),
-          WideInput.nullableStrings("name", Array("ada", "bob", "ca\"ry"), Array(true, true, false)),
+          WideInput
+            .nullableStrings("name", Array("ada", "bob", "ca\"ry"), Array(true, true, false)),
         ),
         1,
       )
@@ -38,6 +39,32 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
         List(Cell.Int32(1), Cell.Utf8("ada")),
         List(Cell.Null, Cell.Utf8("bob")),
         List(Cell.Int32(3), Cell.Null),
+      )
+    }
+  }
+
+  test("dates and timestamps round-trip through Parquet") {
+    val temporalSchema = Vector(
+      ColumnField("day", ColumnKind.Date),
+      ColumnField("moment", ColumnKind.Timestamp),
+    )
+    withFile { path =>
+      val collection = DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
+          WideInput.nullableTimestamps(
+            "moment",
+            Array(1709807400_000000L, -500_000L, 0L),
+            Array(true, true, false),
+          ),
+        ),
+        1,
+      )
+      ParquetWriter.write(collection, path)
+      ParquetReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe List(
+        List(Cell.Date(19789), Cell.Timestamp(1709807400_000000L)),
+        List(Cell.Null, Cell.Timestamp(-500_000L)),
+        List(Cell.Date(0), Cell.Null),
       )
     }
   }
@@ -52,9 +79,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
         Vector(ColumnField("id", ColumnKind.Int32)),
       )
       try
-        val sizes = iterator.toList.map(batch =>
-          DistCollection.ofColumns(batch, 1).collect().size,
-        )
+        val sizes = iterator.toList.map(batch => DistCollection.ofColumns(batch, 1).collect().size)
         sizes shouldBe List(4, 4, 2)
       finally iterator.close()
     }

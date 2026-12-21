@@ -105,9 +105,31 @@ private[io] object FieldConverter:
           ),
         )
       case ColumnKind.Date =>
-        throw new IllegalArgumentException("Date is not supported")
+        val builder = new DateBuilder(field)
+        (
+          builder,
+          of(
+            field.name,
+            () => builder.addAbsent(),
+            (bytes, from, until) =>
+              builder.add(
+                TemporalCodec.day(new String(bytes, from, until, StandardCharsets.UTF_8)),
+              ),
+          ),
+        )
       case ColumnKind.Timestamp =>
-        throw new IllegalArgumentException("Timestamp is not supported")
+        val builder = new TimestampBuilder(field)
+        (
+          builder,
+          of(
+            field.name,
+            () => builder.addAbsent(),
+            (bytes, from, until) =>
+              builder.add(
+                TemporalCodec.micros(new String(bytes, from, until, StandardCharsets.UTF_8)),
+              ),
+          ),
+        )
 
   private def of(
       name: String,

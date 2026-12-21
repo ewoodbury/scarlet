@@ -22,7 +22,8 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
  * The schema comes from the collection's first row, so an empty collection is refused: there is
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
  * above it, the unscaled long the wide representation stores; precision above 18 is refused for
- * the same reason.
+ * the same reason. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros
+ * annotated TIMESTAMP_MICROS.
  */
 object ParquetWriter:
 
@@ -130,9 +131,17 @@ object ParquetWriter:
         minBytes = bounds._1
         maxBytes = bounds._2
       case ColumnKind.Date =>
-        throw new IllegalArgumentException("Date is not supported")
+        val values = gather(where, "Date", groupRows, column, levels, datePick)
+        PlainCodecs.int32(valueOut, values)
+        val bounds = intBounds(values)(PlainCodecs.statInt32)
+        minBytes = bounds._1
+        maxBytes = bounds._2
       case ColumnKind.Timestamp =>
-        throw new IllegalArgumentException("Timestamp is not supported")
+        val values = gather(where, "Timestamp", groupRows, column, levels, timestampPick)
+        PlainCodecs.int64(valueOut, values)
+        val bounds = intBounds(values)(PlainCodecs.statInt64)
+        minBytes = bounds._1
+        maxBytes = bounds._2
       case ColumnKind.Decimal(precision, _) =>
         val values =
           gather(where, s"Decimal($precision)", groupRows, column, levels, decimalPick(precision))
@@ -231,6 +240,10 @@ object ParquetWriter:
               decimal.intField(1, scale.toLong)
               decimal.intField(2, precision.toLong)
             }
+          case ColumnKind.Date =>
+            element.intField(6, ParquetFormat.ConvertedDate.toLong)
+          case ColumnKind.Timestamp =>
+            element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
           case _ => ()
       }
     }
@@ -280,6 +293,14 @@ object ParquetWriter:
 
   private def int64Pick(cell: Cell): Option[Long] = cell match
     case Cell.Int64(value) => Some(value)
+    case _ => None
+
+  private def datePick(cell: Cell): Option[Int] = cell match
+    case Cell.Date(value) => Some(value)
+    case _ => None
+
+  private def timestampPick(cell: Cell): Option[Long] = cell match
+    case Cell.Timestamp(value) => Some(value)
     case _ => None
 
   private def doublePick(cell: Cell): Option[Double] = cell match
@@ -380,10 +401,8 @@ object ParquetWriter:
     case ColumnKind.Bool => ParquetFormat.TypeBoolean
     case ColumnKind.Utf8 => ParquetFormat.TypeByteArray
     case ColumnKind.Decimal(precision, _) => ParquetFormat.decimalPhysical(precision)
-    case ColumnKind.Date =>
-      throw new IllegalArgumentException("Date is not supported")
-    case ColumnKind.Timestamp =>
-      throw new IllegalArgumentException("Timestamp is not supported")
+    case ColumnKind.Date => ParquetFormat.TypeInt32
+    case ColumnKind.Timestamp => ParquetFormat.TypeInt64
 
   private def checkCell(field: ColumnField, cell: Cell): Unit =
     (field.kind, cell) match
@@ -400,10 +419,8 @@ object ParquetWriter:
             s"Decimal($precision, $scale)",
         )
       case (ColumnKind.Decimal(_, _), Cell.Null) => ()
-      case (ColumnKind.Date, _) =>
-        throw new IllegalArgumentException("Date is not supported")
-      case (ColumnKind.Timestamp, _) =>
-        throw new IllegalArgumentException("Timestamp is not supported")
+      case (ColumnKind.Date, Cell.Date(_) | Cell.Null) => ()
+      case (ColumnKind.Timestamp, Cell.Timestamp(_) | Cell.Null) => ()
       case _ =>
         throw new IllegalArgumentException(s"${field.name} stores $cell, expected ${field.kind}")
 

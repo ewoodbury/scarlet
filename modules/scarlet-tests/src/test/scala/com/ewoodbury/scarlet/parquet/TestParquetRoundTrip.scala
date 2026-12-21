@@ -1,9 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
-import java.io.{
-  ByteArrayOutputStream,
-  OutputStream
-}
+import java.io.{ByteArrayOutputStream, OutputStream}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -19,8 +16,8 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  * Pins the Parquet writer and reader against each other: every kind round-trips with its nulls,
  * decimals ride INT32 and INT64 by precision, row groups split at `rowGroupRows` and the batch
  * iterator yields one batch per group, projection reorders and narrows, the plan carries the
- * requested partitions, and the stream and path forms own their streams the way the CSV and
- * NDJSON writers do.
+ * requested partitions, and the stream and path forms own their streams the way the CSV and NDJSON
+ * writers do.
  */
 class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -102,6 +99,51 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
   }
 
+  it should "round-trip dates and timestamps with nulls and pre-1970 values" in {
+    val temporal = Vector(
+      ColumnField("day", ColumnKind.Date),
+      ColumnField("moment", ColumnKind.Timestamp),
+    )
+    val data = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
+        WideInput.nullableTimestamps(
+          "moment",
+          Array(1709807400_000000L, -500_000L, 0L),
+          Array(true, true, false),
+        ),
+      ),
+      1,
+    )
+    withTempPath { path =>
+      ParquetWriter.write(data, path)
+      cellsOf(ParquetReader.read(path, temporal)) shouldBe Vector(
+        Vector(Cell.Date(19789), Cell.Timestamp(1709807400_000000L)),
+        Vector(Cell.Null, Cell.Timestamp(-500_000L)),
+        Vector(Cell.Date(0), Cell.Null),
+      )
+    }
+  }
+
+  it should "answer a row-group filter from a date column's statistics" in {
+    val temporal = Vector(ColumnField("day", ColumnKind.Date))
+    val data = DistCollection.ofColumns(
+      Vector(WideInput.nullableDates("day", Array(100, 200, 300), Array(true, true, true))),
+      1,
+    )
+    withTempPath { path =>
+      ParquetWriter.write(data, path)
+      // The group's day range 100..300 overlaps the filter, so it is read.
+      cellsOf(
+        ParquetReader.read(path, temporal, filter = Some(RowGroupFilter.IntRange("day", 150, 250))),
+      ).length shouldBe 3
+      // A range entirely above the group's max skips it, and the read is empty.
+      cellsOf(
+        ParquetReader.read(path, temporal, filter = Some(RowGroupFilter.IntRange("day", 400, 500))),
+      ).length shouldBe 0
+    }
+  }
+
   it should "split row groups at rowGroupRows and batch one group per step" in {
     val many = DistCollection.ofColumns(
       Vector(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
@@ -113,12 +155,18 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       try
         val batches = iterator.toList
         batches.length shouldBe 3
-        batches.map(batch => DistCollection.ofColumns(batch, 1).collect().size) shouldBe List(2, 2, 1)
+        batches
+          .map(batch => DistCollection.ofColumns(batch, 1).collect().size) shouldBe List(2, 2, 1)
         iterator.hasNext shouldBe false
       finally iterator.close()
       cellsOf(ParquetReader.read(path, Vector(ColumnField("n", ColumnKind.Int32)))) shouldBe
-        Vector(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)),
-          Vector(Cell.Int32(4)), Vector(Cell.Int32(5)))
+        Vector(
+          Vector(Cell.Int32(1)),
+          Vector(Cell.Int32(2)),
+          Vector(Cell.Int32(3)),
+          Vector(Cell.Int32(4)),
+          Vector(Cell.Int32(5)),
+        )
     }
   }
 
@@ -130,7 +178,9 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
         schema,
         projection = Some(Vector("name", "id")),
       )
-      read.collect().map(_.fields.map(_.name)).toVector.distinct shouldBe Vector(Vector("name", "id"))
+      read.collect().map(_.fields.map(_.name)).toVector.distinct shouldBe Vector(
+        Vector("name", "id"),
+      )
       // The fixture nulls row 2's id and name (present = true/false/true for id, same for name),
       // so the projected middle row is two nulls; rows 1 and 3 pin the requested order.
       cellsOf(read) shouldBe Vector(
@@ -189,7 +239,9 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       val iterator = ParquetReader.batches(path, Vector(ColumnField("n", ColumnKind.Int32)))
       try
         iterator.hasNext shouldBe true
-        cellsOf(DistCollection.ofColumns(iterator.next(), 1)) shouldBe Vector(Vector(Cell.Int32(7)))
+        cellsOf(DistCollection.ofColumns(iterator.next(), 1)) shouldBe Vector(
+          Vector(Cell.Int32(7)),
+        )
         iterator.hasNext shouldBe false
       finally iterator.close()
     }

@@ -48,7 +48,7 @@ final class ParquetBatches private[parquet] (
       exhausted = true
       close()
     else
-      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index)))
+      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
       try reader.readRowGroup(nextGroup, indices, buffers)
       catch
         case error: java.io.IOException =>

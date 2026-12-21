@@ -73,6 +73,53 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
     }
   }
 
+  test("dates and timestamps round-trip through CSV and NDJSON") {
+    val temporalSchema = Vector(
+      ColumnField("day", ColumnKind.Date),
+      ColumnField("moment", ColumnKind.Timestamp),
+    )
+    val expected = List(
+      List(Cell.Date(19789), Cell.Timestamp(1709807400_000000L)),
+      List(Cell.Null, Cell.Timestamp(-500_000L)),
+    )
+    withFile("day,moment\n2024-03-07,2024-03-07T10:30:00\n,1969-12-31T23:59:59.500000\n") { path =>
+      CsvReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe expected
+    }
+    withFile(
+      """{"day":"2024-03-07","moment":"2024-03-07T10:30:00"}
+        |{"day":null,"moment":"1969-12-31T23:59:59.500000"}
+        |""".stripMargin,
+    ) { path =>
+      NdjsonReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe expected
+    }
+  }
+
+  test("the writers round-trip dates and timestamps through a file") {
+    val temporalSchema = Vector(
+      ColumnField("day", ColumnKind.Date),
+      ColumnField("moment", ColumnKind.Timestamp),
+    )
+    val original = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDates("day", Array(19789, 0), Array(true, false)),
+        WideInput.nullableTimestamps(
+          "moment",
+          Array(1709807400_000000L, -500_000L),
+          Array(true, true),
+        ),
+      ),
+      1,
+    )
+    withFile("") { path =>
+      CsvWriter.write(original, path)
+      CsvReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+      NdjsonWriter.write(original, path)
+      NdjsonReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+    }
+  }
+
   private def withFile(content: String)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-io-external")
     val file = dir.resolve("data")

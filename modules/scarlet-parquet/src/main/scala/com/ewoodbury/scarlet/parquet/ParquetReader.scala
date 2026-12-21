@@ -15,10 +15,11 @@ import com.ewoodbury.scarlet.core.*
  * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
  * must agree, decimals down to precision and scale. It reads uncompressed files with PLAIN or
  * RLE_DICTIONARY values and v1 data pages; compressed files, v2 pages, dictionary-encoded files
- * with other encodings, nested schemas, and DATE, TIMESTAMP, or INT96 columns are refused by name.
- * An optional [[RowGroupFilter]] skips row groups whose statistics prove they hold no matching
- * rows, which never changes the result — a group is read whenever the file does not prove it
- * empty.
+ * with other encodings, nested schemas, TIMESTAMP(NANOS), and INT96 columns are refused by name. A
+ * DATE leaf reads as days since 1970-01-01 and a TIMESTAMP leaf as micros, MILLIS scaling by an
+ * exact x1000. An optional [[RowGroupFilter]] skips row groups whose statistics prove they hold no
+ * matching rows, which never changes the result — a group is read whenever the file does not prove
+ * it empty.
  */
 object ParquetReader:
 
@@ -37,7 +38,8 @@ object ParquetReader:
       filter.foreach(RowGroupFilter.requireKnown(_, schema))
       val indices = projected(schema, projection)
       val schemaArray = schema.toArray
-      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index)))
+      val leaves = meta.leaves.toArray
+      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index), leaves(index)))
       val reader = new ParquetFileReader(path, file, meta)
       (0 until reader.groupCount).foreach { group =>
         if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
