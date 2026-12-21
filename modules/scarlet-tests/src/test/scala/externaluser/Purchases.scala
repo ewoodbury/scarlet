@@ -3,9 +3,9 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Cell, WideInput}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The README Purchases example and one SQL query, written from a package outside
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 class TestExternalUser extends AnyFunSuite with Matchers:
 
   test("the README Purchases example compiles and runs outside the scarlet packages") {
-    val orders = DistCollection(
+    val orders = Dataset(
       Seq(
         "ada" -> 40,
         "ada" -> 15,
@@ -37,7 +37,7 @@ class TestExternalUser extends AnyFunSuite with Matchers:
   }
 
   test("a SQL query over wide rows compiles and runs outside the scarlet packages") {
-    val sales = DistCollection.ofColumns(
+    val sales = Dataset.ofColumns(
       Vector(
         WideInput.strings("customer", Array("ada", "grace", "ada")),
         WideInput.longs("amount", Array(40L, 20L, 15L)),
@@ -48,10 +48,10 @@ class TestExternalUser extends AnyFunSuite with Matchers:
       "select customer, sum(amount) as spent from sales group by customer order by customer",
       Map("sales" -> sales),
     ) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         rows.collect().toList.map(_.cells) shouldBe List(
           Vector(Cell.Utf8("ada"), Cell.Int64(55L)),
           Vector(Cell.Utf8("grace"), Cell.Int64(20L)),
         )
-      case SqlResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
   }

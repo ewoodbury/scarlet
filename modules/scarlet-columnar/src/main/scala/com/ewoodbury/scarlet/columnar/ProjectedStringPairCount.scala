@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * `countByKey` over one string-pair [[StringPairProject]].
@@ -271,7 +271,7 @@ private[scarlet] object ProjectedStringPairCount:
     else
       val buckets =
         HashExchange.partitionAllUtf8(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val conf = ScarletConf.get
+      val conf = EngineConfig.get
       if (buckets.exists(bucket => StringHashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => StringHashCountSpill.finish(bucket, parallelism, batchSize, conf))
       else

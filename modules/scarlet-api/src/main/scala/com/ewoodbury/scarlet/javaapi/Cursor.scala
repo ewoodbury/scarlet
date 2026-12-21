@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ColumnarBatch, Colum
  * or after the last batch, `hasNext` is false and `next` throws `NoSuchElementException`. Close a
  * cursor with `try`/`finally` or try-with-resources when stopping before the end.
  */
-final class JavaCursor private[javaapi] (cursor: ColumnarCursor) extends java.lang.AutoCloseable:
+final class Cursor private[javaapi] (cursor: ColumnarCursor) extends java.lang.AutoCloseable:
 
   /** True while an unopened batch remains and the cursor is open. */
   def hasNext(): Boolean =

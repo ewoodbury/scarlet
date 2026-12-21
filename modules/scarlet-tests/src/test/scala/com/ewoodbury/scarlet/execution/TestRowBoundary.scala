@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -30,15 +30,15 @@ class TestRowBoundary
     with BeforeAndAfterEach
     with MixedPairSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     ()
 
   "an int scan under flatMap" should "publish the scan and match the row flatMap" in {
@@ -175,7 +175,7 @@ class TestRowBoundary
 
   "a null key on one cogroup side" should "refuse the whole cogroup" in {
     val left = nullKey.filterKeys((key: Int) => key >= 0)
-    val right = DistCollection.ofIntPairs(Array(1), Array(40), 1)
+    val right = Dataset.ofIntPairs(Array(1), Array(40), 1)
     val grouped = left.cogroup(right)
     PhysicalPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
     grouped.plan match
@@ -188,7 +188,7 @@ class TestRowBoundary
   "a scan beside a row map under cogroup" should "publish the scan and match the row groups" in {
     val left = pairScan
     val right =
-      DistCollection.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
+      Dataset.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
     val grouped = left.cogroup(right)
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
     PhysicalPlanner.lower(right.plan).isDefined shouldBe false
@@ -289,7 +289,7 @@ class TestRowBoundary
       key -> (leftVals.toSeq, rightVals.toSeq)
     }.toMap
 
-  private def refuse(mapped: DistCollection[(Int, Int)]): Unit =
+  private def refuse(mapped: Dataset[(Int, Int)]): Unit =
     PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>

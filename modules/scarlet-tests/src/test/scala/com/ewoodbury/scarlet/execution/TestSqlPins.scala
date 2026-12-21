@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Published ClickBench tails on the slice tables. The checker compares the two execution paths
@@ -182,7 +182,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "extract year" should "read a day and an epoch" in {
     val july = dayOf("2013-07-01")
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("EventDate", Array(0, -1, july, 0), Array(true, true, true, false)),
         WideInput.nullableLongs(
@@ -210,7 +210,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "extract year" should "group an int32 day" in {
     val july = dayOf("2013-07-01")
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.ints("EventDate", Array(0, 0, -1, july))),
       1,
     )
@@ -232,7 +232,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   "ninety days" should "subtract from the first" in {
     val start = dayOf("1998-12-01")
     val earlier = DateRule.minusDays(start, 90)
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.ints("shipdate", Array(earlier - 1, earlier, start))),
       1,
     )
@@ -341,7 +341,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a column count" should "skip nulls" in {
-    val present = DistCollection.ofColumns(
+    val present = Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3, 0), Array(true, false, true, true)),
       ),
@@ -350,12 +350,12 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     val tables = Map("tiny" -> present)
     counted("select count(id) from tiny", tables) shouldBe 3L
     counted("select count(*) from tiny", tables) shouldBe 4L
-    ScarletConf.set(base.copy(columnarExecution = true))
+    EngineConfig.set(base.copy(columnarExecution = true))
     Sql.run("select count(id) from tiny", tables) match
-      case SqlResult.Value(_, plan) =>
+      case QueryResult.Value(_, plan) =>
         PhysicalPlanner.lower(plan) should not be Option.empty[String]
-      case SqlResult.Rows(_) => fail("expected a value")
-    val measured = DistCollection.ofColumns(
+      case QueryResult.Rows(_) => fail("expected a value")
+    val measured = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 2)),
         WideInput.nullableInts("v", Array(4, 0, 0), Array(true, false, false)),
@@ -376,7 +376,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "an empty global group" should "emit one null row" in {
     val tables = Map(
-      "t" -> DistCollection.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 2),
+      "t" -> Dataset.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 2),
     )
     val (sums, rowSums, _) = both("select sum(id), count(*), min(id) from t", tables)
     sums.map(_.cells) shouldBe rowSums.map(_.cells)
@@ -387,7 +387,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a null measure" should "leave the average" in {
-    val mixed = DistCollection.ofColumns(
+    val mixed = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 1, 2, 2)),
         WideInput.nullableInts("n", Array(2, 0, 4, 2, 4), Array(true, false, true, true, true)),
@@ -415,7 +415,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(1), Cell.Float64(3.0)),
       Vector(Cell.Int32(2), Cell.Float64(3.0)),
     )
-    val empty = DistCollection.ofColumns(
+    val empty = Dataset.ofColumns(
       Vector(WideInput.nullableInts("n", Array(0, 0), Array(false, false))),
       2,
     )
@@ -425,14 +425,14 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a correlated average" should "skip a null measure" in {
-    val buyer = DistCollection.ofColumns(
+    val buyer = Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 2)),
         WideInput.ints("qty", Array(2, 9)),
       ),
       2,
     )
-    val sale = DistCollection.ofColumns(
+    val sale = Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 1, 2, 2)),
         WideInput.nullableInts(
@@ -454,7 +454,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "select star" should "keep column order" in {
     val tables = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("a", Array(1, 2)),
           WideInput.strings("b", Array("x", "y")),
@@ -485,12 +485,12 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     thrown.getMessage should include("AllTableColumns")
   }
 
-  private def counted(sql: String, tables: Map[String, DistCollection[WideRow]]): Long =
+  private def counted(sql: String, tables: Map[String, Dataset[Row]]): Long =
     def read(columnar: Boolean): Long =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case SqlResult.Value(result, _) => result
-        case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+        case QueryResult.Value(result, _) => result
+        case QueryResult.Rows(_) => fail(s"expected a value: $sql")
     val columnar = read(true)
     val rows = read(false)
     columnar shouldBe rows
@@ -498,39 +498,39 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   protected override def both(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): (List[WideRow], List[WideRow], String) =
-    def read(columnar: Boolean): (List[WideRow], String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+      tables: Map[String, Dataset[Row]],
+  ): (List[Row], List[Row], String) =
+    def read(columnar: Boolean): (List[Row], String) =
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case SqlResult.Rows(rows) =>
+        case QueryResult.Rows(rows) =>
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (rows.collect().toList, shape)
-        case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
     val columnar = read(true)
     val rows = read(false)
     (columnar._1, rows._1, columnar._2)
 
-  private def sameOrder(left: List[WideRow], right: List[WideRow]): Unit =
+  private def sameOrder(left: List[Row], right: List[Row]): Unit =
     left.map(_.cells) shouldBe right.map(_.cells)
 
   /** Values match; order may differ when a sort key ties after a hash group. */
-  private def sameBag(left: List[WideRow], right: List[WideRow]): Unit =
+  private def sameBag(left: List[Row], right: List[Row]): Unit =
     left.map(_.cells).sortBy(_.toString) shouldBe right.map(_.cells).sortBy(_.toString)
 
-  private def limitedCounts(rows: List[WideRow], countAt: Int): Unit =
+  private def limitedCounts(rows: List[Row], countAt: Int): Unit =
     rows.length shouldBe 10
     rows.map(row => longAt(row, countAt)) shouldBe List.fill(10)(1L)
 
   private def sameGroups[K](
-      rows: List[WideRow],
+      rows: List[Row],
       expected: Map[K, Long],
-      keyOf: (WideRow, Int) => K,
+      keyOf: (Row, Int) => K,
   ): Unit =
     rows.map(row => keyOf(row, 0) -> longAt(row, 1)).toMap shouldBe expected
 
-  private def advCounts(rows: Iterable[WideRow], dropZero: Boolean): Map[Int, Long] =
+  private def advCounts(rows: Iterable[Row], dropZero: Boolean): Map[Int, Long] =
     rows.foldLeft(Map.empty[Int, Long]) { (acc, row) =>
       row.cells.lift(0) match
         case Some(Cell.Int32(key)) if !dropZero || key != 0 =>
@@ -538,7 +538,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         case _ => acc
     }
 
-  private def textCounts(rows: Iterable[WideRow], ordinal: Int): Map[String, Long] =
+  private def textCounts(rows: Iterable[Row], ordinal: Int): Map[String, Long] =
     rows.foldLeft(Map.empty[String, Long]) { (acc, row) =>
       row.cells.lift(ordinal) match
         case Some(Cell.Utf8(text)) =>
@@ -546,7 +546,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         case _ => acc
     }
 
-  private def urlAverages(rows: Iterable[WideRow]): Map[Int, (Double, Long)] =
+  private def urlAverages(rows: Iterable[Row]): Map[Int, (Double, Long)] =
     rows
       .foldLeft(Map.empty[Int, (Long, Long)]) { (acc, row) =>
         (row.cells.lift(4), row.cells.lift(3)) match
@@ -577,19 +577,19 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       }
       .isDefined
 
-  private def intAt(row: WideRow, ordinal: Int): Int = row.cells.lift(ordinal) match
+  private def intAt(row: Row, ordinal: Int): Int = row.cells.lift(ordinal) match
     case Some(Cell.Int32(value)) => value
     case _ => fail(s"missing int at $ordinal")
 
-  private def longAt(row: WideRow, ordinal: Int): Long = row.cells.lift(ordinal) match
+  private def longAt(row: Row, ordinal: Int): Long = row.cells.lift(ordinal) match
     case Some(Cell.Int64(value)) => value
     case _ => fail(s"missing long at $ordinal")
 
-  private def doubleAt(row: WideRow, ordinal: Int): Double = row.cells.lift(ordinal) match
+  private def doubleAt(row: Row, ordinal: Int): Double = row.cells.lift(ordinal) match
     case Some(Cell.Float64(value)) => value
     case _ => fail(s"missing double at $ordinal")
 
-  private def textAt(row: WideRow, ordinal: Int): String = row.cells.lift(ordinal) match
+  private def textAt(row: Row, ordinal: Int): String = row.cells.lift(ordinal) match
     case Some(Cell.Utf8(value)) => value
     case _ => fail(s"missing text at $ordinal")
 
@@ -612,7 +612,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
        |group by date_trunc('minute', EventTime)
        |order by date_trunc('minute', EventTime) $tail""".stripMargin
 
-  private def pinnedTop(rows: List[WideRow], expected: Map[String, Long]): Unit =
+  private def pinnedTop(rows: List[Row], expected: Map[String, Long]): Unit =
     expected.size should be > 1
     val shown = rows.map(row => textAt(row, 0) -> longAt(row, 1))
     shown.foreach { case (key, count) =>
@@ -628,7 +628,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     }
     if expected.size > 10 then rows.length shouldBe 10 else rows.length shouldBe expected.size
 
-  private def textCountsInJuly(rows: Iterable[WideRow], keyAt: Int): Map[String, Long] =
+  private def textCountsInJuly(rows: Iterable[Row], keyAt: Int): Map[String, Long] =
     val start = dayOf("2013-07-01")
     val end = dayOf("2013-07-31")
     rows.foldLeft(Map.empty[String, Long]) { (acc, row) =>
@@ -637,7 +637,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         case None => acc
     }
 
-  private def keptText(row: WideRow, keyAt: Int, start: Int, end: Int): Option[String] =
+  private def keptText(row: Row, keyAt: Int, start: Int, end: Int): Option[String] =
     (
       row.cells.lift(7),
       row.cells.lift(8),
@@ -657,7 +657,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         Some(text)
       case _ => None
 
-  private def minuteCounts(rows: Iterable[WideRow], start: Int, end: Int): Map[Long, Long] =
+  private def minuteCounts(rows: Iterable[Row], start: Int, end: Int): Map[Long, Long] =
     rows.foldLeft(Map.empty[Long, Long]) { (acc, row) =>
       (
         row.cells.lift(7),

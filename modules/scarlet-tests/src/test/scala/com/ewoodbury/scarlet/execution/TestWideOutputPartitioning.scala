@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ExecutionService, Partition, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Partition}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  */
 class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit = {
     super.beforeEach()
@@ -23,13 +23,13 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
 
   override def afterEach(): Unit = {
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
   }
 
-  private def shuffleN: Int = ScarletConf.get.defaultShufflePartitions
+  private def shuffleN: Int = EngineConfig.get.defaultShufflePartitions
 
-  private def partitionsOf[A](collection: DistCollection[A]): Seq[Partition[A]] =
+  private def partitionsOf[A](collection: Dataset[A]): Seq[Partition[A]] =
     ExecutionService.get.executePartitions(collection.plan)
 
   private def assertUniqueKeys[K, V](partitions: Seq[Partition[(K, V)]]): Unit = {
@@ -38,7 +38,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   "groupByKey" should "emit one output partition per shuffle partition" in {
-    val collection = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5), 3)
+    val collection = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5), 3)
     val grouped = collection.groupByKey
     val partitions = partitionsOf(grouped)
 
@@ -52,7 +52,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "preserve empty partitions for an empty source" in {
-    val grouped = DistCollection(Seq.empty[(String, Int)], 2).groupByKey
+    val grouped = Dataset(Seq.empty[(String, Int)], 2).groupByKey
     val partitions = partitionsOf(grouped)
 
     partitions.size shouldBe shuffleN
@@ -61,19 +61,19 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "keep the bypass path aligned with the shuffle path" in {
-    val collection = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4), 3)
+    val collection = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4), 3)
     val bypassed = collection.partitionBy[String, Int](shuffleN).groupByKey
     val shuffled = collection.groupByKey
 
     partitionsOf(bypassed).size shouldBe shuffleN
     partitionsOf(shuffled).size shouldBe shuffleN
-    def asMap(dc: DistCollection[(String, Iterable[Int])]): Map[String, Seq[Int]] =
+    def asMap(dc: Dataset[(String, Iterable[Int])]): Map[String, Seq[Int]] =
       dc.collect().map { case (key, values) => key -> values.toSeq }.toMap
     asMap(bypassed) shouldBe asMap(shuffled)
   }
 
   it should "keep partition count through a downstream narrow op" in {
-    val mapped = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 3).groupByKey
+    val mapped = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 3).groupByKey
       .mapValues((values: Iterable[Int]) => values.sum)
     val partitions = partitionsOf(mapped)
 
@@ -82,15 +82,15 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "honor defaultShufflePartitions rather than a hardcoded width" in {
-    ScarletConf.set(originalConf.copy(defaultShufflePartitions = 8))
+    EngineConfig.set(originalConf.copy(defaultShufflePartitions = 8))
     val partitions = partitionsOf(
-      DistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4), 3).groupByKey,
+      Dataset(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4), 3).groupByKey,
     )
     partitions.size shouldBe 8
   }
 
   "reduceByKey" should "emit one output partition per shuffle partition" in {
-    val reduced = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5), 3)
+    val reduced = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5), 3)
       .reduceByKey[String, Int](_ + _)
     val partitions = partitionsOf(reduced)
 
@@ -100,7 +100,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "preserve empty partitions for an empty source" in {
-    val reduced = DistCollection(Seq.empty[(String, Int)], 2).reduceByKey[String, Int](_ + _)
+    val reduced = Dataset(Seq.empty[(String, Int)], 2).reduceByKey[String, Int](_ + _)
     val partitions = partitionsOf(reduced)
 
     partitions.size shouldBe shuffleN
@@ -109,7 +109,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "keep the bypass path aligned with the shuffle path" in {
-    val collection = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4), 3)
+    val collection = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4), 3)
     val bypassed = collection.partitionBy[String, Int](shuffleN).reduceByKey[String, Int](_ + _)
     val shuffled = collection.reduceByKey[String, Int](_ + _)
 
@@ -119,8 +119,8 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   "cogroup" should "emit one output partition per shuffle partition" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 30), 2)
+    val left = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2)
+    val right = Dataset(Seq("a" -> 10, "c" -> 30), 2)
     val cogrouped = left.cogroup(right)
     val partitions = partitionsOf(cogrouped)
 
@@ -138,8 +138,8 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "preserve empty partitions when both sides are empty" in {
-    val left = DistCollection(Seq.empty[(String, Int)], 2)
-    val right = DistCollection(Seq.empty[(String, Int)], 2)
+    val left = Dataset(Seq.empty[(String, Int)], 2)
+    val right = Dataset(Seq.empty[(String, Int)], 2)
     val cogrouped = left.cogroup(right)
     val partitions = partitionsOf(cogrouped)
 
@@ -150,7 +150,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
 
   "sortBy" should "keep range partitions locally sorted so collect is globally ordered" in {
     val data = Seq(5, 3, 9, 1, 7, 2, 8, 6, 4)
-    val sorted = DistCollection(data, 3).sortBy(identity)
+    val sorted = Dataset(data, 3).sortBy(identity)
     val partitions = partitionsOf(sorted)
 
     partitions.size shouldBe shuffleN
@@ -161,7 +161,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "preserve empty partitions for an empty source" in {
-    val sorted = DistCollection(Seq.empty[Int], 2).sortBy(identity)
+    val sorted = Dataset(Seq.empty[Int], 2).sortBy(identity)
     val partitions = partitionsOf(sorted)
 
     partitions.size shouldBe shuffleN
@@ -170,12 +170,12 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   }
 
   it should "keep global order through a downstream map" in {
-    val mapped = DistCollection(Seq(5, 1, 3, 2, 4), 3).sortBy(identity).map(_ * 10)
+    val mapped = Dataset(Seq(5, 1, 3, 2, 4), 3).sortBy(identity).map(_ * 10)
     partitionsOf(mapped).size shouldBe shuffleN
     mapped.collect().toSeq shouldBe Seq(10, 20, 30, 40, 50)
   }
 
   it should "take the first n elements in global order" in {
-    DistCollection(Seq(5, 1, 3, 2, 4), 3).sortBy(identity).take(3) shouldBe Seq(1, 2, 3)
+    Dataset(Seq(5, 1, 3, 2, 4), 3).sortBy(identity).take(3) shouldBe Seq(1, 2, 3)
   }
 }

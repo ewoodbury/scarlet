@@ -10,20 +10,20 @@ import com.ewoodbury.scarlet.core.*
  */
 private[api] object GroupPlan:
 
-  def one(plan: Plan[WideRow], key: Int, measure: Int): Plan[WideRow] =
+  def one(plan: Plan[Row], key: Int, measure: Int): Plan[Row] =
     grouped(plan, Vector(key), bundle(measure))
 
-  def two(plan: Plan[WideRow], key: Int, key2: Int, measure: Int): Plan[WideRow] =
+  def two(plan: Plan[Row], key: Int, key2: Int, measure: Int): Plan[Row] =
     require(key != key2, "group keys must be different columns")
     grouped(plan, Vector(key, key2), bundle(measure))
 
   def distinct(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       key: Int,
       key2: Option[Int],
       measure: Int,
       column: Int,
-  ): Plan[WideRow] =
+  ): Plan[Row] =
     key2.foreach { second =>
       require(key != second, "group keys must be different columns")
     }
@@ -32,12 +32,12 @@ private[api] object GroupPlan:
     grouped(plan, keys, bundle(measure) :+ Measure.Distinct(column))
 
   def stringMin(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       key: Int,
       measure: Int,
       textMin: Int,
       distinct: Option[Int],
-  ): Plan[WideRow] =
+  ): Plan[Row] =
     distinct.foreach(column => acceptDistinct(plan, key, measure, None, column))
     acceptStringMin(plan, key, measure, textMin, distinct)
     val measures = Vector(Measure.Min(measure), Measure.Max(measure), Measure.Min(textMin))
@@ -47,7 +47,7 @@ private[api] object GroupPlan:
       distinct.fold(measures)(column => measures :+ Measure.Distinct(column)),
     )
 
-  def sum(plan: Plan[WideRow], key: Int, measure: Int, sum2: Int, distinct: Int): Plan[WideRow] =
+  def sum(plan: Plan[Row], key: Int, measure: Int, sum2: Int, distinct: Int): Plan[Row] =
     require(sum2 != measure, "a second sum needs another column")
     WideFields.known(plan).foreach { fields =>
       val whole = Set(ColumnKind.Int32, ColumnKind.Int64)
@@ -67,7 +67,7 @@ private[api] object GroupPlan:
       ),
     )
 
-  def listed(plan: Plan[WideRow], keys: Vector[Int], measures: Vector[Measure]): Plan[WideRow] =
+  def listed(plan: Plan[Row], keys: Vector[Int], measures: Vector[Measure]): Plan[Row] =
     if keys.distinct.size != keys.size then
       throw new IllegalArgumentException("group keys must be different columns")
     WideFields.known(plan).foreach { fields =>
@@ -77,17 +77,17 @@ private[api] object GroupPlan:
     grouped(plan, keys, measures)
 
   private def grouped(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       keys: Vector[Int],
       measures: Vector[Measure],
-  ): Plan[WideRow] =
+  ): Plan[Row] =
     WideRel.map(plan)(rel => Rel.Aggregate(rel, keys, measures))
 
   private def bundle(measure: Int): Vector[Measure] =
     Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))
 
   private def acceptStringMin(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       key: Int,
       measure: Int,
       textMin: Int,
@@ -118,7 +118,7 @@ private[api] object GroupPlan:
     fields.lift(ordinal).exists(field => field.kind == ColumnKind.Utf8)
 
   private def acceptDistinct(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       key: Int,
       measure: Int,
       key2: Option[Int],

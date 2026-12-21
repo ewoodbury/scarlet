@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Groups pair batches by key.
@@ -27,13 +27,13 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * shares the source dictionary. One grouped batch is published per partition, including an empty
  * bucket. There is no partial combine and no sort.
  *
- * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. While it is
+ * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. While it is
  * off, an over-budget bucket stays in memory and writes nothing. While it is on, a post-exchange
- * bucket whose table estimate is over [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]]
+ * bucket whose table estimate is over [[com.ewoodbury.scarlet.core.EngineConfig.spillBudgetBytes]]
  * is sliced in input order and grouped one morsel at a time. A morsel that still does not fit
  * throws [[ClosedKernelRefusal]] before its table is allocated. The appended groups are not
  * bounded by the budget. The morsel width is
- * [[com.ewoodbury.scarlet.core.ScarletConf.columnarBatchSize]]. Under-budget buckets, and every
+ * [[com.ewoodbury.scarlet.core.EngineConfig.columnarBatchSize]]. Under-budget buckets, and every
  * bucket while spill is off, keep [[MorselScheduler.map]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -211,11 +211,11 @@ private[scarlet] object GroupByKey:
   private def finishBuckets[A](
       buckets: Vector[ColumnBatch],
       parallelism: Int,
-      exceeds: (ColumnBatch, ScarletConf) => Boolean,
-      finish: (ColumnBatch, ScarletConf) => A,
+      exceeds: (ColumnBatch, EngineConfig) => Boolean,
+      finish: (ColumnBatch, EngineConfig) => A,
       groupOne: ColumnBatch => A,
   ): Vector[A] =
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     if (buckets.exists(bucket => exceeds(bucket, conf))) then
       buckets.map(bucket => finish(bucket, conf))
     else MorselScheduler.map(buckets, parallelism)((_, bucket) => groupOne(bucket))

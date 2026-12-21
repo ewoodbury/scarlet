@@ -5,7 +5,7 @@ package com.ewoodbury.scarlet.columnar
  *
  * The binary operator is the caller's. It is applied as values are inserted, including when
  * partial groups are merged, so it has to be associative and commutative. Arithmetic wraps at
- * `Int`. This is the `DistCollection.reduceByKey` kernel. Grouped sums that must not wrap use
+ * `Int`. This is the `Dataset.reduceByKey` kernel. Grouped sums that must not wrap use
  * [[HashAggregate.sumInt32]] and [[HashAggregate.sumInt64]] instead.
  *
  * Null keys are dropped. A lone null value stays null and does not call the operator. A null that

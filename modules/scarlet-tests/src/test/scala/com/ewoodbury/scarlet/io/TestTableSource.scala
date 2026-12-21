@@ -5,7 +5,7 @@ import java.nio.file.Files
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -36,14 +36,14 @@ class TestTableSource extends AnyFlatSpec with Matchers:
     )
     try
       val csvEager = CsvReader.read(csv, schema).collect().map(_.cells).toVector
-      val csvLazy = DistCollection
+      val csvLazy = Dataset
         .fromSource(CsvReader.source(csv, schema, chunkRows = 2))
         .collect()
         .map(_.cells)
         .toVector
       csvLazy shouldBe csvEager
       val ndEager = NdjsonReader.read(ndjson, schema).collect().map(_.cells).toVector
-      val ndLazy = DistCollection
+      val ndLazy = Dataset
         .fromSource(NdjsonReader.source(ndjson, schema, chunkRows = 2))
         .collect()
         .map(_.cells)

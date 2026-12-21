@@ -9,7 +9,7 @@ import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{GroupByElement, ParenthesedSelect, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -56,8 +56,8 @@ private[sql] object SqlSubquery:
     if keys.size != 2 then SqlConvert.unsupported(select)
     val plain = body(select)
     val produced = SqlConvert.convert(plain, frame.tables, explainOnly = false) match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
     if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.classified(oneKey)
     if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then nothing(frame)
     else if isNot then antiPairs(frame, produced, keys)
@@ -65,7 +65,7 @@ private[sql] object SqlSubquery:
 
   private def semiPairs(
       frame: SqlConvert.Frame,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       keys: Vector[Int],
   ): SqlConvert.Frame =
     val (k0, k1) = keys match
@@ -81,7 +81,7 @@ private[sql] object SqlSubquery:
 
   private def antiPairs(
       frame: SqlConvert.Frame,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       keys: Vector[Int],
   ): SqlConvert.Frame =
     val hits = semiPairs(frame, rows, keys).rows
@@ -95,7 +95,7 @@ private[sql] object SqlSubquery:
     }
     frame.copy(rows = present.projectColumns(outerSpec(frame)).except(hits, all = true))
 
-  private def distinctPairs(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+  private def distinctPairs(rows: Dataset[Row]): Dataset[Row] =
     rows.groupColumns(0, 1, 0).projectColumns(Vector((0, "k0"), (1, "k1")))
 
   private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
@@ -108,7 +108,7 @@ private[sql] object SqlSubquery:
    */
   def unmatched(
       frame: SqlConvert.Frame,
-      keys: DistCollection[WideRow],
+      keys: Dataset[Row],
       outerKey: Int,
   ): SqlConvert.Frame =
     val width = SqlConvert.schema(frame).size
@@ -326,7 +326,7 @@ private[sql] object SqlSubquery:
         val built = kept.projectColumns(Vector((0, keyName)))
         frame.copy(rows = frame.rows.joinColumns(built, outerColumn, 0))
 
-  private def hasNull(rows: DistCollection[WideRow], ordinal: Int): Boolean =
+  private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
     val absent = ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false))
     rows.filterColumn(ordinal, absent).count() > 0
 
@@ -335,9 +335,9 @@ private[sql] object SqlSubquery:
     bound.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   private def applyHaving(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Having,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val fields = SqlConvert.fieldsOf(rows)
     val ordinal = fields.indexWhere(field => field.name == spec.name)
     if ordinal < 0 then throw ScarletFailure.classified(s"a group did not emit ${spec.name}")

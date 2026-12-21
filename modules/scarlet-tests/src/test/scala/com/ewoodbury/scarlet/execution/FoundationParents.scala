@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedAggregate}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -84,8 +84,7 @@ object FoundationParents:
   /** The whole parent does not run columnar. The widening child does lower. */
   private def refuse(name: String, plan: Plan[?]): Unit =
     if PhysicalPlanner.lower(plan).isDefined then throw new IllegalStateException(s"$name lowered")
-    if TypedActs.tryRun(plan).isDefined then
-      throw new IllegalStateException(s"$name ran columnar")
+    if TypedActs.tryRun(plan).isDefined then throw new IllegalStateException(s"$name ran columnar")
 
   private def keptCount(rows: Int): Seq[(Int, Int)] =
     scheduled(TypedAggregate.count(frozen(rows)))
@@ -108,36 +107,36 @@ object FoundationParents:
     val scheduler = new DAGScheduler(runtime.shuffle, runtime.scheduler, runtime.partitioner)
     scheduler.executePartitions(plan).iterator.flatMap(_.data.iterator).toSeq
 
-  private def filtered(rows: Int): DistCollection[(Int, Long)] =
+  private def filtered(rows: Int): Dataset[(Int, Long)] =
     widened(rows).filterValues[Int, Long]((value: Long) => value > 0L)
 
-  private def counted(rows: Int): DistCollection[(Int, Int)] =
+  private def counted(rows: Int): Dataset[(Int, Int)] =
     widened(rows).countByKey[Int, Long]
 
-  private def keyed(rows: Int): DistCollection[(Int, Long)] =
+  private def keyed(rows: Int): Dataset[(Int, Long)] =
     widened(rows).map((pair: (Int, Long)) => (pair._1 + 1, pair._2))
 
-  private def reduced(rows: Int): DistCollection[(Int, Long)] =
+  private def reduced(rows: Int): Dataset[(Int, Long)] =
     widened(rows).reduceByKey[Int, Long]((left: Long, _: Long) => left)
 
-  private def widened(rows: Int): DistCollection[(Int, Long)] =
+  private def widened(rows: Int): Dataset[(Int, Long)] =
     val data = intPairs(rows).mapValues[Int, Int, Long]((value: Int) => value.toLong)
     if PhysicalPlanner.lower(data.plan).isEmpty then
       throw new IllegalStateException("widening child did not lower")
     data
 
-  private def collect[A](data: DistCollection[A]): Seq[A] =
-    val previous = ScarletConf.get
+  private def collect[A](data: Dataset[A]): Seq[A] =
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = false))
+      EngineConfig.set(previous.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       data.collect().toSeq
-    finally ScarletConf.set(previous)
+    finally EngineConfig.set(previous)
 
-  private def intPairs(rows: Int): DistCollection[(Int, Int)] =
+  private def intPairs(rows: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
-    DistCollection.ofIntPairs(keys, values, 2)
+    Dataset.ofIntPairs(keys, values, 2)
 
   private def sumOrdered(rows: Seq[(Int, Long)]): Long =
     rows.iterator.zipWithIndex.foldLeft(0L) { (acc, item) =>

@@ -165,7 +165,7 @@ object ColumnarBatch:
     new ColumnarBatch(columns.columns)
 
   private[scarlet] def fromRows(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       schema: Vector[ColumnField],
   ): ColumnarBatch =
     val fields = rows.headOption.map(_.fields).getOrElse(schema)

@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -31,7 +31,7 @@ class TestProjectedStringReduce
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -84,7 +84,7 @@ class TestProjectedStringReduce
       "StringHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       StringPairProject.resetPublishedForTest()
@@ -102,7 +102,7 @@ class TestProjectedStringReduce
     calls.get shouldBe seen
     seen shouldBe 4
 
-    val keptEmpty = DistCollection(Seq("" -> 1, "a" -> 2), 1)
+    val keptEmpty = Dataset(Seq("" -> 1, "a" -> 2), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterKeys((key: String) => !Check.same(key, "a"))
       .reduceByKey[String, Int](_ + _)
@@ -113,7 +113,7 @@ class TestProjectedStringReduce
 
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DistCollection(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
+    val accents = Dataset(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .reduceByKey[String, Int](_ + _)
@@ -127,7 +127,7 @@ class TestProjectedStringReduce
   it should "drop a null projected key and skip the key predicate" in {
     val calls = new AtomicInteger
     val preds = new AtomicInteger
-    val reduced = DistCollection(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
+    val reduced = Dataset(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
       .map(projectNull(calls))
       .filterKeys { (key: String) =>
         val _ = preds.incrementAndGet()
@@ -135,7 +135,7 @@ class TestProjectedStringReduce
       }
       .reduceByKey[String, Int](_ + _)
     val at = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -158,7 +158,7 @@ class TestProjectedStringReduce
 
   it should "decline a kept null projected value and match the row path" in {
     val calls = new AtomicInteger
-    val kept = DistCollection(Seq(stringPair("a", absentInt)), 1)
+    val kept = Dataset(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .reduceByKey[String, Int](_ + _)
@@ -178,7 +178,7 @@ class TestProjectedStringReduce
     columnar shouldBe Seq(("a!", "null"))
     columnar shouldBe cells(row(kept.collect()))
 
-    val dropped = DistCollection(
+    val dropped = Dataset(
       Seq(stringPair("keep", Integer.valueOf(1)), stringPair("drop", absentInt)),
       1,
     ).map(keepNull(calls))
@@ -191,7 +191,7 @@ class TestProjectedStringReduce
     droppedSums shouldBe row(dropped.collect().toMap)
 
     val preds = new AtomicInteger
-    val byValue = DistCollection(Seq(stringPair("a", absentInt)), 1)
+    val byValue = Dataset(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterValues { (value: Int) =>
         val _ = preds.incrementAndGet()
@@ -213,7 +213,7 @@ class TestProjectedStringReduce
     droppedNull shouldBe Seq.empty[(String, String)]
     droppedNull shouldBe cells(row(byValue.collect()))
 
-    val keptByValue = DistCollection(Seq(stringPair("a", absentInt)), 1)
+    val keptByValue = Dataset(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterValues((value: Int) => value >= 0)
       .reduceByKey[String, Int](_ + _)
@@ -278,7 +278,7 @@ class TestProjectedStringReduce
   }
 
   it should "reduce one slot above a filtered string pair map without publishing" in {
-    val reduced = DistCollection(Seq("a" -> 1, "b" -> 2, "" -> 3, "a" -> 4), 1)
+    val reduced = Dataset(Seq("a" -> 1, "b" -> 2, "" -> 3, "a" -> 4), 1)
       .filterKeys((key: String) => !Check.same(key, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
@@ -293,14 +293,14 @@ class TestProjectedStringReduce
   }
 
   it should "combine a shared projection and a code whose projection changes" in {
-    val shared = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 1)
+    val shared = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 1)
       .map((pair: (String, Int)) => ("k", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .reduceByKey[String, Int](_ + _)
     atBatch(shared, 8192) shouldBe Map("k" -> 6)
     atBatch(shared, 1) shouldBe Map("k" -> 6)
 
-    val changed = DistCollection(Seq("a" -> 1, "a" -> 2, "a" -> 3), 1)
+    val changed = Dataset(Seq("a" -> 1, "a" -> 2, "a" -> 3), 1)
       .map { (pair: (String, Int)) =>
         val key = if (pair._2 == 1) "p" else "q"
         (key, pair._2)
@@ -313,15 +313,17 @@ class TestProjectedStringReduce
     sums shouldBe row(changed.collect().toMap)
   }
 
-  private def sample(): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+  private def sample(): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
 
   /** Collects, and checks the slot arm published nothing and did not call `byKey`. */
   private def atBatch(
-      reduced: DistCollection[(String, Int)],
+      reduced: Dataset[(String, Int)],
       batchSize: Int,
   ): Map[String, Int] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = batchSize))
+    EngineConfig.set(
+      EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = batchSize),
+    )
     ScarletRuntime.get.shuffle.clear()
     StringPairProject.resetPublishedForTest()
     StringHashReduce.resetByKeyForTest()
@@ -351,8 +353,8 @@ class TestProjectedStringReduce
 
   /** A present string key witnesses the scan. The null keys have present values. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def presentNullKeys(): DistCollection[(String, Int)] =
-    DistCollection(
+  private def presentNullKeys(): Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(

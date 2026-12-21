@@ -11,8 +11,7 @@ import scala.reflect.ClassTag
  * the value slot is zero, false, or `""`, and readers must not treat it as a value. Project drops,
  * reorders, or renames columns and does not compute. It shares the column buffers.
  */
-final class WideColumns private (private val buffers: Vector[WideColumn])
-    extends Iterable[WideRow]:
+final class WideColumns private (private val buffers: Vector[WideColumn]) extends Iterable[Row]:
   val fields: Vector[ColumnField] = buffers.map(_.field)
   val length: Int = buffers.headOption.map(_.length).getOrElse(0)
 
@@ -22,12 +21,12 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
   @volatile private[scarlet] var encoded: AnyRef = null
 
-  def iterator: Iterator[WideRow] =
-    Iterator.tabulate(length)(row => WideRow(fields, buffers.map(_.cell(row))))
+  def iterator: Iterator[Row] =
+    Iterator.tabulate(length)(row => Row(fields, buffers.map(_.cell(row))))
 
   private[scarlet] def columns: Vector[WideColumn] = buffers
 
-  def rows: Vector[WideRow] = iterator.toVector
+  def rows: Vector[Row] = iterator.toVector
 
   /** A read-only columnar view of this table. The view shares this table's column storage. */
   def columnar: ColumnarBatch = ColumnarBatch.fromColumns(this)

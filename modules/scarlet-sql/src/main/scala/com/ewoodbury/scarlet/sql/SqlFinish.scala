@@ -8,7 +8,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{Fetch, Limit, OrderByElement, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -24,7 +24,7 @@ import com.ewoodbury.scarlet.core.*
  */
 private[sql] object SqlFinish:
 
-  def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): SqlResult =
+  def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): QueryResult =
     prepared match
       case SqlConvert.Prepared.Value(result) =>
         if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
@@ -36,10 +36,10 @@ private[sql] object SqlFinish:
           val unique = projected.distinct()
           val kept = outputSpec(unique, plain.getDistinct)
           val ordered = order(plain, unique, kept)
-          SqlResult.Rows(limit(plain, project(ordered, kept)))
+          QueryResult.Rows(limit(plain, project(ordered, kept)))
         else
           val ordered = order(plain, rows, spec)
-          SqlResult.Rows(limit(plain, project(ordered, spec)))
+          QueryResult.Rows(limit(plain, project(ordered, spec)))
 
   private def refuseTail(plain: PlainSelect): Unit =
     val elements = plain.getOrderByElements
@@ -57,16 +57,16 @@ private[sql] object SqlFinish:
       else true
 
   private def outputSpec(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       node: AnyRef,
   ): Vector[(Int, String)] =
     fieldsOf(rows, node).zipWithIndex.map((field, ordinal) => (ordinal, field.name))
 
   private def order(
       plain: PlainSelect,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Vector[(Int, String)],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val elements = plain.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
@@ -81,9 +81,9 @@ private[sql] object SqlFinish:
   private def sortKey(
       plain: PlainSelect,
       element: OrderByElement,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Vector[(Int, String)],
-  ): (DistCollection[WideRow], (Int, Boolean)) =
+  ): (Dataset[Row], (Int, Boolean)) =
     if element.getNullOrdering != null || element.isMysqlWithRollup then
       SqlConvert.unsupported(element)
     val (next, ordinal) = sortOrdinal(plain, element, rows, spec)
@@ -96,9 +96,9 @@ private[sql] object SqlFinish:
   private def sortOrdinal(
       plain: PlainSelect,
       element: OrderByElement,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Vector[(Int, String)],
-  ): (DistCollection[WideRow], Int) =
+  ): (Dataset[Row], Int) =
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
     val fields = fieldsOf(rows, element)
@@ -166,9 +166,9 @@ private[sql] object SqlFinish:
     else None
 
   private def applySort(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       keys: Vector[(Int, Boolean)],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val fields = fieldsOf(rows, keys)
     val wideKey = keys.exists { (ordinal, _) =>
       fields.lift(ordinal).exists { field =>
@@ -178,20 +178,20 @@ private[sql] object SqlFinish:
       }
     }
     if keys.size > 2 || wideKey then
-      rows.copy(plan = WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+      Dataset(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
     else
       keys match
         case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
         case Vector((ordinal, descending), (second, false)) =>
           rows.sortColumn(ordinal, descending, Some(second))
         case Vector(_, (_, true)) =>
-          rows.copy(plan = WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+          Dataset(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
         case _ => throw ScarletFailure.classified("sort needs a key")
 
   private def project(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       spec: Vector[(Int, String)],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     if spec.isEmpty then rows
     else
       val fields = fieldsOf(rows, spec)
@@ -202,7 +202,7 @@ private[sql] object SqlFinish:
         }
       if identity then rows else rows.projectColumns(spec)
 
-  private def limit(plain: PlainSelect, rows: DistCollection[WideRow]): DistCollection[WideRow] =
+  private def limit(plain: PlainSelect, rows: Dataset[Row]): Dataset[Row] =
     val skip = skipOf(plain)
     val node = plain.getLimit
     val fetch = plain.getFetch
@@ -261,5 +261,5 @@ private[sql] object SqlFinish:
 
   private val negativeOffset: String = "offset must not be negative"
 
-  private def fieldsOf(rows: DistCollection[WideRow], node: AnyRef): Vector[ColumnField] =
+  private def fieldsOf(rows: Dataset[Row], node: AnyRef): Vector[ColumnField] =
     WideFields.known(rows.plan).getOrElse(SqlConvert.unsupported(node))

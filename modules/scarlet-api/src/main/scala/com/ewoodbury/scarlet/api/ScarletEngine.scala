@@ -6,14 +6,14 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReferenc
 import com.ewoodbury.scarlet.core.*
 
 /**
- * An isolated, closeable engine: one immutable [[com.ewoodbury.scarlet.core.ScarletConf]] plus its
- * own runtime components (row scheduler, shuffle, partitioner, broadcast, morsel pool), so two
+ * An isolated, closeable engine: one immutable [[com.ewoodbury.scarlet.core.EngineConfig]] plus
+ * its own runtime components (row scheduler, shuffle, partitioner, broadcast, morsel pool), so two
  * engines with different settings run concurrently in one JVM without racing on the process
  * globals.
  *
- * The factories build the same collections the [[DistCollection]] companion builds — creating a
+ * The factories build the same collections the [[Dataset]] companion builds — creating a
  * collection runs nothing. The actions run a collection under this engine's conf and runtime on
- * the calling thread, without writing the process `ScarletConf`, the process `ScarletRuntime`, or
+ * the calling thread, without writing the process `EngineConfig`, the process `ScarletRuntime`, or
  * the `ExecutionService` registry; the action's pool workers inherit both through the worker
  * snapshot. A collection created here also runs through the static facade at any time — the facade
  * keeps its process-wide behavior.
@@ -27,7 +27,7 @@ import com.ewoodbury.scarlet.core.*
  */
 final class ScarletEngine private[api] (
     /** The engine's immutable configuration. */
-    val conf: ScarletConf,
+    val conf: EngineConfig,
     private val runtime: ScarletEngine.EngineRuntime,
 ) extends AutoCloseable:
 
@@ -39,111 +39,151 @@ final class ScarletEngine private[api] (
   /** True once [[close]] has run; actions after that fail. */
   def isClosed: Boolean = closed.get()
 
-  // --- factories, equivalent to the DistCollection companion ---
+  // --- factories, equivalent to the Dataset companion ---
 
-  /** Like [[DistCollection.apply]]: splits `data` into exactly `numPartitions` partitions. */
-  def apply[A](data: Iterable[A], numPartitions: Int): DistCollection[A] =
-    DistCollection(data, numPartitions)
+  /** Like [[Dataset.from]]: one partition, the same default the readers use. */
+  def dataset[A](data: Iterable[A]): Dataset[A] =
+    apply(data, 1)
 
-  /** Like [[DistCollection.ofInts]]. */
-  def ofInts(values: Array[Int], numPartitions: Int): DistCollection[Int] =
-    DistCollection.ofInts(values, numPartitions)
+  /** Like [[Dataset.apply]]: splits `data` into exactly `numPartitions` partitions. */
+  def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
+    Dataset(data, numPartitions)
 
-  /** Like [[DistCollection.ofLongs]]. */
-  def ofLongs(values: Array[Long], numPartitions: Int): DistCollection[Long] =
-    DistCollection.ofLongs(values, numPartitions)
+  /** Like [[Dataset.ofInts]] with one partition. */
+  def ofInts(values: Array[Int]): Dataset[Int] =
+    Dataset.ofInts(values)
 
-  /** Like [[DistCollection.ofBools]]. */
-  def ofBools(values: Array[Boolean], numPartitions: Int): DistCollection[Boolean] =
-    DistCollection.ofBools(values, numPartitions)
+  /** Like [[Dataset.ofInts]]. */
+  def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
+    Dataset.ofInts(values, numPartitions)
 
-  /** Like [[DistCollection.ofStrings]]. */
-  def ofStrings(values: Array[String], numPartitions: Int): DistCollection[String] =
-    DistCollection.ofStrings(values, numPartitions)
+  /** Like [[Dataset.ofLongs]] with one partition. */
+  def ofLongs(values: Array[Long]): Dataset[Long] =
+    Dataset.ofLongs(values)
 
-  /** Like [[DistCollection.ofDoubles]]. */
-  def ofDoubles(values: Array[Double], numPartitions: Int): DistCollection[Double] =
-    DistCollection.ofDoubles(values, numPartitions)
+  /** Like [[Dataset.ofLongs]]. */
+  def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
+    Dataset.ofLongs(values, numPartitions)
 
-  /** Like [[DistCollection.ofFloats]]. */
-  def ofFloats(values: Array[Float], numPartitions: Int): DistCollection[Float] =
-    DistCollection.ofFloats(values, numPartitions)
+  /** Like [[Dataset.ofBools]] with one partition. */
+  def ofBools(values: Array[Boolean]): Dataset[Boolean] =
+    Dataset.ofBools(values)
 
-  /** Like [[DistCollection.ofIntPairs]]. */
+  /** Like [[Dataset.ofBools]]. */
+  def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
+    Dataset.ofBools(values, numPartitions)
+
+  /** Like [[Dataset.ofStrings]] with one partition. */
+  def ofStrings(values: Array[String]): Dataset[String] =
+    Dataset.ofStrings(values)
+
+  /** Like [[Dataset.ofStrings]]. */
+  def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
+    Dataset.ofStrings(values, numPartitions)
+
+  /** Like [[Dataset.ofDoubles]] with one partition. */
+  def ofDoubles(values: Array[Double]): Dataset[Double] =
+    Dataset.ofDoubles(values)
+
+  /** Like [[Dataset.ofDoubles]]. */
+  def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
+    Dataset.ofDoubles(values, numPartitions)
+
+  /** Like [[Dataset.ofFloats]] with one partition. */
+  def ofFloats(values: Array[Float]): Dataset[Float] =
+    Dataset.ofFloats(values)
+
+  /** Like [[Dataset.ofFloats]]. */
+  def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
+    Dataset.ofFloats(values, numPartitions)
+
+  /** Like [[Dataset.ofIntPairs]] with one partition. */
+  def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values)
+
+  /** Like [[Dataset.ofIntPairs]]. */
   def ofIntPairs(
       keys: Array[Int],
       values: Array[Int],
       numPartitions: Int,
-  ): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, numPartitions)
+  ): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, numPartitions)
 
-  /** Like [[DistCollection.ofColumns]]. */
+  /** Like [[Dataset.ofColumns]] with one partition. */
+  def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
+    Dataset.ofColumns(inputs)
+
+  /** Like [[Dataset.ofColumns]]. */
   def ofColumns(
       inputs: Vector[WideInput],
       numPartitions: Int,
-  ): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs, numPartitions)
+  ): Dataset[Row] =
+    Dataset.ofColumns(inputs, numPartitions)
 
-  /** Like [[DistCollection.ofLongPairs]]. */
+  /** Like [[Dataset.ofLongPairs]] with one partition. */
+  def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(keys, values)
+
+  /** Like [[Dataset.ofLongPairs]]. */
   def ofLongPairs(
       keys: Array[Long],
       values: Array[Long],
       numPartitions: Int,
-  ): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(keys, values, numPartitions)
+  ): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(keys, values, numPartitions)
 
   // --- actions bound to this engine ---
 
-  /** Like [[DistCollection.collect]], under this engine's conf and runtime. */
-  def collect[A](collection: DistCollection[A]): Iterable[A] =
+  /** Like [[Dataset.collect]], under this engine's conf and runtime. */
+  def collect[A](collection: Dataset[A]): Iterable[A] =
     scoped(collection.collect())
 
-  /** Like [[DistCollection.collect]] with per-query `options`, under this engine. */
-  def collect[A](collection: DistCollection[A], options: QueryOptions): Iterable[A] =
+  /** Like [[Dataset.collect]] with per-query `options`, under this engine. */
+  def collect[A](collection: Dataset[A], options: QueryOptions): Iterable[A] =
     scoped(collection.collect(options))
 
-  /** Like [[DistCollection.collectColumns]], under this engine's conf and runtime. */
+  /** Like [[Dataset.collectColumns]], under this engine's conf and runtime. */
   def collectColumns[A](
-      collection: DistCollection[A],
-  )(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+      collection: Dataset[A],
+  )(using ev: A =:= Row): Vector[ColumnarBatch] =
     scoped(collection.collectColumns())
 
-  /** Like [[DistCollection.collectColumns]] with per-query `options`, under this engine. */
+  /** Like [[Dataset.collectColumns]] with per-query `options`, under this engine. */
   def collectColumns[A](
-      collection: DistCollection[A],
+      collection: Dataset[A],
       options: QueryOptions,
-  )(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+  )(using ev: A =:= Row): Vector[ColumnarBatch] =
     scoped(collection.collectColumns(options))
 
-  /** Like [[DistCollection.openColumns]], under this engine's conf and runtime. */
-  def openColumns[A](collection: DistCollection[A])(using ev: A =:= WideRow): ColumnarCursor =
+  /** Like [[Dataset.openColumns]], under this engine's conf and runtime. */
+  def openColumns[A](collection: Dataset[A])(using ev: A =:= Row): ColumnarCursor =
     scoped(collection.openColumns())
 
-  /** Like [[DistCollection.openColumns]] with per-query `options`, under this engine. */
+  /** Like [[Dataset.openColumns]] with per-query `options`, under this engine. */
   def openColumns[A](
-      collection: DistCollection[A],
+      collection: Dataset[A],
       options: QueryOptions,
-  )(using ev: A =:= WideRow): ColumnarCursor =
+  )(using ev: A =:= Row): ColumnarCursor =
     scoped(collection.openColumns(options))
 
-  /** Like [[DistCollection.count]], under this engine's conf and runtime. */
-  def count[A](collection: DistCollection[A]): Long =
+  /** Like [[Dataset.count]], under this engine's conf and runtime. */
+  def count[A](collection: Dataset[A]): Long =
     scoped(collection.count())
 
-  /** Like [[DistCollection.count]] with per-query `options`, under this engine. */
-  def count[A](collection: DistCollection[A], options: QueryOptions): Long =
+  /** Like [[Dataset.count]] with per-query `options`, under this engine. */
+  def count[A](collection: Dataset[A], options: QueryOptions): Long =
     scoped(collection.count(options))
 
-  /** Like [[DistCollection.explain]], planned under this engine's conf. */
-  def explain[A](collection: DistCollection[A]): String =
+  /** Like [[Dataset.explain]], planned under this engine's conf. */
+  def explain[A](collection: Dataset[A]): String =
     scoped(collection.explain())
 
-  /** Like [[DistCollection.collectMeasured]], under this engine's conf and runtime. */
-  def collectMeasured[A](collection: DistCollection[A]): Measured[Iterable[A]] =
+  /** Like [[Dataset.collectMeasured]], under this engine's conf and runtime. */
+  def collectMeasured[A](collection: Dataset[A]): Measured[Iterable[A]] =
     scoped(collection.collectMeasured())
 
-  /** Like [[DistCollection.countMeasured]], under this engine's conf and runtime. */
-  def countMeasured[A](collection: DistCollection[A]): Measured[Long] =
+  /** Like [[Dataset.countMeasured]], under this engine's conf and runtime. */
+  def countMeasured[A](collection: Dataset[A]): Measured[Long] =
     scoped(collection.countMeasured())
 
   /**
@@ -152,7 +192,7 @@ final class ScarletEngine private[api] (
    */
   def scoped[A](body: => A): A =
     if !enter() then refuseClosed()
-    try ScarletConf.withOverride(conf)(runtime.scoped(body))
+    try EngineConfig.withOverride(conf)(runtime.scoped(body))
     finally leave()
 
   /**
@@ -202,25 +242,25 @@ object ScarletEngine:
     def scoped[A](body: => A): A
 
   /** Builds an engine runtime from a conf; `executor` is a host pool the engine borrows. */
-  private[scarlet] type RuntimeFactory = (ScarletConf, Option[ExecutorService]) => EngineRuntime
+  private[scarlet] type RuntimeFactory = (EngineConfig, Option[ExecutorService]) => EngineRuntime
 
   // Installed once by the execution module's initialization; absent when that module is not on
   // the classpath, which engine creation reports.
   private val runtimeFactory = new AtomicReference[Option[RuntimeFactory]](None)
 
   /** Creates an engine over `conf`; it owns its row scheduler and morsel pool. */
-  def apply(conf: ScarletConf): ScarletEngine =
+  def apply(conf: EngineConfig): ScarletEngine =
     create(conf, None)
 
   /**
    * Creates an engine over `conf` that borrows `executor`: the engine runs its row tasks on the
    * pool and leaves it running when the engine closes.
    */
-  def apply(conf: ScarletConf, executor: ExecutorService): ScarletEngine =
+  def apply(conf: EngineConfig, executor: ExecutorService): ScarletEngine =
     create(conf, Some(executor))
 
-  private def create(conf: ScarletConf, executor: Option[ExecutorService]): ScarletEngine =
-    DistCollectionService.ensureModuleLoaded()
+  private def create(conf: EngineConfig, executor: Option[ExecutorService]): ScarletEngine =
+    DatasetService.ensureModuleLoaded()
     runtimeFactory.get() match
       case Some(factory) => new ScarletEngine(conf, factory(conf, executor))
       case None =>

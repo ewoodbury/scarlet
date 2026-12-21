@@ -3,8 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnPick, Plan, ScarletConf, TypedAggregate, TypedKeyValue}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{ColumnPick, EngineConfig, Plan, TypedAggregate, TypedKeyValue}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -27,11 +27,11 @@ class TestAggregateAdmission
   private val saved = originalConf
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   "reduceByKey of a key filter then mapIntKey" should "match the row checksum" in {
-    val reduced = DistCollection
+    val reduced = Dataset
       .ofIntPairs(Array(1, 2, 1, 3, 2), Array(10, 20, 30, 40, 5), 2)
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)
@@ -51,7 +51,7 @@ class TestAggregateAdmission
   }
 
   "mapValues to Long" should "publish the widened pairs and sum long addition" in {
-    val pairs = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 5), 2)
+    val pairs = Dataset.ofIntPairs(Array(1, 2, 1), Array(10, 20, 5), 2)
     val widened = pairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
     val stacked = TypedKeyValue.filterSlot(
       TypedKeyValue.filterSlot(widened.plan, ColumnPick.Value, (value: Long) => value > 0L),
@@ -85,7 +85,7 @@ class TestAggregateAdmission
   }
 
   "a slot stack above long mapValues" should "match the row path" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2)
     val stacked = source
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .mapValues[Long, Long, Long]((value: Long) => value + 1L)
@@ -106,7 +106,7 @@ class TestAggregateAdmission
   }
 
   "a slot stack above string mapValues" should "match the row path" in {
-    val source = DistCollection(Seq("red" -> 1, "blue" -> 2, "red" -> 3), 2)
+    val source = Dataset(Seq("red" -> 1, "blue" -> 2, "red" -> 3), 2)
     val stacked = source
       .map((pair: (String, Int)) => (pair._1, pair._2 + 1))
       .mapValues[String, Int, Int]((value: Int) => value + 1)

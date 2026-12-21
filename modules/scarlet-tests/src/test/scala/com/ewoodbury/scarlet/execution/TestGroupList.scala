@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
@@ -46,7 +46,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "min and max of an int" should "omit the sum the pair kernel would emit" in {
-    val grouped = DistCollection
+    val grouped = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(2, 1, 2)),
@@ -65,7 +65,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "min, max, and a second min" should "group two int measures" in {
-    val grouped = DistCollection
+    val grouped = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -81,7 +81,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "two float sums" should "keep min and max of the first measure" in {
-    val grouped = DistCollection
+    val grouped = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -107,7 +107,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "a sum beside a bool" should "ignore the column the group does not read" in {
-    val grouped = DistCollection
+    val grouped = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2)),
@@ -140,8 +140,8 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
     only.cells.size shouldBe 91
   }
 
-  private def widthKeys(): DistCollection[WideRow] =
-    val built = DistCollection
+  private def widthKeys(): Dataset[Row] =
+    val built = Dataset
       .ofColumns(ClickBenchSlice.scanInputs(), 1)
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one")
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(2)), "two")
@@ -151,8 +151,8 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
       .compute(ColumnExpr.Sub(1, 5), "w3")
     built.groupColumns(Vector(1, 6, 7, 8), Vector.empty)
 
-  private def twoSums(): DistCollection[WideRow] =
-    DistCollection
+  private def twoSums(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.nullableInts(
@@ -168,7 +168,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
       )
       .groupColumns(Vector(0, 1), Vector(Measure.Sum(2), Measure.Sum(3)))
 
-  private def ninety(): DistCollection[WideRow] =
+  private def ninety(): Dataset[Row] =
     val built = (0 until 90).foldLeft(ClickBenchSlice.scan()) { (rows, n) =>
       val literal = 3 + 2 * n
       rows
@@ -178,11 +178,11 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
     val measures = (0 until 90).toVector.map(n => Measure.Sum(4 + 2 * n))
     built.groupColumns(Vector.empty, measures)
 
-  private def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def both(planned: Dataset[Row]): List[Row] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     cells(columnar) shouldBe cells(rows)
     columnar

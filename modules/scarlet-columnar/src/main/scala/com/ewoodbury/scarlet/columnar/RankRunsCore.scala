@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong, AtomicReference}
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared shell of a rank split that spills when its input does not fit in the budget:
@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * scatter loop stay in the kind's file and are not generic. This shell holds the gate, the run
  * writes, the fan-in passes, the counters, and the test hooks.
  *
- * Spill stays off unless [[ScarletConf.spillEnabled]] is set. An estimate at or under the budget
+ * Spill stays off unless [[EngineConfig.spillEnabled]] is set. An estimate at or under the budget
  * calls the kind's in-memory split and writes nothing. The estimate charges each non-empty input
  * batch on its own, because the in-memory split keeps one sorted batch per input batch, plus
  * [[HeaderAllowance]] for that batch's array headers. It is the only charge. It decides whether to
@@ -33,9 +33,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
  *
  * [[SpillStore.splitCount]] is not used. A rank split already has one run per input partition, and
  * the output boundaries have to stay the rank split's. Runs are reduced the way [[SortMergeRuns]]
- * reduces a side: a pass merges at most [[ScarletConf.spillFanIn]] runs into a new sorted file and
- * deletes that group's input runs once the output file is published. A group of one run is kept.
- * Passes repeat until one run remains, and that run is scattered by rank with [[RankBounds]]
+ * reduces a side: a pass merges at most [[EngineConfig.spillFanIn]] runs into a new sorted file
+ * and deletes that group's input runs once the output file is published. A group of one run is
+ * kept. Passes repeat until one run remains, and that run is scattered by rank with [[RankBounds]]
  * boundaries. Ties break by input partition, then by row index inside that partition. A merge pass
  * holds at most `spillFanIn` open batches, one per run, plus `columnarBatchSize` accumulate
  * arrays. The rank scatter holds one input batch and every output partition.
@@ -108,7 +108,7 @@ private[scarlet] abstract class RankRunsCore(
     batches.iterator.map(batch => partitionBytes(batch, batch.length)).sum
 
   /** True when spill is on and the sorted-input estimate is strictly above the budget. */
-  private[scarlet] def exceeds(batches: Vector[ColumnBatch], conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(batches: Vector[ColumnBatch], conf: EngineConfig): Boolean =
     conf.spillEnabled && retainedBytes(batches) > conf.spillBudgetBytes
 
   /**
@@ -123,7 +123,7 @@ private[scarlet] abstract class RankRunsCore(
       batches: Vector[ColumnBatch],
       partitions: Int,
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(partitions > 0, s"numPartitions must be positive, got $partitions")
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
@@ -140,7 +140,7 @@ private[scarlet] abstract class RankRunsCore(
       selected: Vector[Selected],
       partitions: Int,
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(partitions > 0, s"numPartitions must be positive, got $partitions")
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
@@ -159,7 +159,7 @@ private[scarlet] abstract class RankRunsCore(
    */
   private[scarlet] def fitsSelected(
       selected: Option[Vector[Selected]],
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Boolean =
     selected match
       case Some(parts) =>
@@ -221,7 +221,7 @@ private[scarlet] abstract class RankRunsCore(
     if (rows <= 0) then 0L else rowBytes(batch, rows) + HeaderAllowance
 
   /** Live-prefix charge. Same per-row price as [[retainedBytes]]. */
-  private def exceedsSelected(selected: Vector[Selected], conf: ScarletConf): Boolean =
+  private def exceedsSelected(selected: Vector[Selected], conf: EngineConfig): Boolean =
     conf.spillEnabled &&
       selected.iterator.map(one => partitionBytes(one.batch, one.count)).sum >
       conf.spillBudgetBytes
@@ -231,7 +231,7 @@ private[scarlet] abstract class RankRunsCore(
     require(total <= Int.MaxValue.toLong, s"$name input reached $total rows")
     total.toInt
 
-  private def spill(rows: Int, partitions: Int, conf: ScarletConf)(
+  private def spill(rows: Int, partitions: Int, conf: EngineConfig)(
       writeAll: (SpillStore, Int) => Vector[SpillFile],
   ): Vector[ColumnBatch] =
     // Cleared before open. A throw from the store constructor must not report a directory.

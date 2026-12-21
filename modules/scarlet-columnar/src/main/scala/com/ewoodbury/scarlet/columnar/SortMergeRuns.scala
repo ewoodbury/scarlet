@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one sort-merge partition whose sorted sides do not fit in the budget.
@@ -11,16 +11,16 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * The trigger runs after null keys are dropped. [[retainedBytes]] charges `rows * (4 + 4 + 1)` for
  * the key, the value, and one validity byte, plus [[HeaderAllowance]] for that side's array
  * headers. Validity is stored in bits; charging a byte rounds it up. An empty side is zero. Spill
- * stays off unless [[ScarletConf.spillEnabled]] is set. A pair at or under the budget calls
+ * stays off unless [[EngineConfig.spillEnabled]] is set. A pair at or under the budget calls
  * [[SortMerge.join]] and writes nothing.
  *
  * Over the budget, each side is cut into morsels of `batchSize` present rows. Null keys are
  * dropped before the cut. Each morsel is sorted on its own and written to its own spill file, so
  * one file is one sorted run.
  *
- * Each side is then reduced to one run. A pass merges at most [[ScarletConf.spillFanIn]] runs (the
- * default is 8) into new sorted run files, reading and writing one batch at a time. While a side
- * has more than one run, the next pass repeats. The join merges the two remaining streams. On
+ * Each side is then reduced to one run. A pass merges at most [[EngineConfig.spillFanIn]] runs
+ * (the default is 8) into new sorted run files, reading and writing one batch at a time. While a
+ * side has more than one run, the next pass repeats. The join merges the two remaining streams. On
  * equality the key is drained on both streams before the cartesian product is written. A group
  * whose own estimate exceeds the budget throws and names the key, before any row of that group is
  * emitted. One store closes before the next partition pair, on success and on throw, and that
@@ -75,7 +75,11 @@ private[scarlet] object SortMergeRuns:
    * True when spill is on and the two sorted sides together are strictly above the budget. Null
    * keys are not counted. A disabled spill flag is false without further work.
    */
-  private[scarlet] def exceeds(left: ColumnBatch, right: ColumnBatch, conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(
+      left: ColumnBatch,
+      right: ColumnBatch,
+      conf: EngineConfig,
+  ): Boolean =
     conf.spillEnabled &&
       retainedBytes(presentKeys(left)) + retainedBytes(presentKeys(right)) > conf.spillBudgetBytes
 
@@ -87,7 +91,7 @@ private[scarlet] object SortMergeRuns:
       build: Vector[ColumnBatch],
       probe: Vector[ColumnBatch],
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     require(
@@ -106,7 +110,7 @@ private[scarlet] object SortMergeRuns:
 
   /**
    * Outer merge of partition `i` with partition `i`. Spill stays off unless
-   * [[ScarletConf.spillEnabled]] is set. A pair at or under the budget calls [[SortMerge]] and
+   * [[EngineConfig.spillEnabled]] is set. A pair at or under the budget calls [[SortMerge]] and
    * writes nothing. Over the budget, preserved null keys are removed first and emitted once after
    * the two reduced runs are joined.
    */
@@ -114,7 +118,7 @@ private[scarlet] object SortMergeRuns:
       left: Vector[ColumnBatch],
       right: Vector[ColumnBatch],
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       kind: OuterKind,
   ): Vector[ColumnBatch] =
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
@@ -159,7 +163,7 @@ private[scarlet] object SortMergeRuns:
       left: ColumnBatch,
       right: ColumnBatch,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     if (!conf.spillEnabled) then SortMerge.join(left, right)
     else if (exceeds(left, right, conf)) then finish(left, right, batchSize, conf)
@@ -169,7 +173,7 @@ private[scarlet] object SortMergeRuns:
       left: ColumnBatch,
       right: ColumnBatch,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       kind: OuterKind,
   ): ColumnBatch =
     if (!conf.spillEnabled) then inMemoryOuter(left, right, kind)
@@ -190,7 +194,7 @@ private[scarlet] object SortMergeRuns:
       left: ColumnBatch,
       right: ColumnBatch,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       kind: OuterKind,
   ): ColumnBatch =
     kind match
@@ -205,7 +209,7 @@ private[scarlet] object SortMergeRuns:
       left: ColumnBatch,
       right: ColumnBatch,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       preserveRight: Boolean,
   ): ColumnBatch =
     val directory = SpillStore.directory(conf)
@@ -234,7 +238,7 @@ private[scarlet] object SortMergeRuns:
       left: ColumnBatch,
       right: ColumnBatch,
       batchSize: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)

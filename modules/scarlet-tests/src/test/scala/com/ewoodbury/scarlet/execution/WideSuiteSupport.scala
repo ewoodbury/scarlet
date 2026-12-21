@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Suite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ScarletConf, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Row}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.cells
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -24,7 +24,7 @@ trait WideSuiteSupport extends ConfLifecycle with Matchers:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = wideBatchSize,
@@ -35,10 +35,10 @@ trait WideSuiteSupport extends ConfLifecycle with Matchers:
     )
     ScarletRuntime.get.shuffle.clear()
 
-  protected def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  protected def both(planned: Dataset[Row]): List[Row] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
     cells(columnar) shouldBe cells(rows)
     columnar

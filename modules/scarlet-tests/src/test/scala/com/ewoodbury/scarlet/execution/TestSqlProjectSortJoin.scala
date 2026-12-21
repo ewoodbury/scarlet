@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
@@ -25,13 +25,13 @@ class TestSqlProjectSortJoin extends AnyFlatSpec with SqlBatch with SqlFixtureCh
     same(sql, ints(10, 30, 20)) should startWith("WideProject(WideSort(")
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "lefts" -> DistCollection.ofColumns(
+      "lefts" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3)), WideInput.ints("n", Array(10, 20, 30))),
         1,
       ),
-      "rights" -> DistCollection.ofColumns(
+      "rights" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2)), WideInput.ints("v", Array(30, 10, 20))),
         1,
       ),

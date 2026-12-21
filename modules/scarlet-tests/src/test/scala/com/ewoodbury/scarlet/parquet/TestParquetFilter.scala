@@ -6,15 +6,15 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * Pins the row-group filter: the statistics predicates unit by unit (a group is skipped only
- * when its statistics prove it empty, never on a bound the file does not give), the smart
- * constructors' validation, and end to end — a skipped group's rows are exactly the rows a
- * post-read group filter would drop, and a filter on one column works while projecting another.
+ * Pins the row-group filter: the statistics predicates unit by unit (a group is skipped only when
+ * its statistics prove it empty, never on a bound the file does not give), the smart constructors'
+ * validation, and end to end — a skipped group's rows are exactly the rows a post-read group
+ * filter would drop, and a filter on one column works while projecting another.
  */
 class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -43,9 +43,15 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   it should "keep a NotNull group that holds any value, and skip one that holds none" in {
-    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, Some(40L), None, None)) shouldBe true
-    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, None, None, None)) shouldBe true
-    RowGroupFilter.notNull("score").mayMatch(ColumnStatistics("score", 100, Some(100L), None, None)) shouldBe false
+    RowGroupFilter
+      .notNull("score")
+      .mayMatch(ColumnStatistics("score", 100, Some(40L), None, None)) shouldBe true
+    RowGroupFilter
+      .notNull("score")
+      .mayMatch(ColumnStatistics("score", 100, None, None, None)) shouldBe true
+    RowGroupFilter
+      .notNull("score")
+      .mayMatch(ColumnStatistics("score", 100, Some(100L), None, None)) shouldBe false
   }
 
   it should "keep every group when it names another column" in {
@@ -68,7 +74,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "a filtered read" should "skip only the groups the statistics prove empty, keeping whole groups" in {
     val rows = (1 to 200).toArray
-    val data = DistCollection.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    val data = Dataset.ofColumns(Vector(WideInput.ints("id", rows)), 1)
     withTempPath { path =>
       ParquetWriter.write(data, path, rowGroupRows = 100)
       // Groups: ids 1..100 (max 100 < 150, skipped) and 101..200 (kept whole, even below 150).
@@ -87,14 +93,15 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val ids = (1 to 200).toArray
     val scores = Array.tabulate(200)(i => i.toDouble)
     val present = Array.tabulate(200)(i => i >= 100)
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", ids),
         WideInput.nullableDoubles("score", scores, present),
       ),
       1,
     )
-    val schema = Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
+    val schema =
+      Vector(ColumnField("id", ColumnKind.Int32), ColumnField("score", ColumnKind.Float64))
     withTempPath { path =>
       ParquetWriter.write(data, path, rowGroupRows = 100)
       val filtered = ParquetReader.read(
@@ -102,15 +109,15 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         schema,
         filter = Some(RowGroupFilter.notNull("score")),
       )
-      cellsOf(filtered).map(row => row.headOption) shouldBe (100 to 199).map(i =>
-        Option(Cell.Int32(i + 1)),
-      ).toVector
+      cellsOf(filtered).map(row => row.headOption) shouldBe (100 to 199)
+        .map(i => Option(Cell.Int32(i + 1)))
+        .toVector
     }
   }
 
   it should "filter on a column it does not project" in {
     val rows = (1 to 200).toArray
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", rows),
         WideInput.strings("name", rows.map(i => s"name$i")),
@@ -135,7 +142,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "keep every group when the range covers the file" in {
     val rows = (1 to 50).toArray
-    val data = DistCollection.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    val data = Dataset.ofColumns(Vector(WideInput.ints("id", rows)), 1)
     withTempPath { path =>
       ParquetWriter.write(data, path, rowGroupRows = 10)
       val filtered = ParquetReader.read(
@@ -147,7 +154,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     }
   }
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def withTempPath(body: Path => Unit): Unit =

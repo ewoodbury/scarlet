@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import SortMergeOuterFixture.*
@@ -94,14 +94,14 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     val hints =
       if broadcast then Seq("" -> Some(strategy))
       else Seq("shuffle-hash" -> Some(strategy), "absent hint" -> Option.empty[Plan.JoinStrategy])
-    def conf: ScarletConf = if broadcast then runningConf else shuffledConf
+    def conf: EngineConfig = if broadcast then runningConf else shuffledConf
     val width = if broadcast then 1 else 4
 
     subject should "match the row path for matched, unmatched, duplicate, and null-key rows" in {
       hints.foreach { case (hint, chosen) =>
         (if broadcast then broadcastCases else shuffleCases).foreach { rowCase =>
           withClue(s"$hint ${rowCase.label}: ") {
-            ScarletConf.set(conf)
+            EngineConfig.set(conf)
             if !broadcast then
               rowCase.preserved.length should be >= 4
               rowCase.other.length should be >= 4
@@ -119,23 +119,23 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       val (present, noRows) =
         if broadcast then
           (
-            DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2),
-            DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
+            Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2),
+            Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
           )
         else
           (
-            DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
-            DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
+            Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
+            Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
           )
       // The shuffle-hash case runs under the suite's default conf and the four-partition conf.
       (if broadcast then Seq(runningConf) else Seq(runningConf, shuffledConf)).foreach { chosen =>
-        ScarletConf.set(chosen)
+        EngineConfig.set(chosen)
         assertEmptySides(present.plan, noRows.plan, strategy)
       }
     }
 
     it should "keep a null value columnar and match the row path" in {
-      val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
+      val noRows = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
       val cases =
         if broadcast then commonNull :+ droppedNull
         else commonNull :+ droppedNull :+ duplicateNullProbe
@@ -146,7 +146,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     }
 
     it should "publish a null value as a clear bit and a missing partner as absence" in {
-      ScarletConf.set(conf)
+      EngineConfig.set(conf)
       assertNullValueBits(bitJoin(strategy), emptyBits(strategy))
     }
 
@@ -158,7 +158,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     val budget = SortMergeRuns.retainedBytes(2) + SortMergeRuns.retainedBytes(1)
     SortMergeRuns.retainedBytes(4) + SortMergeRuns.retainedBytes(3) should be > budget
 
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     SortMergeRuns.resetForTest()
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"sort-merge ${side.label} did not lower"))
@@ -168,7 +168,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     val row = canonical(collect(plan, columnar = false))
     memory should contain theSameElementsAs row
     assertSortMergeShape(memory)
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     val fromBits = assertOuterBits(plan, side.absent, memory)
     assertSortMergeShape(fromBits)
     SortMergeRuns.filesWrittenForTest shouldBe 0L
@@ -185,7 +185,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   it should "emit only the preserved side when a side is empty" in {
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val left = source(Seq(spreadKeys(100, 7)))
     val right = source(Seq(spreadKeys(500, 9)))
     val budget = SortMergeRuns.retainedBytes(1)
@@ -198,7 +198,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       case OuterSide.Left => (emptyLeft, emptyRight)
       case OuterSide.Right => (emptyRight, emptyLeft)
 
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     canonical(collect(dropped, columnar = true)).isEmpty shouldBe true
     val keptRows = canonical(collect(kept, columnar = true))
     keptRows should contain theSameElementsAs canonical(collect(kept, columnar = false))
@@ -234,7 +234,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   it should "keep a null value columnar and match the row path" in {
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val sortShape = side.shape(Plan.JoinStrategy.SortMerge)
     val cases = commonNull ++ Seq(
       "null key on the preserved side" -> (
@@ -251,7 +251,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   it should "publish a null value as a clear bit and a missing partner as absence" in {
-    ScarletConf.set(shuffledConf)
+    EngineConfig.set(shuffledConf)
     assertNullValueBits(
       bitJoin(Plan.JoinStrategy.SortMerge),
       emptyBits(Plan.JoinStrategy.SortMerge),
@@ -259,8 +259,8 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   s"${side.label} join lowering" should "record no build side and give each strategy its own node" in {
-    val left = DistCollection(Seq(1 -> 10), 2).plan
-    val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
+    val left = Dataset(Seq(1 -> 10), 2).plan
+    val right = Dataset(Seq(1 -> 20, 2 -> 30), 1).plan
     def lowered(strategy: Option[Plan.JoinStrategy]): Option[PhysicalOp] =
       PhysicalPlanner.lower(side.byInputs(left, right, strategy))
     lowered(Some(Plan.JoinStrategy.Broadcast)) match
@@ -293,7 +293,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
    * surface its value 99.
    */
   protected def runCases(
-      conf: ScarletConf,
+      conf: EngineConfig,
       shape: String,
       strategy: Option[Plan.JoinStrategy],
       cases: Seq[(String, Parts)],
@@ -311,7 +311,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   /** An empty build keeps a null probe value. An empty probe drops a null build value. */
   protected def assertNullSides(
       noRows: Plan[(Int, Int)],
-      conf: ScarletConf,
+      conf: EngineConfig,
       shape: String,
       strategy: Option[Plan.JoinStrategy],
       hint: String,

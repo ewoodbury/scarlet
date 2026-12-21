@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -38,7 +38,7 @@ class TestSqlSetScalar extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     same("select count(*) from t except select count(*) from dups", List(Vector(Cell.Int64(4L))))
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),

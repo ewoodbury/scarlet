@@ -4,9 +4,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -32,7 +32,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
       val _ = calls.incrementAndGet()
       if (value == 0) 1L << 40 else value.toLong
     }
-    val rows = DistCollection.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
+    val rows = Dataset.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
     val grouped = rows.mapValues(widen).groupByKey
     val lowered = PhysicalPlanner.lower(grouped.plan)
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")
@@ -153,10 +153,10 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullValue: DistCollection[(Int, Int)] =
+  private def nullValue: Dataset[(Int, Int)] =
     def cell(key: Int, value: Any): (Int, Int) =
       Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(Partition(Seq(cell(1, Int.box(4)), cell(1, null)))),
       ),
@@ -164,11 +164,11 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
 
   /** Row collect. Restores the previous conf. Columnar execution does not stay off. */
   private def row[A](body: => A): A =
-    val previous = ScarletConf.get
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = false, threadPoolSize = 1))
+      EngineConfig.set(previous.copy(columnarExecution = false, threadPoolSize = 1))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(previous)
+      EngineConfig.set(previous)
       ScarletRuntime.get.shuffle.clear()

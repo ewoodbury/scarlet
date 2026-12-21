@@ -3,21 +3,21 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 74 pins: a Scala wide-row plan runs the existing [[Optimize]] rules the way a SQL
  * plan does. Every Scala wide transformation is built in [[WideRel.map]]; there the stored rel is
- * simplified under [[ScarletConf]].optimize, the way [[com.ewoodbury.scarlet.sql.SqlBind]] does,
+ * simplified under [[EngineConfig]].optimize, the way [[com.ewoodbury.scarlet.sql.SqlBind]] does,
  * so `filterColumn`, `groupColumns`, and the wide sum read a plan the rules have already run over.
  * The pins: an existing rule (the filter-below-project pushdown) rewrites a Scala column plan and
  * keeps the same rows; with the flag off the plan stays as it is today; grouped answers and wide
  * sums read the same values with the rule on and off; a project under a limit keeps the same rows
  * across the rewrite; and the SQL order-by rows, whose sort wrap is also built in [[WideRel.map]],
- * do not move. Typed element plans never reach [[WideRel.map]] (they are not `Plan[WideRow]`), and
+ * do not move. Typed element plans never reach [[WideRel.map]] (they are not `Plan[Row]`), and
  * [[Optimize]] keeps their kind, pick, function, and place anyway — TestSetOpKindlessParity pins
  * the rules leave a typed plan unchanged.
  */
@@ -26,7 +26,7 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -40,13 +40,13 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
 
   private val greater0 = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(-1, 1, 2)), WideInput.ints("q", Array(9, 3, 4))),
       2,
     )
 
-  private def firstInts(collection: DistCollection[WideRow]): List[Int] =
+  private def firstInts(collection: Dataset[Row]): List[Int] =
     collection
       .collect()
       .toList
@@ -56,10 +56,10 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
           case other => fail(s"expected an int cell, got $other"),
       )
 
-  private def cells(collection: DistCollection[WideRow]): List[Vector[Cell]] =
+  private def cells(collection: Dataset[Row]): List[Vector[Cell]] =
     collection.collect().toList.map(_.cells)
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
@@ -75,7 +75,7 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
       case other =>
         fail(s"expected the filter below the project, the way Optimize pushes it, got $other")
     firstInts(optimized).sorted shouldBe List(1, 2)
-    ScarletConf.set(originalConf.copy(optimize = false))
+    EngineConfig.set(originalConf.copy(optimize = false))
     val plain = table
       .projectColumns(Vector(0 -> "n"))
       .filterColumn(0, greater0)
@@ -91,7 +91,7 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
       Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int64(3L), Cell.Int32(3), Cell.Int32(3)),
       Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Int64(4L), Cell.Int32(4), Cell.Int32(4)),
     )
-    ScarletConf.set(originalConf.copy(optimize = false))
+    EngineConfig.set(originalConf.copy(optimize = false))
     val groupedOff = table.filterColumn(0, greater0).groupColumns(0, 1)
     cells(groupedOff) shouldBe cells(groupedOn)
   }
@@ -99,25 +99,25 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
   it should "read the same wide sums with the rule on and with the rule off" in {
     val sumOn = table.filterColumn(0, greater0).groupColumns(0, 1).sumLongColumn(2)
     sumOn shouldBe 7L
-    ScarletConf.set(originalConf.copy(optimize = false))
+    EngineConfig.set(originalConf.copy(optimize = false))
     table.filterColumn(0, greater0).groupColumns(0, 1).sumLongColumn(2) shouldBe sumOn
   }
 
   it should "keep a limit below the project on the same rows" in {
     val limitedOn = table.projectColumns(Vector(0 -> "n")).limitColumns(1, 0)
     firstInts(limitedOn) shouldBe List(-1)
-    ScarletConf.set(originalConf.copy(optimize = false))
+    EngineConfig.set(originalConf.copy(optimize = false))
     firstInts(table.projectColumns(Vector(0 -> "n")).limitColumns(1, 0)) shouldBe List(-1)
   }
 
   it should "keep the SQL order-by rows while the sort wrap is built" in {
     val on = sqlInts("select k from t order by k")
     on shouldBe List(-1, 1, 2)
-    ScarletConf.set(originalConf.copy(optimize = false))
+    EngineConfig.set(originalConf.copy(optimize = false))
     sqlInts("select k from t order by k") shouldBe on
   }
 
   private def sqlInts(sql: String): List[Int] =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => firstInts(result)
+      case QueryResult.Rows(result) => firstInts(result)
       case other => fail(s"expected rows for $sql, got $other")

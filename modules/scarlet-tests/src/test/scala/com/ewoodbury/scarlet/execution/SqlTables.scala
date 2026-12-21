@@ -1,22 +1,22 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /** Column tables that more than one suite builds inline. The values are those tables. */
 object SqlTables:
 
-  def ints(column: String, values: Array[Int], parts: Int = 1): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints(column, values)), parts)
+  def ints(column: String, values: Array[Int], parts: Int = 1): Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints(column, values)), parts)
 
-  def nullableId: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def nullableId: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
       1,
     )
 
-  def numsKq: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def numsKq: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 3)),
         WideInput.nullableInts("q", Array(10, 0, 4), Array(true, false, true)),
@@ -24,8 +24,8 @@ object SqlTables:
       1,
     )
 
-  def priced: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def priced: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.strings("k", Array("a", "a", "b", "a")),
@@ -34,8 +34,8 @@ object SqlTables:
       1,
     )
 
-  def nullablePrice: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def nullablePrice: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -48,8 +48,8 @@ object SqlTables:
       2,
     )
 
-  def textPair: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def textPair: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 3, 4, 5)),
         WideInput.nullableStrings(
@@ -66,8 +66,8 @@ object SqlTables:
       2,
     )
 
-  def region: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def region: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("regionkey", Array(1, 2)),
         WideInput.strings("name", Array("EU", "AS")),
@@ -75,8 +75,8 @@ object SqlTables:
       1,
     )
 
-  def q6(inside: Int, edge: Int): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def q6(inside: Int, edge: Int): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("l_shipdate", Array(inside, inside, inside, edge)),
         WideInput.decimals("l_discount", 12, 2, Array(6L, 5L, 7L, 6L)),

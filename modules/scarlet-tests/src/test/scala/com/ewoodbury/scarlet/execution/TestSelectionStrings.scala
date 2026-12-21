@@ -4,9 +4,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, DistCollection}
+import com.ewoodbury.scarlet.api.{Dataset, DictionaryStringPredicate}
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, published}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -28,7 +28,7 @@ class TestSelectionStrings
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = 2,
@@ -148,8 +148,8 @@ class TestSelectionStrings
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(
         StringPairWalk.batches(columns),
-        ScarletConf.get.defaultShufflePartitions,
-        ScarletConf.get.threadPoolSize,
+        EngineConfig.get.defaultShufflePartitions,
+        EngineConfig.get.threadPoolSize,
       )
       (mid, ColumnMetrics.batchCount)
     }
@@ -360,7 +360,7 @@ class TestSelectionStrings
   it should "keep a null key and an empty key, and leave accents distinct" in {
     val composed = "é"
     val decomposed = "e\u0301"
-    val rows = DistCollection(Seq(composed -> 1, decomposed -> 2, "" -> 3, nullKey(4)), 1)
+    val rows = Dataset(Seq(composed -> 1, decomposed -> 2, "" -> 3, nullKey(4)), 1)
     val filtered = rows.filter((row: (String, Int)) => !Check.same(row._1, decomposed))
     val op = lowered(filtered.plan)
     val steps = PredicatePlan
@@ -384,7 +384,7 @@ class TestSelectionStrings
       boxedStringInt(null, java.lang.Integer.valueOf(2)),
       boxedStringInt("", java.lang.Integer.valueOf(0)),
     )
-    val input = DistCollection(rows, 1)
+    val input = Dataset(rows, 1)
     val filtered = input.filter { (row: (String, Int)) =>
       BatchCodec.isAbsent(row._1) || Check.same(row._1, "a") || Check.same(row._1, "")
     }
@@ -435,8 +435,8 @@ class TestSelectionStrings
     filtered.count() shouldBe row(filtered.count())
   }
 
-  private def source: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+  private def source: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] =
     Seq(nullKey(4), "" -> 1, "no" -> 3, "red" -> 0)
@@ -447,7 +447,7 @@ class TestSelectionStrings
   private def filtered(
       keyCalls: AtomicInteger,
       valueCalls: AtomicInteger,
-  ): DistCollection[(String, Int)] =
+  ): Dataset[(String, Int)] =
     source
       .filterKeys { (key: String) =>
         keyCalls.incrementAndGet()
@@ -467,9 +467,9 @@ class TestSelectionStrings
   private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
 
-  private def width: Int = ScarletConf.get.defaultShufflePartitions
+  private def width: Int = EngineConfig.get.defaultShufflePartitions
 
-  private def workers: Int = ScarletConf.get.threadPoolSize
+  private def workers: Int = EngineConfig.get.threadPoolSize
 
   private def footprint[A](body: => A): (A, Long, Long) =
     ColumnMetrics.withSink(new CountingSink) {

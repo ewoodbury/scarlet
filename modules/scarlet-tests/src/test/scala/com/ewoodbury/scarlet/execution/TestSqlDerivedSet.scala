@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -204,20 +204,20 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   }
 
   // left_pairs: (1,1) (2,2)   right_pairs: (3,1) (2,3)
-  private def pairs: Map[String, DistCollection[WideRow]] =
+  private def pairs: Map[String, Dataset[Row]] =
     Map(
-      "left_pairs" -> DistCollection.ofColumns(
+      "left_pairs" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2)), WideInput.ints("v", Array(1, 2))),
         1,
       ),
-      "right_pairs" -> DistCollection.ofColumns(
+      "right_pairs" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(3, 2)), WideInput.ints("v", Array(1, 3))),
         1,
       ),
     )
 
   // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
       "others" -> SqlTables.ints("id", Array(1, 2, 2, 4, 1)),

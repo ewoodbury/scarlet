@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{deleteTree, nullKey}
 import com.ewoodbury.scarlet.support.Check
@@ -14,7 +14,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
   private val width = 4
   private val half = 32
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     StringHashJoinSpill.resetForTest()
 
   "retained bytes" should "be zero for an empty bucket and charge the dictionary once" in {
@@ -87,7 +87,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     parent should be > budget
 
     withConf(budget, batchSize = 8) { dir =>
-      SpillStore.splitCount(half * 2 + 1, parent, ScarletConf.get) shouldBe 2
+      SpillStore.splitCount(half * 2 + 1, parent, EngineConfig.get) shouldBe 2
       val spilled = join(build, probe, partitions = 1)
       val matches = ordered(pairsOf(spilled))
 
@@ -131,7 +131,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     estimate(hot) should be > budget
 
     withConf(budget) { dir =>
-      SpillStore.splitCount(hot.length, estimate(hot), ScarletConf.get) shouldBe parts
+      SpillStore.splitCount(hot.length, estimate(hot), EngineConfig.get) shouldBe parts
       val spilled = join(build, probe, parent)
       val matches = ordered(pairsOf(spilled))
 
@@ -178,7 +178,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     estimate(hot) should be > budget
 
     withConf(budget) { dir =>
-      SpillStore.splitCount(hot.length, estimate(hot), ScarletConf.get) shouldBe parts
+      SpillStore.splitCount(hot.length, estimate(hot), EngineConfig.get) shouldBe parts
       val spilled = join(build, probe, parent)
       val matches = ordered(pairsOf(spilled))
 
@@ -198,7 +198,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     val memory = join(build, probe, partitions = 1)
     val dir = Files.createTempDirectory("scarlet-string-join-off")
     StringHashJoinSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = false,
         spillBudgetBytes = 1L,
@@ -213,7 +213,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
       StringHashJoinSpill.openTablesForTest shouldBe 0
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashJoinSpill.resetForTest()
       deleteTree(dir)
   }
@@ -353,7 +353,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     parent should be > budget
 
     withConf(budget, maxFiles = 3) { dir =>
-      SpillStore.splitCount(half * 2, parent, ScarletConf.get) shouldBe 2
+      SpillStore.splitCount(half * 2, parent, EngineConfig.get) shouldBe 2
       val spilled = join(build, probe, partitions = 3)
 
       spilled.length shouldBe 3
@@ -445,7 +445,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-string-join-spill")
     StringHashJoinSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -457,6 +457,6 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashJoinSpill.resetForTest()
       deleteTree(dir)

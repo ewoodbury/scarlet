@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets
 
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared conf snapshot, row-count fixtures, and the UTF-8 length helper for the spill suite
@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 trait SpillSuiteSupport extends BeforeAndAfterEach:
   this: Suite =>
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   protected val twoPassRows = 64
 

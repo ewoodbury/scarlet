@@ -5,9 +5,9 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -23,7 +23,7 @@ import com.ewoodbury.scarlet.support.Check
 class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     StringRankSplitRuns.resetForTest()
     RankSplitRuns.resetForTest()
     RankSplitLongRuns.resetForTest()
@@ -76,7 +76,12 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
 
     withConf(estimate, batchSize = 1, fanIn = 2, shufflePartitions = 3) { dir =>
       val spilled =
-        StringRankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, ScarletConf.get)
+        StringRankSplitRuns.sortAndSplit(
+          batches,
+          partitions = 3,
+          parallelism = 2,
+          EngineConfig.get,
+        )
 
       identical(spilled, memory)
       StringRankSplitRuns.filesWrittenForTest shouldBe 0L
@@ -149,7 +154,12 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val serial =
-        StringRankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        StringRankSplitRuns.sortAndSplit(
+          batches,
+          partitions = 2,
+          parallelism = 1,
+          EngineConfig.get,
+        )
 
       identical(serial, memory)
       StringRankSplitRuns.mergePassesForTest should be > 1L
@@ -164,7 +174,12 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
 
       StringRankSplitRuns.resetForTest()
       val parallel =
-        StringRankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 3, ScarletConf.get)
+        StringRankSplitRuns.sortAndSplit(
+          batches,
+          partitions = 2,
+          parallelism = 3,
+          EngineConfig.get,
+        )
 
       identical(parallel, memory)
       StringRankSplitRuns.mergePassesForTest should be > 1L
@@ -197,7 +212,12 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val spilled =
-        StringRankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        StringRankSplitRuns.sortAndSplit(
+          batches,
+          partitions = 2,
+          parallelism = 1,
+          EngineConfig.get,
+        )
 
       identical(spilled, memory)
       val ordered = spilled.flatMap(batch => BatchCodec.decodeStringPairs(batch))
@@ -241,7 +261,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         Vector(nullable, dirty),
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(spilled, memory)
@@ -262,17 +282,22 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val batches = Vector(empty, empty)
     val memory = StringRankSplit.sortAndSplit(batches, partitions = 3, parallelism = 1)
 
-    // A negative spill budget is now rejected at ScarletConf construction; for empty input the
+    // A negative spill budget is now rejected at EngineConfig construction; for empty input the
     // rows == 0 guard takes the in-memory path at any budget, so the pinned behavior is unchanged.
     withConf(0L, batchSize = 1) { dir =>
       val spilled =
-        StringRankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
+        StringRankSplitRuns.sortAndSplit(
+          batches,
+          partitions = 3,
+          parallelism = 1,
+          EngineConfig.get,
+        )
       val absent =
         StringRankSplitRuns.sortAndSplit(
           Vector.empty,
           partitions = 3,
           parallelism = 1,
-          ScarletConf.get,
+          EngineConfig.get,
         )
 
       identical(spilled, memory)
@@ -322,7 +347,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
             batches,
             partitions = 2,
             parallelism = 1,
-            ScarletConf.get,
+            EngineConfig.get,
           )
       }
 
@@ -344,7 +369,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
             batches,
             partitions = 2,
             parallelism = 1,
-            ScarletConf.get,
+            EngineConfig.get,
           )
       }
 
@@ -367,7 +392,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
             batches,
             partitions = 2,
             parallelism = 1,
-            ScarletConf.get,
+            EngineConfig.get,
           )
       }
 
@@ -397,7 +422,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   }
 
   "a store that fails to open" should "not record a directory" in {
-    // `spillMaxFiles = 0` is now rejected at ScarletConf construction, so the query's own store
+    // `spillMaxFiles = 0` is now rejected at EngineConfig construction, so the query's own store
     // open is made to fail instead by pointing `spillDirectory` at a regular file; the query-flow
     // pins (no recorded directory, no files written) are kept. The store's `maxFiles` guard and
     // its message are pinned directly as well.
@@ -406,10 +431,10 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val blocked = dir.resolve("not-a-directory")
       val _ = Files.write(blocked, Array.empty[Byte])
-      ScarletConf.set(ScarletConf.get.copy(spillDirectory = blocked.toString))
+      EngineConfig.set(EngineConfig.get.copy(spillDirectory = blocked.toString))
       val _ = intercept[java.io.IOException] {
         val _ =
-          StringRankSplitRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, ScarletConf.get)
+          StringRankSplitRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       StringRankSplitRuns.lastDirectoryForTest shouldBe ""
@@ -439,7 +464,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         selected,
         partitions = 2,
         parallelism = 2,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       val flat = spilled.flatMap(one => cells(one))
 
@@ -460,7 +485,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         selected,
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(stayed, memory)
@@ -489,7 +514,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         selected,
         partitions = 1,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(spilled, memory)
@@ -500,7 +525,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         selected,
         partitions = 1,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(stayed, memory)
@@ -512,7 +537,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         selected,
         partitions = 1,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(off, memory)
@@ -580,8 +605,8 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   private def keyed(
       left: Seq[(String, Int)],
       right: Seq[(String, Int)],
-  ): DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(left), Partition(right))))
+  ): Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def sourcePairs(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
@@ -603,7 +628,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       case Some(column: Int32Column) => column
       case other => fail(s"expected Int32, got $other")
 
-  private def collect[A](collection: DistCollection[A]): List[A] =
+  private def collect[A](collection: Dataset[A]): List[A] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toList
 
@@ -612,7 +637,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     case null => ""
     case text => text
 
-  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
+  private def confAt(budget: Long, enabled: Boolean): EngineConfig =
     originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
 
   private def withConf(
@@ -627,7 +652,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     StringRankSplitRuns.resetForTest()
     RankSplitRuns.resetForTest()
     RankSplitLongRuns.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -643,7 +668,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringRankSplitRuns.resetForTest()
       RankSplitRuns.resetForTest()
       RankSplitLongRuns.resetForTest()

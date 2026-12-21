@@ -5,9 +5,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ExecutionService, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 
 /**
@@ -34,7 +34,7 @@ class TestSelectionReduce
   "a two-filter reduceByKey" should "match the row path and skip the compact" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val source = DistCollection.ofIntPairs(keys, values, 4)
+    val source = Dataset.ofIntPairs(keys, values, 4)
     val filtered = source
       .filterKeys { (key: Int) =>
         val _ = keyCalls.incrementAndGet()
@@ -81,7 +81,7 @@ class TestSelectionReduce
   }
 
   it should "drop every row when both filters reject the batch" in {
-    val source = DistCollection.ofIntPairs(keys, values, 4)
+    val source = Dataset.ofIntPairs(keys, values, 4)
     val reduced = source
       .filterKeys((_: Int) => false)
       .filterValues((_: Int) => true)
@@ -93,7 +93,7 @@ class TestSelectionReduce
   }
 
   it should "keep every row when both filters pass" in {
-    val source = DistCollection.ofIntPairs(keys, values, 4)
+    val source = Dataset.ofIntPairs(keys, values, 4)
     val reduced = source
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
@@ -111,7 +111,7 @@ class TestSelectionReduce
 
   it should "sum one hot key across morsels" in {
     val rows = 20
-    val source = DistCollection.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
+    val source = Dataset.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
     val reduced = source
       .filterKeys((key: Int) => key == 7)
       .filterValues((value: Int) => value > 0)
@@ -122,7 +122,7 @@ class TestSelectionReduce
   }
 
   it should "publish an empty partition for every shuffle slot of an empty source" in {
-    val reduced = DistCollection
+    val reduced = Dataset
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
@@ -132,7 +132,7 @@ class TestSelectionReduce
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(FilterValue(FilterKey(Scan))))",
     )
-    parts.size shouldBe ScarletConf.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
     parts.foreach(_.data shouldBe empty)
     reduced.collect() shouldBe empty
   }

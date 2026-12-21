@@ -15,7 +15,7 @@ import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -79,7 +79,7 @@ import com.ewoodbury.scarlet.core.*
  */
 private object SqlConvert:
 
-  def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
+  def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     SqlSubstring.parse(statement) match
       case plain: PlainSelect => convert(plain, tables, explainOnly = false)
       case set: SetOperationList => SqlUnion(set, tables, explainOnly = false)
@@ -92,22 +92,22 @@ private object SqlConvert:
    */
   private[sql] def explainable(
       statement: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): DistCollection[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): Dataset[Row] =
     val result = SqlSubstring.parse(statement) match
       case plain: PlainSelect => convert(plain, tables, explainOnly = true)
       case set: SetOperationList => SqlUnion(set, tables, explainOnly = true)
       case other => unsupported(other)
     SqlBind(result) match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) =>
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) =>
         throw ScarletFailure.classified("explain does not compute a scalar")
 
   private[sql] def convert(
       plain: PlainSelect,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
-  ): SqlResult =
+  ): QueryResult =
     val bound = SqlWith.bind(plain, tables)
     val joins = plain.getJoins
     if plain.getTop != null then unsupported(plain.getTop)
@@ -169,8 +169,8 @@ private object SqlConvert:
             if explainOnly then Prepared.Rows(frame.rows, starSpec(frame))
             else
               scalar(kind, frame) match
-                case value: SqlResult.Value => Prepared.Value(value)
-                case SqlResult.Rows(_) => unsupported(plain)
+                case value: QueryResult.Value => Prepared.Value(value)
+                case QueryResult.Rows(_) => unsupported(plain)
       case None if items.forall(item => aggregate(item).isDefined) => global(plain, frame)
       case None if items.exists(item => aggregate(item).isDefined) =>
         throw ScarletFailure.classified("several aggregates need a group")
@@ -225,7 +225,7 @@ private object SqlConvert:
     name != null && name.equalsIgnoreCase("count") && !function.isDistinct &&
     !function.isUnique && !countStar(function)
 
-  private def countPresent(expr: Expression, frame: Frame): SqlResult.Value =
+  private def countPresent(expr: Expression, frame: Frame): QueryResult.Value =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
     val filtered = kindAt(placed, ordinal) match
       case ColumnKind.Binary | ColumnKind.Uuid =>
@@ -235,15 +235,15 @@ private object SqlConvert:
       case _ =>
         val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
         marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    SqlResult.Value(filtered.rows.count(), filtered.rows.plan)
+    QueryResult.Value(filtered.rows.count(), filtered.rows.plan)
 
-  private def scalar(kind: Aggregate, incoming: Frame): SqlResult =
+  private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
     val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
     kind match
       case Aggregate.Avg(_) =>
         throw ScarletFailure.classified("avg needs a group")
       case Aggregate.Count =>
-        SqlResult.Value(frame.rows.count(), frame.rows.plan)
+        QueryResult.Value(frame.rows.count(), frame.rows.plan)
       case Aggregate.Present(expr) => countPresent(expr, frame)
       case Aggregate.Distinct(expr) =>
         val (placed, ordinal) = plainColumn(expr, frame) match
@@ -252,7 +252,7 @@ private object SqlConvert:
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
               ColumnKind.Timestamp | ColumnKind.Time =>
-            SqlResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
+            QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
             throw ScarletFailure.classified(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
@@ -268,7 +268,7 @@ private object SqlConvert:
           case "min" => extremum(built, column, resultKind, least = true)
           case "max" => extremum(built, column, resultKind, least = false)
           case other => throw ScarletFailure.classified(s"$other is not supported")
-        SqlResult.Value(value, built.rows.plan)
+        QueryResult.Value(value, built.rows.plan)
 
   private def summed(frame: Frame, ordinal: Int, kind: ColumnKind): (Frame, Int, ColumnKind) =
     kind match
@@ -672,18 +672,18 @@ private object SqlConvert:
         throw ScarletFailure.classified(s"column $ordinal is not in the table"),
       )
 
-  private[sql] def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
+  private[sql] def fieldsOf(rows: Dataset[Row]): Vector[ColumnField] =
     WideFields
       .known(rows.plan)
       .getOrElse(
         throw ScarletFailure.classified("the table has no wide schema"),
       )
 
-  private[sql] def frameOf(rows: DistCollection[WideRow], fields: Vector[ColumnField]): Frame =
+  private[sql] def frameOf(rows: Dataset[Row], fields: Vector[ColumnField]): Frame =
     val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
     Frame(rows, start, Set.empty, Map.empty)
 
-  private[sql] def frameOf(rows: DistCollection[WideRow]): Frame =
+  private[sql] def frameOf(rows: Dataset[Row]): Frame =
     frameOf(rows, fieldsOf(rows))
 
   private[sql] def schema(frame: Frame): Vector[ColumnField] = fieldsOf(frame.rows)
@@ -711,7 +711,7 @@ private object SqlConvert:
 
   /** One registered table. An alias becomes the only qualifier for that input. */
   private[sql] def bind(
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       from: FromItem,
   ): Frame =
     val found = relation(from)
@@ -722,9 +722,9 @@ private object SqlConvert:
     Frame(rows, 0, Set(found.name), tables, scopes)
 
   private[sql] def resolve(
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       name: String,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     tables
       .collectFirst {
         case (table, rows) if table.equalsIgnoreCase(name) => rows
@@ -736,14 +736,14 @@ private object SqlConvert:
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:
-    case Value(result: SqlResult.Value)
-    case Rows(rows: DistCollection[WideRow], spec: Vector[(Int, String)])
+    case Value(result: QueryResult.Value)
+    case Rows(rows: Dataset[Row], spec: Vector[(Int, String)])
 
   private[sql] final case class Frame(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       next: Int,
       names: Set[String],
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       scopes: Vector[(String, Vector[Int])] = Vector.empty,
       keptKeys: Vector[(String, String, Int)] = Vector.empty,
       windows: Map[String, WindowDefinition] = Map.empty,
@@ -758,7 +758,7 @@ private object SqlConvert:
         throw ScarletFailure.classified(s"${compare.op} on $kind is not supported")
       copy(rows = rows.filterColumn(ordinal, compare))
 
-    private def nextColumn(updated: DistCollection[WideRow]): Int =
+    private def nextColumn(updated: Dataset[Row]): Int =
       WideFields
         .known(updated.plan)
         .map(_.size - 1)

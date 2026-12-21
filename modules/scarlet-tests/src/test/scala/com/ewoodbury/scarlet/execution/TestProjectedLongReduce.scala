@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -31,13 +31,13 @@ class TestProjectedLongReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     ScarletRuntime.get.shuffle.clear()
     LongPairProject.resetPublishedForTest()
     LongHashReduce.resetByKeyForTest()
 
   it should "reduce a long pair map without publishing the pair batch" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val changed = mapped.reduceByKey[Long, Long](_ + _)
     PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
@@ -45,7 +45,7 @@ class TestProjectedLongReduce
     )
     val expected = Map(2L -> 40L, 3L -> 20L, 4L -> 40L)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       LongPairProject.resetPublishedForTest()
       LongHashReduce.resetByKeyForTest()
@@ -77,7 +77,7 @@ class TestProjectedLongReduce
         Long,
       ](_ + _)
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       LongPairProject.resetPublishedForTest()
@@ -99,7 +99,7 @@ class TestProjectedLongReduce
       .map(shiftNullLongKey(valueCalls, nullKey = 7L))
       .reduceByKey[Long, Long](_ + _)
     val valueAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       valueCalls.set(0)
       LongPairProject.resetPublishedForTest()
@@ -124,7 +124,7 @@ class TestProjectedLongReduce
   }
 
   it should "count byKey when the long pairs are already published" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val plain = source.reduceByKey[Long, Long](_ + _)
     PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Scan))",
@@ -135,14 +135,14 @@ class TestProjectedLongReduce
   }
 
   it should "drop a null projected key and keep the row-path sums" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val calls = new AtomicInteger
     val reduced = source.map(dropLongKey(calls, dropped = 2L)).reduceByKey[Long, Long](_ + _)
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(Scan)))",
     )
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       LongPairProject.resetPublishedForTest()
@@ -161,7 +161,7 @@ class TestProjectedLongReduce
   }
 
   it should "reduce one slot above a long pair map without publishing" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val reduced = mapped.filterKeys((key: Long) => key > 2L).reduceByKey[Long, Long](_ + _)
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
@@ -169,7 +169,7 @@ class TestProjectedLongReduce
     )
     val expected = Map(3L -> 20L, 4L -> 40L)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       LongPairProject.resetPublishedForTest()
       LongHashReduce.resetByKeyForTest()
@@ -200,7 +200,7 @@ class TestProjectedLongReduce
       "LongHashAggregate(Exchange(FilterValue(Project(Scan))))",
     )
     val valueAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       LongPairProject.resetPublishedForTest()
       LongHashReduce.resetByKeyForTest()
@@ -225,7 +225,7 @@ class TestProjectedLongReduce
       "LongHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       LongPairProject.resetPublishedForTest()
@@ -246,7 +246,7 @@ class TestProjectedLongReduce
   it should "drop a null projected key above the slot and skip the key predicate" in {
     val calls = new AtomicInteger
     val preds = new AtomicInteger
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val reduced = source
       .map(dropLongKey(calls, dropped = 2L))
       .filterKeys { (key: Long) =>
@@ -255,7 +255,7 @@ class TestProjectedLongReduce
       }
       .reduceByKey[Long, Long](_ + _)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -287,7 +287,7 @@ class TestProjectedLongReduce
       }
       .reduceByKey[Long, Long](_ + _)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -315,7 +315,7 @@ class TestProjectedLongReduce
     calls.get shouldBe seen
     preds.get shouldBe kept
 
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
     )
     val input = Seq(
@@ -323,7 +323,7 @@ class TestProjectedLongReduce
       pair(longRef(1L), absent),
       pair(longRef(1L), longRef(5L)),
     )
-    val rows = DistCollection(input, 1)
+    val rows = Dataset(input, 1)
     val combine = (left: Long, right: Long) => left + right + 1L
     val later = rows
       .map(keepNulls)
@@ -380,7 +380,7 @@ class TestProjectedLongReduce
   it should "call a value predicate on a null projected key and create no group" in {
     val calls = new AtomicInteger
     val preds = new AtomicInteger
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val reduced = source
       .map(dropLongKey(calls, dropped = 2L))
       .filterValues { (value: Long) =>
@@ -389,7 +389,7 @@ class TestProjectedLongReduce
       }
       .reduceByKey[Long, Long](_ + _)
     val atBatch = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -413,7 +413,7 @@ class TestProjectedLongReduce
   }
 
   it should "leave a second slot, a whole-row filter, and a second map empty" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val once = mapped.filterKeys((key: Long) => key > 2L)
     PhysicalPlanner.lower(once.filterValues((value: Long) => value >= 20L).plan) shouldBe
@@ -435,7 +435,7 @@ class TestProjectedLongReduce
   }
 
   it should "reduce one slot above a filtered long pair map without publishing" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val reduced = source
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -453,7 +453,7 @@ class TestProjectedLongReduce
   }
 
   it should "reduce a filtered long project without publishing the pair batch" in {
-    val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val reduced = source
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -470,7 +470,7 @@ class TestProjectedLongReduce
   }
 
   it should "unbox a null projected value when a later morsel brings a value" in {
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
     )
     val input = Seq(
@@ -478,7 +478,7 @@ class TestProjectedLongReduce
       pair(longRef(1L), absent),
       pair(longRef(1L), longRef(5L)),
     )
-    val rows = DistCollection(input, 1)
+    val rows = Dataset(input, 1)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reduced = rows.map(keepNulls).reduceByKey[Long, Long](combine)
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
@@ -559,10 +559,10 @@ class TestProjectedLongReduce
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullLongKeySource(): DistCollection[(Long, Long)] =
+  private def nullLongKeySource(): Dataset[(Long, Long)] =
     def cell(key: Any, value: Long): (Long, Long) =
       Tuple2(key, Long.box(value)).asInstanceOf[(Long, Long)]
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(
           Partition(
@@ -585,7 +585,7 @@ class TestProjectedLongReduce
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullLongValueSource(): DistCollection[(Long, Long)] =
+  private def nullLongValueSource(): Dataset[(Long, Long)] =
     def cell(key: Long, value: Any): (Long, Long) =
       Tuple2(Long.box(key), value).asInstanceOf[(Long, Long)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
+    Dataset(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))

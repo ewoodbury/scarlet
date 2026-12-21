@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -16,7 +16,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -72,10 +72,10 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     WideExtremum.maxInt(planned.plan, 1, QueryContext.compatibility) shouldBe Some(
       ClickBenchSlice.maxWidth,
     )
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     planned.minIntColumn(1) shouldBe ClickBenchSlice.minWidth
     planned.maxIntColumn(1) shouldBe ClickBenchSlice.maxWidth
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     planned.minIntColumn(1) shouldBe ClickBenchSlice.minWidth
     planned.maxIntColumn(1) shouldBe ClickBenchSlice.maxWidth
   }
@@ -119,7 +119,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       Cell.Int64(ClickBenchSlice.distinctWidths),
     )
     ClickBenchSlice.distinctChecksum(columnar) shouldBe ClickBenchSlice.distinctMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect()
     ClickBenchSlice.distinctChecksum(rows) shouldBe ClickBenchSlice.distinctMix
   }
@@ -147,7 +147,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       Cell.Int32(7),
     )
     ClickBenchSlice.groupedChecksum(columnar) shouldBe ClickBenchSlice.groupedMix
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect()
     ClickBenchSlice.groupedChecksum(rows) shouldBe ClickBenchSlice.groupedMix
   }
@@ -156,35 +156,35 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     ClickBenchSlice.failures() shouldBe Nil
   }
 
-  private def sameCount(planned: DistCollection[WideRow], expected: Long): Unit =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def sameCount(planned: Dataset[Row], expected: Long): Unit =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.count()
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.count()
     columnar shouldBe expected
     rows shouldBe expected
 
-  private def sameDistinct(planned: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def sameDistinct(planned: Dataset[Row], ordinal: Int, expected: Long): Unit =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.countDistinctColumn(ordinal)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.countDistinctColumn(ordinal)
     columnar shouldBe expected
     rows shouldBe expected
 
-  private def sameSum(planned: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def sameSum(planned: Dataset[Row], ordinal: Int, expected: Long): Unit =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.sumLongColumn(ordinal)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.sumLongColumn(ordinal)
     columnar shouldBe expected
     rows shouldBe expected
 
-  private def collect(planned: DistCollection[WideRow]): Seq[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def collect(planned: Dataset[Row]): Seq[Row] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     planned.collect().toSeq
 
-  private def cellsOf(rows: Seq[WideRow], key: Int): Vector[Cell] =
+  private def cellsOf(rows: Seq[Row], key: Int): Vector[Cell] =
     rows
       .collectFirst {
         case row if row.cells.headOption.contains(Cell.Int32(key)) => row.cells

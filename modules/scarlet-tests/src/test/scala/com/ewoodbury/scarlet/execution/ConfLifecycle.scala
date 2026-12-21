@@ -3,11 +3,11 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, NoOpSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Shared conf save/restore lifecycles. Each trait snapshots [[ScarletConf]] at construction and
+ * Shared conf save/restore lifecycles. Each trait snapshots [[EngineConfig]] at construction and
  * restores it after each test; suites keep their own `beforeEach` unless a lifecycle trait
  * supplies one (e.g. [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle;
  * `ConfLifecycleNoClear` does not; `ConfLifecycleSink` additionally restores the column metrics
@@ -17,41 +17,41 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 trait ConfLifecycle extends BeforeAndAfterEach:
   this: Suite =>
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
 trait ConfLifecycleNoClear extends BeforeAndAfterEach:
   this: Suite =>
 
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
 trait ConfLifecycleSink extends BeforeAndAfterEach:
   this: Suite =>
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
 
   override def afterEach(): Unit =
     ColumnMetrics.restore(NoOpSink)
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
 trait SelectionSinkLifecycle extends BeforeAndAfterEach:
   this: Suite =>
 
-  protected val original = ScarletConf.get
+  protected val original = EngineConfig.get
 
   override def afterEach(): Unit =
     ColumnMetrics.restore(NoOpSink)
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
 trait SingleThreadColumnarLifecycle extends ConfLifecycle:
@@ -60,4 +60,4 @@ trait SingleThreadColumnarLifecycle extends ConfLifecycle:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))

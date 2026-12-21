@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.support.Check
 
@@ -21,7 +21,7 @@ class TestStringHashCountSpill extends AnyFlatSpec with Matchers with SpillSuite
   private val droppedKey = "d"
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     StringHashCountSpill.resetForTest()
 
   "the estimate" should "stay zero for no rows and charge dictionary bytes" in {
@@ -293,7 +293,7 @@ class TestStringHashCountSpill extends AnyFlatSpec with Matchers with SpillSuite
   private def withConf[A](enabled: Boolean, budget: Long)(body: Path => A): A =
     val dir = Files.createTempDirectory("scarlet-string-count-spill")
     StringHashCountSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -304,7 +304,7 @@ class TestStringHashCountSpill extends AnyFlatSpec with Matchers with SpillSuite
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringHashCountSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

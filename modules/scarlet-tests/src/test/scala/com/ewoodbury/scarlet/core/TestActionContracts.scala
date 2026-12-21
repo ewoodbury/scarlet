@@ -3,25 +3,25 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 class TestActionContracts extends AnyFlatSpec with Matchers {
 
   "take" should "return empty for take(0)" in {
-    val result = DistCollection(Seq(1, 2, 3), 2).take(0)
+    val result = Dataset(Seq(1, 2, 3), 2).take(0)
 
     result shouldEqual List.empty[Int]
   }
 
   it should "preserve the first n elements across multiple partitions" in {
-    val result = DistCollection(1 to 10, 3).take(7)
+    val result = Dataset(1 to 10, 3).take(7)
 
     result shouldEqual (1 to 7)
   }
 
   it should "work on union plans" in {
-    val left = DistCollection(Seq(1, 2), 1)
-    val right = DistCollection(Seq(3, 4), 1)
+    val left = Dataset(Seq(1, 2), 1)
+    val right = Dataset(Seq(3, 4), 1)
 
     val result = left.union(right).take(3)
 
@@ -29,7 +29,7 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "work on wide plans" in {
-    val dc = DistCollection(Seq(1 -> "a", 2 -> "b", 1 -> "c"), 2)
+    val dc = Dataset(Seq(1 -> "a", 2 -> "b", 1 -> "c"), 2)
 
     val result = dc.groupByKey.take(2).toMap
 
@@ -39,42 +39,42 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "support first() on union plans" in {
-    val left = DistCollection(Seq(1, 2), 1)
-    val right = DistCollection(Seq(3, 4), 1)
+    val left = Dataset(Seq(1, 2), 1)
+    val right = Dataset(Seq(3, 4), 1)
 
     left.union(right).first() shouldEqual 1
   }
 
   it should "return empty for take(0) on an empty collection" in {
-    val result = DistCollection(Seq.empty[Int], 2).take(0)
+    val result = Dataset(Seq.empty[Int], 2).take(0)
 
     result shouldEqual List.empty[Int]
   }
 
   it should "return empty for negative take" in {
-    val result = DistCollection(Seq(1, 2, 3), 2).take(-1)
+    val result = Dataset(Seq(1, 2, 3), 2).take(-1)
 
     result shouldEqual List.empty[Int]
   }
 
   "first" should "return the first element" in {
-    DistCollection(Seq(7, 8, 9), 3).first() shouldEqual 7
+    Dataset(Seq(7, 8, 9), 3).first() shouldEqual 7
   }
 
   it should "throw on an empty collection" in {
-    an[NoSuchElementException] should be thrownBy DistCollection(Seq.empty[Int], 2).first()
+    an[NoSuchElementException] should be thrownBy Dataset(Seq.empty[Int], 2).first()
   }
 
   "reduce" should "throw on empty input" in {
-    an[NoSuchElementException] should be thrownBy DistCollection(Seq.empty[Int], 2).reduce(_ + _)
+    an[NoSuchElementException] should be thrownBy Dataset(Seq.empty[Int], 2).reduce(_ + _)
   }
 
   "fold" should "return the initial value for empty input" in {
-    DistCollection(Seq.empty[Int], 3).fold(10)(_ + _) shouldEqual 10
+    Dataset(Seq.empty[Int], 3).fold(10)(_ + _) shouldEqual 10
   }
 
   "aggregate" should "apply seqOp per partition and combOp across partitions" in {
-    val dc = DistCollection(Seq(1, 2, 3, 4), 2)
+    val dc = Dataset(Seq(1, 2, 3, 4), 2)
 
     val result = dc.aggregate(Vector.empty[String])(
       seqOp = (acc, element) => acc :+ s"s$element",
@@ -85,7 +85,7 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "return zero without invoking either function for empty input" in {
-    val result = DistCollection(Seq.empty[Int], 2).aggregate("zero")(
+    val result = Dataset(Seq.empty[Int], 2).aggregate("zero")(
       seqOp = (acc, element) => acc + element.toString,
       combOp = (left, right) => s"$left+$right",
     )
@@ -94,13 +94,13 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "aggregate correctly across many partitions" in {
-    val result = DistCollection(1 to 100, 4).aggregate(0)(_ + _, _ + _)
+    val result = Dataset(1 to 100, 4).aggregate(0)(_ + _, _ + _)
 
     result shouldEqual 5050
   }
 
   it should "aggregate over a wide plan" in {
-    val dc = DistCollection(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
+    val dc = Dataset(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
 
     val result = dc.groupByKey
       .flatMap { case (_, groupedValues) => groupedValues }

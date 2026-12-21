@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
@@ -85,44 +85,44 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
   override protected def sortMergeSpillText: String =
     "long outer sort-merge spill retains about"
 
-  override protected def presentPairs: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-  override protected def otherPairs: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
-  override protected def rowPathLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 2L, 0L), Array(10L, 11L, 20L, 0L), 4)
-  override protected def rowPathRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 0L), 4)
-  override protected def emptyPairs: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
-  override protected def budgetRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L), Array(100L), 4)
-  override protected def nullValueLeft: DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def presentPairs: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def otherPairs: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+  override protected def rowPathLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 2L, 0L), Array(10L, 11L, 20L, 0L), 4)
+  override protected def rowPathRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 0L), 4)
+  override protected def emptyPairs: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+  override protected def budgetRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L), Array(100L), 4)
+  override protected def nullValueLeft: Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(longRef(2L), absent),
       ),
       1,
     )
-  override protected def nullValueRight: DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def nullValueRight: Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(2L), longRef(20L)),
         pair(longRef(3L), absent),
       ),
       1,
     )
-  override protected def nullKeyLeft: DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def nullKeyLeft: Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absent, longRef(20L)),
       ),
       1,
     )
-  override protected def nullKeyRight: DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def nullKeyRight: Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(0L), longRef(30L)),
         pair(longRef(Long.MinValue), longRef(40L)),
@@ -131,9 +131,9 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
     )
 
   it should "not match a null build key to probe key 0" in {
-    val probeZero = DistCollection(Seq(pair(longRef(0L), longRef(10L))), 1)
+    val probeZero = Dataset(Seq(pair(longRef(0L), longRef(10L))), 1)
     // The present pair is first so the source classifies as `(Long, Long)`.
-    val buildNull = DistCollection(
+    val buildNull = Dataset(
       Seq(
         pair(longRef(1L), longRef(30L)),
         pair(absent, longRef(20L)),
@@ -149,7 +149,7 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
     ).foreach { (side, strategy, left, right) =>
       val plan = outerPlan(side, left, right, strategy)
       ran(plan) should be > 0
-      same(DistCollection(plan))
+      same(Dataset(plan))
       val (parts, absentSide) = outerColumns(plan, "long")
       assertZeroMissesNull(side, parts, absentSide)
     }

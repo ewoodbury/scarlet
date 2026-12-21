@@ -4,19 +4,19 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.WideGroup
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Route pins for a typed `countByKey` over int pair columns: the count lowers to the same
- * physical operator and kernel the equivalent SQL grouped count uses. The typed plan stores the
- * call as the kindless group SQL writes for `count(*)` — the key column as the group key and the
- * classic `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the
- * pair stack. At the sizes below, both arms take the fused group fold: the typed stack compiles
- * into pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
+ * Route pins for a typed `countByKey` over int pair columns: the count lowers to the same physical
+ * operator and kernel the equivalent SQL grouped count uses. The typed plan stores the call as the
+ * kindless group SQL writes for `count(*)` — the key column as the group key and the classic
+ * `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the pair
+ * stack. At the sizes below, both arms take the fused group fold: the typed stack compiles into
+ * pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
  * kernel's own [[WideGroup.Keys]] table, and the SQL arm enters the same fold through the staged
  * aggregate's fused twin. The three shapes are the `EngineParityBench` count-by-key shapes.
  */
@@ -29,7 +29,7 @@ class TestCountByGroupRoute
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -47,16 +47,16 @@ class TestCountByGroupRoute
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
-  private def ints: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 4)
+  private def ints: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 4)
 
-  private def filtered: DistCollection[(Int, Int)] =
+  private def filtered: Dataset[(Int, Int)] =
     ints
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       4,
     )
@@ -103,7 +103,7 @@ class TestCountByGroupRoute
    * fold per arm.
    */
   private def route(
-      counted: DistCollection[(Int, Int)],
+      counted: Dataset[(Int, Int)],
       sql: String,
   ): Unit =
     val query = QueryContext.compatibility
@@ -142,7 +142,7 @@ class TestCountByGroupRoute
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   /** The first [[PhysicalOp.WideGroup]] under the output projection of a lowered tree. */

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -570,9 +570,9 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  private def sales: Map[String, DistCollection[WideRow]] =
+  private def sales: Map[String, Dataset[Row]] =
     Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2, 3)),
           WideInput.ints("q", Array(10, 1, 4, 5, 7)),
@@ -581,9 +581,9 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def grouped: Map[String, DistCollection[WideRow]] =
+  private def grouped: Map[String, Dataset[Row]] =
     Map(
-      "grouped" -> DistCollection.ofColumns(
+      "grouped" -> Dataset.ofColumns(
         Vector(
           WideInput.strings("grp", Array("a", "a", "a", "b", "b")),
           WideInput.ints("k", Array(1, 2, 3, 1, 2)),
@@ -592,9 +592,9 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def nullable: Map[String, DistCollection[WideRow]] =
+  private def nullable: Map[String, Dataset[Row]] =
     Map(
-      "nullable" -> DistCollection.ofColumns(
+      "nullable" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableStrings(
             "grp",
@@ -607,17 +607,17 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def split: Map[String, DistCollection[WideRow]] =
+  private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_ids" -> DistCollection.ofColumns(
+      "split_ids" -> Dataset.ofColumns(
         Vector(WideInput.ints("k", Array(4, 1, 3, 2))),
         2,
       ),
     )
 
-  private def nullableMeasures: Map[String, DistCollection[WideRow]] =
+  private def nullableMeasures: Map[String, Dataset[Row]] =
     Map(
-      "nullable_measures" -> DistCollection.ofColumns(
+      "nullable_measures" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 3)),
           WideInput.nullableInts("q", Array(10, 0, 4, 0), Array(true, false, true, false)),
@@ -626,9 +626,9 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def prices: Map[String, DistCollection[WideRow]] =
+  private def prices: Map[String, Dataset[Row]] =
     Map(
-      "prices" -> DistCollection.ofColumns(
+      "prices" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2)),
           WideInput.decimals("price", 12, 2, Array(150L, 250L, 200L)),

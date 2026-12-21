@@ -12,9 +12,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf, WideInput}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, PartitionId, Plan, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService
@@ -35,12 +35,12 @@ class TestQueryContext
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(original)
+    EngineConfig.set(original)
 
-  "QueryContext.compatibility" should "read ScarletConf live, not as a snapshot" in {
+  "QueryContext.compatibility" should "read EngineConfig live, not as a snapshot" in {
     val query = QueryContext.compatibility
     val first = query.conf.defaultShufflePartitions
-    ScarletConf.set(original.copy(defaultShufflePartitions = first + 3))
+    EngineConfig.set(original.copy(defaultShufflePartitions = first + 3))
     query.conf.defaultShufflePartitions shouldBe first + 3
   }
 
@@ -84,7 +84,7 @@ class TestQueryContext
 
   "Executor" should "spill a hash join from the query conf when the process global is off" in {
     val dir = Files.createTempDirectory("scarlet-wide-spill")
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         spillEnabled = false,
@@ -93,11 +93,11 @@ class TestQueryContext
         defaultShufflePartitions = 2,
       ),
     )
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.longs("v", Array(10L, 20L))),
       1,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(2, 3)), WideInput.longs("p", Array(7L, 8L))),
       1,
     )
@@ -106,16 +106,16 @@ class TestQueryContext
     }
     WideExchange.resetForTest()
     try
-      val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+      val quiet = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
       val _ = Executor.partitions(op, quiet)
       WideExchange.filesWrittenForTest shouldBe 0L
       WideExchange.resetForTest()
-      val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
+      val query = QueryContext.of(EngineConfig.get.copy(spillEnabled = true), ScarletRuntime.get)
       val _ = Executor.partitions(op, query)
       WideExchange.filesWrittenForTest should be > 0L
     finally
       WideExchange.resetForTest()
-      ScarletConf.set(original)
+      EngineConfig.set(original)
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
       }
@@ -123,8 +123,8 @@ class TestQueryContext
   }
 
   "PhysicalPlanner.lower" should "honor an explicit context's columnarExecution flag" in {
-    ScarletConf.set(original.copy(columnarExecution = true))
-    val plan = DistCollection(Seq(1, 2, 3), 1).map(_ + 1).plan
+    EngineConfig.set(original.copy(columnarExecution = true))
+    val plan = Dataset(Seq(1, 2, 3), 1).map(_ + 1).plan
     PhysicalPlanner.lower(plan).isDefined shouldBe true
     val query = QueryContext.of(original.copy(columnarExecution = false), ScarletRuntime.get)
     PhysicalPlanner.lower(plan, query) shouldBe Option.empty[PhysicalOp]
@@ -134,10 +134,10 @@ class TestQueryContext
   }
 
   "StageBuilder" should "use defaultShufflePartitions from the explicit context" in {
-    ScarletConf.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
-    val plan = DistCollection(Seq(1, 2, 2, 3, 1), 2).distinct().plan
+    EngineConfig.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
+    val plan = Dataset(Seq(1, 2, 2, 3, 1), 2).distinct().plan
     val query = QueryContext.of(
-      ScarletConf.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultShufflePartitions = 7),
       ScarletRuntime.get,
     )
     shuffleWidth(StageBuilder.buildStageGraph(plan, query)) shouldBe 7
@@ -145,12 +145,12 @@ class TestQueryContext
   }
 
   "DefaultExecutionService" should "execute a row distinct at the context shuffle width" in {
-    ScarletConf.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
-    val plan = DistCollection(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
+    EngineConfig.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
+    val plan = Dataset(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
-      ScarletConf.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultShufflePartitions = 7),
       ScarletRuntime.get,
     )
     val parts = service.executePartitions(plan, query)
@@ -162,7 +162,7 @@ class TestQueryContext
 
   it should "mint exactly one job id per public action" in {
     val service = new DefaultExecutionService()
-    val numbers = DistCollection(Seq(1, 2, 3), 1)
+    val numbers = Dataset(Seq(1, 2, 3), 1)
     def minted(run: => Unit): Long =
       val before = QueryContext.compatibility.jobId.toLong
       run
@@ -175,12 +175,12 @@ class TestQueryContext
   }
 
   it should "execute a columnar distinct at the context shuffle width" in {
-    ScarletConf.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    val plan = DistCollection(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
+    EngineConfig.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    val plan = Dataset(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
-      ScarletConf.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultShufflePartitions = 7),
       ScarletRuntime.get,
     )
     val parts = service.executePartitions(plan, query)
@@ -190,18 +190,18 @@ class TestQueryContext
   }
 
   it should "use the context shuffle width for a mixed join and cogroup" in {
-    ScarletConf.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    val left = DistCollection(Seq((1, 10), (2, 20), (3, 30)), 2)
-    val right = DistCollection(Seq((1, "a"), (2, "b"), (3, "c")), 2)
+    EngineConfig.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    val left = Dataset(Seq((1, 10), (2, 20), (3, 30)), 2)
+    val right = Dataset(Seq((1, "a"), (2, "b"), (3, "c")), 2)
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
     PhysicalPlanner.lower(right.plan).isDefined shouldBe false
     val joinPlan = left.join(right).plan
     val cogroupPlan = left.cogroup(right).plan
     RowBoundary
-      .joinOneSide(joinPlan, QueryContext.of(ScarletConf.get, ScarletRuntime.get))
+      .joinOneSide(joinPlan, QueryContext.of(EngineConfig.get, ScarletRuntime.get))
       .isDefined shouldBe true
     val query = QueryContext.of(
-      ScarletConf.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultShufflePartitions = 7),
       ScarletRuntime.get,
     )
     val service = new DefaultExecutionService()
@@ -214,7 +214,7 @@ class TestQueryContext
   }
 
   it should "honor an explicit broadcastJoinThreshold of zero" in {
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(broadcastJoinThreshold = 1000L, enableSortMergeJoin = true),
     )
     val shuffle = ScarletRuntime.get.shuffle
@@ -224,11 +224,11 @@ class TestQueryContext
       )
     val leftId = store(Seq("a" -> 1, "b" -> 2))
     val rightId = store(Seq("a" -> 10, "b" -> 20))
-    val wouldBroadcast = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    val wouldBroadcast = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     new JoinExecutor(wouldBroadcast).selectJoinStrategy(leftId, rightId) shouldBe
       Plan.JoinStrategy.Broadcast
     val forced = QueryContext.of(
-      ScarletConf.get.copy(broadcastJoinThreshold = 0L),
+      EngineConfig.get.copy(broadcastJoinThreshold = 0L),
       ScarletRuntime.get,
     )
     new JoinExecutor(forced).selectJoinStrategy(leftId, rightId) shouldBe
@@ -254,7 +254,7 @@ class TestQueryContext
 
     val runtime = ScarletRuntime.get
     val zero = QueryContext.of(
-      ScarletConf.get.copy(maxTaskRetries = 0, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      EngineConfig.get.copy(maxTaskRetries = 0, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
       runtime,
     )
     intercept[IOException] {
@@ -264,7 +264,7 @@ class TestQueryContext
 
     attempts.set(0)
     val two = QueryContext.of(
-      ScarletConf.get.copy(maxTaskRetries = 2, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      EngineConfig.get.copy(maxTaskRetries = 2, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
       runtime,
     )
     intercept[IOException] {
@@ -276,7 +276,7 @@ class TestQueryContext
   it should "not retry a ClassCastException from a row task" in {
     val attempts = new AtomicInteger(0)
     val query = QueryContext.of(
-      ScarletConf.get.copy(maxTaskRetries = 3, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      EngineConfig.get.copy(maxTaskRetries = 3, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
       ScarletRuntime.get,
     )
     val task = new RunnableTask[Int, Int]:
@@ -290,21 +290,21 @@ class TestQueryContext
   }
 
   "PhysicalPlanner.lower" should "use JoinCost's broadcast threshold from the query conf" in {
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         enableSortMergeJoin = false,
         broadcastJoinThreshold = 0L,
       ),
     )
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 3), Array(100, 30), 1)
+    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = Dataset.ofIntPairs(Array(1, 3), Array(100, 30), 1)
     val plan = left.join(right).plan
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
     )
     val query = QueryContext.of(
-      ScarletConf.get.copy(broadcastJoinThreshold = 1000L),
+      EngineConfig.get.copy(broadcastJoinThreshold = 1000L),
       ScarletRuntime.get,
     )
     PhysicalPlanner.lower(plan, query).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
@@ -314,14 +314,14 @@ class TestQueryContext
   }
 
   it should "gate LoweringTrace on the query conf, not the process flag" in {
-    val refused = DistCollection(Seq(1 -> 2, 3 -> 4), 1)
+    val refused = Dataset(Seq(1 -> 2, 3 -> 4), 1)
       .reduceByKey[Int, Int](_ + _)
       .sortByIntKey
       .plan
     val sortLine = "lowering refused node=SortByIntKeyOp kind=Pairs lowering=SortLowering"
-    ScarletConf.set(original.copy(columnarExecution = true, traceLowering = false))
-    val tracing = QueryContext.of(ScarletConf.get.copy(traceLowering = true), ScarletRuntime.get)
-    val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    EngineConfig.set(original.copy(columnarExecution = true, traceLowering = false))
+    val tracing = QueryContext.of(EngineConfig.get.copy(traceLowering = true), ScarletRuntime.get)
+    val quiet = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     traceLines {
       val _ = PhysicalPlanner.lower(refused, tracing)
     } shouldBe Vector(sortLine)
@@ -329,7 +329,7 @@ class TestQueryContext
       val _ = PhysicalPlanner.lower(refused, quiet)
       val _ = PhysicalPlanner.lower(refused)
     } shouldBe Vector.empty[String]
-    ScarletConf.set(original.copy(columnarExecution = true, traceLowering = true))
+    EngineConfig.set(original.copy(columnarExecution = true, traceLowering = true))
     traceLines {
       val _ = PhysicalPlanner.lower(refused, quiet)
     } shouldBe Vector.empty[String]
@@ -339,19 +339,19 @@ class TestQueryContext
   }
 
   it should "honor the query broadcast build budget" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
+    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = Dataset.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
     val plan = left.broadcastJoin(right).plan
     val rows = 3
     val estimate = HashJoin.retainedBuildBytes(rows)
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(columnarExecution = true, broadcastBuildBudgetBytes = estimate - 1),
     )
     intercept[IllegalStateException] {
       TypedActs.tryRun(plan)
     }.getMessage should include("above the budget")
     val query = QueryContext.of(
-      ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate + 1024L),
+      EngineConfig.get.copy(broadcastBuildBudgetBytes = estimate + 1024L),
       ScarletRuntime.get,
     )
     TypedActs.tryRun(plan, query).isDefined shouldBe true
@@ -359,7 +359,7 @@ class TestQueryContext
 
   "SelectedSort" should "spill from the query conf when the process global is off" in {
     val dir = Files.createTempDirectory("scarlet-sort-spill")
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         spillEnabled = false,
@@ -367,24 +367,24 @@ class TestQueryContext
         spillDirectory = dir.toString,
       ),
     )
-    val plan = DistCollection
+    val plan = Dataset
       .ofIntPairs(Array(4, 1, 3, 1, 2, 0, 5, 2), Array(1, 2, 3, 4, 5, 6, 7, 8), 2)
       .sortByIntKey
       .plan
     RankSplitRuns.resetForTest()
     try
-      val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+      val quiet = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
       val _ = TypedActs.tryRun(plan, quiet)
       RankSplitRuns.filesWrittenForTest shouldBe 0L
       RankSplitRuns.resetForTest()
-      val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
+      val query = QueryContext.of(EngineConfig.get.copy(spillEnabled = true), ScarletRuntime.get)
       val rows =
         TypedActs.tryRun(plan, query).getOrElse(fail("sort should run")).flatMap(_.data)
       rows.map(_._1) shouldBe Seq(0, 1, 1, 2, 2, 3, 4, 5)
       RankSplitRuns.filesWrittenForTest should be > 0L
     finally
       RankSplitRuns.resetForTest()
-      ScarletConf.set(original)
+      EngineConfig.set(original)
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
       }
@@ -392,7 +392,7 @@ class TestQueryContext
   }
 
   "QueryContext.of" should "keep a dedicated metrics sink that a later process install does not replace" in {
-    val query = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    val query = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     query.metrics shouldBe a[CountingSink]
     query.metrics should not be theSameInstanceAs(ColumnMetrics.sink)
     val installed = new CountingSink
@@ -405,7 +405,7 @@ class TestQueryContext
     val process = new CountingSink
     ColumnMetrics.withSink(process) {
       val query = QueryContext.of(original.copy(columnarExecution = true), ScarletRuntime.get)
-      val plan = DistCollection(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
+      val plan = Dataset(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
       val rows = TypedActs
         .tryRun(plan, query)
         .getOrElse(fail("map should lower"))
@@ -419,11 +419,11 @@ class TestQueryContext
   }
 
   it should "keep concurrent query sinks isolated" in {
-    ScarletConf.set(original.copy(columnarExecution = true))
-    val small = DistCollection(Seq(1, 2, 3), 1).map(_ + 1).plan
-    val large = DistCollection(1 to 256, 4).map(_ + 1).plan
-    val first = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
-    val second = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    EngineConfig.set(original.copy(columnarExecution = true))
+    val small = Dataset(Seq(1, 2, 3), 1).map(_ + 1).plan
+    val large = Dataset(1 to 256, 4).map(_ + 1).plan
+    val first = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
+    val second = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     val failed = new AtomicReference[Option[Throwable]](None)
     @scala.annotation.nowarn("id=E235") // Captures AssertionError/Throwable from worker thread.
     def runJob(plan: Plan[Int], query: QueryContext, check: Seq[Int] => Unit): Unit =

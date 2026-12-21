@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -34,7 +34,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   /** The triples kind a lowered sort-merge join produces. */
   protected def triplesKind: PhysicalOp.Kind
 
-  override protected def runningConf: ScarletConf =
+  override protected def runningConf: EngineConfig =
     originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
 
   override def beforeEach(): Unit =
@@ -55,8 +55,8 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   protected def hashSpillDir(): String
 
   /** The empty-side case: one empty side, one present side, at a width. */
-  protected def emptyPairs(width: Int): DistCollection[(K, V)]
-  protected def presentPairs(width: Int): DistCollection[(K, V)]
+  protected def emptyPairs(width: Int): Dataset[(K, V)]
+  protected def presentPairs(width: Int): Dataset[(K, V)]
 
   /** The three expected shapes of the empty-side case, one per join combination. */
   protected def emptyCaseShapes: Seq[String]
@@ -65,18 +65,18 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   protected def assertDuplicateOrder(): Unit
 
   /** The null-key case's inputs and expected rows. */
-  protected def nullKeyLeft(width: Int): DistCollection[(K, V)]
-  protected def nullKeyRight(width: Int): DistCollection[(K, V)]
+  protected def nullKeyLeft(width: Int): Dataset[(K, V)]
+  protected def nullKeyRight(width: Int): Dataset[(K, V)]
   protected def nullKeyExpected: Iterable[Product]
 
   /** The ten-times-key case's inputs and expected rows. */
-  protected def tenTimesLeft(width: Int): DistCollection[(K, V)]
-  protected def tenTimesRight(width: Int): DistCollection[(K, V)]
+  protected def tenTimesLeft(width: Int): Dataset[(K, V)]
+  protected def tenTimesRight(width: Int): Dataset[(K, V)]
   protected def tenTimesExpected: Iterable[Product]
 
   /** The lowering and over-budget cases' join inputs. */
-  protected def lowerLeft: DistCollection[(K, V)]
-  protected def lowerRight: DistCollection[(K, V)]
+  protected def lowerLeft: Dataset[(K, V)]
+  protected def lowerRight: Dataset[(K, V)]
 
   /** How one published columnar result is compared with the expected rows. */
   protected def agreeValues(columnar: List[Row], expected: Iterable[Product]): Unit
@@ -90,12 +90,12 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   // --- shared helpers ----------------------------------------------------------------
 
   protected def agree(
-      joined: DistCollection[Row],
+      joined: Dataset[Row],
       expected: Iterable[Product],
       width: Int,
       expectedShape: String,
   ): Unit =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = width))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = width))
     val columnar = joined.collect().toList
     val rowRows = row(joined.collect().toList)
     agreeValues(columnar, expected)
@@ -157,8 +157,8 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   }
 
   it should "throw on an over-budget sort-merge and write no spill file" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
+    EngineConfig.set(
+      EngineConfig.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
     )
     val plan = lowerLeft.sortMergeJoin(lowerRight).plan
     val thrown = intercept[IllegalStateException] {

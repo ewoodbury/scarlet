@@ -4,11 +4,11 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.NarrowPipeline
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Route pins for a typed value count over int pair columns: the count runs on the kernel the
@@ -18,8 +18,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * kernels [[NarrowPipeline.count]] runs over the pair batch, with the typed keeps as narrow
  * kernels and the last one tallying the survivors. The two shapes are the `EngineParityBench`
  * value-count and filter-count shapes. A whole-row filter is an arbitrary function the planner
- * cannot name as a column predicate; it counts on the same pass through [[NarrowPipeline.foldKept]]
- * with a tallying sink, and its results are pinned by the result tests.
+ * cannot name as a column predicate; it counts on the same pass through
+ * [[NarrowPipeline.foldKept]] with a tallying sink, and its results are pinned by the result
+ * tests.
  */
 class TestValueCountRoute
     extends AnyFlatSpec
@@ -30,7 +31,7 @@ class TestValueCountRoute
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -44,11 +45,11 @@ class TestValueCountRoute
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
-  private def ints: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 4)
+  private def ints: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 4)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       4,
     )
@@ -64,7 +65,9 @@ class TestValueCountRoute
       .plan match
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
-            Vector(Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_))),
+            Vector(
+              Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_)),
+            ),
           ) =>
         ()
       case other => fail(s"expected key-then-value slot filters, got $other")
@@ -100,7 +103,7 @@ class TestValueCountRoute
    * kernel, and equals the SQL count over the same rows.
    */
   private def route(
-      filtered: DistCollection[(Int, Int)],
+      filtered: Dataset[(Int, Int)],
       sql: String,
   ): Unit =
     val query = QueryContext.compatibility
@@ -123,21 +126,25 @@ class TestValueCountRoute
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   /** The pair columns a lowered filter stack names, or [[scala.None]] for any other tree. */
-  private def namedSlots(filtered: DistCollection[(Int, Int)]): Option[Set[PhysicalOp.Slot]] =
+  private def namedSlots(filtered: Dataset[(Int, Int)]): Option[Set[PhysicalOp.Slot]] =
     val query = QueryContext.compatibility
     PhysicalPlanner
       .lower(filtered.plan, query)
       .flatMap(filterSlots)
 
   @annotation.tailrec
-  private def filterSlots(op: PhysicalOp, acc: Set[PhysicalOp.Slot]): Option[Set[PhysicalOp.Slot]] =
+  private def filterSlots(
+      op: PhysicalOp,
+      acc: Set[PhysicalOp.Slot],
+  ): Option[Set[PhysicalOp.Slot]] =
     op match
       case PhysicalOp.Filter(child, slot, _) => filterSlots(child, acc + slot)
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) => Some(acc)
       case _ => None
 
-  private def filterSlots(op: PhysicalOp): Option[Set[PhysicalOp.Slot]] = filterSlots(op, Set.empty)
+  private def filterSlots(op: PhysicalOp): Option[Set[PhysicalOp.Slot]] =
+    filterSlots(op, Set.empty)

@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Equality correlation on one outer column. A scalar is null when that key has no inner row, and
@@ -55,14 +55,14 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a correlated in on the equality column" should "match that key" in {
-    val side = DistCollection.ofColumns(
+    val side = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(7, 8)),
         WideInput.ints("n", Array(7, 1)),
       ),
       2,
     )
-    val keys = DistCollection.ofColumns(Vector(WideInput.ints("g", Array(7, 9))), 2)
+    val keys = Dataset.ofColumns(Vector(WideInput.ints("g", Array(7, 9))), 2)
     cells(
       """select id from side
         |where id in (select g from keys where keys.g = side.n)
@@ -72,8 +72,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a null on the correlated in key" should "keep the outer id that does not match" in {
-    val side = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2))), 2)
-    val keys = DistCollection.ofColumns(
+    val side = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2))), 2)
+    val keys = Dataset.ofColumns(
       Vector(WideInput.nullableInts("g", Array(1, 0), Array(true, false))),
       2,
     )
@@ -86,7 +86,7 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a correlated not in" should "keep extra columns and repeated misses" in {
-    val side = DistCollection.ofColumns(
+    val side = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 3, 3)),
         WideInput.ints("c", Array(8, 9, 4)),
@@ -106,7 +106,7 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a decimal correlated in" should "match the selected key" in {
-    val inner = DistCollection.ofColumns(
+    val inner = Dataset.ofColumns(
       Vector(
         WideInput.decimals("key", 4, 2, Array(150L, 250L)),
         WideInput.ints("n", Array(1, 9)),
@@ -131,14 +131,14 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a null correlated in key" should "poison only the outer rows of that key" in {
-    val side = DistCollection.ofColumns(
+    val side = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 3, 5, 9)),
         WideInput.ints("g", Array(7, 8, 8, 8)),
       ),
       2,
     )
-    val keys = DistCollection.ofColumns(
+    val keys = Dataset.ofColumns(
       Vector(
         WideInput.ints("g", Array(7, 8, 8)),
         WideInput.nullableInts("n", Array(4, 9, 0), Array(true, true, false)),
@@ -161,14 +161,14 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a null correlation key" should "keep the outer row when the inner list is empty" in {
-    val side = DistCollection.ofColumns(
+    val side = Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 3, 0, 4, 0), Array(true, true, false, true, false)),
         WideInput.nullableInts("g", Array(7, 0, 6, 8, 8), Array(true, false, true, true, true)),
       ),
       2,
     )
-    val keys = DistCollection.ofColumns(
+    val keys = Dataset.ofColumns(
       Vector(
         WideInput.ints("g", Array(7, 8)),
         WideInput.ints("n", Array(1, 9)),
@@ -252,8 +252,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  private def outer: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def outer: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 0, 3), Array(true, false, true)),
         WideInput.ints("n", Array(10, 0, 40)),
@@ -262,8 +262,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def single: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def single: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 3)),
         WideInput.ints("v", Array(10, 30)),
@@ -273,8 +273,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def doubled: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def doubled: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1)),
         WideInput.ints("v", Array(10, 11)),
@@ -282,8 +282,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def grouped: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def grouped: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("g", Array(7, 7, 8)),
         WideInput.ints("n", Array(1, 4, 9)),
@@ -291,8 +291,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def groupedNull: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def groupedNull: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("g", Array(7, 8)),
         WideInput.nullableInts("n", Array(1, 0), Array(true, false)),
@@ -300,11 +300,11 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def longOuter: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.longs("id", Array(1L, 2L))), 2)
+  private def longOuter: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.longs("id", Array(1L, 2L))), 2)
 
-  private def longInner: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def longInner: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("id", Array(1L)),
         WideInput.ints("v", Array(10)),
@@ -312,8 +312,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def decOuter: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def decOuter: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2)),
         WideInput.decimals("key", 4, 2, Array(150L, 250L)),
@@ -321,8 +321,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def decInner: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def decInner: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.decimals("key", 4, 2, Array(150L)),
         WideInput.ints("v", Array(10)),
@@ -330,8 +330,8 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def decWide: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def decWide: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.decimals("key", 6, 2, Array(150L)),
         WideInput.ints("v", Array(10)),
@@ -341,7 +341,7 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): Vector[Vector[Cell]] =
     val columnar = run(sql, tables, columnar = true)
     val rows = run(sql, tables, columnar = false)
@@ -350,13 +350,13 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toVector.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")

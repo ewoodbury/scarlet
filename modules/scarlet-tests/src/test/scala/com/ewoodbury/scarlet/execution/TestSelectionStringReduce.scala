@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -34,7 +34,7 @@ class TestSelectionStringReduce
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         // Six rows fit in one batch, so the dense reduce does not slice. The batch-count gap is
@@ -125,7 +125,7 @@ class TestSelectionStringReduce
 
   it should "sum one hot key across morsels" in {
     val rows = 20
-    val hot = DistCollection(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
+    val hot = Dataset(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
     val reduced = hot
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 0)
@@ -365,8 +365,8 @@ class TestSelectionStringReduce
       Int32Column.of(Array(7, 1, 9, 4), Validity.pack(4, row => row != 0), 4),
     )
 
-  private def source: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+  private def source: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] = Seq(
     "" -> 1,

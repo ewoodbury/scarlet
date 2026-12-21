@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared configuration for the SQL string-function case tables. Each table keeps the expected rows
@@ -17,9 +17,9 @@ trait SqlStringFixture
     with BeforeAndAfterEach
     with SqlQueryCheck:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
 
-  protected val base: ScarletConf = original.copy(
+  protected val base: EngineConfig = original.copy(
     columnarExecution = true,
     columnarBatchSize = 4,
     threadPoolSize = 2,
@@ -30,8 +30,8 @@ trait SqlStringFixture
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
+    EngineConfig.set(base)
 
   override def afterEach(): Unit =
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()

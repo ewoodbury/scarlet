@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -105,7 +105,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "refuse a total that needs a 19th digit" in {
     val tables = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.decimals("price", 18, 0, Array(600000000000000000L, 600000000000000000L)),
         ),
@@ -148,7 +148,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "compare a negative unscaled value as the least" in {
     val tables = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.decimals("price", 4, 2, Array(-250L, 0L, 150L)),
         ),
@@ -166,14 +166,14 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep each outer row at the inner minimum, not the sum" in {
     val tables = Map(
-      "offer" -> DistCollection.ofColumns(
+      "offer" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
         ),
         2,
       ),
-      "supply" -> DistCollection.ofColumns(
+      "supply" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
@@ -188,16 +188,16 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         |  select min(supply.cost) from supply where supply.part = offer.part
         |)
         |order by offer.part, offer.cost""".stripMargin
-    def read(columnar: Boolean): List[WideRow] =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+    def read(columnar: Boolean): List[Row] =
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case SqlResult.Rows(rows) =>
+        case QueryResult.Rows(rows) =>
           if columnar then
             val text = Check.text(rows.plan)
             text should include("Min(1)")
             text should not include ("Sum(")
           rows.collect().toList
-        case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
     val columnar = read(true)
     val plain = read(false)
     columnar.map(_.cells) shouldBe plain.map(_.cells)
@@ -224,7 +224,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
   "a decimal group key" should "count each present price once" in {
     val sql = "select price, count(*) as n from t group by price"
     val tables = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableDecimals(
             "price",
@@ -239,7 +239,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     )
     val (columnar, plain, shape) = both(sql, tables)
     shape should not be "none"
-    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+    def ordered(rows: List[Row]): List[Vector[Cell]] =
       rows.map(_.cells).sortBy {
         case Vector(Cell.Decimal(_, _, value), _) => value
         case other => throw new IllegalArgumentException(s"grouped row $other")
@@ -253,14 +253,14 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a decimal join key" should "keep matching prices on both paths" in {
     val tables = Map(
-      "offer" -> DistCollection.ofColumns(
+      "offer" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 2, 3)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
         ),
         2,
       ),
-      "supply" -> DistCollection.ofColumns(
+      "supply" -> Dataset.ofColumns(
         Vector(
           WideInput.decimals("cost", 4, 2, Array(50L, 150L)),
           WideInput.ints("qty", Array(8, 9)),
@@ -273,7 +273,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
         |from offer join supply on offer.cost = supply.cost""".stripMargin
     val (columnar, plain, shape) = both(sql, tables)
     shape should not be "none"
-    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+    def ordered(rows: List[Row]): List[Vector[Cell]] =
       rows.map(_.cells).sortBy {
         case Vector(Cell.Int32(part), _, _) => part
         case other => throw new IllegalArgumentException(s"joined row $other")
@@ -308,7 +308,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     val sql = "select id, avg(price) as average from t group by id"
     val (columnar, plain, shape) = both(sql, groupedPrices())
     shape should not be "none"
-    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+    def ordered(rows: List[Row]): List[Vector[Cell]] =
       rows.map(_.cells).sortBy {
         case Vector(Cell.Int32(id), _) => id
         case other => throw new IllegalArgumentException(s"grouped average $other")
@@ -330,7 +330,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep a null dividend and refuse a present zero" in {
     val mixed = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableDecimals("price", 15, 2, Array(100L, 0L), Array(true, false)),
           WideInput.decimals("cut", 12, 2, Array(400L, 400L)),
@@ -346,7 +346,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Null),
     )
     val zero = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.decimals("price", 15, 2, Array(100L)),
           WideInput.decimals("cut", 12, 2, Array(0L)),
@@ -372,51 +372,51 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   protected override def both(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): (List[WideRow], List[WideRow], String) =
-    def read(columnar: Boolean): (List[WideRow], String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+      tables: Map[String, Dataset[Row]],
+  ): (List[Row], List[Row], String) =
+    def read(columnar: Boolean): (List[Row], String) =
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case SqlResult.Rows(rows) =>
+        case QueryResult.Rows(rows) =>
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (rows.collect().toList, shape)
-        case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
     val columnar = read(true)
     val plain = read(false)
     (columnar._1, plain._1, columnar._2)
 
-  private def one(): Map[String, DistCollection[WideRow]] =
+  private def one(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1))),
         2,
       ),
     )
 
   private def runSum(
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Unit =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run("select sum(price) from t", tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val _ = rows.collect()
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
 
   private def runQuotient(
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Unit =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run("select price / cut from t", tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val _ = rows.collect()
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
 
-  private def priced(): Map[String, DistCollection[WideRow]] =
+  private def priced(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.decimals("price", 15, 2, Array(100L)),
           WideInput.decimals("cut", 12, 2, Array(6L)),
@@ -426,22 +426,22 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def nullablePrices(): Map[String, DistCollection[WideRow]] =
+  private def nullablePrices(): Map[String, Dataset[Row]] =
     Map(
       "t" -> SqlTables.nullablePrice,
     )
 
-  private def emptyPrices(): Map[String, DistCollection[WideRow]] =
+  private def emptyPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.decimals("price", 15, 2, Array.emptyLongArray)),
         2,
       ),
     )
 
-  private def absentPrices(): Map[String, DistCollection[WideRow]] =
+  private def absentPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.nullableDecimals("price", 15, 2, Array(0L), Array(false)),
         ),
@@ -449,9 +449,9 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def groupedPrices(): Map[String, DistCollection[WideRow]] =
+  private def groupedPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 2)),
           WideInput.nullableDecimals(
@@ -466,9 +466,9 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def prices(): Map[String, DistCollection[WideRow]] =
+  private def prices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.decimals("price", 15, 2, Array(6L, 1L)),

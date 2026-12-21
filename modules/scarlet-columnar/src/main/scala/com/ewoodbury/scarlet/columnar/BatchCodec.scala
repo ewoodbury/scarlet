@@ -423,14 +423,14 @@ private[scarlet] object BatchCodec extends BatchCodecParts:
       column.values(row) != 0
     }
 
-  /** An empty cell as a `DistCollection[String]` element. */
+  /** An empty cell as a `Dataset[String]` element. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def stringElement(cell: Option[String]): String =
     cell match
       case Some(text) => text
       case None => null
 
-  /** A `DistCollection[String]` element that is an empty cell. */
+  /** A `Dataset[String]` element that is an empty cell. */
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   def isAbsent(text: String): Boolean = text eq null
 

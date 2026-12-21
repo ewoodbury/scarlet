@@ -4,10 +4,10 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Parity pins for the typed intersect and except before they move onto the kindless node (70). A
@@ -29,7 +29,7 @@ class TestSetOpKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -44,14 +44,14 @@ class TestSetOpKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: DistCollection[Int] = DistCollection(Seq(1, 2, 3, 2), 2)
-  private def subset: DistCollection[Int] = DistCollection(Seq(2, 3), 2)
+  private def ints: Dataset[Int] = Dataset(Seq(1, 2, 3, 2), 2)
+  private def subset: Dataset[Int] = Dataset(Seq(2, 3), 2)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
 
-  private def narrowTable: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("v", Array(2, 3))), 2)
+  private def narrowTable: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("v", Array(2, 3))), 2)
 
   "the typed intersect and except" should "reach Optimize unchanged" in {
     // The rules run over the typed plan and it comes out unchanged: a plain set op carries no
@@ -90,7 +90,7 @@ class TestSetOpKindlessParity
   }
 
   it should "stay empty on both routes when a side is empty" in {
-    val empty = DistCollection(Seq.empty[Int], 2)
+    val empty = Dataset(Seq.empty[Int], 2)
     ints.intersect(empty).collect() shouldBe Seq.empty[Int]
     ints.intersect(empty).collect() shouldBe onRows(ints.intersect(empty).collect())
     empty.except(subset).collect() shouldBe Seq.empty[Int]
@@ -111,34 +111,35 @@ class TestSetOpKindlessParity
   }
 
   /** A wide-row source wrapped as a typed distinct, the shape 69's pins use. */
-  private def typedDistinct: DistCollection[WideRow] =
-    val source = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
-    DistCollection(Plan.RelOp[WideRow](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
+  private def typedDistinct: Dataset[Row] =
+    val source = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
+    Dataset(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table, "u" -> narrowTable)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[Int] =
     sqlPlan(sql)
       .collect()
       .toList
-      .map(row => row.cells.lift(0) match
-        case Some(Cell.Int32(value)) => value
-        case Some(Cell.Int64(value)) => value.toInt
-        case other => fail(s"expected a numeric cell, got $other"))
+      .map(row =>
+        row.cells.lift(0) match
+          case Some(Cell.Int32(value)) => value
+          case Some(Cell.Int64(value)) => value.toInt
+          case other => fail(s"expected a numeric cell, got $other"),
+      )
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

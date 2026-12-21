@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -21,7 +21,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 1,
@@ -33,7 +33,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     ScarletRuntime.get.shuffle.clear()
 
   "a string min" should "order strings that share a dictionary code" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("k", "k")),
@@ -49,7 +49,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "min an int key across batches" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2)),
@@ -67,7 +67,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "min a two-key group by the string" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -91,7 +91,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "drop a null string key" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableStrings("k", Array("k", "z", "k"), Array(true, false, true)),
@@ -106,7 +106,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "emit null min and max when every measure is null" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("k", "k")),
@@ -121,7 +121,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "append the min of a second string" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("a", "a", "a", "b")),
@@ -162,7 +162,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   it should "keep the second min when the table grows" in {
     val count = 12
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.strings("k", Array.tabulate(count)(i => "k" + i.toString)),
@@ -186,7 +186,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "refuse a second string min of a number" in {
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(
         WideInput.strings("k", Array("a")),
         WideInput.ints("q", Array(1)),
@@ -205,7 +205,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   it should "keep one present string beside a null measure" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("k", "k")),
@@ -220,7 +220,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   "length" should "count UTF-16 code units and keep a null" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableStrings(
@@ -244,7 +244,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   "a host replace" should "keep the host and leave another string" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableStrings(
@@ -332,7 +332,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         TextRule.compare(left, right) shouldBe left.compareTo(right)
       }
     }
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(Vector(WideInput.strings("s", samples.toArray)), 2)
       .sortColumn(0, descending = false)
     textsOf(planned) shouldBe samples.sortWith((left, right) => left.compareTo(right) < 0)
@@ -343,7 +343,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   "like" should "agree with LikeMatch" in {
     val pattern = "a_c%"
     val rows = Vector("ac", "axc", "abc", "a", "abbc", "é", "")
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("id", rows.indices.map(_ + 1).toArray),
@@ -365,8 +365,8 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       Vector.empty[Int]
   }
 
-  private val percents: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private val percents: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5)),
         WideInput.nullableStrings(
@@ -378,8 +378,8 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       2,
     )
 
-  private val texts: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private val texts: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8)),
         WideInput.nullableStrings(
@@ -391,23 +391,23 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       2,
     )
 
-  private def idsOf(planned: DistCollection[WideRow]): Vector[Int] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def idsOf(planned: Dataset[Row]): Vector[Int] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = ids(planned)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = ids(planned)
     columnar shouldBe rows
     columnar
 
-  private def textsOf(planned: DistCollection[WideRow]): Vector[String] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def textsOf(planned: Dataset[Row]): Vector[String] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = textsIn(planned)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = textsIn(planned)
     columnar shouldBe rows
     columnar
 
-  private def textsIn(planned: DistCollection[WideRow]): Vector[String] =
+  private def textsIn(planned: Dataset[Row]): Vector[String] =
     planned
       .collect()
       .map(row => Check.first(row.cells))
@@ -416,17 +416,17 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       }
       .toVector
 
-  private def ids(planned: DistCollection[WideRow]): Vector[Int] =
+  private def ids(planned: Dataset[Row]): Vector[Int] =
     planned
       .collect()
       .map(row => Check.first(row.cells))
       .collect { case Cell.Int32(value) => value }
       .toVector
 
-  private def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def both(planned: Dataset[Row]): List[Row] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
     cells(columnar) shouldBe cells(rows)
     columnar

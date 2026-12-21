@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -89,12 +89,12 @@ class TestSqlTextTables extends SqlStringFixture:
     refused("select trim(k) from words", "trim of Int32 is not supported", stringTables)
   }
 
-  private def stringTables: Map[String, DistCollection[WideRow]] =
+  private def stringTables: Map[String, Dataset[Row]] =
     stringWords ++ stringPads ++ stringCuts
 
-  private def stringWords: Map[String, DistCollection[WideRow]] =
+  private def stringWords: Map[String, Dataset[Row]] =
     Map(
-      "words" -> DistCollection.ofColumns(
+      "words" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -107,9 +107,9 @@ class TestSqlTextTables extends SqlStringFixture:
       ),
     )
 
-  private def stringPads: Map[String, DistCollection[WideRow]] =
+  private def stringPads: Map[String, Dataset[Row]] =
     Map(
-      "pads" -> DistCollection.ofColumns(
+      "pads" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -122,9 +122,9 @@ class TestSqlTextTables extends SqlStringFixture:
       ),
     )
 
-  private def stringCuts: Map[String, DistCollection[WideRow]] =
+  private def stringCuts: Map[String, Dataset[Row]] =
     Map(
-      "cuts" -> DistCollection.ofColumns(
+      "cuts" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.nullableStrings("w", Array("xxhiyy", ""), Array(true, false)),
@@ -198,7 +198,7 @@ class TestSqlTextTables extends SqlStringFixture:
     refused("select concat() from parts", "Function is not supported", concatParts)
   }
 
-  private def concatParts: Map[String, DistCollection[WideRow]] =
+  private def concatParts: Map[String, Dataset[Row]] =
     Map(
       "parts" -> SqlTables.textPair,
     )
@@ -252,9 +252,9 @@ class TestSqlTextTables extends SqlStringFixture:
     )
   }
 
-  private def concatWsJoined: Map[String, DistCollection[WideRow]] =
+  private def concatWsJoined: Map[String, Dataset[Row]] =
     Map(
-      "joined" -> DistCollection.ofColumns(
+      "joined" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -311,9 +311,9 @@ class TestSqlTextTables extends SqlStringFixture:
     refused("select replace(w) from subs", "Function is not supported", replaceSubs)
   }
 
-  private def replaceSubs: Map[String, DistCollection[WideRow]] =
+  private def replaceSubs: Map[String, Dataset[Row]] =
     Map(
-      "subs" -> DistCollection.ofColumns(
+      "subs" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)),
           WideInput.nullableStrings(
@@ -377,9 +377,9 @@ class TestSqlTextTables extends SqlStringFixture:
     refused("select reverse(w, w) from flipped", "Function is not supported", reverseFlipped)
   }
 
-  private def reverseFlipped: Map[String, DistCollection[WideRow]] =
+  private def reverseFlipped: Map[String, Dataset[Row]] =
     Map(
-      "flipped" -> DistCollection.ofColumns(
+      "flipped" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6)),
           WideInput.nullableStrings(
@@ -438,9 +438,9 @@ class TestSqlTextTables extends SqlStringFixture:
     refused("select translate(w) from maps", "Function is not supported", translateMaps)
   }
 
-  private def translateMaps: Map[String, DistCollection[WideRow]] =
+  private def translateMaps: Map[String, Dataset[Row]] =
     Map(
-      "maps" -> DistCollection.ofColumns(
+      "maps" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)),
           WideInput.nullableStrings(

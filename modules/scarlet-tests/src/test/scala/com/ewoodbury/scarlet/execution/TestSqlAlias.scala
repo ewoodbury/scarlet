@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.Sql
@@ -81,7 +81,7 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
     failed.getMessage should include("Alias")
   }
 
-  private def lines: Map[String, DistCollection[WideRow]] =
+  private def lines: Map[String, Dataset[Row]] =
     Map(
       "lineitem" -> columns(
         WideInput.ints("orderkey", Array(1, 1, 2)),
@@ -93,7 +93,7 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
       ),
     )
 
-  private def nations: Map[String, DistCollection[WideRow]] =
+  private def nations: Map[String, Dataset[Row]] =
     Map(
       "nation" -> columns(
         WideInput.ints("nationkey", Array(1, 2)),
@@ -102,5 +102,5 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
       ),
     )
 
-  private def parts: Map[String, DistCollection[WideRow]] =
+  private def parts: Map[String, Dataset[Row]] =
     Map("part" -> columns(WideInput.ints("partkey", Array(1, 2))))

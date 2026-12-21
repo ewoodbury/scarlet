@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check
 
@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.support.Check
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Equals"))
 private[execution] object JoinValueSum:
 
-  def of(joined: DistCollection[(Int, (Int, Int))]): Long =
+  def of(joined: Dataset[(Int, (Int, Int))]): Long =
     arrays(joined).getOrElse(collected(joined.collect()))
 
   /** Sum of triples a caller already wrote. The in-probe fold does not use this. */
@@ -27,8 +27,8 @@ private[execution] object JoinValueSum:
     sumParts(parts)
 
   /** Columnar sum. `None` keeps the collected recipe. */
-  private def arrays(joined: DistCollection[(Int, (Int, Int))]): Option[Long] =
-    if (!ScarletConf.get.columnarExecution) then None
+  private def arrays(joined: Dataset[(Int, (Int, Int))]): Option[Long] =
+    if (!EngineConfig.get.columnarExecution) then None
     else if (PhysicalPlanner.partitioning(joined.plan).isEmpty) then None
     else
       PhysicalPlanner.lower(joined.plan) match

@@ -3,12 +3,12 @@ package com.ewoodbury.scarlet.api
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Actions and introspection for [[DistCollection]]. Mixed into [[DistCollection]]; not a public
- * type. Actions on a collection returned by `Sql.run` with per-query options run under those
- * options unless the action is given its own, which override.
+ * Actions and introspection for [[Dataset]]. Mixed into [[Dataset]]; not a public type. Actions on
+ * a collection returned by `Sql.run` with per-query options run under those options unless the
+ * action is given its own, which override.
  */
-private[scarlet] trait DistCollectionActions[A]:
-  self: DistCollection[A] =>
+private[scarlet] trait DatasetActions[A]:
+  self: Dataset[A] =>
 
   /**
    * Runs `body` under the options retained for this collection's plan, when any are retained. The
@@ -26,7 +26,7 @@ private[scarlet] trait DistCollectionActions[A]:
    * the computation using the registered ExecutionService.
    */
   def collect(): Iterable[A] =
-    withRetainedOptions(DistCollectionService.get.execute(this.plan))
+    withRetainedOptions(DatasetService.get.execute(this.plan))
 
   /**
    * Action: like [[collect]], but the action runs under per-query `options` — a memory limit,
@@ -34,7 +34,7 @@ private[scarlet] trait DistCollectionActions[A]:
    * only and never mutate the process conf; workers inherit them.
    */
   def collect(options: QueryOptions): Iterable[A] =
-    QueryOptions.using(options)(DistCollectionService.get.execute(this.plan))
+    QueryOptions.using(options)(DatasetService.get.execute(this.plan))
 
   /**
    * Action: like [[collect]], but returns one public [[com.ewoodbury.scarlet.core.ColumnarBatch]]
@@ -42,14 +42,14 @@ private[scarlet] trait DistCollectionActions[A]:
    * row order as [[collect]]. A partition produced on the row path is packed into columns without
    * changing its rows.
    */
-  def collectColumns()(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+  def collectColumns()(using ev: A =:= Row): Vector[ColumnarBatch] =
     withRetainedOptions(columnarBatches)
 
   /**
    * Action: like [[collectColumns]], with per-query `options` applied to the run the same way
    * [[collect(options)]] applies them. Explicit options override options retained from SQL.
    */
-  def collectColumns(options: QueryOptions)(using ev: A =:= WideRow): Vector[ColumnarBatch] =
+  def collectColumns(options: QueryOptions)(using ev: A =:= Row): Vector[ColumnarBatch] =
     QueryOptions.using(options)(columnarBatches)
 
   /**
@@ -58,19 +58,19 @@ private[scarlet] trait DistCollectionActions[A]:
    * method is called; the cursor releases its state on its `close` method, at the end, and on
    * error. Close it early with `try`/`finally` when stopping before the end.
    */
-  def openColumns()(using ev: A =:= WideRow): ColumnarCursor =
+  def openColumns()(using ev: A =:= Row): ColumnarCursor =
     new BatchedColumnarCursor(withRetainedOptions(columnarBatches))
 
   /**
    * Action: like [[openColumns]], with per-query `options` applied to the run the same way
    * [[collect(options)]] applies them.
    */
-  def openColumns(options: QueryOptions)(using ev: A =:= WideRow): ColumnarCursor =
+  def openColumns(options: QueryOptions)(using ev: A =:= Row): ColumnarCursor =
     QueryOptions.using(options)(new BatchedColumnarCursor(columnarBatches))
 
-  private def columnarBatches(using ev: A =:= WideRow): Vector[ColumnarBatch] =
-    DistCollectionColumnar.batches(
-      DistCollectionService.get.executePartitions(this.plan),
+  private def columnarBatches(using ev: A =:= Row): Vector[ColumnarBatch] =
+    DatasetColumnar.batches(
+      DatasetService.get.executePartitions(this.plan),
       WideFields.known(this.plan).getOrElse(Vector.empty[ColumnField]),
       ev,
     )
@@ -80,11 +80,11 @@ private[scarlet] trait DistCollectionActions[A]:
    * columnar plan counts column lengths and does not build a `Seq`.
    */
   def count(): Long =
-    withRetainedOptions(DistCollectionService.get.count(this.plan))
+    withRetainedOptions(DatasetService.get.count(this.plan))
 
   /** Action: like [[count]], but the action runs under per-query `options`. */
   def count(options: QueryOptions): Long =
-    QueryOptions.using(options)(DistCollectionService.get.count(this.plan))
+    QueryOptions.using(options)(DatasetService.get.count(this.plan))
 
   /**
    * Introspection: Returns the stable, readable description of what this collection will run — the
@@ -93,7 +93,7 @@ private[scarlet] trait DistCollectionActions[A]:
    * function is called.
    */
   def explain(): String =
-    DistCollectionService.get.explain(this.plan)
+    DatasetService.get.explain(this.plan)
 
   /**
    * Action: like [[collect]], but returns the rows together with the metrics of the run that
@@ -101,21 +101,21 @@ private[scarlet] trait DistCollectionActions[A]:
    * numbers.
    */
   def collectMeasured(): Measured[Iterable[A]] =
-    withRetainedOptions(DistCollectionService.get.collectMeasured(this.plan))
+    withRetainedOptions(DatasetService.get.collectMeasured(this.plan))
 
   /**
    * Action: like [[count]], but returns the count together with the metrics of the run. The action
    * returns a scalar, so `outputRows` is `None`.
    */
   def countMeasured(): Measured[Long] =
-    withRetainedOptions(DistCollectionService.get.countMeasured(this.plan))
+    withRetainedOptions(DatasetService.get.countMeasured(this.plan))
 
   /**
    * Action: Sums an `Int` collection as a `Long`, a `Long` collection as a `Long`, or a `Double`
    * collection as a `Double`. Empty input returns zero. An `Int` sum does not wrap. A `Long` sum
    * wraps. A columnar plan adds the finished column and does not build a `Seq`.
    */
-  def sum[R](using result: DistCollection.SumOf[A, R]): R =
+  def sum[R](using result: Dataset.SumOf[A, R]): R =
     withRetainedOptions(result(this.plan))
 
   /**
@@ -128,14 +128,14 @@ private[scarlet] trait DistCollectionActions[A]:
    * shape sums through the row engine. `reduceByKey` still applies its `(Int, Int) => Int`
    * operator.
    */
-  def groupedSum(using ev: A =:= (Int, Int)): Long =
-    withRetainedOptions(DistCollectionService.get.groupedSum(DistCollectionErasure.kvPlan(plan)))
+  private[scarlet] def groupedSum(using ev: A =:= (Int, Int)): Long =
+    withRetainedOptions(DatasetService.get.groupedSum(DatasetErasure.kvPlan(plan)))
 
   /**
    * Action: Executes the plan and returns the first n elements. This triggers computation.
    */
   def take(n: Int): List[A] =
-    withRetainedOptions(DistCollectionService.get.take(this.plan, n)).toList
+    withRetainedOptions(DatasetService.get.take(this.plan, n)).toList
 
   /**
    * Action: Executes the plan and returns the first element. This triggers computation.
@@ -162,7 +162,7 @@ private[scarlet] trait DistCollectionActions[A]:
    * per-partition accumulators. Empty input returns `zero` without invoking either function.
    */
   def aggregate[B](zero: B)(seqOp: (B, A) => B, combOp: (B, B) => B): B = {
-    val partitions = withRetainedOptions(DistCollectionService.get.executePartitions(this.plan))
+    val partitions = withRetainedOptions(DatasetService.get.executePartitions(this.plan))
     if (partitions.forall(_.data.isEmpty)) zero
     else
       partitions

@@ -221,7 +221,7 @@ private[scarlet] object Operation {
   private[execution] def canBypassShuffle(
       plan: Plan[?],
       upstreamPartitioning: Option[PartitioningInfo],
-      conf: com.ewoodbury.scarlet.core.ScarletConf,
+      conf: com.ewoodbury.scarlet.core.EngineConfig,
   ): Boolean = {
     plan match {
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>

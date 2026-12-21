@@ -7,8 +7,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ExecutionService, JobScope, ScarletConf, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, JobScope, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -20,14 +20,14 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  */
 class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "a successful spilling query" should "leave no file behind" in {
@@ -46,7 +46,7 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       withConf(dir, columnar = true) {
         val planned = numbers
           .groupColumns(0, 1)
-          .mapPartitions[WideRow] { _ =>
+          .mapPartitions[Row] { _ =>
             throw new IllegalArgumentException("user function failed")
           }
         an[IllegalArgumentException] should be thrownBy planned.collect()
@@ -67,11 +67,11 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
           val _ = new CountDownLatch(1).await()
           rows
         }
-        val outcome: Either[InterruptedException, Iterable[WideRow]] =
-          try Right[InterruptedException, Iterable[WideRow]](planned.collect())
+        val outcome: Either[InterruptedException, Iterable[Row]] =
+          try Right[InterruptedException, Iterable[Row]](planned.collect())
           catch
             case thrown: InterruptedException =>
-              Left[InterruptedException, Iterable[WideRow]](thrown)
+              Left[InterruptedException, Iterable[Row]](thrown)
         val _ = Thread.interrupted()
         outcome.isLeft shouldBe true
         ColumnMetrics.spillFileCount should be > 0L
@@ -153,8 +153,8 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
   }
 
-  private def numbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def numbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -184,7 +184,7 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       maxBytes: Long = SpillStore.DefaultMaxBytes,
       budget: Long = 64L,
   )(body: => Unit): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = columnar,
         columnarBatchSize = 1024,
@@ -200,7 +200,7 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
     try ColumnMetrics.withSink(new CountingSink) { body }
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       Files.deleteIfExists(dir)
 

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -17,7 +17,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
   private val rows = 4096
 
   "a wide product" should "sum the same longs on both paths" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableLongs("price", Array(10L, 0L, 4L, 2L), Array(true, false, true, true)),
@@ -30,11 +30,11 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
     same(planned, 2, 30L)
     val kept = List(
-      WideRow(
+      Row(
         Vector(field("price"), field("discount"), field("revenue")),
         Vector(Cell.Int64(10L), Cell.Int64(2L), Cell.Int64(20L)),
       ),
-      WideRow(
+      Row(
         Vector(field("price"), field("discount"), field("revenue")),
         Vector(Cell.Int64(2L), Cell.Int64(5L), Cell.Int64(10L)),
       ),
@@ -71,7 +71,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "reject a string factor before the job starts" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.longs("k", Array(1L, 2L)),
         WideInput.strings("s", Array("a", "b")),
@@ -81,7 +81,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
     an[IllegalArgumentException] should be thrownBy {
       source.compute(ColumnExpr.Mul(0, 1), "bad")
     }
-    val planned = DistCollection(
+    val planned = Dataset(
       WideRel.map(source.plan)(rel =>
         Rel.Project(
           rel,
@@ -102,8 +102,8 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
       discountPresent: Array[Boolean],
       quantity: Array[Long],
       ship: Array[Long],
-  ): DistCollection[WideRow] =
-    DistCollection
+  ): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.longs("ship", ship),
@@ -120,17 +120,17 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(24L)))
       .compute(ColumnExpr.Mul(3, 1), "revenue")
 
-  private def same(planned: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
+  private def same(planned: Dataset[Row], ordinal: Int, expected: Long): Unit =
     val columnar = planned.sumLongColumn(ordinal)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.sumLongColumn(ordinal)
     columnar shouldBe expected
     rows shouldBe expected
 
-  private def collect(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def collect(planned: Dataset[Row]): List[Row] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
     columnar shouldBe rows
     columnar

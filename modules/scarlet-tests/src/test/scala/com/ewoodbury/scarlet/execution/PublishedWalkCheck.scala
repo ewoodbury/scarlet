@@ -1,14 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /** Runs one [[PublishedWalk]] entry on both paths. The checker does not sort an ordered row. */
 private[execution] object PublishedWalkCheck:
 
-  def check(entry: PublishedWalk.Entry, saved: ScarletConf): Option[String] =
+  def check(entry: PublishedWalk.Entry, saved: EngineConfig): Option[String] =
     try
       entry.attempt match
         case PublishedWalk.Attempt.Block(sql, tables, operator) =>
@@ -27,9 +27,9 @@ private[execution] object PublishedWalkCheck:
   private def sameValue(
       id: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       expected: Long,
-      saved: ScarletConf,
+      saved: EngineConfig,
   ): Option[String] =
     val columnar = readValue(id, sql, tables, saved, columnar = true)
     val rows = readValue(id, sql, tables, saved, columnar = false)
@@ -40,9 +40,9 @@ private[execution] object PublishedWalkCheck:
   private def sameRows(
       id: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       expected: Vector[Vector[Cell]],
-      saved: ScarletConf,
+      saved: EngineConfig,
       bag: Boolean,
   ): Option[String] =
     val columnar = readRows(id, sql, tables, saved, columnar = true)
@@ -73,37 +73,37 @@ private[execution] object PublishedWalkCheck:
   private def readValue(
       id: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      saved: ScarletConf,
+      tables: Map[String, Dataset[Row]],
+      saved: EngineConfig,
       columnar: Boolean,
   ): Long =
-    ScarletConf.set(saved.copy(columnarExecution = columnar))
+    EngineConfig.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         if columnar && PhysicalPlanner.lower(plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         result
-      case SqlResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
+      case QueryResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
 
   private def readRows(
       id: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      saved: ScarletConf,
+      tables: Map[String, Dataset[Row]],
+      saved: EngineConfig,
       columnar: Boolean,
   ): Vector[Vector[Cell]] =
-    ScarletConf.set(saved.copy(columnarExecution = columnar))
+    EngineConfig.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         found.collect().toVector.map(_.cells)
-      case SqlResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")
+      case QueryResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")
 
   private def refused(
       id: String,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       operator: String,
   ): Option[String] =
     val thrown =

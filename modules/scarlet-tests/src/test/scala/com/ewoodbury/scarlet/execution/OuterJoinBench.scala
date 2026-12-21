@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 
@@ -30,14 +30,14 @@ object OuterJoinBench:
   private val sizes = Vector((100_000, 20, 41), (1_000_000, 8, 15))
   private val stringSizes = Vector((100_000, 20, 41), (300_000, 5, 11))
 
-  private type Pairs[K, V] = DistCollection[(K, V)]
+  private type Pairs[K, V] = Dataset[(K, V)]
 
   def main(args: Array[String]): Unit =
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = threads,
           columnarExecution = true,
@@ -52,7 +52,7 @@ object OuterJoinBench:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
   private def runSize(rows: Int, warmup: Int, rounds: Int, text: Boolean): Unit =
@@ -62,18 +62,18 @@ object OuterJoinBench:
     val rightValues = Array.tabulate(rows / 2)(row => row % 100)
     if text then
       val strings = (
-        DistCollection(leftKeys.indices.map(row => s"k${leftKeys(row)}" -> leftValues(row)), 2),
-        DistCollection(rightKeys.indices.map(row => s"k${rightKeys(row)}" -> rightValues(row)), 2),
+        Dataset(leftKeys.indices.map(row => s"k${leftKeys(row)}" -> leftValues(row)), 2),
+        Dataset(rightKeys.indices.map(row => s"k${rightKeys(row)}" -> rightValues(row)), 2),
       )
       time("string", rows, warmup, rounds, strings)
     else
       val ints = (
-        DistCollection.ofIntPairs(leftKeys, leftValues, 2),
-        DistCollection.ofIntPairs(rightKeys, rightValues, 2),
+        Dataset.ofIntPairs(leftKeys, leftValues, 2),
+        Dataset.ofIntPairs(rightKeys, rightValues, 2),
       )
       val longs = (
-        DistCollection.ofLongPairs(leftKeys.map(_.toLong), leftValues.map(_.toLong), 2),
-        DistCollection.ofLongPairs(rightKeys.map(_.toLong), rightValues.map(_.toLong), 2),
+        Dataset.ofLongPairs(leftKeys.map(_.toLong), leftValues.map(_.toLong), 2),
+        Dataset.ofLongPairs(rightKeys.map(_.toLong), rightValues.map(_.toLong), 2),
       )
       val intLongs = (
         ints._1.mapValues((value: Int) => value.toLong),

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
@@ -18,10 +18,10 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
   override protected def shapePrefix: String = "Long"
   override protected def triplesKind: PhysicalOp.Kind = PhysicalOp.Kind.LongTriples
 
-  override protected def emptyPairs(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
-  override protected def presentPairs(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
+  override protected def emptyPairs(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
+  override protected def presentPairs(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
   override protected def emptyCaseShapes: Seq[String] = Seq(shape, shape, shape)
 
   // The last left row is a null key whose payload is 0. It must not match key 0.
@@ -49,8 +49,8 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
       (1L, pair(absent, absent)),
     )
 
-  override protected def nullKeyLeft(width: Int): DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def nullKeyLeft(width: Int): Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absent, longRef(99L)),
@@ -59,8 +59,8 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
       ),
       width,
     )
-  override protected def nullKeyRight(width: Int): DistCollection[(Long, Long)] =
-    DistCollection(
+  override protected def nullKeyRight(width: Int): Dataset[(Long, Long)] =
+    Dataset(
       Seq(
         pair(longRef(1L), longRef(100L)),
         pair(absent, longRef(7L)),
@@ -76,22 +76,22 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
       (4L, pair(longRef(40L), absent)),
     )
 
-  override protected def tenTimesLeft(width: Int): DistCollection[(Long, Long)] =
+  override protected def tenTimesLeft(width: Int): Dataset[(Long, Long)] =
     val leftKeys = Array.tabulate(10)(_ => 5L) :+ 9L
     val leftValues = Array.tabulate(10)(_.toLong) :+ 90L
-    DistCollection.ofLongPairs(leftKeys, leftValues, width)
-  override protected def tenTimesRight(width: Int): DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(5L, 5L, 8L), Array(100L, 101L, 80L), width)
+    Dataset.ofLongPairs(leftKeys, leftValues, width)
+  override protected def tenTimesRight(width: Int): Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(5L, 5L, 8L), Array(100L, 101L, 80L), width)
   override protected def tenTimesExpected: Iterable[Product] =
     for
       leftValue <- 0L until 10L
       rightValue <- Seq(100L, 101L)
     yield (5L, (leftValue, rightValue))
 
-  override protected def lowerLeft: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-  override protected def lowerRight: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+  override protected def lowerLeft: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def lowerRight: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
 
   override protected def agreeValues(columnar: List[Row], expected: Iterable[Product]): Unit =
     columnar should contain theSameElementsAs expected

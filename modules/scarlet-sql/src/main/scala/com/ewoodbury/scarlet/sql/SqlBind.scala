@@ -1,11 +1,11 @@
 package com.ewoodbury.scarlet.sql
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.BatchFold
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Keeps the relational plan SQL already built and simplifies it when [[ScarletConf.optimize]] is
+ * Keeps the relational plan SQL already built and simplifies it when [[EngineConfig.optimize]] is
  * on.
  *
  * The attached plan is that [[Rel]] plus its scans. Execution lowers it straight into
@@ -15,24 +15,24 @@ import com.ewoodbury.scarlet.core.*
 private[sql] object SqlBind:
 
   /**
-   * The rows a scalar aggregate should read. [[ScarletConf.optimize]] simplifies the plan first.
+   * The rows a scalar aggregate should read. [[EngineConfig.optimize]] simplifies the plan first.
    */
-  private[sql] def prepare(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+  private[sql] def prepare(rows: Dataset[Row]): Dataset[Row] =
     BatchFold.bind()
-    if !ScarletConf.get.optimize then rows
+    if !EngineConfig.get.optimize then rows
     else
       val (rel, sources) = WideRel.of(rows.plan)
       val simplified = Optimize.simplify(rel)
       if simplified == rel then rows
-      else DistCollection(Plan.RelOp(simplified, sources))
+      else Dataset(Plan.RelOp(simplified, sources))
 
-  def apply(result: SqlResult): SqlResult =
+  def apply(result: QueryResult): QueryResult =
     result match
-      case SqlResult.Rows(rows) => SqlResult.Rows(DistCollection(rebuild(rows.plan)))
-      case SqlResult.Value(value, plan) => SqlResult.Value(value, rebuild(plan))
+      case QueryResult.Rows(rows) => QueryResult.Rows(Dataset(rebuild(rows.plan)))
+      case QueryResult.Value(value, plan) => QueryResult.Value(value, rebuild(plan))
 
-  private def rebuild(plan: Plan[WideRow]): Plan[WideRow] =
+  private def rebuild(plan: Plan[Row]): Plan[Row] =
     BatchFold.bind()
     val (bound, sources) = WideRel.of(plan)
-    val rel = if ScarletConf.get.optimize then Optimize.simplify(bound) else bound
+    val rel = if EngineConfig.get.optimize then Optimize.simplify(bound) else bound
     Plan.RelOp(rel, sources)

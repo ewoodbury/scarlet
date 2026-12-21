@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
-import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SortKind}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel, SortKind}
 
 /**
  * Distinct keeps one copy of each value across partitions.
@@ -19,13 +19,13 @@ import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SortKind}
 class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   private def columnar(values: Seq[Int], partitions: Int): Seq[Int] =
-    DistCollection(values, partitions).distinct().collect().toSeq.sorted
+    Dataset(values, partitions).distinct().collect().toSeq.sorted
 
   "a columnar distinct" should "keep one of each value across partitions" in {
     // Values 1 and 4 sit in different source partitions, so a per-partition dedupe would keep
     // both copies. Global distinct must return each once.
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
-    val rows = DistCollection(values, 3)
+    val rows = Dataset(values, 3)
     rows.distinct().plan match
       case Plan.RelOp(
             Rel.Distinct(Rel.ElemScan(_)),
@@ -40,13 +40,13 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
 
   it should "keep one copy when distinct follows another distinct or a typed sort" in {
     val values = Seq(1, 1, 2, 3, 3, 2)
-    val rows = DistCollection(values, 2)
+    val rows = Dataset(values, 2)
     rows.distinct().distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.sortBy(identity).distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.distinct().distinct().plan match
       case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), _) => ()
       case other => fail(s"expected an element distinct, got $other")
-    val pairs = DistCollection.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
+    val pairs = Dataset.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
     val overSort = pairs.sortByIntKey.distinct()
     overSort.plan match
       case Plan.RelOp(
@@ -80,7 +80,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
   }
 
   it should "refuse take as not partition-preserving" in {
-    val lowered = PhysicalPlanner.lower(DistCollection(Seq(1, 2, 2), 2).distinct().plan).get
+    val lowered = PhysicalPlanner.lower(Dataset(Seq(1, 2, 2), 2).distinct().plan).get
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
   }
@@ -97,11 +97,11 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       java.lang.Long.valueOf(Long.MinValue),
       java.lang.Long.valueOf(Long.MinValue),
     )
-    val distinct = DistCollection(rows, 3).distinct()
+    val distinct = Dataset(rows, 3).distinct()
     val columnar = distinct.collect()
     distinct.count() shouldBe 4L
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val row = DistCollection(rows, 3).distinct().collect()
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val row = Dataset(rows, 3).distinct().collect()
     longProfile(columnar) shouldBe longProfile(row)
     longProfile(columnar) shouldBe (1, Seq(Long.MinValue, 0L, 1L))
 
@@ -126,11 +126,11 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       Double.PositiveInfinity,
       Double.NegativeInfinity,
     )
-    val distinct = DistCollection.ofDoubles(values, 3).distinct()
+    val distinct = Dataset.ofDoubles(values, 3).distinct()
     val columnar = distinct.collect()
     distinct.count() shouldBe 7L
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val row = DistCollection.ofDoubles(values, 3).distinct().collect()
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val row = Dataset.ofDoubles(values, 3).distinct().collect()
     doubleProfile(columnar) shouldBe doubleProfile(row)
     doubleProfile(columnar) shouldBe (
       3,
@@ -144,12 +144,12 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       java.lang.Double.valueOf(1.0),
       absent,
     )
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val kept = DistCollection(boxed, 2).distinct()
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
+    val kept = Dataset(boxed, 2).distinct()
     val keptRows = kept.collect()
     kept.count() shouldBe 2L
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    nullsOf(keptRows) shouldBe nullsOf(DistCollection(boxed, 2).distinct().collect())
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    nullsOf(keptRows) shouldBe nullsOf(Dataset(boxed, 2).distinct().collect())
     nullsOf(keptRows) shouldBe 1
   }
 
@@ -158,7 +158,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
    * source partitions. Global distinct still returns two values, and the row graph hash-shuffles.
    */
   it should "drop a duplicate that lands in another partition" in {
-    val bools = DistCollection.ofBools(Array(true, false, true, false), 2)
+    val bools = Dataset.ofBools(Array(true, false, true, false), 2)
     assert(PhysicalPlanner.lower(bools.distinct().plan).isEmpty)
     bools.distinct().count() shouldBe 2L
     val graph = StageBuilder.buildStageGraph(bools.distinct().plan)
@@ -168,36 +168,36 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       DistinctWideOp(
         SimpleWideOpMeta(
           kind = WideOpKind.Distinct,
-          numPartitions = ScarletConf.get.defaultShufflePartitions,
+          numPartitions = EngineConfig.get.defaultShufflePartitions,
         ),
       ),
     )
     shuffle.outputPartitioning.map(_.distribution) shouldBe Some(
-      Distribution.Unknown(ScarletConf.get.defaultShufflePartitions),
+      Distribution.Unknown(EngineConfig.get.defaultShufflePartitions),
     )
 
-    val pairs = DistCollection.ofIntPairs(Array(1, 2, 1, 2), Array(10, 20, 10, 20), 2)
+    val pairs = Dataset.ofIntPairs(Array(1, 2, 1, 2), Array(10, 20, 10, 20), 2)
     pairs.distinct().count() shouldBe 2L
     pairs.distinct().collect().toSet shouldBe Set((1, 10), (2, 20))
-    val floats = DistCollection(Seq(1.0f, 2.0f, 1.0f, 2.0f), 2)
+    val floats = Dataset(Seq(1.0f, 2.0f, 1.0f, 2.0f), 2)
     floats.distinct().count() shouldBe 2L
     // Each source partition is already unique, so only a shuffle drops the second copy.
-    val nullKey = DistCollection(
+    val nullKey = Dataset(
       Seq[(String, Int)]((null, 1), ("k", 2), (null, 1), ("k", 2)),
       2,
     )
     nullKey.distinct().count() shouldBe 2L
     nullKey.distinct().collect().toSet shouldBe Set((null, 1), ("k", 2))
 
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
-    val ints = DistCollection(values, 3).distinct()
+    val ints = Dataset(values, 3).distinct()
     ints.count() shouldBe 6L
     ints.collect().toSeq.sorted shouldBe Seq(-1, 0, 1, 2, 3, 4)
-    DistCollection(Seq.empty[Int], 3).distinct().collect() shouldBe empty
-    DistCollection(Seq(7, 7, 7), 1).distinct().collect().toSeq shouldBe Seq(7)
-    DistCollection.ofLongs(Array(1L, 1L, 2L), 2).distinct().collect().toSet shouldBe Set(1L, 2L)
-    val words = DistCollection(Seq[String]("a", null, "b", null, "a"), 2).distinct()
+    Dataset(Seq.empty[Int], 3).distinct().collect() shouldBe empty
+    Dataset(Seq(7, 7, 7), 1).distinct().collect().toSeq shouldBe Seq(7)
+    Dataset.ofLongs(Array(1L, 1L, 2L), 2).distinct().collect().toSet shouldBe Set(1L, 2L)
+    val words = Dataset(Seq[String]("a", null, "b", null, "a"), 2).distinct()
     words.count() shouldBe 3L
     words.collect().toSet shouldBe Set[String]("a", "b", null)
   }

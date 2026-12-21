@@ -17,12 +17,12 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Pins the per-query options of [[QueryOptions]]: defaults keep today's behavior, a memory limit
@@ -33,14 +33,14 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
   "QueryOptions defaults" should "be no limit, no caps, no timeout, and no token" in {
@@ -105,7 +105,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val token = CancellationToken()
     token.cancel()
     val ran = AtomicInteger(0)
-    val planned = DistCollection(Seq(1, 2, 3), 2).map { value =>
+    val planned = Dataset(Seq(1, 2, 3), 2).map { value =>
       val _ = ran.incrementAndGet()
       value
     }
@@ -118,7 +118,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "a query cancelled from a user function" should "fail and return no result" in {
     val token = CancellationToken()
-    val planned = DistCollection(Seq(1, 2, 3, 4, 5, 6, 7, 8), 2).map { value =>
+    val planned = Dataset(Seq(1, 2, 3, 4, 5, 6, 7, 8), 2).map { value =>
       if value == 1 then token.cancel()
       value
     }
@@ -160,13 +160,13 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "a per-query spill file cap" should "trip while the process cap stays at its default" in {
     withTempDir { dir =>
       withConf(dir, columnar = false) {
-        ScarletConf.get.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles
+        EngineConfig.get.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles
         val thrown = intercept[Throwable] {
           numbers.groupColumns(0, 1).collect(QueryOptions(spillMaxFiles = Some(1)))
         }
         chainMessages(thrown) should include("maxFiles cap is 1")
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-        ScarletConf.get.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles
+        EngineConfig.get.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles
       }
     }
   }
@@ -264,7 +264,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "a timeout-only QueryOptions" should "bind an internal token for checkpoints" in {
     val observed = AtomicReference[Option[CancellationToken]](None)
-    val planned = DistCollection(Seq(1, 2, 3, 4), 2).mapPartitions { rows =>
+    val planned = Dataset(Seq(1, 2, 3, 4), 2).mapPartitions { rows =>
       val active = QueryOptions.current.cancellation
       val _ = observed.compareAndSet(None, active)
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
@@ -284,7 +284,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "a pool worker" should "see the options bound on the submitting thread" in {
     val token = CancellationToken()
     val observed = AtomicReference[Option[CancellationToken]](None)
-    val planned = DistCollection(Seq(1, 2, 3, 4), 2).map { value =>
+    val planned = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
       val _ = observed.compareAndSet(None, QueryOptions.current.cancellation)
       value
     }
@@ -307,7 +307,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "concurrent queries with different options" should "stay independent of each other and of the conf" in {
-    val confBefore = ScarletConf.get
+    val confBefore = EngineConfig.get
     val token = CancellationToken()
     token.cancel()
     val outcomeA = AtomicReference[String]("none")
@@ -330,14 +330,14 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       val _ = futureB.get(30L, TimeUnit.SECONDS)
       outcomeA.get() shouldBe "cancelled"
       outcomeB.get() should startWith("rows:")
-      ScarletConf.get shouldBe confBefore
+      EngineConfig.get shouldBe confBefore
     finally
       pool.shutdown()
       ()
   }
 
   "Sql.run with options" should "match the plain run for defaults and honor a fired token" in {
-    val sales = DistCollection.ofColumns(
+    val sales = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.ints("amount", Array(10, 20, 30)),
@@ -348,7 +348,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val plain = Sql.run("select count(*) from sales", tables)
     val withDefault = Sql.run("select count(*) from sales", tables, QueryOptions())
     (plain, withDefault) match
-      case (SqlResult.Value(value, _), SqlResult.Value(other, _)) =>
+      case (QueryResult.Value(value, _), QueryResult.Value(other, _)) =>
         value shouldBe other
         value shouldBe 3L
       case other => fail(s"expected scalar results, got $other")
@@ -359,8 +359,8 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
   }
 
-  private def numbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def numbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -372,7 +372,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       4,
     )
 
-  private def cellsOf(rows: Iterable[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(rows: Iterable[Row]): Vector[Vector[Cell]] =
     rows.map(_.cells).toVector
 
   private def withTempDir(body: Path => Unit): Unit =
@@ -386,7 +386,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       dir: Path,
       columnar: Boolean,
   )(body: => Unit): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = columnar,
         columnarBatchSize = 1024,
@@ -402,7 +402,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
     try ColumnMetrics.withSink(new CountingSink) { body }
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       Files.deleteIfExists(dir)
 

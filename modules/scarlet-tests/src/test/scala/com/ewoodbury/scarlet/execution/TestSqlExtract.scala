@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -151,9 +151,9 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     refused("select extract(decade from ts) from stamps", "ExtractExpression", stamps)
   }
 
-  private def calendar: Map[String, DistCollection[WideRow]] =
+  private def calendar: Map[String, Dataset[Row]] =
     Map(
-      "calendar" -> DistCollection.ofColumns(
+      "calendar" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.nullableInts(
@@ -166,9 +166,9 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def stamps: Map[String, DistCollection[WideRow]] =
+  private def stamps: Map[String, Dataset[Row]] =
     Map(
-      "stamps" -> DistCollection.ofColumns(
+      "stamps" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.nullableLongs(

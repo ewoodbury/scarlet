@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -62,9 +62,9 @@ object JoinBench:
       threads: Int,
       columnar: Boolean,
   )(body: => A): A =
-    val current = ScarletConf.get
+    val current = EngineConfig.get
     try
-      ScarletConf.set(
+      EngineConfig.set(
         current.copy(
           threadPoolSize = threads,
           columnarExecution = columnar,
@@ -76,8 +76,8 @@ object JoinBench:
       )
       body
     finally
-      val after = ScarletConf.get
-      ScarletConf.set(
+      val after = EngineConfig.get
+      EngineConfig.set(
         after.copy(
           broadcastJoinThreshold = current.broadcastJoinThreshold,
           enableSortMergeJoin = current.enableSortMergeJoin,
@@ -98,7 +98,7 @@ object JoinBench:
       threads: Int,
       columnar: Boolean,
   ): Observation =
-    val baseline = ScarletConf.get
+    val baseline = EngineConfig.get
     try
       withJoinSettings(spec.threshold, spec.sortMerge, threads, columnar) {
         val sink = new CountingSink
@@ -109,15 +109,15 @@ object JoinBench:
           Observation(digest, sink.batchCount, sink.visitCount)
         finally ColumnMetrics.restore(previous)
       }
-    finally ScarletConf.set(baseline)
+    finally EngineConfig.set(baseline)
 
   /**
    * Lowered shape. `None` means `lower` left the plan on the row path. Sort-merge of int pairs,
    * including an outer join, lowers.
    */
   private[execution] def columnarShape(spec: JoinCases.JoinSpec): Option[String] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true))
+      EngineConfig.set(saved.copy(columnarExecution = true))
       PhysicalPlanner.lower(spec.plan).map(_.shape)
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

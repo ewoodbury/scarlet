@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -23,16 +23,16 @@ class TestBoundaryOracle
     with BeforeAndAfterEach
     with MixedPairSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     RowBoundary.resetChildOracleRunsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     ()
 
   "an int-pair scan under mapValues to string" should "skip the row child" in {
@@ -110,7 +110,7 @@ class TestBoundaryOracle
     found.exists(_.contains("null")) shouldBe true
   }
 
-  private def kept[A](data: DistCollection[A], batches: Long): Seq[A] =
+  private def kept[A](data: Dataset[A], batches: Long): Seq[A] =
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {
       ScarletRuntime.get.shuffle.clear()
@@ -121,7 +121,7 @@ class TestBoundaryOracle
     matchesRow(data, found)
 
   /** Columnar rows match the row plan, and that row plan publishes no batch. */
-  private def matchesRow[A](data: DistCollection[A], found: Seq[A]): Seq[A] =
+  private def matchesRow[A](data: Dataset[A], found: Seq[A]): Seq[A] =
     val rowSink = new CountingSink
     val again = ColumnMetrics.withSink(rowSink)(row(data.collect().toSeq))
     rowSink.batchCount shouldBe 0L

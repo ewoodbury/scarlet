@@ -25,7 +25,7 @@ import com.ewoodbury.scarlet.core.*
 )
 private[execution] object WideGroupRows:
 
-  def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+  def partitions(plan: Plan[Row]): Seq[Partition[Row]] = plan match
     case Plan.RelOp(Rel.Aggregate(input, keys, measures, None), sources) =>
       val (fields, rows) = materialize(Plan.RelOp(input, sources))
       foldRows(rows, fields, keys, measures)
@@ -36,11 +36,11 @@ private[execution] object WideGroupRows:
 
   /** Fold already-produced rows. Used as the test oracle. */
   private[execution] def foldRows(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     GroupShape.kernel(fields, keys, measures) match
       case Some(shape) =>
         val out =
@@ -94,12 +94,12 @@ private[execution] object WideGroupRows:
 
   /** Independent first-seen fold for shapes the kernel Acc path does not cover. */
   private def foldList(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
       out: Vector[ColumnField],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val groups = mutable.LinkedHashMap.empty[ListKey, ListAcc]
     if keys.isEmpty then
       val _ = groups.put(ListKey.empty, new ListAcc(measures.size))
@@ -114,7 +114,7 @@ private[execution] object WideGroupRows:
           }
     }
     groups.iterator.map { (key, acc) =>
-      WideRow(
+      Row(
         out,
         key.display ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map {
           (measure, index) =>
@@ -124,7 +124,7 @@ private[execution] object WideGroupRows:
     }.toVector
 
   private def listKey(
-      row: WideRow,
+      row: Row,
       keys: Vector[Int],
       fields: Vector[ColumnField],
   ): Option[ListKey] =
@@ -311,7 +311,7 @@ private[execution] object WideGroupRows:
     def note(index: Int, cell: Cell): Unit =
       cells(index) = cells(index) :+ cell
 
-  private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
+  private def materialize(plan: Plan[Row]): (Vector[ColumnField], Vector[Row]) =
     val parts = ExecutionService.get.executePartitions(plan)
     val fromColumns = parts.iterator.map(_.data).collectFirst { case columns: WideColumns =>
       columns.fields
@@ -435,7 +435,7 @@ private[execution] object WideGroupRows:
     def addExtra(value: Long): Unit = extraSum += value
 
   private def fold(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       key: Int,
       measure: Int,
       measureKind: ColumnKind,
@@ -443,7 +443,7 @@ private[execution] object WideGroupRows:
       distinct: Option[Int],
       second: Option[Int],
       sum2: Option[Int],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val groups = mutable.LinkedHashMap.empty[Cell, Acc]
     rows.foreach { row =>
       cellAt(row, key) match
@@ -465,7 +465,7 @@ private[execution] object WideGroupRows:
     }.toVector
 
   private def foldTwo(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       key: Int,
       key2: Int,
       measure: Int,
@@ -474,7 +474,7 @@ private[execution] object WideGroupRows:
       distinct: Option[Int],
       second: Option[Int],
       sum2: Option[Int],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val groups = mutable.LinkedHashMap.empty[(Cell, Cell), Acc]
     rows.foreach { row =>
       (keptKey(row, key), keptKey(row, key2)) match
@@ -500,12 +500,12 @@ private[execution] object WideGroupRows:
       )
     }.toVector
 
-  private def finished(fields: Vector[ColumnField], cells: Vector[Cell], acc: Acc): WideRow =
+  private def finished(fields: Vector[ColumnField], cells: Vector[Cell], acc: Acc): Row =
     acc.distinctCount match
-      case Some(count) => WideRow(fields, cells :+ Cell.Int64(count))
-      case None => WideRow(fields, cells)
+      case Some(count) => Row(fields, cells :+ Cell.Int64(count))
+      case None => Row(fields, cells)
 
-  private def keptKey(row: WideRow, ordinal: Int): Option[Cell] =
+  private def keptKey(row: Row, ordinal: Int): Option[Cell] =
     cellAt(row, ordinal) match
       case Cell.Null => None
       case value @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
@@ -530,7 +530,7 @@ private[execution] object WideGroupRows:
     case other =>
       throw new IllegalArgumentException(s"measure $other does not aggregate")
 
-  private def noteSecond(acc: Acc, row: WideRow, second: Option[Int]): Unit =
+  private def noteSecond(acc: Acc, row: Row, second: Option[Int]): Unit =
     second.foreach { ordinal =>
       cellAt(row, ordinal) match
         case Cell.Null => ()
@@ -539,7 +539,7 @@ private[execution] object WideGroupRows:
           throw new IllegalArgumentException(s"measure $other does not aggregate")
     }
 
-  private def noteSum(acc: Acc, row: WideRow, sum2: Option[Int]): Unit =
+  private def noteSum(acc: Acc, row: Row, sum2: Option[Int]): Unit =
     sum2.foreach { ordinal =>
       cellAt(row, ordinal) match
         case Cell.Null => ()
@@ -596,6 +596,6 @@ private[execution] object WideGroupRows:
       case Some(_) => Vector(Cell.Int64(acc.extraSum))
     primary ++ extra ++ added
 
-  private def cellAt(row: WideRow, ordinal: Int): Cell =
+  private def cellAt(row: Row, ordinal: Int): Cell =
     if (ordinal >= 0 && ordinal < row.cells.size) then row.cells(ordinal)
     else throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")

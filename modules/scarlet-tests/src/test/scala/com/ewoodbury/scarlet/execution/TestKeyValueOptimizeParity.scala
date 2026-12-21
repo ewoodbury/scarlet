@@ -4,10 +4,10 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Optimize parity pins for the four pair calls stored on [[Rel]] by #917, #918, and #919:
@@ -27,7 +27,7 @@ class TestKeyValueOptimizeParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -41,11 +41,11 @@ class TestKeyValueOptimizeParity
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
-  private def ints: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 4)
+  private def ints: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 4)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       4,
     )
@@ -98,7 +98,7 @@ class TestKeyValueOptimizeParity
   }
 
   /** The typed plan is one flat element rel; simplify runs its rules over it and leaves it. */
-  private def passesOptimize(typed: DistCollection[?]): Unit =
+  private def passesOptimize(typed: Dataset[?]): Unit =
     val typedRel = typed.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
@@ -113,7 +113,7 @@ class TestKeyValueOptimizeParity
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[(Long, Long)] =
@@ -126,7 +126,7 @@ class TestKeyValueOptimizeParity
   private def pairRows(pairs: List[(Int, Int)]): List[(Long, Long)] =
     pairs.map((key, value) => (key.toLong, value.toLong)).sorted
 
-  private def longOf(row: WideRow, ordinal: Int): Long =
+  private def longOf(row: Row, ordinal: Int): Long =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value.toLong
       case Some(Cell.Int64(value)) => value

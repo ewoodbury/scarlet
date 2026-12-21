@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{ColumnPick, Plan, TypedKeyValue}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -31,7 +31,7 @@ class TestColumnarGroupedSum
     TypedActs.tryRun(widenedPairs).shouldBeEmpty
     TypedActs.tryGroupedSum(widenedPairs).shouldBeEmpty
     PhysicalPlanner.groupedSumPeel(widenedPairs) shouldBe Some("GroupedSum(MapPair(Scan))")
-    DistCollection(widenedPairs).collect().toList shouldBe rowResult(widenedPairs).toList
+    Dataset(widenedPairs).collect().toList shouldBe rowResult(widenedPairs).toList
 
     val longMapped = Plan.MapOp(longPairSource, (pair: (Long, Long)) => (pair._1, pair._2))
     PhysicalPlanner.lower(longMapped).map(_.shape) shouldBe Some("Project(Scan)")
@@ -52,9 +52,9 @@ class TestColumnarGroupedSum
     PhysicalPlanner.partitioning(emptyPairSource).map(_.layout) shouldBe Some(columnarLayout)
     PhysicalPlanner.lower(emptyPairSource).map(_.shape) shouldBe Some("Scan")
     PhysicalPlanner.groupedSumPeel(emptyPairSource) shouldBe Some("GroupedSum(Scan)")
-    DistCollection(emptyPairSource).groupedSum shouldBe 0L
-    DistCollection(emptyPairSource).collect() shouldBe empty
-    DistCollection(emptyPairSource).take(3) shouldBe empty
+    Dataset(emptyPairSource).groupedSum shouldBe 0L
+    Dataset(emptyPairSource).collect() shouldBe empty
+    Dataset(emptyPairSource).take(3) shouldBe empty
     val keyFilter = TypedKeyValue.filterSlot(pairSource, ColumnPick.Key, (key: Int) => key > 1)
     TypedActs.tryGroupedSum(keyFilter) shouldBe Some(50L)
     PhysicalPlanner.groupedSumPeel(keyFilter) shouldBe Some("GroupedSum(FilterKey(Scan))")
@@ -78,7 +78,7 @@ class TestColumnarGroupedSum
     PhysicalPlanner.lower(pairFilter).map(_.shape) shouldBe Some("FilterValue(Scan)")
     TypedActs.tryTake(pairFilter, 1) shouldBe Some(Seq(2 -> 20))
 
-    val stringPipeline = DistCollection(stringSource)
+    val stringPipeline = Dataset(stringSource)
       .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan

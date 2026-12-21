@@ -7,8 +7,8 @@ import java.nio.file.{Files, Path}
 import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 
 /**
  * The Parquet writer: it collects the rows in partition order and writes a PLAIN-encoded file with
@@ -30,7 +30,7 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, W
 object ParquetWriter:
 
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       path: Path,
       rowGroupRows: Int = 65536,
       compression: ParquetCompression = ParquetCompression.Uncompressed,
@@ -45,7 +45,7 @@ object ParquetWriter:
    * the defaults.
    */
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       out: OutputStream,
       rowGroupRows: Int,
   ): Unit =
@@ -55,7 +55,7 @@ object ParquetWriter:
    * Writes and flushes with `compression`; `out` stays open — the caller owns it.
    */
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       out: OutputStream,
       rowGroupRows: Int,
       compression: ParquetCompression,
@@ -108,7 +108,7 @@ object ParquetWriter:
   )
   private def writeColumnChunk(
       file: ByteArrayOutputStream,
-      groupRows: Vector[WideRow],
+      groupRows: Vector[Row],
       field: ColumnField,
       column: Int,
       compression: ParquetCompression,
@@ -388,7 +388,7 @@ object ParquetWriter:
   private def gather[A: ClassTag](
       where: String,
       expected: String,
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       column: Int,
       levels: Array[Int],
       pick: Cell => Option[A],

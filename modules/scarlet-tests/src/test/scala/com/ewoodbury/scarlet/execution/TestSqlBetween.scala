@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Inclusive `BETWEEN` and the outside `NOT BETWEEN`. A null matches neither side. */
 class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
@@ -254,7 +254,7 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def values(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = listed(sql, tables, columnar = true)
     val rows = listed(sql, tables, columnar = false)
@@ -263,18 +263,18 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def listed(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
-  private def count(sql: String, tables: Map[String, DistCollection[WideRow]]): Counted =
+  private def count(sql: String, tables: Map[String, Dataset[Row]]): Counted =
     val columnar = once(sql, tables, columnar = true)
     val rows = once(sql, tables, columnar = false)
     columnar.result shouldBe rows.result
@@ -282,16 +282,16 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def once(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Counted =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         Counted(result, shape)
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def refused(sql: String): Unit =
     val thrown = the[IllegalArgumentException] thrownBy {
@@ -299,8 +299,8 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
     }
     thrown.getMessage should include("Between")
 
-  private def scan(columns: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(columns.toVector, 2)
+  private def scan(columns: WideInput*): Dataset[Row] =
+    Dataset.ofColumns(columns.toVector, 2)
 
   private def day(text: String): Int =
     DateRule.parseDay(text) match

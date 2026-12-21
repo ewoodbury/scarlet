@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.*
  * Spill off, or an estimate at or under the budget, leaves the in-memory gather sort in place and
  * writes nothing. Over the budget, each child partition is sorted as one or more runs (sliced when
  * a partition itself exceeds the budget), written through [[SpillStore]], and merged with a
- * [[ScarletConf.spillFanIn]] fan-in. The final merge streams into a column builder. Ties break by
+ * [[EngineConfig.spillFanIn]] fan-in. The final merge streams into a column builder. Ties break by
  * the gather index so the order matches concatenating the child partitions and then sorting
  * stably. Stores are opened with [[SpillStore.withSpill]] and job-tagged by [[SpillJobs]].
  */
@@ -33,29 +33,29 @@ private[execution] object WideOrderSpill:
       val columns = math.max(width, 0)
       rows.toLong * (columns.toLong * 8L + 1L)
 
-  def exceeds(rows: Int, width: Int, conf: ScarletConf): Boolean =
+  def exceeds(rows: Int, width: Int, conf: EngineConfig): Boolean =
     conf.spillEnabled && retainedBytes(rows, width) > conf.spillBudgetBytes
 
   def sort(
       op: WideColumnSortOp,
       inputs: Seq[Partition[?]],
       schema: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
-  ): Option[Seq[Partition[WideRow]]] =
+  ): Option[Seq[Partition[Row]]] =
     val fields = WidePack.fieldsFromParts(inputs).getOrElse(schema)
     val rows = inputs.iterator.map(rowCount).foldLeft(0)(_ + _)
     if !exceeds(rows, fields.size, conf) then None
-    else if rows == 0 then Some(WideOrderSupport.packed(Iterator.empty[WideRow], fields))
+    else if rows == 0 then Some(WideOrderSupport.packed(Iterator.empty[Row], fields))
     else Some(spill(op, inputs, fields, conf, metrics))
 
   private def spill(
       op: WideColumnSortOp,
       inputs: Seq[Partition[?]],
       fields: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     val directory = SpillStore.directory(conf)
     val chunk = math.max(chunkRows(fields.size, conf), 1)
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
@@ -81,14 +81,14 @@ private[execution] object WideOrderSpill:
       start: Vector[SpillFile],
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     val runs = reduce(store, start, op, fields, conf, metrics)
-    if runs.isEmpty then WideOrderSupport.packed(Iterator.empty[WideRow], fields)
+    if runs.isEmpty then WideOrderSupport.packed(Iterator.empty[Row], fields)
     else if runs.size == 1 then
       runs.headOption match
-        case None => WideOrderSupport.packed(Iterator.empty[WideRow], fields)
+        case None => WideOrderSupport.packed(Iterator.empty[Row], fields)
         case Some(file) => streamFile(file, fields)
     else streamMerge(runs, op, fields)
 
@@ -97,7 +97,7 @@ private[execution] object WideOrderSpill:
       start: Vector[SpillFile],
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
   ): Vector[SpillFile] =
     var runs = start
@@ -114,7 +114,7 @@ private[execution] object WideOrderSpill:
       runs = next.result()
     runs
 
-  private def streamFile(file: SpillFile, fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
+  private def streamFile(file: SpillFile, fields: Vector[ColumnField]): Seq[Partition[Row]] =
     val batches = file.batches()
     try
       WideOrderSupport.packed(
@@ -129,7 +129,7 @@ private[execution] object WideOrderSpill:
       group: Vector[SpillFile],
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     val cursors = group.flatMap(file => openCursor(file, fields))
     try
       val rows = mergeIterator(cursors, op, fields)
@@ -142,12 +142,12 @@ private[execution] object WideOrderSpill:
       cursors: Vector[Cursor],
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
-  ): Iterator[WideRow] =
+  ): Iterator[Row] =
     val heap = new mutable.PriorityQueue[Cursor]()(using cursorOrder(op, fields).reverse)
     cursors.foreach(cursor => heap.enqueue(cursor))
-    new Iterator[WideRow]:
+    new Iterator[Row]:
       def hasNext: Boolean = heap.nonEmpty
-      def next(): WideRow =
+      def next(): Row =
         val cursor = heap.dequeue()
         val row = cursor.row._2
         cursor.advance() match
@@ -160,7 +160,7 @@ private[execution] object WideOrderSpill:
       group: Vector[SpillFile],
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
   ): SpillFile =
     val batchSize = math.max(conf.columnarBatchSize, 1)
@@ -169,7 +169,7 @@ private[execution] object WideOrderSpill:
     try
       val heap = new mutable.PriorityQueue[Cursor]()(using cursorOrder(op, fields).reverse)
       cursors.foreach(cursor => heap.enqueue(cursor))
-      val buffer = Vector.newBuilder[WideRow]
+      val buffer = Vector.newBuilder[Row]
       var filled = 0
       while heap.nonEmpty do
         val cursor = heap.dequeue()
@@ -197,9 +197,9 @@ private[execution] object WideOrderSpill:
 
   private def writeRun(
       store: SpillStore,
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
-      conf: ScarletConf,
+      conf: EngineConfig,
       metrics: MetricsSink,
   ): SpillFile =
     val batchSize = math.max(conf.columnarBatchSize, 1)
@@ -236,9 +236,9 @@ private[execution] object WideOrderSpill:
     }
 
   private final class Cursor(
-      rows: Iterator[(Long, WideRow)],
+      rows: Iterator[(Long, Row)],
       source: AutoCloseable,
-      var row: (Long, WideRow),
+      var row: (Long, Row),
   ) extends AutoCloseable:
     def advance(): Option[Cursor] =
       if rows.hasNext then
@@ -250,10 +250,10 @@ private[execution] object WideOrderSpill:
 
     def close(): Unit = source.close()
 
-  private def numbered(row: WideRow, fields: Vector[ColumnField], at: Long): WideRow =
-    WideRow(fields :+ GatherField, row.cells :+ Cell.Int64(at))
+  private def numbered(row: Row, fields: Vector[ColumnField], at: Long): Row =
+    Row(fields :+ GatherField, row.cells :+ Cell.Int64(at))
 
-  private def encode(rows: Vector[WideRow], fields: Vector[ColumnField]): ColumnBatch =
+  private def encode(rows: Vector[Row], fields: Vector[ColumnField]): ColumnBatch =
     val schema = fields :+ GatherField
     val packed = rows.map { row =>
       if row.fields.size == schema.size then row
@@ -261,19 +261,19 @@ private[execution] object WideOrderSpill:
     }
     WideBatch.encode(WidePack.columns(packed, schema))
 
-  private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, WideRow)] =
-    if batch.length == 0 then Vector.empty[(Long, WideRow)]
+  private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, Row)] =
+    if batch.length == 0 then Vector.empty[(Long, Row)]
     else
       WideBatch
         .decode(batch, fields :+ GatherField)
         .iterator
         .map { row =>
           val at = gatherOf(row, fields)
-          (at, WideRow(fields, row.cells.take(fields.size)))
+          (at, Row(fields, row.cells.take(fields.size)))
         }
         .toVector
 
-  private def gatherOf(row: WideRow, fields: Vector[ColumnField]): Long =
+  private def gatherOf(row: Row, fields: Vector[ColumnField]): Long =
     row.cells.lift(fields.size) match
       case Some(Cell.Int64(value)) => value
       case other =>
@@ -283,11 +283,11 @@ private[execution] object WideOrderSpill:
     case columns: WideColumns => columns.length
     case other => other.size
 
-  private def chunksOf(part: Partition[?], chunk: Int): Iterator[Vector[WideRow]] =
+  private def chunksOf(part: Partition[?], chunk: Int): Iterator[Vector[Row]] =
     part.data match
       case columns: WideColumns =>
         val n = columns.length
-        if n == 0 then Iterator.empty[Vector[WideRow]]
+        if n == 0 then Iterator.empty[Vector[Row]]
         else
           Iterator.range(0, n, chunk).map { from =>
             val until = math.min(from + chunk, n)
@@ -296,13 +296,13 @@ private[execution] object WideOrderSpill:
       case other =>
         other.iterator
           .flatMap {
-            case row: WideRow => Some(row)
+            case row: Row => Some(row)
             case _ => None
           }
           .grouped(chunk)
           .map(_.toVector)
 
-  private def chunkRows(width: Int, conf: ScarletConf): Int =
+  private def chunkRows(width: Int, conf: EngineConfig): Int =
     val perRow = math.max(retainedBytes(1, width), 1L)
     val n = (math.max(conf.spillBudgetBytes, 1L) / perRow).toInt
     math.max(n, 1)

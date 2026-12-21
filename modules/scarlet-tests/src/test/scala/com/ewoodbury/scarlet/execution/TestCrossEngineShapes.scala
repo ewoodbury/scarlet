@@ -4,9 +4,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.PlanInfo.ReducerWitness
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,10 +25,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
 
   private val add: (Int, Int) => Int = _ + _
 
-  private def joinSides: (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
+  private def joinSides: (Dataset[(Int, Int)], Dataset[(Int, Int)]) =
     (
-      DistCollection.ofIntPairs(Array(1, 2, 3, 4, 5), Array(10, 20, 5, -1, 7), partitions),
-      DistCollection.ofIntPairs(
+      Dataset.ofIntPairs(Array(1, 2, 3, 4, 5), Array(10, 20, 5, -1, 7), partitions),
+      Dataset.ofIntPairs(
         Array(1, 1, 2, 3, 4, 5),
         Array(10, 20, 10, 5, 0, 60),
         partitions,
@@ -60,15 +60,15 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     distinct.collect().toSeq.sorted shouldBe Seq(1, 2, 4, 5)
     DistinctKernel.intsCallsForTest should be > 0
     data.countByKey.collect().toMap shouldBe Map(1 -> 1, 2 -> 1, 4 -> 1, 5 -> 1)
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       DistinctKernel.resetIntsForTest()
       distinct.count() shouldBe 4L
       TypedActs.tryCount(distinct.plan) shouldBe Some(4L)
       DistinctKernel.intsCallsForTest shouldBe 0
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   it should "count one null key and keep zero distinct from it" in {
@@ -82,7 +82,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       erased(Some(4), Some(9)),
       erased(Some(2), Some(7)),
     )
-    val data = DistCollection(rows, partitions)
+    val data = Dataset(rows, partitions)
     val byValue = data.filterValues((value: Int) => value >= 0).keys.distinct()
     PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(FilterValue(Scan))))",
@@ -92,13 +92,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     DistinctKernel.resetIntsForTest()
     TypedActs.tryCount(byValue.plan) shouldBe Some(4L)
     DistinctKernel.intsCallsForTest shouldBe 0
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       byValue.count() shouldBe 4L
       TypedActs.tryCount(byValue.plan) shouldBe Some(4L)
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
     val both = data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -109,11 +109,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     )
     both.count() shouldBe 2L
     TypedActs.tryCount(both.plan) shouldBe Some(2L)
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       both.count() shouldBe 2L
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   "filter-twogroup" should "return the count and the sum of each surviving key" in {
@@ -160,12 +160,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     CrossEngineShapes.pairChecksum(taken) shouldBe 426L
     sink.primitiveEncodeCount shouldBe 0L
     sink.fusedCount should be > 0L
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       sorted.take(3) shouldBe winners
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   "filter-joinagg" should "sum the left value once per filtered match" in {
@@ -214,13 +214,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     summed shouldBe Map(1 -> 20L, 2 -> 20L)
     CrossEngineShapes.sumChecksum(summed) shouldBe 133L
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 1))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
       generic.collect().toMap shouldBe summed
       JoinWriteRuns.runsForTest shouldBe 0L
-    finally ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192))
+    finally EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192))
     val counted = projected.countByKey
     val countedOp = PhysicalPlanner.lower(counted.plan).get
     countedOp.shape should include("CountByKey(Exchange(Project(HashJoin")
@@ -233,7 +233,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     HashCount.byKeyCallsForTest shouldBe 0
     counts shouldBe Map(1 -> 2, 2 -> 1)
     CrossEngineShapes.pairChecksum(counts) shouldBe 96L
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 1))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -241,11 +241,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       counted.collect().toMap shouldBe counts
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
-    finally ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192))
-    val kept = ScarletConf.get
-    ScarletConf.set(kept.copy(columnarExecution = false))
+    finally EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192))
+    val kept = EngineConfig.get
+    EngineConfig.set(kept.copy(columnarExecution = false))
     val rowCounts = counted.collect().toMap
-    ScarletConf.set(kept)
+    EngineConfig.set(kept)
     counts shouldBe rowCounts
     val countedChanged = joined.map { case (key, (leftValue, _)) =>
       (leftValue, key.toLong)
@@ -280,10 +280,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       RunColumns.interpret(PhysicalPlanner.lower(nestedCount.plan).get)
     }
     countDeclined.getMessage should include("(Int, Long)")
-    val columnarOn = ScarletConf.get
-    ScarletConf.set(columnarOn.copy(columnarExecution = false))
+    val columnarOn = EngineConfig.get
+    EngineConfig.set(columnarOn.copy(columnarExecution = false))
     val rowPairs = nested.collect().toMap
-    ScarletConf.set(columnarOn)
+    EngineConfig.set(columnarOn)
     nested.collect().toMap shouldBe rowPairs
     rowPairs shouldBe Map(1 -> (20, 30), 2 -> (20, 10))
     aggregated.collect().toMap shouldBe Map(1 -> 20L, 2 -> 20L)
@@ -315,18 +315,18 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     summed shouldBe Map(1 -> 20L, 2 -> 20L)
     CrossEngineShapes.sumChecksum(summed) shouldBe 133L
-    val savedBatch = ScarletConf.get
-    ScarletConf.set(savedBatch.copy(columnarBatchSize = 1))
+    val savedBatch = EngineConfig.get
+    EngineConfig.set(savedBatch.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
       sortSum.collect().toMap shouldBe summed
       JoinWriteRuns.runsForTest shouldBe 0L
-    finally ScarletConf.set(savedBatch)
-    val savedRow = ScarletConf.get
-    ScarletConf.set(savedRow.copy(columnarExecution = false))
+    finally EngineConfig.set(savedBatch)
+    val savedRow = EngineConfig.get
+    EngineConfig.set(savedRow.copy(columnarExecution = false))
     val rowSum = sortSum.collect().toMap
-    ScarletConf.set(savedRow)
+    EngineConfig.set(savedRow)
     summed shouldBe rowSum
     val sortCount = sortJoined.map { case (key, (leftValue, _)) =>
       (key, leftValue.toLong)
@@ -344,7 +344,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     HashCount.byKeyCallsForTest shouldBe 0
     counts shouldBe Map(1 -> 2, 2 -> 1)
     CrossEngineShapes.pairChecksum(counts) shouldBe 96L
-    ScarletConf.set(savedBatch.copy(columnarBatchSize = 1))
+    EngineConfig.set(savedBatch.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -352,7 +352,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       sortCount.collect().toMap shouldBe counts
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
-    finally ScarletConf.set(savedBatch)
+    finally EngineConfig.set(savedBatch)
     val changed = sortJoined
       .map { case (key, (leftValue, _)) => (leftValue, key.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
@@ -388,7 +388,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     HashCount.byKeyCallsForTest shouldBe 0
     broadcastCounts shouldBe Map(1 -> 2, 2 -> 1)
     CrossEngineShapes.pairChecksum(broadcastCounts) shouldBe 96L
-    ScarletConf.set(savedBatch.copy(columnarBatchSize = 1))
+    EngineConfig.set(savedBatch.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -396,7 +396,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       broadcastCount.collect().toMap shouldBe broadcastCounts
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
-    finally ScarletConf.set(savedBatch)
+    finally EngineConfig.set(savedBatch)
     val maximized = sortJoined
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .reduceByKey((left: Long, right: Long) => math.max(left, right))
@@ -408,10 +408,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       )
     PhysicalPlanner.lower(nested.plan).shouldBeEmpty
     TypedActs.tryRun(nested.plan).isEmpty shouldBe true
-    val savedNested = ScarletConf.get
-    ScarletConf.set(savedNested.copy(columnarExecution = false))
+    val savedNested = EngineConfig.get
+    EngineConfig.set(savedNested.copy(columnarExecution = false))
     val rowPairs = nested.collect().toMap
-    ScarletConf.set(savedNested)
+    EngineConfig.set(savedNested)
     nested.collect().toMap shouldBe rowPairs
     rowPairs shouldBe Map(1 -> (20, 30), 2 -> (20, 10))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
@@ -512,8 +512,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .countByKey
     assertProbedCount(broadcastCounted, Map(2 -> 1))
-    val mixedLeft = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 30, 20), partitions)
-    val mixedRight = DistCollection.ofIntPairs(Array(1, 1, 2), Array(7, 8, 9), partitions)
+    val mixedLeft = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 30, 20), partitions)
+    val mixedRight = Dataset.ofIntPairs(Array(1, 1, 2), Array(7, 8, 9), partitions)
     val mixed = mixedLeft
       .sortMergeJoin(mixedRight)
       .filter { case (_, (leftValue, _)) => leftValue > 10 }
@@ -546,10 +546,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .countByKey
     PhysicalPlanner.lower(twice.plan).isEmpty shouldBe true
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarExecution = false))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarExecution = false))
     val rowTwice = twice.collect().toMap
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     twice.collect().toMap shouldBe rowTwice
     val reduced = mixedLeft
       .sortMergeJoin(mixedRight)
@@ -565,9 +565,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val sums = reduced.collect().toMap
     Task.sortMergeJoinRunsForTest shouldBe 0
     sums shouldBe Map(1 -> 60L, 2 -> 20L)
-    ScarletConf.set(saved.copy(columnarExecution = false))
+    EngineConfig.set(saved.copy(columnarExecution = false))
     val rowSums = reduced.collect().toMap
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     sums shouldBe rowSums
   }
 
@@ -588,8 +588,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filter { case (key, _) => key > 0 }
       .countByKey
     PhysicalPlanner.lower(above.plan).isEmpty shouldBe true
-    val longLeft = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), partitions)
-    val longRight = DistCollection.ofLongPairs(Array(1L), Array(3L), partitions)
+    val longLeft = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), partitions)
+    val longRight = Dataset.ofLongPairs(Array(1L), Array(3L), partitions)
     PhysicalPlanner.lower(longLeft.join(longRight).countByKey.plan).isEmpty shouldBe true
     PhysicalPlanner
       .lower(filteredLeft.leftOuterJoin(filteredRight).countByKey.plan)
@@ -619,8 +619,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       None,
     )
     PlanAggregate.count(longJoin).isEmpty shouldBe true
-    val boxed = DistCollection(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
-      .join(DistCollection(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
+    val boxed = Dataset(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
+      .join(Dataset(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
       .countByKey
     val boxedShape = PhysicalPlanner.lower(boxed.plan).get.shape
     boxedShape should include("CountByKey(HashJoin(")
@@ -631,10 +631,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     HashCount.byKeyCallsForTest shouldBe 0
     boxedCounts shouldBe Map(1 -> 2)
-    val boxedSaved = ScarletConf.get
-    ScarletConf.set(boxedSaved.copy(columnarExecution = false))
+    val boxedSaved = EngineConfig.get
+    EngineConfig.set(boxedSaved.copy(columnarExecution = false))
     val boxedRow = boxed.collect().toMap
-    ScarletConf.set(boxedSaved)
+    EngineConfig.set(boxedSaved)
     boxedCounts shouldBe boxedRow
   }
 
@@ -665,7 +665,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     HashCount.byKeyCallsForTest shouldBe 0
     counts shouldBe Map(1 -> 2)
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 1))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -673,11 +673,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       keyed.collect().toMap shouldBe counts
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
-    finally ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192))
-    val savedRow = ScarletConf.get
-    ScarletConf.set(savedRow.copy(columnarExecution = false))
+    finally EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192))
+    val savedRow = EngineConfig.get
+    EngineConfig.set(savedRow.copy(columnarExecution = false))
     val rowCounts = keyed.collect().toMap
-    ScarletConf.set(savedRow)
+    EngineConfig.set(savedRow)
     counts shouldBe rowCounts
     val valued = projected.filterValues((value: Long) => value > 10L).countByKey
     val valuedOp = PhysicalPlanner.lower(valued.plan).get
@@ -689,14 +689,14 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     HashCount.byKeyCallsForTest shouldBe 0
     valueCounts shouldBe Map(2 -> 1)
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 1))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       valued.collect().toMap shouldBe valueCounts
-    finally ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192))
-    ScarletConf.set(savedRow.copy(columnarExecution = false))
+    finally EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 8192))
+    EngineConfig.set(savedRow.copy(columnarExecution = false))
     val rowValues = valued.collect().toMap
-    ScarletConf.set(savedRow)
+    EngineConfig.set(savedRow)
     valueCounts shouldBe rowValues
     val broadcast = filteredLeft.broadcastJoin(filteredRight)
     val broadcastKeyed = broadcast
@@ -770,9 +770,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     calls.set(0)
     preds.set(0)
-    ScarletConf.set(savedRow.copy(columnarExecution = false))
+    EngineConfig.set(savedRow.copy(columnarExecution = false))
     val rowDropped = dropped.collect().toMap
-    ScarletConf.set(savedRow)
+    EngineConfig.set(savedRow)
     rowDropped shouldBe Map(2 -> 1)
   }
 
@@ -788,7 +788,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     TypedActs.tryRun(plan).isEmpty shouldBe true
   }
 
-  private def assertUnmappedCount(counted: DistCollection[(Int, Int)]): Unit =
+  private def assertUnmappedCount(counted: Dataset[(Int, Int)]): Unit =
     val shape = PhysicalPlanner.lower(counted.plan).get.shape
     shape should include("CountByKey(HashJoin(")
     shape should not include "Project"
@@ -805,12 +805,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     HashCount.byKeyCallsForTest shouldBe 0
     counts shouldBe Map(1 -> 2, 2 -> 1)
     CrossEngineShapes.pairChecksum(counts) shouldBe 96L
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarExecution = false))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarExecution = false))
     val rowCounts = counted.collect().toMap
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     counts shouldBe rowCounts
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -820,10 +820,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
       Task.sortMergeJoinRunsForTest shouldBe 0
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private def assertProbedCount(
-      counted: DistCollection[(Int, Int)],
+      counted: Dataset[(Int, Int)],
       expected: Map[Int, Int],
   ): Unit =
     val shape = PhysicalPlanner.lower(counted.plan).get.shape
@@ -840,12 +840,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     JoinWriteRuns.runsForTest shouldBe 0L
     HashCount.byKeyCallsForTest shouldBe 0
     counts shouldBe expected
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarExecution = false))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarExecution = false))
     val rowCounts = counted.collect().toMap
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     counts shouldBe rowCounts
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       JoinWriteRuns.resetRunsForTest()
@@ -855,10 +855,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       JoinWriteRuns.runsForTest shouldBe 0L
       HashCount.byKeyCallsForTest shouldBe 0
       Task.sortMergeJoinRunsForTest shouldBe 0
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
-  private def filtered(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
-    DistCollection
+  private def filtered(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset
       .ofIntPairs(keys, values, partitions)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,11 +20,11 @@ class TestJoinMatchCount
     with BeforeAndAfterEach
     with JoinCrossSupport:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
@@ -35,7 +35,7 @@ class TestJoinMatchCount
     )
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     ()
 
@@ -45,12 +45,12 @@ class TestJoinMatchCount
     val copies = 10
     val keys = Array.tabulate(rows)(row => row % groups)
     val values = Array.tabulate(rows)(row => row - 2000)
-    val left = DistCollection
+    val left = Dataset
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
     val width = copies * groups
-    val right = DistCollection.ofIntPairs(
+    val right = Dataset.ofIntPairs(
       Array.tabulate(width)(row => row % groups),
       Array.tabulate(width)(row => row % 100),
       2,
@@ -65,10 +65,10 @@ class TestJoinMatchCount
   }
 
   it should "count an empty build, a miss, and duplicate build keys" in {
-    val present = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
-    val empty = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val miss = DistCollection.ofIntPairs(Array(8, 9), Array(1, 2), 2)
-    val duplicated = DistCollection.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val present = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
+    val empty = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val miss = Dataset.ofIntPairs(Array(8, 9), Array(1, 2), 2)
+    val duplicated = Dataset.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     empty.join(present).count() shouldBe 0L
     empty.join(present).count() shouldBe row(empty.join(present).count())
@@ -86,11 +86,11 @@ class TestJoinMatchCount
   }
 
   it should "count a null build value as a match" in {
-    val left = DistCollection(
+    val left = Dataset(
       Seq(intPair(boxedInt(1), boxedInt(10)), intPair(boxedInt(1), absentInt)),
       1,
     )
-    val right = DistCollection.ofIntPairs(Array(1), Array(7), 1)
+    val right = Dataset.ofIntPairs(Array(1), Array(7), 1)
     val joined = left.join(right)
 
     joined.count() shouldBe 2L

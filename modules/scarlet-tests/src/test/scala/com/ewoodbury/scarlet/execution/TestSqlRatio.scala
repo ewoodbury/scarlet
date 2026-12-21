@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** TPC-H 8 divides one sum by another. The share is a float. */
 class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
@@ -32,7 +32,7 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     val columnar = cells(sql, tables, columnar = true)
     val plain = cells(sql, tables, columnar = false)
@@ -41,13 +41,13 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def ratio: String =
     """select id, sum(part) / sum(whole) as mkt_share
@@ -66,9 +66,9 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
       |group by o_year
       |order by o_year""".stripMargin
 
-  private def shares: Map[String, DistCollection[WideRow]] =
+  private def shares: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> DistCollection.ofColumns(
+      "sale" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1)),
           WideInput.ints("part", Array(1, 2)),
@@ -78,9 +78,9 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def nations: Map[String, DistCollection[WideRow]] =
+  private def nations: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> DistCollection.ofColumns(
+      "sale" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("o_year", Array(1995, 1995, 1996, 1996)),
           WideInput.strings("nation", Array("BRAZIL", "FRANCE", "BRAZIL", "FRANCE")),

@@ -3,15 +3,15 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideInput, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, Row, WideInput}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Float32 literal compares from a package outside `com.ewoodbury.scarlet`. */
 class Float32SqlExternal extends AnyFunSuite with Matchers:
 
   test("a float32 column matches a literal, a between, and an in list") {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.floats("f", Array(0.1f, 1.5f, 2.5f, 4.0f)),
@@ -34,8 +34,8 @@ class Float32SqlExternal extends AnyFunSuite with Matchers:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): List[Vector[Cell]] =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) => found.collect().toList.map(_.cells)
-      case SqlResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")

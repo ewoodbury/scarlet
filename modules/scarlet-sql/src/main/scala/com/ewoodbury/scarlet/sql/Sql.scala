@@ -2,25 +2,25 @@ package com.ewoodbury.scarlet.sql
 
 import scala.annotation.targetName
 
-import com.ewoodbury.scarlet.api.{DistCollection, RetainedQueryOptions, ScarletEngine}
-import com.ewoodbury.scarlet.core.{Plan, QueryOptions, ScarletFailure, TableSource, WideRow}
+import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
+import com.ewoodbury.scarlet.core.{Plan, QueryOptions, Row, ScarletFailure, TableSource}
 
 /**
  * A SQL input: an already materialized wide collection, or a lazy
  * [[com.ewoodbury.scarlet.core.TableSource]].
  *
- * Existing [[Sql.run]] overloads keep `Map[String, DistCollection[WideRow]]`. Use this when one
- * statement mixes the two, and the [[com.ewoodbury.scarlet.core.TableSource]] overloads when every
- * input is a source.
+ * Existing [[Sql.run]] overloads keep `Map[String, Dataset[Row]]`. Use this when one statement
+ * mixes the two, and the [[com.ewoodbury.scarlet.core.TableSource]] overloads when every input is
+ * a source.
  */
 enum SqlTable:
-  case Rows(rows: DistCollection[WideRow])
+  case Rows(rows: Dataset[Row])
   case Source(source: TableSource)
 
 /** A converted statement. A scalar carries the plan the aggregate read. */
-enum SqlResult:
-  case Value(result: Long, plan: Plan[WideRow])
-  case Rows(rows: DistCollection[WideRow])
+enum QueryResult:
+  case Value(result: Long, private[scarlet] val plan: Plan[Row])
+  case Rows(rows: Dataset[Row])
 
 /**
  * Turns one SELECT into the wide builders.
@@ -30,7 +30,7 @@ enum SqlResult:
  */
 object Sql:
 
-  def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
+  def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlBind(SqlConvert.run(statement, tables))
@@ -43,8 +43,8 @@ object Sql:
   def run(
       engine: ScarletEngine,
       statement: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): SqlResult =
+      tables: Map[String, Dataset[Row]],
+  ): QueryResult =
     engine.scoped(run(statement, tables))
 
   /**
@@ -58,14 +58,14 @@ object Sql:
    */
   def run(
       statement: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       options: QueryOptions,
-  ): SqlResult =
+  ): QueryResult =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
     result match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         RetainedQueryOptions.attach(rows.plan, options)
         result
       case scalar => scalar
@@ -77,9 +77,9 @@ object Sql:
   def run(
       engine: ScarletEngine,
       statement: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       options: QueryOptions,
-  ): SqlResult =
+  ): QueryResult =
     engine.scoped(run(statement, tables, options))
 
   /**
@@ -89,7 +89,7 @@ object Sql:
    * whose result is a scalar describes the plan of the rows its aggregate reads; the fold is an
    * action on those rows, not a plan node.
    */
-  def explain(statement: String, tables: Map[String, DistCollection[WideRow]]): String =
+  def explain(statement: String, tables: Map[String, Dataset[Row]]): String =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlConvert.explainable(statement, tables).explain()
@@ -98,7 +98,7 @@ object Sql:
   def explain(
       engine: ScarletEngine,
       statement: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): String =
     engine.scoped(explain(statement, tables))
 
@@ -108,7 +108,7 @@ object Sql:
    * callers still write `run`.
    */
   @targetName("runSources")
-  def run(statement: String, tables: Map[String, TableSource]): SqlResult =
+  def run(statement: String, tables: Map[String, TableSource]): QueryResult =
     run(statement, collections(tables))
 
   /**
@@ -120,7 +120,7 @@ object Sql:
       statement: String,
       tables: Map[String, TableSource],
       options: QueryOptions,
-  ): SqlResult =
+  ): QueryResult =
     run(statement, collections(tables), options)
 
   /**
@@ -132,7 +132,7 @@ object Sql:
       engine: ScarletEngine,
       statement: String,
       tables: Map[String, TableSource],
-  ): SqlResult =
+  ): QueryResult =
     engine.scoped(run(statement, tables))
 
   /**
@@ -145,7 +145,7 @@ object Sql:
       statement: String,
       tables: Map[String, TableSource],
       options: QueryOptions,
-  ): SqlResult =
+  ): QueryResult =
     engine.scoped(run(statement, tables, options))
 
   /**
@@ -171,10 +171,10 @@ object Sql:
   /**
    * Like [[run]], mixing materialized collections and lazy sources in one map. A [[SqlTable.Rows]]
    * value keeps that collection; a [[SqlTable.Source]] value becomes
-   * [[com.ewoodbury.scarlet.api.DistCollection.fromSource]].
+   * [[com.ewoodbury.scarlet.api.Dataset.fromSource]].
    */
   @targetName("runMixed")
-  def run(statement: String, tables: Map[String, SqlTable]): SqlResult =
+  def run(statement: String, tables: Map[String, SqlTable]): QueryResult =
     run(statement, mixed(tables))
 
   /** Like [[run]] with per-query `options`, mixing collections and sources. */
@@ -183,7 +183,7 @@ object Sql:
       statement: String,
       tables: Map[String, SqlTable],
       options: QueryOptions,
-  ): SqlResult =
+  ): QueryResult =
     run(statement, mixed(tables), options)
 
   /** Like [[explain]], mixing collections and sources. This executes nothing. */
@@ -193,13 +193,13 @@ object Sql:
 
   private def collections(
       tables: Map[String, TableSource],
-  ): Map[String, DistCollection[WideRow]] =
-    tables.map((name, source) => name -> DistCollection.fromSource(source))
+  ): Map[String, Dataset[Row]] =
+    tables.map((name, source) => name -> Dataset.fromSource(source))
 
-  private def mixed(tables: Map[String, SqlTable]): Map[String, DistCollection[WideRow]] =
+  private def mixed(tables: Map[String, SqlTable]): Map[String, Dataset[Row]] =
     tables.map { (name, table) =>
       val rows = table match
         case SqlTable.Rows(found) => found
-        case SqlTable.Source(source) => DistCollection.fromSource(source)
+        case SqlTable.Source(source) => Dataset.fromSource(source)
       name -> rows
     }

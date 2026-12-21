@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared shuffle-hash build-bucket spill shell. The caller supplies the byte estimate, the split,
@@ -27,7 +27,7 @@ private[scarlet] final class HashJoinSpillCore(
   private val openTables = new AtomicInteger
   private val maxOpenTables = new AtomicInteger
 
-  def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
+  def exceeds(bucket: ColumnBatch, conf: EngineConfig): Boolean =
     if (!conf.spillEnabled) then false
     else if (bucket.length == 0) then false
     else estimate(bucket) > conf.spillBudgetBytes
@@ -36,7 +36,7 @@ private[scarlet] final class HashJoinSpillCore(
       buildBuckets: Vector[ColumnBatch],
       probeBuckets: Vector[ColumnBatch],
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(
       buildBuckets.length == probeBuckets.length,
@@ -77,7 +77,7 @@ private[scarlet] final class HashJoinSpillCore(
       probeBucket: ColumnBatch,
       parentWidth: Int,
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): ColumnBatch =
     val rows = buildBucket.length
     require(rows > 0, "a spilled join bucket needs a non-empty build")

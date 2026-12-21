@@ -3,14 +3,14 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
-    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
+    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
 
   "Shuffle transformations" should "create groupByKey transformations without triggering computation" in {
-    val source = toDistCollection(Seq(1 -> "one", 2 -> "two", 3 -> "three"))
+    val source = toDataset(Seq(1 -> "one", 2 -> "two", 3 -> "three"))
     val grouped = source.groupByKey
 
     // Should create the transformation successfully
@@ -22,7 +22,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create reduceByKey transformations without triggering computation" in {
-    val source = toDistCollection(Seq("one" -> 1, "one" -> 1, "two" -> 2))
+    val source = toDataset(Seq("one" -> 1, "one" -> 1, "two" -> 2))
     val reduced = source.reduceByKey((a: Int, b: Int) => a + b)
 
     // Should create the transformation successfully
@@ -34,7 +34,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create sortBy transformations without triggering computation" in {
-    val source = toDistCollection(Seq(3, 1, 4, 1, 5))
+    val source = toDataset(Seq(3, 1, 4, 1, 5))
     val sorted = source.sortBy(identity)
 
     // Should create the transformation successfully
@@ -48,8 +48,8 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create join transformations without triggering computation" in {
-    val left = toDistCollection(Seq(1 -> "one", 2 -> "two"))
-    val right = toDistCollection(Seq(1 -> "uno", 2 -> "dos"))
+    val left = toDataset(Seq(1 -> "one", 2 -> "two"))
+    val right = toDataset(Seq(1 -> "uno", 2 -> "dos"))
     val joined = left.join(right)
 
     joined.plan match {
@@ -64,8 +64,8 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create cogroup transformations without triggering computation" in {
-    val left = toDistCollection(Seq(1 -> "one", 2 -> "two"))
-    val right = toDistCollection(Seq(1 -> "uno", 2 -> "dos"))
+    val left = toDataset(Seq(1 -> "one", 2 -> "two"))
+    val right = toDataset(Seq(1 -> "uno", 2 -> "dos"))
     val cogrouped = left.cogroup(right)
 
     // Should create the transformation successfully
@@ -81,7 +81,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create chained narrow-then-shuffle transformation plans correctly" in {
-    val source = toDistCollection(Seq(1 -> "one", 2 -> "two"))
+    val source = toDataset(Seq(1 -> "one", 2 -> "two"))
     val mapped = source.map(x => (x._1 + 10, x._2.toUpperCase(java.util.Locale.ENGLISH)))
     val grouped = mapped.groupByKey
 
@@ -94,7 +94,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   }
 
   it should "create chained shuffle-then-narrow transformation plans correctly" in {
-    val source = toDistCollection(Seq(1 -> "one", 2 -> "two"))
+    val source = toDataset(Seq(1 -> "one", 2 -> "two"))
     val grouped = source.groupByKey
     val mapped = grouped.map(_.toString)
 

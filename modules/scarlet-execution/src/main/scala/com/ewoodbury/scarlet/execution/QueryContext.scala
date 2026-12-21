@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.runtime.api.{
 }
 
 /**
- * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.ScarletConf]]. Spill routing is
+ * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.EngineConfig]]. Spill routing is
  * unchanged; leftover files from stores opened under this context are released with the job.
  */
 private[scarlet] final case class SpillSettings(
@@ -27,7 +27,7 @@ private[scarlet] final case class SpillSettings(
 
 private[scarlet] object SpillSettings:
 
-  def from(conf: ScarletConf): SpillSettings =
+  def from(conf: EngineConfig): SpillSettings =
     SpillSettings(
       enabled = conf.spillEnabled,
       budgetBytes = conf.spillBudgetBytes,
@@ -52,9 +52,9 @@ private[scarlet] object JobId:
  * Per-query execution wiring: conf, task scheduler, shuffle, partitioner, broadcast, spill,
  * metrics, and a job id.
  *
- * [[QueryContext.compatibility]] reads process-global [[com.ewoodbury.scarlet.core.ScarletConf]]
- * live, so DistCollection, Sql.run, and the public [[DefaultExecutionService]] methods keep their
- * signatures and the same mid-action `ScarletConf.set` behavior. The runtime components
+ * [[QueryContext.compatibility]] reads process-global [[com.ewoodbury.scarlet.core.EngineConfig]]
+ * live, so Dataset, Sql.run, and the public [[DefaultExecutionService]] methods keep their
+ * signatures and the same mid-action `EngineConfig.set` behavior. The runtime components
  * (scheduler, shuffle, partitioner, broadcast) are resolved once when the context is created, so a
  * later `ScarletRuntime.set` or thread-local override is not visible to that action.
  * [[QueryContext.of]] holds the conf and runtime it was given.
@@ -73,10 +73,10 @@ private[scarlet] object JobId:
  * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
  * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
  *
- * Memory budget fields live on [[com.ewoodbury.scarlet.core.ScarletConf]]
+ * Memory budget fields live on [[com.ewoodbury.scarlet.core.EngineConfig]]
  * (`broadcastBuildBudgetBytes`, `spillBudgetBytes`). [[memory]] is the one query-scoped account
  * for group, sort, and live column-batch working sets. Spill stays off unless
- * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set.
+ * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set.
  *
  * A context also carries per-query `QueryOptions`: a memory limit on [[memory]], per-query spill
  * caps that spill stores opened under the options use, a timeout, and a cancellation token.
@@ -86,14 +86,14 @@ private[scarlet] object JobId:
  * releases the job.
  */
 private[scarlet] final class QueryContext private (
-    confOf: () => ScarletConf,
+    confOf: () => EngineConfig,
     runtime: ScarletRuntime.RuntimeComponents,
     val jobId: JobId,
     dedicated: Option[MetricsSink],
     val options: QueryOptions,
 ):
 
-  def conf: ScarletConf = confOf()
+  def conf: EngineConfig = confOf()
 
   /**
    * The token this query checks at its checkpoints: the one `QueryOptions` carries, or one this
@@ -213,7 +213,7 @@ private[scarlet] object QueryContext:
 
   private val jobs = new AtomicLong(0L)
 
-  private val liveConf: () => ScarletConf = () => ScarletConf.get
+  private val liveConf: () => EngineConfig = () => EngineConfig.get
 
   /**
    * A new job id. Conf is read live from the process global. Runtime components are the
@@ -226,7 +226,7 @@ private[scarlet] object QueryContext:
     of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()), None, QueryOptions.current)
 
   /** An explicit context that holds `conf` and `runtime`. Allocates a job id. */
-  def of(conf: ScarletConf, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
+  def of(conf: EngineConfig, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
     of(
       () => conf,
       runtime,
@@ -238,10 +238,10 @@ private[scarlet] object QueryContext:
   /**
    * An explicit context that holds `conf`, `runtime`, and per-query `options`. Allocates a job id
    * and its own [[com.ewoodbury.scarlet.columnar.CountingSink]]. Options set here never mutate the
-   * process `ScarletConf` for other queries.
+   * process `EngineConfig` for other queries.
    */
   def of(
-      conf: ScarletConf,
+      conf: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       options: QueryOptions,
   ): QueryContext =
@@ -252,14 +252,14 @@ private[scarlet] object QueryContext:
    * should use [[of]] and let the job id be allocated.
    */
   private[execution] def of(
-      conf: ScarletConf,
+      conf: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
   ): QueryContext =
     of(() => conf, runtime, jobId, Some(new CountingSink), QueryOptions.default)
 
   private def of(
-      confOf: () => ScarletConf,
+      confOf: () => EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
       dedicated: Option[MetricsSink],

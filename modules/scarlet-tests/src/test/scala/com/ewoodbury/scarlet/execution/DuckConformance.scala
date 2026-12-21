@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.sql.{Connection, DriverManager, ResultSet}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -28,7 +28,7 @@ private[execution] object DuckConformance:
 
   def query(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       dates: Set[String] = Set.empty,
   ): List[Vector[Cell]] =
     val _ = Class.forName("org.duckdb.DuckDBDriver")
@@ -48,7 +48,7 @@ private[execution] object DuckConformance:
   private def load(
       connection: Connection,
       name: String,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       dates: Set[String],
   ): Unit =
     val fields = WideFields

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -81,9 +81,9 @@ class TestSqlMatchTables extends SqlStringFixture:
     refused("select contains(w) from haystacks", "Function is not supported", containsHaystacks)
   }
 
-  private def containsHaystacks: Map[String, DistCollection[WideRow]] =
+  private def containsHaystacks: Map[String, Dataset[Row]] =
     Map(
-      "haystacks" -> DistCollection.ofColumns(
+      "haystacks" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)),
           WideInput.nullableStrings(
@@ -191,11 +191,11 @@ class TestSqlMatchTables extends SqlStringFixture:
     refused("select k ilike '1' from words", "ilike of Int32 is not supported", ilikeTables)
   }
 
-  private def ilikeTables: Map[String, DistCollection[WideRow]] = ilikeWords ++ ilikeGlyphs
+  private def ilikeTables: Map[String, Dataset[Row]] = ilikeWords ++ ilikeGlyphs
 
-  private def ilikeWords: Map[String, DistCollection[WideRow]] =
+  private def ilikeWords: Map[String, Dataset[Row]] =
     Map(
-      "words" -> DistCollection.ofColumns(
+      "words" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -208,9 +208,9 @@ class TestSqlMatchTables extends SqlStringFixture:
       ),
     )
 
-  private def ilikeGlyphs: Map[String, DistCollection[WideRow]] =
+  private def ilikeGlyphs: Map[String, Dataset[Row]] =
     Map(
-      "glyphs" -> DistCollection.ofColumns(
+      "glyphs" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.strings("w", Array("Straße", "İ", "ß", "STRAẞE")),
@@ -290,9 +290,9 @@ class TestSqlMatchTables extends SqlStringFixture:
     refused("select endswith(w, f) from affixes", "Function is not supported", startsAffixes)
   }
 
-  private def startsAffixes: Map[String, DistCollection[WideRow]] =
+  private def startsAffixes: Map[String, Dataset[Row]] =
     Map(
-      "affixes" -> DistCollection.ofColumns(
+      "affixes" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -364,9 +364,9 @@ class TestSqlMatchTables extends SqlStringFixture:
     refused("select locate(n, w) from finds", "Function is not supported", positionFinds)
   }
 
-  private def positionFinds: Map[String, DistCollection[WideRow]] =
+  private def positionFinds: Map[String, Dataset[Row]] =
     Map(
-      "finds" -> DistCollection.ofColumns(
+      "finds" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(

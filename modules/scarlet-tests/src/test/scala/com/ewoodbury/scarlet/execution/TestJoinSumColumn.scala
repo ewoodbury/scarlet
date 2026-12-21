@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -28,12 +28,12 @@ class TestJoinSumColumn
     with BeforeAndAfterEach
     with RowPathSupport:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -45,7 +45,7 @@ class TestJoinSumColumn
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     super.afterEach()
 
   "the join sum" should "lower onto the SQL wide join and group operators" in {
@@ -192,14 +192,14 @@ class TestJoinSumColumn
     val left = declaredPairs(Seq(cell(1, 4), cell(null, 9), cell(2, 5)))
     val right = declaredPairs(Seq(cell(2, 7), cell(null, 8), cell(3, 1)))
     val summed =
-      DistCollection(TypedJoin.inner[Int, Int, Int](left.plan, right.plan, None)).sumJoinLeft
+      Dataset(TypedJoin.inner[Int, Int, Int](left.plan, right.plan, None)).sumJoinLeft
     summed.collect().toMap shouldBe rowMap(summed)
     summed.collect().toMap shouldBe Map(2 -> 5L)
 
     val nullValue = declaredPairs(Seq(cell(1, 4), cell(2, null)))
     val other = declaredPairs(Seq(cell(1, 2), cell(2, 1)))
     val joined =
-      DistCollection(TypedJoin.inner[Int, Int, Int](nullValue.plan, other.plan, None)).sumJoinLeft
+      Dataset(TypedJoin.inner[Int, Int, Int](nullValue.plan, other.plan, None)).sumJoinLeft
     joined.collect().toMap shouldBe Map(1 -> 4L, 2 -> 0L)
     joined.collect().toMap shouldBe rowMap(joined)
   }
@@ -271,9 +271,9 @@ class TestJoinSumColumn
   it should "run the spill budget the typed probe sum refused against the wide operators" in {
     // The typed probe sum declined an over-budget build bucket and ran the row path. The wide
     // operators do not decline on the budget: the sums still match the row path.
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(spillEnabled = true, spillBudgetBytes = 1L))
+      EngineConfig.set(saved.copy(spillEnabled = true, spillBudgetBytes = 1L))
       ScarletRuntime.get.shuffle.clear()
       val summed = pairs(2)(Array(1, 2), Array(10, 20))
         .join(pairs(2)(Array(1, 2), Array(3, 4)))
@@ -286,20 +286,20 @@ class TestJoinSumColumn
         .sumJoinLeft
       sorted.collect().toMap shouldBe rowMap(sorted)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
   it should "ignore the broadcast build budget the typed probe sum enforced" in {
     // The wide broadcast join does not consult broadcastBuildBudgetBytes, so the over-budget
     // build the typed probe sum refused now runs on columns and matches the row path.
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       val left = pairs(2)(Array(1, 2), Array(10, 20))
       val right = pairs(2)(Array(1), Array(3))
       val summed = left.broadcastJoin(right).sumJoinLeft
       val estimate = HashJoin.retainedBuildBytes(2)
-      ScarletConf.set(saved.copy(broadcastBuildBudgetBytes = estimate - 1L))
+      EngineConfig.set(saved.copy(broadcastBuildBudgetBytes = estimate - 1L))
       ScarletRuntime.get.shuffle.clear()
       PhysicalPlanner.lower(summed.plan).map(_.shape) shouldBe Some(
         "WideCompute(WideBroadcastJoin(WideGroupList(Scan),WideGroupList(WideProject(Scan))))",
@@ -307,7 +307,7 @@ class TestJoinSumColumn
       summed.collect().toMap shouldBe rowMap(summed)
       summed.collect().toMap shouldBe Map(1 -> 10L)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
@@ -391,7 +391,7 @@ class TestJoinSumColumn
     broadcastSums shouldBe Map(2 -> 4L, 3 -> 5L)
   }
 
-  private def rowMap(data: DistCollection[(Int, Long)]): Map[Int, Long] =
+  private def rowMap(data: Dataset[(Int, Long)]): Map[Int, Long] =
     row(data.collect().toMap)
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
@@ -400,8 +400,8 @@ class TestJoinSumColumn
   private def pairs(partitions: Int)(
       keys: Array[Int],
       values: Array[Int],
-  ): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, partitions)
+  ): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(
@@ -410,8 +410,8 @@ class TestJoinSumColumn
       "org.wartremover.warts.Null",
     ),
   )
-  private def boxedPairs(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+  private def boxedPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
+    Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
 
   @SuppressWarnings(
     Array(
@@ -420,8 +420,8 @@ class TestJoinSumColumn
       "org.wartremover.warts.Null",
     ),
   )
-  private def declaredPairs(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-    DistCollection(
+  private def declaredPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
+    Dataset(
       Plan
         .Source(Seq(Partition(rows)), Plan.SourceDescriptor.Pairs)
         .asInstanceOf[Plan[(Int, Int)]],
@@ -437,11 +437,11 @@ class TestJoinSumColumn
   private def nullPairs(
       left: Seq[(Any, Any)],
       right: Seq[(Any, Any)],
-  ): DistCollection[(Int, (Int, Int))] =
-    def source(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-      DistCollection(
+  ): Dataset[(Int, (Int, Int))] =
+    def source(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
+      Dataset(
         Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]],
       )
-    DistCollection(
+    Dataset(
       TypedJoin.inner[Int, Int, Int](source(left).plan, source(right).plan, None),
     )

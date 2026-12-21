@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -22,10 +22,10 @@ class TestClosedKernel
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
 
   "the closed kernel" should "filter ints and count the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofInts(Array(1, 2, 3, 4), 2)
       .filter((value: Int) => value % 2 == 0)
     val columnar = lowered(filtered.plan, "Filter(Scan)")
@@ -34,7 +34,7 @@ class TestClosedKernel
   }
 
   it should "filter longs and sum the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofLongs(Array(1L, 5L, 2L, 8L), 2)
       .filter((value: Long) => value > 2L)
     val columnar = lowered(filtered.plan, "Filter(Scan)")
@@ -43,7 +43,7 @@ class TestClosedKernel
   }
 
   it should "filter doubles and sum the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofDoubles(Array(1.5, -2.0, 3.5, 0.5), 2)
       .filter((value: Double) => value > 1.0)
     val columnar = lowered(filtered.plan, "Filter(Scan)")
@@ -52,7 +52,7 @@ class TestClosedKernel
   }
 
   it should "filter strings and count the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofStrings(Array("red", "", "blue", "green"), 2)
       .filter((value: String) => value.nonEmpty)
     val columnar = lowered(filtered.plan, "Filter(Scan)")
@@ -61,7 +61,7 @@ class TestClosedKernel
   }
 
   it should "filter booleans and count the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofBools(Array(true, false, true, false), 2)
       .filter((value: Boolean) => value)
     val columnar = lowered(filtered.plan, "Filter(Scan)")
@@ -70,7 +70,7 @@ class TestClosedKernel
   }
 
   it should "filter int-pair keys and values and count the survivors" in {
-    val filtered = DistCollection
+    val filtered = Dataset
       .ofIntPairs(Array(1, 2, 3, 2), Array(10, -5, 30, 7), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 0)
@@ -80,14 +80,14 @@ class TestClosedKernel
   }
 
   it should "sum int pairs with reduceByKey and collect a map" in {
-    val reduced = DistCollection
+    val reduced = Dataset
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 5, 7), 2)
       .reduceByKey((left: Int, right: Int) => left + right)
     assertMap(reduced.plan, "HashAggregate(Exchange(Scan))")
   }
 
   it should "sum long pairs with reduceByKey and collect a map" in {
-    val reduced = DistCollection
+    val reduced = Dataset
       .ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 5L, 7L), 2)
       .reduceByKey((left: Long, right: Long) => left + right)
     assertMap(reduced.plan, "LongHashAggregate(Exchange(Scan))")
@@ -100,14 +100,14 @@ class TestClosedKernel
   }
 
   it should "count int pairs by key and collect a map" in {
-    val counted = DistCollection
+    val counted = Dataset
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 5, 7), 2)
       .countByKey
     assertMap(counted.plan, "WideGroup(Scan)")
   }
 
   it should "count long pairs by key and collect a map" in {
-    val counted = DistCollection
+    val counted = Dataset
       .ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 5L, 7L), 2)
       .countByKey
     assertMap(counted.plan, "WideGroup(Scan)")
@@ -120,14 +120,14 @@ class TestClosedKernel
   }
 
   it should "count an int inner join" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)
-    val right = DistCollection.ofIntPairs(Array(1, 3, 2), Array(100, 300, 200), 2)
+    val left = Dataset.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)
+    val right = Dataset.ofIntPairs(Array(1, 3, 2), Array(100, 300, 200), 2)
     assertCount(left.join(right).plan, "BroadcastJoin(Scan, Scan)")
   }
 
   it should "count a long inner join" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 11L), 2)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L, 2L), Array(100L, 300L, 200L), 2)
+    val left = Dataset.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 11L), 2)
+    val right = Dataset.ofLongPairs(Array(1L, 3L, 2L), Array(100L, 300L, 200L), 2)
     assertCount(left.join(right).plan, "LongBroadcastJoin(Scan, Scan)")
   }
 
@@ -138,14 +138,14 @@ class TestClosedKernel
   }
 
   it should "sort int pairs by key and keep row order" in {
-    val sorted = DistCollection
+    val sorted = Dataset
       .ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)
       .sortByIntKey
     assertSequence(sorted.plan, "SortByIntKey(Scan)")
   }
 
   it should "sort long pairs by key and keep row order" in {
-    val sorted = DistCollection
+    val sorted = Dataset
       .ofLongPairs(Array(3L, 1L, 2L, 1L), Array(30L, 10L, 20L, 11L), 2)
       .sortByLongKey
     assertSequence(sorted.plan, "SortByLongKey(Scan)")
@@ -163,8 +163,8 @@ class TestClosedKernel
   private def stringPairScan(
       left: Seq[(String, Int)],
       right: Seq[(String, Int)],
-  ): DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(left), Partition(right))))
+  ): Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def lowered[A](plan: Plan[A], expectedShape: String): Seq[A] =
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(expectedShape)
@@ -192,14 +192,14 @@ class TestClosedKernel
 
   /** Row executor. Columnar execution is off, and shuffle state from `tryRun` is cleared first. */
   private def rowValues[A](plan: Plan[A]): Seq[A] =
-    rowAction(DistCollection(plan).collect().toList)
+    rowAction(Dataset(plan).collect().toList)
 
   private def rowAction[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

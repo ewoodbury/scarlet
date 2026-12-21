@@ -1,13 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
- * Join inputs for [[JoinBench]]. Each case is a [[DistCollection]] join. `expectedPairs` is the
- * pair count implied by the generator, and the bench rejects a result that disagrees with it.
- * Outer cases reuse the symmetric and duplicate generators. The row executor shuffle-hashes every
- * outer join and ignores the hint. The columnar planner follows that hint.
+ * Join inputs for [[JoinBench]]. Each case is a [[Dataset]] join. `expectedPairs` is the pair
+ * count implied by the generator, and the bench rejects a result that disagrees with it. Outer
+ * cases reuse the symmetric and duplicate generators. The row executor shuffle-hashes every outer
+ * join and ignores the hint. The columnar planner follows that hint.
  */
 @SuppressWarnings(
   Array(
@@ -233,8 +233,8 @@ private[execution] object JoinCases:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def count(spec: JoinSpec): Long =
-    val collection: DistCollection[Any] =
-      DistCollection(spec.plan.asInstanceOf[Plan[Any]])
+    val collection: Dataset[Any] =
+      Dataset(spec.plan.asInstanceOf[Plan[Any]])
     collection.count()
 
   /**
@@ -243,13 +243,13 @@ private[execution] object JoinCases:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def digest(spec: JoinSpec): JoinDigest.Digest =
-    val collection: DistCollection[Any] =
-      DistCollection(spec.plan.asInstanceOf[Plan[Any]])
+    val collection: Dataset[Any] =
+      Dataset(spec.plan.asInstanceOf[Plan[Any]])
     val rows: Iterable[Any] = collection.collect()
     if (spec.outer) then JoinDigest.fromOuter(rows)
     else JoinDigest.from(rows.asInstanceOf[Iterable[(Int, (Int, Int))]])
 
-  private def shifted(rows: Int): (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
+  private def shifted(rows: Int): (Dataset[(Int, Int)], Dataset[(Int, Int)]) =
     val left = intPairs(rows, row => row, row => row)
     val right = intPairs(rows, row => row + rows / 2, row => row)
     (left, right)
@@ -258,7 +258,7 @@ private[execution] object JoinCases:
       name: String,
       leftRows: Int,
       rightRows: Int,
-      joined: DistCollection[(Int, (Int, Int))],
+      joined: Dataset[(Int, (Int, Int))],
       expectedPairs: Long,
   ): JoinSpec =
     spec(name, leftRows, rightRows, threshold = 0L, sortMerge = false, joined.plan, expectedPairs)
@@ -295,7 +295,7 @@ private[execution] object JoinCases:
       rows: Int,
       keyOf: Int => Int,
       valueOf: Int => Int,
-  ): DistCollection[(Int, Int)] =
+  ): Dataset[(Int, Int)] =
     val keys = new Array[Int](rows)
     val values = new Array[Int](rows)
     var index = 0
@@ -304,4 +304,4 @@ private[execution] object JoinCases:
       values(index) = valueOf(index)
       index += 1
     }
-    DistCollection.ofIntPairs(keys, values, sourcePartitions)
+    Dataset.ofIntPairs(keys, values, sourcePartitions)

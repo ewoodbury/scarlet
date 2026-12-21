@@ -4,9 +4,9 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
@@ -51,7 +51,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
     withConf(estimate, batchSize = 1, fanIn = 2, shufflePartitions = 3) { dir =>
       val spilled =
-        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, EngineConfig.get)
 
       identical(spilled, memory)
       RankSplitRuns.filesWrittenForTest shouldBe 0L
@@ -62,7 +62,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
   }
 
   "spill disabled" should "match today and write no files even when the budget is zero" in {
-    val source = DistCollection.ofIntPairs(Array(4, 1, 3, 2), Array(40, 10, 30, 20), 2)
+    val source = Dataset.ofIntPairs(Array(4, 1, 3, 2), Array(40, 10, 30, 20), 2)
 
     withConf(0L, enabled = false, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -81,7 +81,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
   }
 
   "a tiny budget" should "spill a small input, keep the boundaries, and decode only the prefix" in {
-    val source = DistCollection.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
+    val source = Dataset.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
     // Two source partitions, one merge. Three files, one pass. Output widths are 1, 1, 1, 0.
     withConf(0L, batchSize = 2, fanIn = 8, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -132,7 +132,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val serial =
-        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(serial, memory)
       cells(serial.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -149,7 +149,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
       RankSplitRuns.resetForTest()
       val parallel =
-        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 3, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 3, EngineConfig.get)
 
       identical(parallel, memory)
       RankSplitRuns.filesWrittenForTest shouldBe 9L
@@ -172,7 +172,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val spilled =
-        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -213,7 +213,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val spilled =
-        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -238,7 +238,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val spilled =
-        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -255,7 +255,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
       // Two rows across five outputs leaves an empty partition between the two occupied ones.
       RankSplitRuns.resetForTest()
       val wide =
-        RankSplitRuns.sortAndSplit(gapped, partitions = 5, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(gapped, partitions = 5, parallelism = 1, EngineConfig.get)
 
       identical(wide, gappedMemory)
       wide.map(_.length) shouldBe Vector(1, 0, 1, 0, 0)
@@ -270,11 +270,11 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
     val batches = Vector(empty, empty)
     val memory = RankSplit.sortAndSplit(batches, partitions = 3, parallelism = 1)
 
-    // A negative spill budget is now rejected at ScarletConf construction; for empty input the
+    // A negative spill budget is now rejected at EngineConfig construction; for empty input the
     // rows == 0 guard takes the in-memory path at any budget, so the pinned behavior is unchanged.
     withConf(0L, batchSize = 1) { dir =>
       val spilled =
-        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       spilled.map(_.length) shouldBe Vector(0, 0, 0)
@@ -292,7 +292,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
       intPair(boxedInt(1), noInt),
       intPair(boxedInt(1), boxedInt(11)),
     )
-    val source = DistCollection(rows, 5)
+    val source = Dataset(rows, 5)
     val plan = source.sortByIntKey.plan
 
     val memoryParts = withMemory(plan, shufflePartitions = 2)
@@ -338,7 +338,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
       RankSplitRuns.armWriteFailure()
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.WriteFailed
@@ -356,7 +356,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
       RankSplitRuns.armWriteFailureAfter(5)
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.WriteFailed
@@ -374,7 +374,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
       RankSplitRuns.armPassFailure(2)
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.MergeFailed
@@ -409,7 +409,7 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
   }
 
   "a store that fails to open" should "not record a directory" in {
-    // `spillMaxFiles = 0` is now rejected at ScarletConf construction, so the query's own store
+    // `spillMaxFiles = 0` is now rejected at EngineConfig construction, so the query's own store
     // open is made to fail instead by pointing `spillDirectory` at a regular file; the query-flow
     // pins (no recorded directory, no files written) are kept. The store's `maxFiles` guard and
     // its message are pinned directly as well.
@@ -418,10 +418,10 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val blocked = dir.resolve("not-a-directory")
       val _ = Files.write(blocked, Array.empty[Byte])
-      ScarletConf.set(ScarletConf.get.copy(spillDirectory = blocked.toString))
+      EngineConfig.set(EngineConfig.get.copy(spillDirectory = blocked.toString))
       val _ = intercept[java.io.IOException] {
         val _ =
-          RankSplitRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       RankSplitRuns.lastDirectoryForTest shouldBe ""

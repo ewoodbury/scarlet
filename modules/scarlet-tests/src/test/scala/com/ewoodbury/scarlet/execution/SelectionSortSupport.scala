@@ -5,14 +5,14 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Fixture for the int selection-sort specs. */
 trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-  protected val originalConf = ScarletConf.get
+  protected val originalConf = EngineConfig.get
   protected val keys: Array[Int] = Array(1, -1, 2, 3, 4, 0, 5, 6)
   protected val values: Array[Int] = Array(10, 20, 30, 40, 50, 5, 60, 70)
   protected val kept: Seq[(Int, Int)] = Seq(2 -> 30, 3 -> 40, 4 -> 50, 5 -> 60, 6 -> 70)
@@ -21,7 +21,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 2,
@@ -35,22 +35,22 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
     RankSplitRuns.resetForTest()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()
 
-  protected def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 2)
+  protected def pairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 2)
 
-  protected def keepAll(source: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  protected def keepAll(source: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     source.filterKeys((_: Int) => true).filterValues((_: Int) => true)
 
-  protected def shape(data: DistCollection[?]): String =
+  protected def shape(data: Dataset[?]): String =
     PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   protected def assertFewerBatches(
-      sorted: DistCollection[(Int, Int)],
-      filtered: DistCollection[(Int, Int)],
-      source: DistCollection[(Int, Int)],
+      sorted: Dataset[(Int, Int)],
+      filtered: Dataset[(Int, Int)],
+      source: Dataset[(Int, Int)],
   ): Unit =
     val (compactPublishes, dense, selectedCount) = batchGap(sorted, filtered, source)
     compactPublishes should be > 0L
@@ -61,9 +61,9 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
    * differ by the compact when the sort itself consumes the survivor index.
    */
   protected def batchGap(
-      sorted: DistCollection[(Int, Int)],
-      filtered: DistCollection[(Int, Int)],
-      source: DistCollection[(Int, Int)],
+      sorted: Dataset[(Int, Int)],
+      filtered: Dataset[(Int, Int)],
+      source: Dataset[(Int, Int)],
   ): (Long, Long, Long) =
     val encode = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
@@ -81,20 +81,20 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
         RunNarrow.pairsOf(columns),
         PhysicalPlanner.shuffleWidth,
         PhysicalPlanner.parallelism,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       (mid, ColumnMetrics.batchCount)
     }
     (afterFilter - encode, dense, selectedCount)
 
-  protected def denseSorted(filtered: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
+  protected def denseSorted(filtered: Dataset[(Int, Int)]): Vector[ColumnBatch] =
     val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
     val batches = RunNarrow.pairsOf(RunColumns.interpret(op))
     RankSplitRuns.sortAndSplit(
       batches,
       PhysicalPlanner.shuffleWidth,
       PhysicalPlanner.parallelism,
-      ScarletConf.get,
+      EngineConfig.get,
     )
 
   protected def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
@@ -144,34 +144,34 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
       ColumnMetrics.batchCount
     }
 
-  protected def collect(data: DistCollection[(Int, Int)]): Seq[(Int, Int)] =
+  protected def collect(data: Dataset[(Int, Int)]): Seq[(Int, Int)] =
     ScarletRuntime.get.shuffle.clear()
     data.collect().toSeq
 
-  protected def collectAt(data: DistCollection[(Int, Int)], batch: Int): Seq[(Int, Int)] =
-    val saved = ScarletConf.get
+  protected def collectAt(data: Dataset[(Int, Int)], batch: Int): Seq[(Int, Int)] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarBatchSize = batch))
+      EngineConfig.set(saved.copy(columnarBatchSize = batch))
       collect(data)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   protected def withSpill(budget: Long)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-selection-sort")
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     RankSplitRuns.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       saved.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -181,7 +181,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
     )
     try body(dir)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       RankSplitRuns.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

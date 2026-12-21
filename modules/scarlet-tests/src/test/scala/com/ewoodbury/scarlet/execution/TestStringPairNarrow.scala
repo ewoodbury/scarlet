@@ -4,9 +4,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -30,7 +30,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(columnarExecution = true, columnarBatchSize = 3, threadPoolSize = 1),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -193,7 +193,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
   }
 
   it should "leave a two-field case class on the row path" in {
-    val labels = DistCollection(Seq(Label("red", 1), Label("blue", 2)), 1)
+    val labels = Dataset(Seq(Label("red", 1), Label("blue", 2)), 1)
 
     PhysicalPlanner.lower(labels.plan).shouldBeEmpty
   }
@@ -233,8 +233,8 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     columnar(source.filterKeys(isDecomposed)) shouldBe Seq(decomposed -> 6, decomposed -> -3)
   }
 
-  private def source: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+  private def source: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] = Seq(
     "red" -> 1,
@@ -260,42 +260,42 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
   private def valuesByKey(rows: Seq[(String, Iterable[Int])]): Map[String, Seq[Int]] =
     rows.map { case (key, values) => key -> values.toSeq }.toMap
 
-  private def pairs(rows: Seq[(String, Int)]): DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(rows))))
+  private def pairs(rows: Seq[(String, Int)]): Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(rows))))
 
-  private def batchSize: Int = ScarletConf.get.columnarBatchSize
+  private def batchSize: Int = EngineConfig.get.columnarBatchSize
 
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
+  private def columnar[A](collection: Dataset[A]): Seq[A] =
     val lowered =
       TypedActs.tryRun(collection.plan).getOrElse(fail("stayed on the row path"))
     lowered.flatMap(_.data).toList
 
-  private def stayedOnRows[A](collection: DistCollection[A]): Seq[A] =
+  private def stayedOnRows[A](collection: Dataset[A]): Seq[A] =
     ColumnMetrics.withSink(new CountingSink) {
       val rows = collection.collect().toList
       ColumnMetrics.batchCount shouldBe 0L
       rows
     }
 
-  private def layout[A](collection: DistCollection[A]): Layout =
+  private def layout[A](collection: Dataset[A]): Layout =
     PhysicalPlanner
       .partitioning(collection.plan)
       .getOrElse(fail("expected a columnar plan"))
       .layout
 
-  private def demand[A](collection: DistCollection[A]): Set[Int] =
+  private def demand[A](collection: Dataset[A]): Set[Int] =
     val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
-  private def schemas[A](collection: DistCollection[A]): Seq[IndexedSeq[LogicalType]] =
+  private def schemas[A](collection: Dataset[A]): Seq[IndexedSeq[LogicalType]] =
     batches(collection).map(_.schema)
 
-  private def width[A](collection: DistCollection[A]): Int =
+  private def width[A](collection: Dataset[A]): Int =
     val widths = batches(collection).map(_.columns.length).distinct
     widths shouldBe Seq(2)
     2
 
-  private def batches[A](collection: DistCollection[A]): Vector[ColumnBatch] =
+  private def batches[A](collection: Dataset[A]): Vector[ColumnBatch] =
     val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(RunColumns.interpret(op))
 

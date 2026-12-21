@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
@@ -43,7 +43,7 @@ class TestSqlQ20 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |and n_name = 'CANADA'
       |order by s_name""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     val inside = dayOf("1994-06-01")
     val outside = dayOf("1995-01-01")
     Map(

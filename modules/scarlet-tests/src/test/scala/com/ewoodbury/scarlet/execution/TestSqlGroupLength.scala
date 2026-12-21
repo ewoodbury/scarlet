@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -27,9 +27,9 @@ class TestSqlGroupLength extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     Vector(Cell.Int32(3), Cell.Int64(1L)),
   )
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(WideInput.strings("s", Array("a", "b", "cat"))),
         1,
       ),

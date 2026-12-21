@@ -1,5 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -172,11 +172,11 @@ object ClickBenchSlice:
   )
 
   def main(args: Array[String]): Unit =
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(2)
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = 2,
           columnarBatchSize = 8192,
@@ -193,19 +193,19 @@ object ClickBenchSlice:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
   /** Columnar lowering, then the same checksum on the row path. Empty means the slice passed. */
   def failures(): List[String] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true, spillEnabled = false))
+      EngineConfig.set(saved.copy(columnarExecution = true, spillEnabled = false))
       prove() ++ bothPaths()
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
-  def scan(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs(), partitions)
+  def scan(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs(), partitions)
 
   private[execution] def scanInputs(): Vector[WideInput] =
     Vector(
@@ -214,15 +214,15 @@ object ClickBenchSlice:
       WideInput.longs("UserID", Array.tabulate(rowCount)(index => index.toLong * 1000L + 7L)),
     )
 
-  def filtered(): DistCollection[WideRow] =
+  def filtered(): Dataset[Row] =
     scan().filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
 
   /** Query 19: `UserID = 7`. The published literal is not in this file. */
-  def matchedUser(): DistCollection[WideRow] =
+  def matchedUser(): Dataset[Row] =
     scan().filterColumn(2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int64(7L)))
 
   /** Query 10: `SearchPhrase <> ''`. A null phrase is dropped. The phrase is an extra column. */
-  def notEmptyPhrase(): DistCollection[WideRow] =
+  def notEmptyPhrase(): Dataset[Row] =
     val phrase = WideInput.nullableStrings(
       "SearchPhrase",
       Array.tabulate(rowCount) { index =>
@@ -231,19 +231,19 @@ object ClickBenchSlice:
       Array.tabulate(rowCount)(index => index % 5 != 1),
     )
     val columns = scanInputs() :+ phrase
-    DistCollection
+    Dataset
       .ofColumns(columns, partitions)
       .filterColumn(3, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
 
   /** Query 20: `URL LIKE '%google%'`. */
-  def likeUrls(): DistCollection[WideRow] =
+  def likeUrls(): Dataset[Row] =
     urls().filterColumn(3, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("%google%")))
 
   /**
    * Query 21: LIKE, then the min of that URL by phrase. The phrase is never empty. Each phrase
    * sees `agoogle` and a longer URL, so the min is not the first dictionary code.
    */
-  def likeGroups(): DistCollection[WideRow] =
+  def likeGroups(): Dataset[Row] =
     phrasesAndUrls()
       .filterColumn(4, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("%google%")))
       .filterColumn(3, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
@@ -254,7 +254,7 @@ object ClickBenchSlice:
    * is the URL, so the row also keeps that URL's max. The second min is the title. Distinct users
    * repeat inside a phrase. The published statement also limits.
    */
-  def searchGroups(): DistCollection[WideRow] =
+  def searchGroups(): Dataset[Row] =
     searchHits()
       .filterColumn(5, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("%Google%")))
       .filterColumn(4, ColumnCompare(CompareOp.Unlike, ColumnLiteral.Utf8("%.google.%")))
@@ -266,30 +266,30 @@ object ClickBenchSlice:
    * sum divided by the count. UserID repeats, so the distinct count is not the row count. The
    * published statement also limits.
    */
-  def groupedRegion(): DistCollection[WideRow] =
+  def groupedRegion(): Dataset[Row] =
     regionHits().groupSum(3, 0, 1, 2)
 
   /** Query 23: LIKE, then the long UserID standing in for EventTime, then ten rows. */
-  def likeSorted(): DistCollection[WideRow] =
+  def likeSorted(): Dataset[Row] =
     likeUrls().sortColumn(2, descending = true).limitColumns(10)
 
   /** Query 24: a string filter, then the long UserID sort, then ten rows. */
-  def filteredPhrases(): DistCollection[WideRow] =
+  def filteredPhrases(): Dataset[Row] =
     notEmptyPhrase()
       .filterColumn(3, ColumnCompare(CompareOp.Gt, ColumnLiteral.Utf8("p1")))
       .sortColumn(2, descending = true)
       .limitColumns(10)
 
   /** Query 25: non-empty phrases, sorted by the phrase, then ten rows. */
-  def sortedPhrases(): DistCollection[WideRow] =
+  def sortedPhrases(): Dataset[Row] =
     notEmptyPhrase().sortColumn(3, descending = false).limitColumns(10)
 
   /**
    * Query 26: a non-empty phrase, ordered by a repeated time, then the phrase. The published
    * statement also limits.
    */
-  def timedPhrases(): DistCollection[WideRow] =
-    DistCollection
+  def timedPhrases(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.longs(
@@ -307,34 +307,34 @@ object ClickBenchSlice:
    * Query 28: a non-empty referer, then the one host replace. The published statement also
    * averages, filters by count, orders, and limits.
    */
-  def hostReferers(): DistCollection[WideRow] =
-    DistCollection
+  def hostReferers(): Dataset[Row] =
+    Dataset
       .ofColumns(Vector(refererColumn()), partitions)
       .filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
       .compute(ColumnExpr.Host(0), "k")
 
   /** Query 27: sum of the UTF-16 length. Average and HAVING stay out. */
-  def urlLengths(): DistCollection[WideRow] =
+  def urlLengths(): Dataset[Row] =
     urls()
       .compute(ColumnExpr.Len(3), "n")
       .compute(ColumnExpr.Cast(4, ColumnKind.Int64), "n64")
 
-  def urls(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs() :+ urlColumn(), partitions)
+  def urls(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs() :+ urlColumn(), partitions)
 
   /**
    * Query 27 pin. CounterID is 62 when `index % 8` is 1, which is 512 rows, and `index % 8`
    * otherwise. 482 of those 62s have a non-empty URL.
    */
-  def countedUrls(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs() :+ urlColumn() :+ counterColumn(), partitions)
+  def countedUrls(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs() :+ urlColumn() :+ counterColumn(), partitions)
 
-  def phrasesAndUrls(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs() :+ phraseColumn("p", 4) :+ urlColumn(), partitions)
+  def phrasesAndUrls(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs() :+ phraseColumn("p", 4) :+ urlColumn(), partitions)
 
   /** Query 22 columns. UserID repeats. Phrase, URL, and title each carry their own nulls. */
-  def searchHits(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def searchHits(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -347,8 +347,8 @@ object ClickBenchSlice:
     )
 
   /** Query 9 columns. RegionID is `index % 5`. UserID repeats inside a region. */
-  def regionHits(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def regionHits(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -358,49 +358,49 @@ object ClickBenchSlice:
       partitions,
     )
 
-  def stringGroupChecksum(rows: Iterable[WideRow]): Long =
+  def stringGroupChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(stringGroupBefore).foldLeft(0L)(mixStringGroup)
 
-  def twoMinChecksum(rows: Iterable[WideRow]): Long =
+  def twoMinChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(stringGroupBefore).foldLeft(0L)(mixTwoMin)
 
-  def regionChecksum(rows: Iterable[WideRow]): Long =
+  def regionChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(regionBefore).foldLeft(0L)(mixRegion)
 
-  def userPhraseChecksum(rows: Iterable[WideRow]): Long =
+  def userPhraseChecksum(rows: Iterable[Row]): Long =
     rows.foldLeft(0L)(mixUserPhrase)
 
-  def timedPhraseChecksum(rows: Iterable[WideRow]): Long =
+  def timedPhraseChecksum(rows: Iterable[Row]): Long =
     rows.foldLeft(0L)((acc, row) => foldText(acc * 31L + longAt(row, 0), textAt(row, 1)))
 
-  def hostChecksum(rows: Iterable[WideRow]): Long =
+  def hostChecksum(rows: Iterable[Row]): Long =
     rows.foldLeft(0L)((acc, row) => foldText(acc, textAt(row, 1)))
 
-  def userChecksum(rows: Iterable[WideRow]): Long =
+  def userChecksum(rows: Iterable[Row]): Long =
     rows.foldLeft(0L)((acc, row) => acc * 31L + longAt(row, 2))
 
-  def advAsLong(): DistCollection[WideRow] =
+  def advAsLong(): Dataset[Row] =
     scan().compute(ColumnExpr.Cast(0, ColumnKind.Int64), "adv64")
 
-  def widthAsLong(): DistCollection[WideRow] =
+  def widthAsLong(): Dataset[Row] =
     scan().compute(ColumnExpr.Cast(1, ColumnKind.Int64), "width64")
 
   /**
    * Query 18: minute of `EventTime`, then a group on that column. The published statement has
    * three keys.
    */
-  def byMinute(): DistCollection[WideRow] =
+  def byMinute(): Dataset[Row] =
     events().compute(ColumnExpr.Minute(3), "minute").groupColumns(4, 4)
 
   /**
    * Query 42: `EventTime` truncated to a minute, then a group. The published statement has a date
    * filter and an offset.
    */
-  def byMinuteStart(): DistCollection[WideRow] =
+  def byMinuteStart(): Dataset[Row] =
     events().compute(ColumnExpr.TruncMinute(3), "minuteStart").groupColumns(4, 4)
 
-  def events(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def events(): Dataset[Row] =
+    Dataset.ofColumns(
       scanInputs() :+ WideInput.longs(
         "EventTime",
         Array.tabulate(rowCount)(index => index.toLong),
@@ -417,12 +417,12 @@ object ClickBenchSlice:
    * flags at 0. July keeps 233 non-empty URLs and 235 non-empty titles. July 14 and 15 keep 16
    * rows, one per minute.
    */
-  def datedHits(): DistCollection[WideRow] =
+  def datedHits(): Dataset[Row] =
     val days = Array.tabulate(rowCount)(index => 15870 + (index / 64))
     val times = Array.tabulate(rowCount) { index =>
       days(index).toLong * 86400L + (index % 64).toLong * 60L
     }
-    DistCollection.ofColumns(
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -453,51 +453,51 @@ object ClickBenchSlice:
   private def counterColumn(): WideInput =
     WideInput.ints("CounterID", Array.tabulate(rowCount)(counterId))
 
-  def longGroupChecksum(rows: Iterable[WideRow]): Long =
+  def longGroupChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(longGroupBefore).foldLeft(0L)(mixLong)
 
   /**
    * Query 35: `ResolutionWidth - 1`, then a group on that column. The key is ordinal 4. The
    * published statement groups four expressions. This slice keeps one.
    */
-  def widthMinus(): DistCollection[WideRow] =
+  def widthMinus(): Dataset[Row] =
     scan()
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one")
       .compute(ColumnExpr.Sub(1, 3), "widthMinus")
       .groupColumns(4, 4)
 
   /** Query 29: `ResolutionWidth + 11`, then a long cast. Columns land at ordinals 3, 4, and 5. */
-  def widthPlus(): DistCollection[WideRow] =
+  def widthPlus(): Dataset[Row] =
     scan()
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(11)), "eleven")
       .compute(ColumnExpr.Add(1, 3), "widthPlus")
       .compute(ColumnExpr.Cast(4, ColumnKind.Int64), "widthPlus64")
 
-  def grouped(): DistCollection[WideRow] =
+  def grouped(): Dataset[Row] =
     filtered().groupColumns(0, 0)
 
   /** Query 32 shape: two numeric keys, then count, sum, min, and max. */
-  def groupedTwo(): DistCollection[WideRow] =
+  def groupedTwo(): Dataset[Row] =
     scan().groupColumns(0, 1, 0)
 
   /** Query 12: one string key, measure AdvEngineID. */
-  def groupedPhrase(): DistCollection[WideRow] =
+  def groupedPhrase(): Dataset[Row] =
     phrases().groupColumns(3, 0)
 
   /** Query 33: the URL is the one string key. A null URL is dropped. */
-  def groupedUrl(): DistCollection[WideRow] =
+  def groupedUrl(): Dataset[Row] =
     urls().groupColumns(3, 0)
 
   /** Query 11: two string keys. */
-  def groupedPhones(): DistCollection[WideRow] =
+  def groupedPhones(): Dataset[Row] =
     phones().groupColumns(3, 4, 0)
 
   /** Query 14: an int key and a string key. Measure ResolutionWidth. */
-  def groupedIntString(): DistCollection[WideRow] =
+  def groupedIntString(): Dataset[Row] =
     tagged().groupColumns(0, 3, 1)
 
   /** Query 16: a long key and a string key. */
-  def groupedLongString(): DistCollection[WideRow] =
+  def groupedLongString(): Dataset[Row] =
     phrases().groupColumns(2, 3, 0)
 
   /**
@@ -505,28 +505,28 @@ object ClickBenchSlice:
    * groups RegionID and orders by the distinct count. This slice has no RegionID. Eight groups
    * make the limit a no-op. The checker applies the order.
    */
-  def groupedDistinct(): DistCollection[WideRow] =
+  def groupedDistinct(): Dataset[Row] =
     scan().groupDistinct(0, 1, 1)
 
-  def distinctChecksum(rows: Iterable[WideRow]): Long =
+  def distinctChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(distinctBefore).foldLeft(0L)(mixDistinct)
 
-  def phrases(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs() :+ phraseColumn("p", 4), partitions)
+  def phrases(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs() :+ phraseColumn("p", 4), partitions)
 
-  def phraseChecksum(rows: Iterable[WideRow]): Long =
+  def phraseChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortBy(row => textAt(row, 0)).foldLeft(0L)(mixPhrase)
 
-  def phoneChecksum(rows: Iterable[WideRow]): Long =
+  def phoneChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(textBefore).foldLeft(0L)(mixTexts)
 
-  def intStringChecksum(rows: Iterable[WideRow]): Long =
+  def intStringChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(intTextBefore).foldLeft(0L)(mixIntText)
 
-  def longStringChecksum(rows: Iterable[WideRow]): Long =
+  def longStringChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(longTextBefore).foldLeft(0L)(mixLongText)
 
-  private def phones(): DistCollection[WideRow] =
+  private def phones(): Dataset[Row] =
     val phone = WideInput.strings(
       "MobilePhone",
       Array.tabulate(rowCount)(index => if index % 2 == 0 then "a" else "b"),
@@ -535,10 +535,10 @@ object ClickBenchSlice:
       "MobilePhoneModel",
       Array.tabulate(rowCount)(index => "cde".charAt(index % 3).toString),
     )
-    DistCollection.ofColumns(scanInputs() :+ phone :+ model, partitions)
+    Dataset.ofColumns(scanInputs() :+ phone :+ model, partitions)
 
-  private def tagged(): DistCollection[WideRow] =
-    DistCollection.ofColumns(scanInputs() :+ phraseColumn("s", 3), partitions)
+  private def tagged(): Dataset[Row] =
+    Dataset.ofColumns(scanInputs() :+ phraseColumn("s", 3), partitions)
 
   private def urlColumn(): WideInput =
     WideInput.nullableStrings(
@@ -625,16 +625,16 @@ object ClickBenchSlice:
    * Query 15 shape: group UserID, sort that key descending, then ten rows. The published statement
    * sorts by count. Every count is 1, so this slice sorts the key.
    */
-  def topUsers(): DistCollection[WideRow] =
+  def topUsers(): Dataset[Row] =
     scan().groupColumns(2, 2).sortColumn(0, descending = true).limitColumns(10)
 
-  def topUserChecksum(rows: Iterable[WideRow]): Long =
+  def topUserChecksum(rows: Iterable[Row]): Long =
     rows.foldLeft(0L)(mixLong)
 
-  def groupedChecksum(rows: Iterable[WideRow]): Long =
+  def groupedChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(groupBefore).foldLeft(0L)(mixGroup)
 
-  def twoKeyChecksum(rows: Iterable[WideRow]): Long =
+  def twoKeyChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(twoBefore).foldLeft(0L)(mixTwo)
 
   private def prove(): List[String] =
@@ -764,16 +764,16 @@ object ClickBenchSlice:
     ((adv * 31L + count) * 31L + width)
 
   private def both(name: String, expected: Long)(query: => Long): Option[String] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = query
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = query
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     if columnar != expected then Some(s"$name columnar $columnar expected $expected")
     else if rows != expected then Some(s"$name rows $rows expected $expected")
     else None
 
-  private def counted(name: String, plan: Plan[WideRow], expected: Long): Option[String] =
+  private def counted(name: String, plan: Plan[Row], expected: Long): Option[String] =
     Executor.act(plan, QueryContext.compatibility, Executor.TypedAction.Count) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar count $value expected $expected")
@@ -781,7 +781,7 @@ object ClickBenchSlice:
 
   private def summed(
       name: String,
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       expected: Long,
   ): Option[String] =
@@ -792,7 +792,7 @@ object ClickBenchSlice:
 
   private def distinct(
       name: String,
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       expected: Long,
   ): Option[String] =
@@ -803,7 +803,7 @@ object ClickBenchSlice:
 
   private def extremum(
       name: String,
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       expected: Int,
       least: Boolean,
@@ -816,18 +816,18 @@ object ClickBenchSlice:
       case Some(value) => Some(s"$name columnar $value expected $expected")
       case None => Some(s"$name did not lower")
 
-  private def shaped(name: String, plan: Plan[WideRow], shape: String): Option[String] =
+  private def shaped(name: String, plan: Plan[Row], shape: String): Option[String] =
     PhysicalPlanner.lower(plan).map(_.shape) match
       case Some(found) if Check.same(found, shape) => None
       case Some(found) => Some(s"$name shape $found expected $shape")
       case None => Some(s"$name did not lower")
 
-  private def distinctBefore(left: WideRow, right: WideRow): Boolean =
+  private def distinctBefore(left: Row, right: Row): Boolean =
     val leftCount = longAt(left, 1)
     val rightCount = longAt(right, 1)
     leftCount > rightCount || (leftCount == rightCount && intAt(left, 0) < intAt(right, 0))
 
-  private def mixDistinct(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixDistinct(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int64(count),
@@ -841,17 +841,17 @@ object ClickBenchSlice:
     case other =>
       refuse(other.size)
 
-  private def longGroupBefore(left: WideRow, right: WideRow): Boolean =
+  private def longGroupBefore(left: Row, right: Row): Boolean =
     val leftCount = longAt(left, 1)
     val rightCount = longAt(right, 1)
     leftCount > rightCount || (leftCount == rightCount && longAt(left, 0) < longAt(right, 0))
 
-  private def groupBefore(left: WideRow, right: WideRow): Boolean =
+  private def groupBefore(left: Row, right: Row): Boolean =
     val leftCount = countOf(left)
     val rightCount = countOf(right)
     leftCount > rightCount || (leftCount == rightCount && keyOf(left) < keyOf(right))
 
-  private def mixLong(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixLong(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int64(key),
           Cell.Int64(count),
@@ -863,7 +863,7 @@ object ClickBenchSlice:
     case other =>
       refuse(other.size)
 
-  private def mixGroup(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixGroup(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int64(count),
@@ -876,12 +876,12 @@ object ClickBenchSlice:
     case other =>
       refuse(other.size)
 
-  private def twoBefore(left: WideRow, right: WideRow): Boolean =
+  private def twoBefore(left: Row, right: Row): Boolean =
     val leftKey = intAt(left, 0)
     val rightKey = intAt(right, 0)
     leftKey < rightKey || (leftKey == rightKey && intAt(left, 1) < intAt(right, 1))
 
-  private def mixTwo(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixTwo(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int32(key2),
@@ -895,7 +895,7 @@ object ClickBenchSlice:
     case other =>
       refuse(other.size)
 
-  private def mixPhrase(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixPhrase(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Utf8(key),
           Cell.Int64(count),
@@ -906,7 +906,7 @@ object ClickBenchSlice:
       finish(foldText(acc, key), count, sum, min.toLong, max.toLong)
     case other => refuse(other.size)
 
-  private def mixTexts(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixTexts(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Utf8(left),
           Cell.Utf8(right),
@@ -918,7 +918,7 @@ object ClickBenchSlice:
       finish(foldText(foldText(acc, left), right), count, sum, min.toLong, max.toLong)
     case other => refuse(other.size)
 
-  private def mixIntText(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixIntText(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Utf8(text),
@@ -930,7 +930,7 @@ object ClickBenchSlice:
       finish(foldText(acc * 31L + key.toLong, text), count, sum, min.toLong, max.toLong)
     case other => refuse(other.size)
 
-  private def mixLongText(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixLongText(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int64(key),
           Cell.Utf8(text),
@@ -948,23 +948,23 @@ object ClickBenchSlice:
   private def foldText(acc: Long, text: String): Long =
     text.foldLeft(acc)((hash, ch) => hash * 31L + ch.toLong)
 
-  private def stringGroupBefore(left: WideRow, right: WideRow): Boolean =
+  private def stringGroupBefore(left: Row, right: Row): Boolean =
     val leftCount = longAt(left, 1)
     val rightCount = longAt(right, 1)
     leftCount > rightCount ||
     (leftCount == rightCount && textAt(left, 0).compareTo(textAt(right, 0)) < 0)
 
-  private def mixStringGroup(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixStringGroup(acc: Long, row: Row): Long = cells(row) match
     case Vector(Cell.Utf8(key), Cell.Int64(count), Cell.Utf8(min), Cell.Utf8(max)) =>
       foldText(foldText(foldText(acc, key) * 31L + count, min), max)
     case other => refuse(other.size)
 
-  private def regionBefore(left: WideRow, right: WideRow): Boolean =
+  private def regionBefore(left: Row, right: Row): Boolean =
     val leftCount = longAt(left, 1)
     val rightCount = longAt(right, 1)
     leftCount > rightCount || (leftCount == rightCount && intAt(left, 0) < intAt(right, 0))
 
-  private def mixRegion(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixRegion(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int64(count),
@@ -978,7 +978,7 @@ object ClickBenchSlice:
         max.toLong) * 31L + width) * 31L + distinct
     case other => refuse(other.size)
 
-  private def mixTwoMin(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixTwoMin(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Utf8(key),
           Cell.Int64(count),
@@ -992,44 +992,44 @@ object ClickBenchSlice:
       folded * 31L + distinct
     case other => refuse(other.size)
 
-  private def mixUserPhrase(acc: Long, row: WideRow): Long =
+  private def mixUserPhrase(acc: Long, row: Row): Long =
     foldText(acc * 31L + longAt(row, 2), textAt(row, 3))
 
-  private def textBefore(left: WideRow, right: WideRow): Boolean =
+  private def textBefore(left: Row, right: Row): Boolean =
     val order = textAt(left, 0).compareTo(textAt(right, 0))
     order < 0 || (order == 0 && textAt(left, 1).compareTo(textAt(right, 1)) < 0)
 
-  private def intTextBefore(left: WideRow, right: WideRow): Boolean =
+  private def intTextBefore(left: Row, right: Row): Boolean =
     val leftKey = intAt(left, 0)
     val rightKey = intAt(right, 0)
     leftKey < rightKey || (leftKey == rightKey && textAt(left, 1).compareTo(textAt(right, 1)) < 0)
 
-  private def longTextBefore(left: WideRow, right: WideRow): Boolean =
+  private def longTextBefore(left: Row, right: Row): Boolean =
     val leftKey = longAt(left, 0)
     val rightKey = longAt(right, 0)
     leftKey < rightKey || (leftKey == rightKey && textAt(left, 1).compareTo(textAt(right, 1)) < 0)
 
-  private def textAt(row: WideRow, ordinal: Int): String = Check.at(cells(row), ordinal) match
+  private def textAt(row: Row, ordinal: Int): String = Check.at(cells(row), ordinal) match
     case Cell.Utf8(value) => value
     case _ => refuse(cells(row).size)
 
-  private def longAt(row: WideRow, ordinal: Int): Long = Check.at(cells(row), ordinal) match
+  private def longAt(row: Row, ordinal: Int): Long = Check.at(cells(row), ordinal) match
     case Cell.Int64(value) => value
     case _ => refuse(cells(row).size)
 
-  private def intAt(row: WideRow, ordinal: Int): Int = Check.at(cells(row), ordinal) match
+  private def intAt(row: Row, ordinal: Int): Int = Check.at(cells(row), ordinal) match
     case Cell.Int32(value) => value
     case _ => refuse(cells(row).size)
 
-  private def keyOf(row: WideRow): Int = cells(row) match
+  private def keyOf(row: Row): Int = cells(row) match
     case Vector(Cell.Int32(key), _, _, _, _) => key
     case other => refuse(other.size)
 
-  private def countOf(row: WideRow): Long = cells(row) match
+  private def countOf(row: Row): Long = cells(row) match
     case Vector(_, Cell.Int64(count), _, _, _) => count
     case other => refuse(other.size)
 
-  private def cells(row: WideRow): Vector[Cell] = row.cells
+  private def cells(row: Row): Vector[Cell] = row.cells
 
   private def refuse(width: Int): Nothing =
     throw new IllegalArgumentException(s"group row has $width cells")

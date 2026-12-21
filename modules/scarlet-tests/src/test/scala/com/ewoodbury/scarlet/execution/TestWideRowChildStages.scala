@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -22,7 +22,7 @@ class TestWideRowChildStages
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = false,
         columnarBatchSize = 8192,
@@ -56,10 +56,10 @@ class TestWideRowChildStages
     checkChild(joined.coalesce(1))
   }
 
-  private def checkChild(child: DistCollection[WideRow]): Unit =
+  private def checkChild(child: Dataset[Row]): Unit =
     val grouped = child.groupColumns(0, 1)
     // sortColumn needs WideFields.known, which does not walk typed row ops.
-    val sorted = DistCollection(
+    val sorted = Dataset(
       WideRel.map(child.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
     )
     val hashed = child.hashJoinColumns(more, 0, 0)
@@ -67,7 +67,7 @@ class TestWideRowChildStages
     checksum(sorted, WideOrderRows.sort(sorted.plan), ordered = true)
     checksum(hashed, WideJoinRows.partitions(hashed.plan))
 
-  private def keepNonZero(row: WideRow, ordinal: Int): Boolean =
+  private def keepNonZero(row: Row, ordinal: Int): Boolean =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value != 0
       case Some(Cell.Int64(value)) => value != 0L
@@ -75,11 +75,11 @@ class TestWideRowChildStages
       case Some(_) => true
       case None => false
 
-  private def joined: DistCollection[WideRow] =
+  private def joined: Dataset[Row] =
     left.hashJoinColumns(right, 0, 0)
 
-  private def otherJoined: DistCollection[WideRow] =
-    DistCollection
+  private def otherJoined: Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
@@ -89,8 +89,8 @@ class TestWideRowChildStages
       )
       .hashJoinColumns(right, 0, 0)
 
-  private def left: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def left: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 1, 0, 2, 2), Array(true, true, false, true, true)),
         WideInput.nullableInts("q", Array(10, 0, 7, 4, 8), Array(true, false, true, true, true)),
@@ -98,8 +98,8 @@ class TestWideRowChildStages
       2,
     )
 
-  private def right: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def right: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),
@@ -107,8 +107,8 @@ class TestWideRowChildStages
       2,
     )
 
-  private def more: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def more: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("r", Array(9, 8))),
       2,
     )

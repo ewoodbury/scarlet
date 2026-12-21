@@ -10,22 +10,22 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.support.Check
 
 class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
-  private val fastConf = ScarletConf(
+  private val fastConf = EngineConfig(
     maxTaskRetries = 2,
     baseRetryDelayMs = 1L,
     maxRetryDelayMs = 2L,
   )
 
-  override def beforeEach(): Unit = ScarletConf.set(fastConf)
+  override def beforeEach(): Unit = EngineConfig.set(fastConf)
 
-  override def afterEach(): Unit = ScarletConf.set(ScarletConf())
+  override def afterEach(): Unit = EngineConfig.set(EngineConfig())
 
   private def flakyTask(
       failuresBeforeSuccess: Int,
@@ -67,7 +67,7 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
     attempts.get shouldEqual 3
   }
 
-  it should "honor ScarletConf changes made after runtime construction" in {
+  it should "honor EngineConfig changes made after runtime construction" in {
     // Uses the production singleton from ScarletRuntime, which was constructed before this
     // test set its configuration; proves the policy is read at submission time.
     val scheduler = ScarletRuntime.get.scheduler

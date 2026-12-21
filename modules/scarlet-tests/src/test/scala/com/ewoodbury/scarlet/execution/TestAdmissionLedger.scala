@@ -6,7 +6,7 @@ import scala.util.Using
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedJoin, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -112,7 +112,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")
     PhysicalPlanner.lower(
-      DistCollection(joined).sumJoinLeft.plan,
+      Dataset(joined).sumJoinLeft.plan,
       QueryContext.compatibility,
     ) match
       case Some(PhysicalOp.WideProject(_: PhysicalOp.WideJoin, _, _)) => succeed

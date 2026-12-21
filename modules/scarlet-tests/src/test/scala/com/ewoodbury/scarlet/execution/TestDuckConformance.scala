@@ -2,10 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A small DuckDB oracle on SQL Scarlet already claims. Tables stay tiny so the suite is part of
@@ -501,7 +501,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def agree(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       dates: Set[String],
   ): Unit =
     val fromScarlet = scarlet(sql, tables).map(_.cells)
@@ -510,31 +510,31 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       sameRows(fromScarlet, fromDuck) shouldBe true
     }
 
-  private def agree(sql: String, tables: Map[String, DistCollection[WideRow]]): Unit =
+  private def agree(sql: String, tables: Map[String, Dataset[Row]]): Unit =
     agree(sql, tables, Set.empty[String])
 
   private def scarlet(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): List[WideRow] =
+      tables: Map[String, Dataset[Row]],
+  ): List[Row] =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) => rows.collect().toList
-      case SqlResult.Value(result, _) =>
-        List(WideRow(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Int64(result))))
+      case QueryResult.Rows(rows) => rows.collect().toList
+      case QueryResult.Value(result, _) =>
+        List(Row(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Int64(result))))
 
-  private def calendar: Map[String, DistCollection[WideRow]] =
+  private def calendar: Map[String, Dataset[Row]] =
     val first = DateRule.parseDay("2020-01-02").getOrElse(sys.error("2020-01-02"))
     val second = DateRule.parseDay("1995-09-17").getOrElse(sys.error("1995-09-17"))
     Map(
-      "calendar" -> DistCollection.ofColumns(
+      "calendar" -> Dataset.ofColumns(
         Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(first, second))),
         1,
       ),
     )
 
-  private def sales: Map[String, DistCollection[WideRow]] =
+  private def sales: Map[String, Dataset[Row]] =
     Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
           WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
@@ -543,9 +543,9 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def measures: Map[String, DistCollection[WideRow]] =
+  private def measures: Map[String, Dataset[Row]] =
     Map(
-      "measures" -> DistCollection.ofColumns(
+      "measures" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 3)),
           WideInput.nullableInts("q", Array(10, 0, 4, 0), Array(true, false, true, false)),
@@ -554,9 +554,9 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def offer: Map[String, DistCollection[WideRow]] =
+  private def offer: Map[String, Dataset[Row]] =
     Map(
-      "offer" -> DistCollection.ofColumns(
+      "offer" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
           WideInput.ints("q", Array(10, 1, 4, 8)),
@@ -565,9 +565,9 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def supply: Map[String, DistCollection[WideRow]] =
+  private def supply: Map[String, Dataset[Row]] =
     Map(
-      "supply" -> DistCollection.ofColumns(
+      "supply" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 2)),
           WideInput.ints("p", Array(100, 5, 0)),
@@ -576,12 +576,12 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def ranked: Map[String, DistCollection[WideRow]] =
+  private def ranked: Map[String, Dataset[Row]] =
     Map(
       "ranked" -> SqlTables.priced,
     )
 
-  private def prices: Map[String, DistCollection[WideRow]] =
+  private def prices: Map[String, Dataset[Row]] =
     Map(
       "prices" -> SqlTables.nullablePrice,
     )
@@ -594,20 +594,20 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       |and l_discount between 0.06 - 0.01 and 0.06 + 0.01
       |and l_quantity < 24""".stripMargin
 
-  private def lineitem: Map[String, DistCollection[WideRow]] =
+  private def lineitem: Map[String, Dataset[Row]] =
     val inside = dayOf("1994-06-01")
     val edge = dayOf("1995-01-01")
     Map(
       "lineitem" -> SqlTables.q6(inside, edge),
     )
 
-  private def customers: Map[String, DistCollection[WideRow]] =
+  private def customers: Map[String, Dataset[Row]] =
     Map(
-      "customer" -> DistCollection.ofColumns(
+      "customer" -> Dataset.ofColumns(
         Vector(WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5, 6, 7))),
         1,
       ),
-      "orders" -> DistCollection.ofColumns(
+      "orders" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("o_orderkey", Array(10, 11, 12, 13, 14, 15, 16, 17, 18)),
           WideInput.ints("o_custkey", Array(1, 1, 1, 2, 3, 3, 4, 6, 7)),
@@ -631,9 +631,9 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def words: Map[String, DistCollection[WideRow]] =
+  private def words: Map[String, Dataset[Row]] =
     Map(
-      "words" -> DistCollection.ofColumns(
+      "words" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -646,14 +646,14 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def parts: Map[String, DistCollection[WideRow]] =
+  private def parts: Map[String, Dataset[Row]] =
     Map(
       "parts" -> SqlTables.textPair,
     )
 
-  private def ends: Map[String, DistCollection[WideRow]] =
+  private def ends: Map[String, Dataset[Row]] =
     Map(
-      "ends" -> DistCollection.ofColumns(
+      "ends" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5)),
           WideInput.nullableStrings(

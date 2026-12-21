@@ -7,7 +7,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -36,7 +36,7 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   private val u1 = UuidRule.parse(uuid1)
   private val u2 = UuidRule.parse(uuid2)
 
-  private val table = DistCollection.ofColumns(
+  private val table = Dataset.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4)),
       WideInput.nullableBinaries(
@@ -102,7 +102,7 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         Cell.Uuid(u._1, u._2),
       ),
     )
-    val back = DistCollection.ofColumns(
+    val back = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1)),
         WideInput.binaries("b", Array(BinaryBytes(Array[Byte](1, 2, 0)))),

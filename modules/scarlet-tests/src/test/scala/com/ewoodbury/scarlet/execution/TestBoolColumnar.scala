@@ -6,8 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{BoolArrays, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{BoolArrays, EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -22,7 +22,7 @@ class TestBoolColumnar
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
 
   "boolean plans" should "match the row path for a short array and an empty array" in {
     check(Array.tabulate(32)(index => (index % 3) != 0), 4)
@@ -33,12 +33,12 @@ class TestBoolColumnar
   it should "match a million-row filter count once" in {
     val rows = million
     val expected = rows.count(value => value).toLong
-    val counted = agree(DistCollection.ofBools(rows, 4).filter(value => value).count())
+    val counted = agree(Dataset.ofBools(rows, 4).filter(value => value).count())
     counted shouldBe expected
   }
 
   it should "nest each filter and keep a five-filter chain on the columnar path" in {
-    val source = DistCollection.ofBools(Array(true, false, true, false), 2)
+    val source = Dataset.ofBools(Array(true, false, true, false), 2)
     val one = source.filter(value => value)
     val two = one.filter(value => !value)
     val five = (0 until 5).foldLeft(source)((current, _) => current.filter(value => value))
@@ -54,21 +54,21 @@ class TestBoolColumnar
   }
 
   it should "keep a single element and an empty partition" in {
-    val single = DistCollection.ofBools(Array(false), 1)
+    val single = Dataset.ofBools(Array(false), 1)
     shape(single) shouldBe "Scan"
     agree(single.collect().toVector) shouldBe Vector(false)
     agree(single.count()) shouldBe 1L
     agree(single.take(1)) shouldBe List(false)
     agree(single.filter(value => value).count()) shouldBe 0L
 
-    val sparse = DistCollection.ofBools(Array(true), 3).filter(value => value)
+    val sparse = Dataset.ofBools(Array(true), 3).filter(value => value)
     agree(sparse.collect().toVector) shouldBe Vector(true)
     agree(sparse.count()) shouldBe 1L
     agree(sparse.take(2)) shouldBe List(true)
   }
 
   it should "classify an empty source from its descriptor" in {
-    val empty = DistCollection.ofBools(Array.empty[Boolean], 2)
+    val empty = Dataset.ofBools(Array.empty[Boolean], 2)
     PhysicalPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     empty.plan match
       case Plan.Source(_, descriptor) => descriptor shouldBe Plan.SourceDescriptor.Bools
@@ -81,7 +81,7 @@ class TestBoolColumnar
 
   it should "ignore later writes to the caller's array" in {
     val raw = Array(true, false, true, false)
-    val collection = DistCollection.ofBools(raw, 2)
+    val collection = Dataset.ofBools(raw, 2)
     raw(0) = false
     raw(3) = true
     collection.collect() shouldBe Seq(true, false, true, false)
@@ -100,12 +100,12 @@ class TestBoolColumnar
     val first = java.lang.Boolean.TRUE
     val second = java.lang.Boolean.FALSE
     first.getClass shouldBe classOf[java.lang.Boolean]
-    val boxed = DistCollection(Seq(first, second), 1)
+    val boxed = Dataset(Seq(first, second), 1)
     PhysicalPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(boxed.collect().toVector) shouldBe Vector(first, second)
     agree(boxed.count()) shouldBe 2L
 
-    val bools = DistCollection(Seq(true, false), 1)
+    val bools = Dataset(Seq(true, false), 1)
     PhysicalPlanner.lower(bools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(bools.filter(value => value).count()) shouldBe 1L
   }
@@ -119,7 +119,7 @@ class TestBoolColumnar
   }
 
   it should "throw when a boolean column reaches the element pipeline" in {
-    val source = DistCollection.ofBools(Array(true, false), 1).plan
+    val source = Dataset.ofBools(Array(true, false), 1).plan
     val plan = Plan.FilterOp(
       Plan.FilterOp(source, (value: Boolean) => value),
       (value: Boolean) => value,
@@ -142,7 +142,7 @@ class TestBoolColumnar
   }
 
   it should "accept filter, count, and take, and refuse map and sum" in {
-    val source = DistCollection.ofBools(Array(true, false, true), 2)
+    val source = Dataset.ofBools(Array(true, false, true), 2)
     val filtered = source.filter(value => value)
     val chained = filtered.filter(value => value)
     assertColumnar(filtered.plan)
@@ -152,7 +152,7 @@ class TestBoolColumnar
   }
 
   private def check(values: Array[Boolean], parts: Int): Unit =
-    val source = DistCollection.ofBools(values, parts)
+    val source = Dataset.ofBools(values, parts)
     val kept = source.filter(value => value)
     val dropped = source.filter(value => !value).filter(value => !value)
     val emptied = source.filter(value => value).filter(value => !value)
@@ -191,7 +191,7 @@ class TestBoolColumnar
       expected: Seq[B],
   ): Unit =
     val hits = new AtomicInteger
-    val mapped = DistCollection.ofBools(values, 2).map { value =>
+    val mapped = Dataset.ofBools(values, 2).map { value =>
       hits.incrementAndGet()
       mapper(value)
     }
@@ -211,22 +211,22 @@ class TestBoolColumnar
     mapped.count() shouldBe expected.length.toLong
     hits.get() shouldBe values.length
 
-  private def shape(collection: DistCollection[?]): String =
+  private def shape(collection: Dataset[?]): String =
     PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse(fail("boolean plan was refused"))
 
   private def million: Array[Boolean] =
     Array.tabulate(1000000)(index => (index % 3) != 0)
 
   private def agree[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true))
+      EngineConfig.set(saved.copy(columnarExecution = true))
       val columnar = body
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       val rows = body
       columnar shouldBe rows
       columnar
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

@@ -4,8 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -42,7 +42,7 @@ class TestIntLongKeys
   }
 
   "present rows" should "match the row path for keys, values, filters, and a long map" in {
-    val source = DistCollection.ofIntPairs(Array(1, 2, 3, 2), Array(10, 1, 30, 8), 1)
+    val source = Dataset.ofIntPairs(Array(1, 2, 3, 2), Array(10, 1, 30, 8), 1)
     val widened = source.mapValues((value: Int) => value.toLong)
     val keyed = widened.filterKeys((key: Int) => key > 1)
     val valued = widened.filterValues((value: Long) => value > 5L)
@@ -62,7 +62,7 @@ class TestIntLongKeys
   }
 
   "filterValues" should "drop a null long, keep a null key, and call the predicate twice" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 1))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 1))
     val calls = new AtomicInteger
     val filtered =
       nullPairs.mapValues((value: Int) => value.toLong).filterValues { (value: Long) =>
@@ -129,7 +129,7 @@ class TestIntLongKeys
   }
 
   "other parents" should "stay empty" in {
-    val widened = DistCollection
+    val widened = Dataset
       .ofIntPairs(Array(1, 2), Array(10, 20), 1)
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
@@ -150,8 +150,8 @@ class TestIntLongKeys
   }
 
   /** Present pair, null value, null key. One partition, input order. */
-  private def nullPairs: DistCollection[(Int, Int)] =
-    DistCollection(
+  private def nullPairs: Dataset[(Int, Int)] =
+    Dataset(
       Seq(
         pair(intRef(1), intRef(4)),
         pair(intRef(2), absentInt),

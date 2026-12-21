@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
@@ -82,40 +82,40 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
 
   override protected def sortMergeSpillText: String = "string outer sort-merge spill"
 
-  override protected def presentPairs: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-  override protected def otherPairs: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-  override protected def rowPathLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
-  override protected def rowPathRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
-  override protected def emptyPairs: DistCollection[(String, Int)] =
+  override protected def presentPairs: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def otherPairs: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "c" -> 3), 4)
+  override protected def rowPathLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
+  override protected def rowPathRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
+  override protected def emptyPairs: Dataset[(String, Int)] =
     presentPairs.filterKeys((_: String) => false)
-  override protected def budgetRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10), 4)
-  override protected def nullValueLeft: DistCollection[(String, Int)] =
-    DistCollection(
+  override protected def budgetRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10), 4)
+  override protected def nullValueLeft: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(Partition(Seq("red" -> 1, erasedNullValue("blue")))),
       ),
     )
-  override protected def nullValueRight: DistCollection[(String, Int)] =
-    DistCollection(
+  override protected def nullValueRight: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(Partition(Seq("blue" -> 2, erasedNullValue("red")))),
       ),
     )
-  override protected def nullKeyLeft: DistCollection[(String, Int)] =
-    DistCollection(
+  override protected def nullKeyLeft: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("a" -> 1, nullKey(9), "" -> 2)),
         ),
       ),
     )
-  override protected def nullKeyRight: DistCollection[(String, Int)] =
-    DistCollection(
+  override protected def nullKeyRight: Dataset[(String, Int)] =
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("" -> 20, nullKey(8), "a" -> 10)),
@@ -124,7 +124,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
     )
 
   it should "match row path across multiple partitions with distinct dictionaries, nulls, and empty partitions" in {
-    val left = DistCollection(
+    val left = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq.empty[(String, Int)]),
@@ -134,7 +134,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
         ),
       ),
     )
-    val right = DistCollection(
+    val right = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("k3" -> 30, "onlyRight" -> 40, "" -> 50)),
@@ -150,39 +150,39 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       TypedJoin.fullOuter(left.plan, right.plan, hint),
     ).foreach { plan =>
       ran(plan) should be > 0
-      same(DistCollection(plan))
+      same(Dataset(plan))
     }
   }
 
   it should "stay deterministic across repeated and concurrent queries on the same string collection" in {
-    val left = DistCollection((0 until 500).map(i => s"k${i % 120}" -> i), 4)
-    val right = DistCollection((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
+    val left = Dataset((0 until 500).map(i => s"k${i % 120}" -> i), 4)
+    val right = Dataset((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val leftPlan = TypedJoin.leftOuter(left.plan, right.plan, hint)
     val rightPlan = TypedJoin.rightOuter(left.plan, right.plan, hint)
     val fullPlan = TypedJoin.fullOuter(left.plan, right.plan, hint)
-    same(DistCollection(leftPlan))
-    same(DistCollection(rightPlan))
-    same(DistCollection(fullPlan))
+    same(Dataset(leftPlan))
+    same(Dataset(rightPlan))
+    same(Dataset(fullPlan))
     // Narrowed key/value projections after full-batch encoding must also match.
     left.keys.collect().toList should contain theSameElementsAs row(left.keys.collect().toList)
     left.values.collect().toList should contain theSameElementsAs row(left.values.collect().toList)
     // Repeated runs return identical results.
-    val expected = DistCollection(fullPlan).collect().toList
+    val expected = Dataset(fullPlan).collect().toList
     (0 until 4).foreach { _ =>
-      DistCollection(fullPlan).collect().toList should contain theSameElementsAs expected
+      Dataset(fullPlan).collect().toList should contain theSameElementsAs expected
     }
   }
 
   it should "not return stale cached encodings for a mutable source partition" in {
     val box = new MutablePairIterable(Vector("a" -> 1, "b" -> 2))
-    val left = DistCollection(Plan.Source(Seq(Partition(box))))
-    val right = DistCollection(Seq("a" -> 10, "c" -> 30), 2)
+    val left = Dataset(Plan.Source(Seq(Partition(box))))
+    val right = Dataset(Seq("a" -> 10, "c" -> 30), 2)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val plan = TypedJoin.leftOuter(left.plan, right.plan, hint)
-    same(DistCollection(plan))
+    same(Dataset(plan))
     box.append("c" -> 3)
-    same(DistCollection(plan))
+    same(Dataset(plan))
   }
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -194,19 +194,19 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
 
   it should "match an empty string and keep each accent on its own side" in {
     accent should not be decomposed
-    val left = DistCollection(
+    val left = Dataset(
       Plan.Source(
         Seq(Partition(Seq("b" -> 1, "" -> 2, accent -> 3))),
       ),
     )
-    val right = DistCollection(
+    val right = Dataset(
       Plan.Source(
         Seq(Partition(Seq("" -> 10, "b" -> 20, decomposed -> 4))),
       ),
     )
     val plan = TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(None))
     ran(plan) should be > 0
-    same(DistCollection(plan))
+    same(Dataset(plan))
   }
 
   private def absentValue(

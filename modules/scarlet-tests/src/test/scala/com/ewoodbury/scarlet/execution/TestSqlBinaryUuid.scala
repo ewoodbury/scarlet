@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * SQL over BINARY and UUID: a canonical uuid string literal beside a uuid column folds to
@@ -18,7 +18,7 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private val uuid2 = "123e4567-e89b-12d3-a456-426614174000"
   private val uuid3 = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
-  private val events: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val events: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableBinaries(
@@ -51,7 +51,7 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val pairs: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("kk", Array(10, 20)),
       WideInput.uuids(
@@ -67,7 +67,7 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val tables: Map[String, DistCollection[WideRow]] =
+  private val tables: Map[String, Dataset[Row]] =
     Map("events" -> events, "pairs" -> pairs)
 
   "a uuid literal" should "match by equality, inequality, and IN" in {
@@ -257,10 +257,10 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def scalarValue(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Long =
     Sql.run(sql, input) match
-      case SqlResult.Value(value, _) => value
-      case SqlResult.Rows(_) => fail("expected a scalar")
+      case QueryResult.Value(value, _) => value
+      case QueryResult.Rows(_) => fail("expected a scalar")
 
 end TestSqlBinaryUuid

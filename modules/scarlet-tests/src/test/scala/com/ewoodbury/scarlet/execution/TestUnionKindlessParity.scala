@@ -4,19 +4,19 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Parity pins for the typed union before it moves onto SQL's kindless node (67). A typed union
- * stores `Rel.Union` over two `ElemScan` placeholders; SQL `UNION ALL` stores the same node kindless
- * over its wide rels. The rules of [[Optimize]] must leave the typed plan unchanged the way they
- * leave the SQL plan unchanged, both must lower to the same `PhysicalOp.Union`, and the typed rows
- * must equal the SQL twin's rows — duplicates kept, empty inputs empty on both routes. These pins
- * hold before the kind field is removed and after: the execution path is the same operator, so the
- * results, order, and partitioning cannot move.
+ * stores `Rel.Union` over two `ElemScan` placeholders; SQL `UNION ALL` stores the same node
+ * kindless over its wide rels. The rules of [[Optimize]] must leave the typed plan unchanged the
+ * way they leave the SQL plan unchanged, both must lower to the same `PhysicalOp.Union`, and the
+ * typed rows must equal the SQL twin's rows — duplicates kept, empty inputs empty on both routes.
+ * These pins hold before the kind field is removed and after: the execution path is the same
+ * operator, so the results, order, and partitioning cannot move.
  */
 class TestUnionKindlessParity
     extends AnyFlatSpec
@@ -27,7 +27,7 @@ class TestUnionKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -42,10 +42,10 @@ class TestUnionKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: DistCollection[Int] = DistCollection(Seq(1, 2, 3, 2), 2)
+  private def ints: Dataset[Int] = Dataset(Seq(1, 2, 3, 2), 2)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
 
   "the typed union" should "reach Optimize unchanged like its SQL twin" in {
     // The rules run over the typed plan the way they run over the SQL plan, and both come out
@@ -73,35 +73,36 @@ class TestUnionKindlessParity
   }
 
   it should "stay empty on both routes when both sides are empty" in {
-    val bothEmpty = DistCollection(Seq.empty[Int], 2).union(DistCollection(Seq.empty[Int], 1))
+    val bothEmpty = Dataset(Seq.empty[Int], 2).union(Dataset(Seq.empty[Int], 1))
     bothEmpty.collect() shouldBe Seq.empty[Int]
     bothEmpty.collect() shouldBe onRows(bothEmpty.collect())
   }
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[Int] =
     sqlPlan(sql)
       .collect()
       .toList
-      .map(row => row.cells.lift(0) match
-        case Some(Cell.Int32(value)) => value
-        case Some(Cell.Int64(value)) => value.toInt
-        case other => fail(s"expected a numeric cell, got $other"))
+      .map(row =>
+        row.cells.lift(0) match
+          case Some(Cell.Int32(value)) => value
+          case Some(Cell.Int64(value)) => value.toInt
+          case other => fail(s"expected a numeric cell, got $other"),
+      )
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

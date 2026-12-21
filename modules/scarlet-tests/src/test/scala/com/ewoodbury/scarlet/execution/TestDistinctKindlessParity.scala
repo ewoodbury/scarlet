@@ -4,10 +4,10 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Parity pins for the typed distinct before its kind retires (68). A typed distinct stores
@@ -29,7 +29,7 @@ class TestDistinctKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -44,10 +44,10 @@ class TestDistinctKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: DistCollection[Int] = DistCollection(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
+  private def ints: Dataset[Int] = Dataset(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 2, 3, 1, 4, 4, 4))), 3)
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 2, 3, 1, 4, 4, 4))), 3)
 
   "the typed distinct" should "reach Optimize unchanged like its SQL twin" in {
     // The rules run over the typed plan the way they run over the SQL plan, and both come out
@@ -74,33 +74,34 @@ class TestDistinctKindlessParity
   }
 
   it should "stay empty when the input is empty" in {
-    DistCollection(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
+    Dataset(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
   }
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[Int] =
     sqlPlan(sql)
       .collect()
       .toList
-      .map(row => row.cells.lift(0) match
-        case Some(Cell.Int32(value)) => value
-        case Some(Cell.Int64(value)) => value.toInt
-        case other => fail(s"expected a numeric cell, got $other"))
+      .map(row =>
+        row.cells.lift(0) match
+          case Some(Cell.Int32(value)) => value
+          case Some(Cell.Int64(value)) => value.toInt
+          case other => fail(s"expected a numeric cell, got $other"),
+      )
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -16,22 +16,22 @@ object PublishedWalk:
   enum Attempt:
     case Value(
         sql: String,
-        tables: () => Map[String, DistCollection[WideRow]],
+        tables: () => Map[String, Dataset[Row]],
         expected: () => Long,
     )
     case Ordered(
         sql: String,
-        tables: () => Map[String, DistCollection[WideRow]],
+        tables: () => Map[String, Dataset[Row]],
         expected: () => Vector[Vector[Cell]],
     )
     case Bag(
         sql: String,
-        tables: () => Map[String, DistCollection[WideRow]],
+        tables: () => Map[String, Dataset[Row]],
         expected: () => Vector[Vector[Cell]],
     )
     case Block(
         sql: String,
-        tables: () => Map[String, DistCollection[WideRow]],
+        tables: () => Map[String, Dataset[Row]],
         operator: String,
     )
 
@@ -40,24 +40,24 @@ object PublishedWalk:
   def ran: Int = entries.count(entry => !blocked(entry))
 
   def failures(): List[String] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try entries.flatMap(entry => PublishedWalkCheck.check(entry, saved)).toList
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private val parts: Int = 1
 
   private def value(id: String, note: String, sql: String)(
-      tables: => Map[String, DistCollection[WideRow]],
+      tables: => Map[String, Dataset[Row]],
       expected: => Long,
   ): Entry = Entry(id, note, Attempt.Value(sql, () => tables, () => expected))
 
   private def ordered(id: String, note: String, sql: String)(
-      tables: => Map[String, DistCollection[WideRow]],
+      tables: => Map[String, Dataset[Row]],
       expected: => Vector[Vector[Cell]],
   ): Entry = Entry(id, note, Attempt.Ordered(sql, () => tables, () => expected))
 
   private def bag(id: String, note: String, sql: String)(
-      tables: => Map[String, DistCollection[WideRow]],
+      tables: => Map[String, Dataset[Row]],
       expected: => Vector[Vector[Cell]],
   ): Entry = Entry(id, note, Attempt.Bag(sql, () => tables, () => expected))
 
@@ -1112,11 +1112,11 @@ object PublishedWalk:
   private[execution] def one(
       name: String,
       columns: WideInput*,
-  ): Map[String, DistCollection[WideRow]] =
+  ): Map[String, Dataset[Row]] =
     Map(name -> scan(columns*))
 
-  private def scan(columns: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(columns.toVector, parts)
+  private def scan(columns: WideInput*): Dataset[Row] =
+    Dataset.ofColumns(columns.toVector, parts)
 
   private[execution] def ints(name: String, values: Int*): WideInput =
     WideInput.ints(name, values.toArray)

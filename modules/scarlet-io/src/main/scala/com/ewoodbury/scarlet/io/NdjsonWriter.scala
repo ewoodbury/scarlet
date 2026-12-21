@@ -4,8 +4,8 @@ import java.io.{BufferedWriter, OutputStream, OutputStreamWriter}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, Row, UuidRule}
 
 /**
  * Streaming NDJSON writer: the collection is collected in partition order and written one JSON
@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
 object NdjsonWriter:
 
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       path: Path,
   ): Unit =
     val out = Files.newOutputStream(path)
@@ -30,7 +30,7 @@ object NdjsonWriter:
 
   /** Writes and flushes; `out` stays open — the caller owns it. */
   def write(
-      collection: DistCollection[WideRow],
+      collection: Dataset[Row],
       out: OutputStream,
   ): Unit =
     val writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))

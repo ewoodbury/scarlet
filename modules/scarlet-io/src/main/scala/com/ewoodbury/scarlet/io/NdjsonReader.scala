@@ -4,15 +4,15 @@ import java.io.{BufferedReader, InputStream, InputStreamReader}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, TableSource, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, WideInput}
 
 /**
  * Streaming NDJSON reader: one JSON object per line, parsed straight into typed column arrays, no
  * dependency beyond the JDK.
  *
- *   - `read` materializes the file's rows into a `DistCollection[WideRow]`, split into the
- *     requested contiguous partitions; a projection keeps its own column order.
+ *   - `read` materializes the file's rows into a `Dataset[Row]`, split into the requested
+ *     contiguous partitions; a projection keeps its own column order.
  *   - `batches` is the larger-than-heap path: an `AutoCloseable` iterator of column chunks holding
  *     at most `chunkRows` records each.
  *
@@ -29,8 +29,12 @@ object NdjsonReader:
       schema: Vector[ColumnField],
       numPartitions: Int = 1,
       projection: Option[Vector[String]] = None,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     read(Files.newInputStream(path), schema, numPartitions, projection)
+
+  /** Like the path [[read]] for a stream: one partition and every column. Closes `in`. */
+  def read(in: InputStream, schema: Vector[ColumnField]): Dataset[Row] =
+    read(in, schema, 1, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
   def read(
@@ -38,7 +42,7 @@ object NdjsonReader:
       schema: Vector[ColumnField],
       numPartitions: Int,
       projection: Option[Vector[String]],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val plan =
       try
         require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
@@ -52,7 +56,7 @@ object NdjsonReader:
       parser: NdjsonParser,
       plan: NdjsonSchema.Plan,
       numPartitions: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     try
       Iterator
         .continually(reader.readLine())
@@ -61,7 +65,7 @@ object NdjsonReader:
         .foreach { (next, index) =>
           if next.trim.nonEmpty then parser.parse(next, index + 1)
         }
-      DistCollection.ofColumns(inputsOf(plan), numPartitions)
+      Dataset.ofColumns(inputsOf(plan), numPartitions)
     finally reader.close()
 
   def batches(

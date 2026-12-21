@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{AllColumns, LateralSubSelect, PlainSelect}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.*
 private[sql] object SqlLateral:
 
   final case class Joined(
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       rightName: String,
       rightOrdinals: Vector[Int],
       kept: Option[(String, String, Int)],
@@ -65,7 +65,7 @@ private[sql] object SqlLateral:
       key: Int,
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
-  ): (DistCollection[WideRow], Int, String, Boolean) =
+  ): (Dataset[Row], Int, String, Boolean) =
     val chosen = SqlConvert.itemsOf(plain).flatMap { item =>
       SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
         case _: AllColumns => SqlConvert.schema(frame).indices.toList

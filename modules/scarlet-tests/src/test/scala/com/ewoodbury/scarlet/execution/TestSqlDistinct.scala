@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * SQL SELECT DISTINCT of the select list lowers onto Executor through Rel.Distinct. Results match
@@ -95,23 +95,23 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def counted(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Long =
-    ScarletConf.set(base)
+    EngineConfig.set(base)
     Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val rows = result.collect()
         result.count() shouldBe rows.size.toLong
         rows.size.toLong
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(_, _) => fail("expected rows")
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "dups" -> DistCollection.ofColumns(
+      "dups" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 1, 3, 2))),
         1,
       ),
-      "pairs" -> DistCollection.ofColumns(
+      "pairs" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 1, 2)),
           WideInput.strings("name", Array("a", "b", "a", "a")),
@@ -120,17 +120,17 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
     )
 
-  private def nullable: Map[String, DistCollection[WideRow]] =
+  private def nullable: Map[String, Dataset[Row]] =
     Map(
-      "nullable_ids" -> DistCollection.ofColumns(
+      "nullable_ids" -> Dataset.ofColumns(
         Vector(WideInput.nullableInts("id", Array(1, 0, 1, 0), Array(true, false, true, false))),
         1,
       ),
     )
 
-  private def split: Map[String, DistCollection[WideRow]] =
+  private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_ids" -> DistCollection.ofColumns(
+      "split_ids" -> Dataset.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 1, 3, 2, 3))),
         2,
       ),

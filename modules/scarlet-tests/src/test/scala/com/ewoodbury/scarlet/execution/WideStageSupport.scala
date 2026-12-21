@@ -7,7 +7,7 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
@@ -15,12 +15,12 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 /** Shared helpers for wide spill and exchange tests. */
 private[execution] trait WideStageSupport extends Assertions with Matchers:
 
-  def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
+  def cellsInOrder(parts: Seq[Partition[Row]]): List[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
 
   def checksum(
-      planned: DistCollection[WideRow],
-      oracleParts: Seq[Partition[WideRow]],
+      planned: Dataset[Row],
+      oracleParts: Seq[Partition[Row]],
       ordered: Boolean = false,
   ): Unit =
     val staged = ExecutionService.get.executePartitions(planned.plan)

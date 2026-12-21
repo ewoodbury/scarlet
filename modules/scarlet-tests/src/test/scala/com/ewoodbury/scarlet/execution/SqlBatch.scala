@@ -2,16 +2,16 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ScarletConf, WideRow}
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Row}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Batch 4, two threads, spill off. Suites that vary one flag call `base.copy`. */
 trait SqlBatch extends BeforeAndAfterEach:
   this: Suite =>
 
-  protected val original: ScarletConf = ScarletConf.get
-  protected val base: ScarletConf =
+  protected val original: EngineConfig = EngineConfig.get
+  protected val base: EngineConfig =
     original.copy(
       columnarExecution = true,
       columnarBatchSize = 4,
@@ -23,10 +23,10 @@ trait SqlBatch extends BeforeAndAfterEach:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
+    EngineConfig.set(base)
 
   override def afterEach(): Unit =
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   /**
@@ -35,15 +35,15 @@ trait SqlBatch extends BeforeAndAfterEach:
    */
   protected def both(
       statement: String,
-      input: Map[String, DistCollection[WideRow]],
-  ): (List[WideRow], List[WideRow], String) =
-    def read(columnar: Boolean): (List[WideRow], String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
+      input: Map[String, Dataset[Row]],
+  ): (List[Row], List[Row], String) =
+    def read(columnar: Boolean): (List[Row], String) =
+      EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(statement, input) match
-        case SqlResult.Rows(rows) =>
+        case QueryResult.Rows(rows) =>
           val lowered = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           (rows.collect().toList, lowered)
-        case SqlResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(_, _) => fail("expected rows")
     val columnar = read(true)
     val plain = read(false)
     (columnar._1, plain._1, columnar._2)

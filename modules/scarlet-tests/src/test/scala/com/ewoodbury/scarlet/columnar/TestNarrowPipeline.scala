@@ -33,7 +33,7 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
       ),
     )
 
-  private def run(steps: Vector[Step], from: Int = 0, until: Int = rows): Vector[WideRow] =
+  private def run(steps: Vector[Step], from: Int = 0, until: Int = rows): Vector[Row] =
     val source = table
     val (fields, batch) =
       NarrowPipeline.run(source.fields, WideBatch.encode(source), steps, from, until)
@@ -47,7 +47,7 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     case Cell.Bool(value) => Some(value)
     case _ => None
 
-  private def source: Vector[WideRow] = table.rows
+  private def source: Vector[Row] = table.rows
 
   "the narrow pass" should "compute WHERE k - k / 3 * 3 <> 0 AND v >= 0 like the reference" in {
     import ColumnExpr.*
@@ -63,7 +63,7 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
       Step.Filter(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(0))),
       Step.Project(Vector((0, "k"), (7, "rem"), (9, "flag"))),
     )
-    def expected(rows: Vector[WideRow]) = rows.flatMap { row =>
+    def expected(rows: Vector[Row]) = rows.flatMap { row =>
       val k = int(row.cells(0))
       val v = int(row.cells(1))
       val rem = k.map(x => x - x / 3 * 3)

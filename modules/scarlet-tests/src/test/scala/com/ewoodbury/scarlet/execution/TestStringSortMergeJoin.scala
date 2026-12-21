@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
@@ -21,10 +21,10 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   override protected def shapePrefix: String = "String"
   override protected def triplesKind: PhysicalOp.Kind = PhysicalOp.Kind.StringTriples
 
-  override protected def emptyPairs(width: Int): DistCollection[(String, Int)] =
+  override protected def emptyPairs(width: Int): Dataset[(String, Int)] =
     presentPairs(width).filterKeys((_: String) => false)
-  override protected def presentPairs(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "b" -> 2), width)
+  override protected def presentPairs(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "b" -> 2), width)
 
   override protected def emptyCaseShapes: Seq[String] =
     Seq(
@@ -59,7 +59,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
       "a,null,null",
     )
 
-  override protected def nullKeyLeft(width: Int): DistCollection[(String, Int)] =
+  override protected def nullKeyLeft(width: Int): Dataset[(String, Int)] =
     pairs(
       Seq(
         erased("a", intRef(10)),
@@ -69,7 +69,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
       ),
       width,
     )
-  override protected def nullKeyRight(width: Int): DistCollection[(String, Int)] =
+  override protected def nullKeyRight(width: Int): Dataset[(String, Int)] =
     pairs(
       Seq(
         erased("a", intRef(100)),
@@ -86,10 +86,10 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
       pair("d", pair(intRef(40), absent)),
     )
 
-  override protected def tenTimesLeft(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
-  override protected def tenTimesRight(width: Int): DistCollection[(String, Int)] =
-    DistCollection(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
+  override protected def tenTimesLeft(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
+  override protected def tenTimesRight(width: Int): Dataset[(String, Int)] =
+    Dataset(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
   override protected def tenTimesExpected: Iterable[Product] =
     for
       leftValue <- 0 until 10
@@ -99,8 +99,8 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   it should "match an empty string and keep an accent distinct from its decomposition" in {
     accent should not be decomposed
     Seq(1, 4).foreach { width =>
-      val left = DistCollection(Seq("" -> 1, accent -> 2, decomposed -> 3), width)
-      val right = DistCollection(Seq("" -> 10, decomposed -> 20, accent -> 30), width)
+      val left = Dataset(Seq("" -> 1, accent -> 2, decomposed -> 3), width)
+      val right = Dataset(Seq("" -> 10, decomposed -> 20, accent -> 30), width)
       val expected = Seq(
         "" -> ((1, 10)),
         accent -> ((2, 30)),
@@ -110,10 +110,10 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
     }
   }
 
-  override protected def lowerLeft: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-  override protected def lowerRight: DistCollection[(String, Int)] =
-    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
+  override protected def lowerLeft: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def lowerRight: Dataset[(String, Int)] =
+    Dataset(Seq("a" -> 10, "c" -> 3), 4)
 
   override protected def agreeValues(columnar: List[Row], expected: Iterable[Product]): Unit =
     shown(columnar) should contain theSameElementsAs shown(expected)
@@ -157,7 +157,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   private def pairs(
       rows: Seq[(String, Int)],
       width: Int,
-  ): DistCollection[(String, Int)] =
+  ): Dataset[(String, Int)] =
     val bySlot = rows.zipWithIndex.groupBy((_, index) => index % width)
     val partitions = (0 until width).map { slot =>
       val entries = bySlot.getOrElse(slot, Seq.empty[((String, Int), Int)]).map { (entry, _) =>
@@ -165,7 +165,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
       }
       Partition(entries)
     }
-    DistCollection(Plan.Source(partitions))
+    Dataset(Plan.Source(partitions))
 
   private def pair[A, B](key: A, value: B): (A, B) =
     (key, value)

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * `countByKey` over a long-pair [[LongPairProject]].
@@ -204,7 +204,7 @@ private[scarlet] object ProjectedLongPairCount:
       val buckets =
         if (onCaller) then partitionHere(combined, numPartitions)
         else HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val conf = ScarletConf.get
+      val conf = EngineConfig.get
       if (buckets.exists(bucket => LongHashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => LongHashCountSpill.finish(bucket, parallelism, batchSize, conf))
       else if (onCaller) then combineHere(buckets)

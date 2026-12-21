@@ -8,8 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -157,7 +157,8 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     missingColon.getMessage should include("expected ':' after key 'id'")
     val badEscape = the[IllegalArgumentException] thrownBy read("{\"name\":\"a\\qb\"}\n", schema)
     badEscape.getMessage should include("invalid escape")
-    val badUnicode = the[IllegalArgumentException] thrownBy read("{\"name\":\"\\u00ZZ\"}\n", schema)
+    val badUnicode =
+      the[IllegalArgumentException] thrownBy read("{\"name\":\"\\u00ZZ\"}\n", schema)
     badUnicode.getMessage should include("invalid unicode escape")
     val control = the[IllegalArgumentException] thrownBy read("{\"name\":\"a\u0001b\"}\n", schema)
     control.getMessage should include("control character")
@@ -190,7 +191,8 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "read a file larger than one buffer of lines" in {
-    val rows = (1 to 5000).map(i => s"""{"id":$i,"score":$i.5,"name":"name-$i","active":${i % 2 == 0}}""")
+    val rows =
+      (1 to 5000).map(i => s"""{"id":$i,"score":$i.5,"name":"name-$i","active":${i % 2 == 0}}""")
     val text = rows.mkString("\n") + "\n"
     val rows2 = cellsOf(read(text, schema))
     rows2.size shouldBe 5000
@@ -234,13 +236,19 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "close the stream when the arguments are refused before the read starts" in {
     val stream = tracking("{\"id\":1}\n")
-    the[IllegalArgumentException] thrownBy NdjsonReader.read(stream, schema, 1, Some(Vector("missing")))
+    the[IllegalArgumentException] thrownBy NdjsonReader.read(
+      stream,
+      schema,
+      1,
+      Some(Vector("missing")),
+    )
     stream.closes.get() shouldBe 1
   }
 
   it should "refuse a decimal whose digits overflow the unscaled Long" in {
     val decimals = Vector(ColumnField("d", ColumnKind.Decimal(18, 2)))
-    val thrown = the[IllegalArgumentException] thrownBy read("{\"d\":184467440737095516.17}\n", decimals)
+    val thrown =
+      the[IllegalArgumentException] thrownBy read("{\"d\":184467440737095516.17}\n", decimals)
     thrown.getMessage should include("does not fit precision 18")
   }
 
@@ -292,7 +300,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       table: Vector[ColumnField],
       numPartitions: Int = 1,
       projection: Option[Vector[String]] = None,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     NdjsonReader.read(
       new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
       table,
@@ -300,7 +308,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       projection,
     )
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def tracking(text: String): TrackingStream =

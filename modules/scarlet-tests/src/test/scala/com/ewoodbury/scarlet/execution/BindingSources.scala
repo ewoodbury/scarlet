@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Shared pair sources and binder setup for the binding suites that plan-and-shape or binder-ask
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  */
 trait BindingSources extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  protected val originalConf: ScarletConf = ScarletConf.get
+  protected val originalConf: EngineConfig = EngineConfig.get
 
   protected val intPairs = BindingCases.intPairs
 
@@ -24,9 +24,9 @@ trait BindingSources extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
     PlanInfo.resetChooseCallsForTest()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ()

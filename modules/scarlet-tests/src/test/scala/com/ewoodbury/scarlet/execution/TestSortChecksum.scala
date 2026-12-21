@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,7 +20,7 @@ class TestSortChecksum
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -42,21 +42,21 @@ class TestSortChecksum
   }
 
   it should "match the collected sum on the row path" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val sorted = filtered(rows = 800, nullAt = -1)
     agree(sorted)
   }
 
-  private def agree(sorted: DistCollection[(Int, Int)]): Unit =
+  private def agree(sorted: Dataset[(Int, Int)]): Unit =
     val boxed = sorted.collect().map { case (key, value) => key * 31L + value }.sum
     SortChecksum.of(sorted) shouldBe boxed
 
-  private def filtered(rows: Int, nullAt: Int): DistCollection[(Int, Int)] =
+  private def filtered(rows: Int, nullAt: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row - rows / 2)
     val data =
-      if (nullAt < 0) then DistCollection.ofIntPairs(keys, values, 2)
-      else DistCollection(withNull(keys, values, nullAt), 2)
+      if (nullAt < 0) then Dataset.ofIntPairs(keys, values, 2)
+      else Dataset(withNull(keys, values, nullAt), 2)
     data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

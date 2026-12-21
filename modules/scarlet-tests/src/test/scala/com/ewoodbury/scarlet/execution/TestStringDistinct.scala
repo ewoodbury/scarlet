@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedDistinct}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedDistinct}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -30,7 +30,7 @@ class TestStringDistinct
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = 2,
@@ -91,7 +91,7 @@ class TestStringDistinct
     StringHash.hash(leftCode) shouldBe StringHash.hash(rightCode)
 
     val values = Seq(leftCode, rightCode, leftCode, rightCode, leftCode)
-    val distinct = DistCollection(values, 2).distinct()
+    val distinct = Dataset(values, 2).distinct()
     expect(distinct, values)
     val parts = stringBatches(distinct.plan)
     val home = Math.floorMod(StringHash.hash(leftCode), parts.length)
@@ -103,7 +103,7 @@ class TestStringDistinct
   }
 
   it should "return empty for empty input, including one partition and a prime width" in {
-    val emptySource = DistCollection.ofStrings(Array.empty[String], 3)
+    val emptySource = Dataset.ofStrings(Array.empty[String], 3)
     PhysicalPlanner.lower(emptySource.distinct().plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Scan))",
     )
@@ -118,7 +118,7 @@ class TestStringDistinct
 
     val values = Seq("red", "red", accent, "", absent, accent, emoji, "red")
     withWidth(1) {
-      val distinct = DistCollection(values, 1).distinct()
+      val distinct = Dataset(values, 1).distinct()
       expect(distinct, values)
       stringBatches(distinct.plan).length shouldBe 1
     }
@@ -130,7 +130,7 @@ class TestStringDistinct
   }
 
   it should "keep one null key and one empty key" in {
-    val rows = DistCollection(
+    val rows = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("" -> 1, nullKey(2), accent -> 3, "" -> 4)),
@@ -143,14 +143,14 @@ class TestStringDistinct
       "Dedupe(Exchange(Key(Scan)))",
     )
     PhysicalPlanner.partitioning(distinct.plan).map(_.layout) shouldBe Some(
-      Layout.Utf8Dict(ScarletConf.get.columnarBatchSize),
+      Layout.Utf8Dict(EngineConfig.get.columnarBatchSize),
     )
     expect(distinct, Seq("", absent, accent, emoji))
   }
 
   it should "lower a string filter then distinct" in {
     val values = Seq("red", "blue", "red", "green", "blue")
-    val distinct = DistCollection(values, 2)
+    val distinct = Dataset(values, 2)
       .filter((text: String) => !Check.same(text, "green"))
       .distinct()
     PhysicalPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
@@ -160,7 +160,7 @@ class TestStringDistinct
   }
 
   it should "refuse take because distinct is not partition-preserving" in {
-    val plan = DistCollection(Seq("a", "a", "b"), 2).distinct().plan
+    val plan = Dataset(Seq("a", "a", "b"), 2).distinct().plan
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("distinct stayed on rows"))
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
@@ -174,17 +174,17 @@ class TestStringDistinct
     val source = Plan.Source(Seq(Partition(Seq(absent, absent))))
     PhysicalPlanner.lower(source).shouldBeEmpty
     PhysicalPlanner.lower(TypedDistinct.plan[String](source)).shouldBeEmpty
-    PhysicalPlanner.lower(DistCollection(Seq(1L, 1L), 2).distinct().plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(Dataset(Seq(1L, 1L), 2).distinct().plan).map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
     PhysicalPlanner
-      .lower(DistCollection.ofBools(Array(true, true), 2).distinct().plan)
+      .lower(Dataset.ofBools(Array(true, true), 2).distinct().plan)
       .shouldBeEmpty
   }
 
-  private def strings(left: Seq[String], right: Seq[String]): DistCollection[String] =
-    DistCollection(Plan.Source(Seq(Partition(left), Partition(right))))
+  private def strings(left: Seq[String], right: Seq[String]): Dataset[String] =
+    Dataset(Plan.Source(Seq(Partition(left), Partition(right))))
 
-  private def expect(distinct: DistCollection[String], values: Seq[String]): Unit =
+  private def expect(distinct: Dataset[String], values: Seq[String]): Unit =
     val got = distinct.collect()
     got.toSet shouldBe values.toSet
     got.size shouldBe values.toSet.size
@@ -208,11 +208,11 @@ class TestStringDistinct
     !BatchCodec.isAbsent(text) && text.isEmpty
 
   private def withWidth(width: Int)(body: => Unit): Unit =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(defaultShufflePartitions = width))
+      EngineConfig.set(saved.copy(defaultShufflePartitions = width))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.javaapi
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -40,8 +40,8 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
       ColumnField("id", ColumnKind.Int32),
       ColumnField("t", ColumnKind.Time),
     )
-    val table = new JavaTable(
-      DistCollection.ofColumns(
+    val table = new Table(
+      Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.nullableTimes(
@@ -54,7 +54,7 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
       ),
       fields,
     )
-    val engine = JavaEngine.create()
+    val engine = ScarletEngine.create()
     try
       val rows = engine.collect(table)
       rows.length shouldBe 2
@@ -84,8 +84,8 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
       ColumnField("b", ColumnKind.Binary),
       ColumnField("u", ColumnKind.Uuid),
     )
-    val table = new JavaTable(
-      DistCollection.ofColumns(
+    val table = new Table(
+      Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.nullableBinaries("b", Array(bytes, BinaryBytes.empty), Array(true, false)),
@@ -100,7 +100,7 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
       ),
       fields,
     )
-    val engine = JavaEngine.create()
+    val engine = ScarletEngine.create()
     try
       val rows = engine.collect(table)
       rows.length shouldBe 2

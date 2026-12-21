@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, DistCollection}
+import com.ewoodbury.scarlet.api.{Dataset, DictionaryStringPredicate}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,22 +25,22 @@ class TestColumnarSelection
     ExecutionModuleSupport.initialize()
 
   "int filter" should "keep input order, partition count, and a columnar layout" in {
-    val filtered = DistCollection(Seq(1, 2, 3, 4, 5), 2).filter(_ % 2 == 0)
+    val filtered = Dataset(Seq(1, 2, 3, 4, 5), 2).filter(_ % 2 == 0)
     filtered.collect() shouldBe Seq(2, 4)
     partitionsOf(filtered).size shouldBe 2
     assertNarrow(filtered, 2)
   }
 
   it should "keep order when map and filter run as morsels" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val mapped = DistCollection(Seq(1, 2, 3, 4, 5), 1).map(_ * 2).filter(_ > 5)
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
+    val mapped = Dataset(Seq(1, 2, 3, 4, 5), 1).map(_ * 2).filter(_ > 5)
     mapped.collect() shouldBe Seq(6, 8, 10)
     partitionsOf(mapped).size shouldBe 1
     assertNarrow(mapped, 1)
   }
 
   it should "stay columnar and empty when every row is dropped" in {
-    val dropped = DistCollection(Seq(1, 2, 3), 3).filter(_ > 10)
+    val dropped = Dataset(Seq(1, 2, 3), 3).filter(_ > 10)
     dropped.collect() shouldBe empty
     val parts = partitionsOf(dropped)
     parts.size shouldBe 3
@@ -60,9 +60,9 @@ class TestColumnarSelection
     val info =
       PhysicalPlanner.partitioning(filtered).getOrElse(fail("empty partitions hid the ints"))
     info.distribution shouldBe Distribution.Unknown(3)
-    info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
-    DistCollection(filtered).collect() shouldBe Seq(4, 5)
-    partitionsOf(DistCollection(filtered)).map(_.data.toSeq) shouldBe Seq(
+    info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
+    Dataset(filtered).collect() shouldBe Seq(4, 5)
+    partitionsOf(Dataset(filtered)).map(_.data.toSeq) shouldBe Seq(
       Seq.empty[Int],
       Seq(4, 5),
       Seq.empty[Int],
@@ -70,49 +70,49 @@ class TestColumnarSelection
   }
 
   "int map to string" should "return the row strings" in {
-    DistCollection(Seq(1, 2, 3), 2).map(_.toString).collect() shouldBe Seq("1", "2", "3")
+    Dataset(Seq(1, 2, 3), 2).map(_.toString).collect() shouldBe Seq("1", "2", "3")
   }
 
   "string keys" should "lower groupByKey and hash reduceByKey and join" in {
-    val grouped = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).groupByKey
+    val grouped = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).groupByKey
     val found = grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     val expected =
       try
         ScarletRuntime.get.shuffle.clear()
-        ScarletConf.set(saved.copy(columnarExecution = false))
+        EngineConfig.set(saved.copy(columnarExecution = false))
         grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap
       finally
         ScarletRuntime.get.shuffle.clear()
-        ScarletConf.set(saved)
+        EngineConfig.set(saved)
     found shouldBe expected
     found shouldBe Map("a" -> Seq(1, 2), "b" -> Seq(3))
 
     val reduced =
-      DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).reduceByKey[String, Int](_ + _)
+      Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).reduceByKey[String, Int](_ + _)
     reduced.collect().toMap shouldBe Map("a" -> 3, "b" -> 3)
     val reducedInfo = infoOf(reduced).getOrElse(fail("string reduce stayed on the row path"))
-    reducedInfo.layout shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    reducedInfo.layout shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     reducedInfo.distribution shouldBe Distribution.Hash(
-      ScarletConf.get.defaultShufflePartitions,
+      EngineConfig.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Scan))",
     )
 
-    val joined = DistCollection(Seq("a" -> 1), 1).join(DistCollection(Seq("a" -> 10), 1))
+    val joined = Dataset(Seq("a" -> 1), 1).join(Dataset(Seq("a" -> 10), 1))
     joined.collect().toSeq should contain theSameElementsAs Seq("a" -> ((1, 10)))
     val joinedInfo = infoOf(joined).getOrElse(fail("string join stayed on the row path"))
-    joinedInfo.layout shouldBe Layout.StringTriple(ScarletConf.get.columnarBatchSize)
+    joinedInfo.layout shouldBe Layout.StringTriple(EngineConfig.get.columnarBatchSize)
     PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
   }
 
   "union of int maps" should "concatenate both sides columnarly" in {
-    val left = DistCollection(Seq(1, 2, 3), 2).map(_ * 2)
-    val right = DistCollection(Seq(4, 5), 1).filter(_ % 2 == 1)
+    val left = Dataset(Seq(1, 2, 3), 2).map(_ * 2)
+    val right = Dataset(Seq(4, 5), 1).filter(_ % 2 == 1)
     val united = left.union(right)
     united.collect() shouldBe Seq(2, 4, 6, 5)
     infoOf(united).map(_.numPartitions) shouldBe Some(3)
@@ -120,7 +120,7 @@ class TestColumnarSelection
   }
 
   "int reduceByKey" should "hash into the shuffle width and apply the user operator" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
     val rows = Seq(
       0 -> 1,
       0 -> 2,
@@ -130,8 +130,8 @@ class TestColumnarSelection
       Int.MinValue -> 8,
       Int.MinValue -> -3,
     )
-    val reduced = DistCollection(rows, 3).reduceByKey[Int, Int](_ + _)
-    val width = ScarletConf.get.defaultShufflePartitions
+    val reduced = Dataset(rows, 3).reduceByKey[Int, Int](_ + _)
+    val width = EngineConfig.get.defaultShufflePartitions
 
     reduced.collect().toMap shouldBe Map(
       0 -> 3,
@@ -149,13 +149,13 @@ class TestColumnarSelection
 
   it should "apply max rather than a sum" in {
     val rows = Seq(1 -> 3, 1 -> 9, 1 -> 4, 2 -> 1, 2 -> 8)
-    val reduced = DistCollection(rows, 2).reduceByKey[Int, Int](math.max)
+    val reduced = Dataset(rows, 2).reduceByKey[Int, Int](math.max)
     reduced.collect().toMap shouldBe Map(1 -> 9, 2 -> 8)
     assertHashed(reduced)
   }
 
   it should "keep a hash layout through a later filter" in {
-    val filtered = DistCollection(Seq(1 -> 1, 2 -> 2, 1 -> 3, 5 -> 1), 2)
+    val filtered = Dataset(Seq(1 -> 1, 2 -> 2, 1 -> 3, 5 -> 1), 2)
       .reduceByKey[Int, Int](_ + _)
       .filter(_._2 > 1)
     filtered.collect().toMap shouldBe Map(1 -> 4, 2 -> 2)
@@ -166,7 +166,7 @@ class TestColumnarSelection
   }
 
   "int pairs" should "filter keys and values in input order" in {
-    val pairs = DistCollection(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = Dataset(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     pairs.filterKeys[Int, Int](_ % 2 == 0).collect() shouldBe Seq(2 -> 20, 4 -> 1)
     pairs.filterValues[Int, Int](_ > 5).collect() shouldBe Seq(1 -> 10, 2 -> 20)
     pairs.filter { case (_, value) => value > 5 }.collect() shouldBe Seq(1 -> 10, 2 -> 20)
@@ -174,7 +174,7 @@ class TestColumnarSelection
   }
 
   "one filterKeys" should "index int, long, and string pairs and match the row reduce" in {
-    val ints = DistCollection.ofIntPairs(Array(1, 2, 2, 3, 4), Array(10, 4, 6, 1, 8), 1)
+    val ints = Dataset.ofIntPairs(Array(1, 2, 2, 3, 4), Array(10, 4, 6, 1, 8), 1)
     val intFiltered = ints.filterKeys[Int, Int](key => key % 2 == 0)
     // Survivors are (2, 4), (2, 6), and (4, 8).
     columnar {
@@ -185,7 +185,7 @@ class TestColumnarSelection
     intFound shouldBe Map(2 -> 10, 4 -> 8)
     intFound shouldBe row(intReduced.collect().toMap)
 
-    val longs = DistCollection.ofLongPairs(Array(1L, 2L, -5L, 8L), Array(10L, 4L, 9L, 1L), 1)
+    val longs = Dataset.ofLongPairs(Array(1L, 2L, -5L, 8L), Array(10L, 4L, 9L, 1L), 1)
     val longFiltered = longs.filterKeys[Long, Long](key => key > 0L)
     // Survivors are (1, 10), (2, 4), and (8, 1). The negative key is dropped.
     columnar {
@@ -196,7 +196,7 @@ class TestColumnarSelection
     longFound shouldBe Map(1L -> 10L, 2L -> 4L, 8L -> 1L)
     longFound shouldBe row(longReduced.collect().toMap)
 
-    val strings = DistCollection(Seq("red" -> 1, "" -> 2, "no" -> 9, "red" -> 4), 1)
+    val strings = Dataset(Seq("red" -> 1, "" -> 2, "no" -> 9, "red" -> 4), 1)
     val stringFiltered = strings.filterKeys((key: String) => !Check.same(key, "no"))
     // Survivors are ("red", 1), ("", 2), and ("red", 4). "no" is the dropped row.
     columnar {
@@ -209,7 +209,7 @@ class TestColumnarSelection
   }
 
   "pair filter count" should "count two filters, one filter, and a row filter" in {
-    val pairs = DistCollection(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = Dataset(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     val both = pairs.filterKeys[Int, Int](_ % 2 == 0).filterValues[Int, Int](_ > 5)
     val keys = pairs.filterKeys[Int, Int](_ % 2 == 0)
     val rows = pairs.filter { case (key, value) => key > value }
@@ -228,13 +228,13 @@ class TestColumnarSelection
   it should "count an empty partition as zero and keep the other partition" in {
     val source = emptyPairSource
     val filtered = TypedKeyValue.filterSlot(source, ColumnPick.Key, (key: Int) => key > 1)
-    DistCollection(filtered).count() shouldBe 1L
+    Dataset(filtered).count() shouldBe 1L
     TypedActs.tryCount(filtered) shouldBe Some(1L)
-    TypedActs.tryCount(filtered) shouldBe Some(rowLong(DistCollection(filtered).count()))
+    TypedActs.tryCount(filtered) shouldBe Some(rowLong(Dataset(filtered).count()))
   }
 
   it should "rewrite a one-column value ordinal to index 0" in {
-    val filtered = DistCollection(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
+    val filtered = Dataset(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
     val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("value filter did not lower"))
     val compiled =
       PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
@@ -348,7 +348,7 @@ class TestColumnarSelection
   }
 
   "pair filter sum" should "sum keys and values for two filters, one filter, and a row filter" in {
-    val pairs = DistCollection(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = Dataset(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     val both = pairs.filterKeys[Int, Int](_ % 2 == 0).filterValues[Int, Int](_ > 5)
     val keys = pairs.filterKeys[Int, Int](_ % 2 == 0)
     val values = pairs.filterValues[Int, Int](_ > 5)
@@ -375,12 +375,12 @@ class TestColumnarSelection
     val values = TypedKeyValue.values(filtered)
     val keys = TypedKeyValue.keys(filtered)
 
-    DistCollection(values).sum shouldBe 10L
-    DistCollection(keys).sum shouldBe 2L
+    Dataset(values).sum shouldBe 10L
+    Dataset(keys).sum shouldBe 2L
     TypedActs.trySumInt(values) shouldBe Some(10L)
     TypedActs.trySumInt(keys) shouldBe Some(2L)
-    TypedActs.trySumInt(values) shouldBe Some(rowLong(DistCollection(values).sum))
-    TypedActs.trySumInt(keys) shouldBe Some(rowLong(DistCollection(keys).sum))
+    TypedActs.trySumInt(values) shouldBe Some(rowLong(Dataset(values).sum))
+    TypedActs.trySumInt(keys) shouldBe Some(rowLong(Dataset(keys).sum))
   }
 
   it should "skip a null measure and still fail a null filter slot" in {
@@ -505,9 +505,9 @@ class TestColumnarSelection
   }
 
   "int join" should "match the pair multiset and the shuffle width" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val build = DistCollection(Seq(1 -> 10, 1 -> 11, 2 -> 20, 4 -> 40), 2)
-    val probe = DistCollection(Seq(1 -> 100, 2 -> 200, 1 -> 101, 3 -> 30), 2)
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
+    val build = Dataset(Seq(1 -> 10, 1 -> 11, 2 -> 20, 4 -> 40), 2)
+    val probe = Dataset(Seq(1 -> 100, 2 -> 200, 1 -> 101, 3 -> 30), 2)
     val joined = build.shuffleHashJoin(probe)
     val triples = joined.collect().map { case (key, (left, right)) => (key, left, right) }.toSeq
 
@@ -519,14 +519,14 @@ class TestColumnarSelection
       (2, 20, 200),
     )
     val parts = partitionsOf(joined)
-    parts.size shouldBe ScarletConf.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
     assertBuckets(parts)
     assertHashed(joined)
   }
 
   it should "filter a later join result columnarly and preserve duplicate rows" in {
-    val build = DistCollection(Seq(1 -> 10, 2 -> 20, 1 -> 10, 1 -> 11), 1)
-    val probe = DistCollection(Seq(1 -> 7, 1 -> 8, 3 -> 9), 1)
+    val build = Dataset(Seq(1 -> 10, 2 -> 20, 1 -> 10, 1 -> 11), 1)
+    val probe = Dataset(Seq(1 -> 7, 1 -> 8, 3 -> 9), 1)
     val filtered = build.shuffleHashJoin(probe).filterJoinLeft(_ == 10)
     val actual = columnar(filtered.collect()).toSeq
 
@@ -541,13 +541,13 @@ class TestColumnarSelection
     )
     columnar {
       val info = assertHashed(filtered)
-      info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
+      info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
     }
   }
 
   it should "filter each supported join column" in {
-    val build = DistCollection(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
-    val probe = DistCollection(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
+    val build = Dataset(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
+    val probe = Dataset(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
     val joined = build.shuffleHashJoin(probe)
 
     columnar(joined.filterJoinKey(_ == 1).collect()).toSeq should contain theSameElementsAs row {
@@ -563,8 +563,8 @@ class TestColumnarSelection
   }
 
   it should "keep empty and all-surviving join filters columnar" in {
-    val joined = DistCollection(Seq(1 -> 10, 2 -> 20), 1).shuffleHashJoin(
-      DistCollection(Seq(1 -> 7, 2 -> 8), 1),
+    val joined = Dataset(Seq(1 -> 10, 2 -> 20), 1).shuffleHashJoin(
+      Dataset(Seq(1 -> 7, 2 -> 8), 1),
     )
     val emptyFilter = joined.filterJoinRight(_ < 0)
     val all = joined.filterJoinKey(_ => true)
@@ -579,8 +579,8 @@ class TestColumnarSelection
   }
 
   it should "filter a general later join predicate columnarly" in {
-    val build = DistCollection(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
-    val probe = DistCollection(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
+    val build = Dataset(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
+    val probe = Dataset(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
     val filtered = build.join(probe).filter { case (_, (left, right)) => left + right > 15 }
     val actual = columnar(filtered.collect()).toSeq
 
@@ -597,9 +597,9 @@ class TestColumnarSelection
       defaultShufflePartitions = 4,
       threadPoolSize = 2,
     )
-    ScarletConf.set(conf)
-    val build = DistCollection(Seq.fill(4)(1 -> 10), 1)
-    val probe = DistCollection(Seq.fill(3)(1 -> 20), 1)
+    EngineConfig.set(conf)
+    val build = Dataset(Seq.fill(4)(1 -> 10), 1)
+    val probe = Dataset(Seq.fill(3)(1 -> 20), 1)
     val baseline = measuredJoin(build.shuffleHashJoin(probe))
     val predicateCalls = new java.util.concurrent.atomic.AtomicInteger(0)
     val filtered = build.shuffleHashJoin(probe).filterJoinKey { key =>
@@ -619,7 +619,7 @@ class TestColumnarSelection
 
   "string filter" should "keep input order, nulls, and a dictionary layout" in {
     val filtered =
-      DistCollection(texts(Some("a"), None, Some("bb"), Some("a"), Some("")), 2).filter { value =>
+      Dataset(texts(Some("a"), None, Some("bb"), Some("a"), Some("")), 2).filter { value =>
         Option(value) match
           case Some("bb") => false
           case _ => true
@@ -631,8 +631,8 @@ class TestColumnarSelection
   }
 
   it should "keep order when map and filter run as morsels" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val mapped = DistCollection(Seq("a", "bb", "ccc", "d", "ee"), 1)
+    EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
+    val mapped = Dataset(Seq("a", "bb", "ccc", "d", "ee"), 1)
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .filter(_.length > 1)
 
@@ -642,35 +642,35 @@ class TestColumnarSelection
 
   it should "select strings that start with null, and leave an all-null source on the row path" in {
     val witnessed =
-      DistCollection(texts(None, Some("a"), Some("b")), 1).filter(value => Option(value).isDefined)
+      Dataset(texts(None, Some("a"), Some("b")), 1).filter(value => Option(value).isDefined)
     witnessed.collect() shouldBe Seq("a", "b")
     assertUtf8(witnessed, 1)
 
-    val unseen = DistCollection(texts(None, None), 2).filter(_ => true)
+    val unseen = Dataset(texts(None, None), 2).filter(_ => true)
     unseen.collect() shouldBe texts(None, None)
     infoOf(unseen) shouldBe Option.empty[PartitioningInfo]
   }
 
   it should "filter string equality by dictionary code and match the scalar result" in {
     val values = texts(Some("US"), None, Some("CA"), Some("US"), Some("MX"))
-    val actual = columnar(DistCollection(values, 2).filterStringIn("US"))
+    val actual = columnar(Dataset(values, 2).filterStringIn("US"))
 
     assertUtf8(actual, 2)
-    actual.collect() shouldBe row(DistCollection(values, 2).filter(Check.same(_, "US")).collect())
+    actual.collect() shouldBe row(Dataset(values, 2).filter(Check.same(_, "US")).collect())
     actual.collect() shouldBe texts(Some("US"), Some("US"))
 
-    val missing = columnar(DistCollection(values, 2).filterStringIn("GB"))
+    val missing = columnar(Dataset(values, 2).filterStringIn("GB"))
     assertUtf8(missing, 2)
-    missing.collect() shouldBe row(DistCollection(values, 2).filter(Check.same(_, "GB")).collect())
+    missing.collect() shouldBe row(Dataset(values, 2).filter(Check.same(_, "GB")).collect())
     missing.collect() shouldBe empty
   }
 
   it should "filter a short string IN-list by dictionary code" in {
     val values = texts(Some("US"), None, Some("CA"), Some("MX"), Some("US"))
-    val actual = columnar(DistCollection(values, 2).filterStringIn("CA", "US", "GB"))
+    val actual = columnar(Dataset(values, 2).filterStringIn("CA", "US", "GB"))
     assertUtf8(actual, 2)
     val expected =
-      row(DistCollection(values, 2).filter(value => Set("CA", "US", "GB").contains(value)))
+      row(Dataset(values, 2).filter(value => Set("CA", "US", "GB").contains(value)))
 
     actual.collect() shouldBe expected.collect()
     actual.collect() shouldBe texts(Some("US"), Some("CA"), Some("US"))
@@ -678,14 +678,14 @@ class TestColumnarSelection
 
   it should "filter a dictionary predicate by its literals and keep startsWith on the scalar path" in {
     val equality = new DictionaryStringPredicate[String](Vector("US"), summon[String =:= String])
-    val recognized = columnar(DistCollection(Seq("US", "CA", "US"), 1).filter(equality))
+    val recognized = columnar(Dataset(Seq("US", "CA", "US"), 1).filter(equality))
 
     recognized.collect() shouldBe Seq("US", "US")
     assertUtf8(recognized, 1)
 
     val scalarCalls = new java.util.concurrent.atomic.AtomicInteger(0)
     val startsWith = columnar {
-      DistCollection(Seq("US", "CA", "USA"), 1).filter { value =>
+      Dataset(Seq("US", "CA", "USA"), 1).filter { value =>
         scalarCalls.incrementAndGet()
         value.startsWith("US")
       }
@@ -697,11 +697,11 @@ class TestColumnarSelection
 
   it should "match the scalar path for an empty list, a null literal, and the eight-literal boundary" in {
     val values = texts(Some("a"), None, Some("b"), Some("c"))
-    def source = DistCollection(values, 2)
+    def source = Dataset(values, 2)
     val eight = Vector("a", "b", "c", "d", "e", "f", "g", "h")
     val nine = eight :+ "i"
 
-    def same(actual: DistCollection[String], keep: String => Boolean): Unit =
+    def same(actual: Dataset[String], keep: String => Boolean): Unit =
       columnar(actual.collect()) shouldBe row(source.filter(keep).collect())
 
     // Layout is read with columnar execution enabled. `same` leaves the row path selected.
@@ -720,7 +720,7 @@ class TestColumnarSelection
   }
 
   it should "record a dictionary layout and match the row path when a map changes nulls" in {
-    val plan = DistCollection(texts(Some("a"), None, Some("bb"), Some("a")), 2).map { value =>
+    val plan = Dataset(texts(Some("a"), None, Some("bb"), Some("a")), 2).map { value =>
       Option(value) match
         case None => "n"
         case Some("bb") => text(None)
@@ -732,7 +732,7 @@ class TestColumnarSelection
   }
 
   it should "fall back when a string map does not return a string" in {
-    val mapped = DistCollection(Seq("a", "bb"), 2).map(_.length)
+    val mapped = Dataset(Seq("a", "bb"), 2).map(_.length)
 
     mapped.collect() shouldBe Seq(1, 2)
   }
@@ -745,30 +745,30 @@ class TestColumnarSelection
 
     def run[A](flag: Boolean)(body: => A): A =
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(originalConf.copy(columnarExecution = flag))
+      EngineConfig.set(originalConf.copy(columnarExecution = flag))
       body
 
-    run(true)(DistCollection(ints, 2).filter(_ % 2 == 0).collect()) shouldBe
-      run(false)(DistCollection(ints, 2).filter(_ % 2 == 0).collect())
-    run(true)(DistCollection(ints, 2).map(_ * 2).filter(_ > 5).collect()) shouldBe
-      run(false)(DistCollection(ints, 2).map(_ * 2).filter(_ > 5).collect())
-    run(true)(DistCollection(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap) shouldBe
-      run(false)(DistCollection(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap)
-    run(true)(DistCollection(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect()) shouldBe
-      run(false)(DistCollection(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect())
+    run(true)(Dataset(ints, 2).filter(_ % 2 == 0).collect()) shouldBe
+      run(false)(Dataset(ints, 2).filter(_ % 2 == 0).collect())
+    run(true)(Dataset(ints, 2).map(_ * 2).filter(_ > 5).collect()) shouldBe
+      run(false)(Dataset(ints, 2).map(_ * 2).filter(_ > 5).collect())
+    run(true)(Dataset(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap) shouldBe
+      run(false)(Dataset(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap)
+    run(true)(Dataset(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect()) shouldBe
+      run(false)(Dataset(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect())
 
     val columnarJoin = run(true) {
-      DistCollection(build, 2).join(DistCollection(probe, 2)).collect().toSeq.sorted
+      Dataset(build, 2).join(Dataset(probe, 2)).collect().toSeq.sorted
     }
     val rowJoin = run(false) {
-      DistCollection(build, 2).join(DistCollection(probe, 2)).collect().toSeq.sorted
+      Dataset(build, 2).join(Dataset(probe, 2)).collect().toSeq.sorted
     }
     columnarJoin shouldBe rowJoin
   }
 
   "columnarExecution" should "force the row path when it is false" in {
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val filtered = DistCollection(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0)
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val filtered = Dataset(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0)
     filtered.collect() shouldBe Seq(2, 4)
     infoOf(filtered) shouldBe Option.empty[PartitioningInfo]
   }
@@ -814,13 +814,13 @@ class TestColumnarSelection
     case other => fail(s"expected one int step, got $other")
 
   private def rowLong(body: => Long): Long =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       ScarletRuntime.get.shuffle.clear()
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def indexOf(plan: Plan[?]): Vector[Selected] =
@@ -829,49 +829,49 @@ class TestColumnarSelection
 
   private def columnar[A](body: => A): A =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
     body
 
   private def row[A](body: => A): A =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf.copy(columnarExecution = false))
+    EngineConfig.set(originalConf.copy(columnarExecution = false))
     body
 
-  private def partitionsOf[A](collection: DistCollection[A]): Seq[Partition[A]] =
+  private def partitionsOf[A](collection: Dataset[A]): Seq[Partition[A]] =
     ExecutionService.get.executePartitions(collection.plan)
 
-  private def infoOf[A](collection: DistCollection[A]): Option[PartitioningInfo] =
+  private def infoOf[A](collection: Dataset[A]): Option[PartitioningInfo] =
     PhysicalPlanner.partitioning(collection.plan)
 
-  private def assertUtf8[A](collection: DistCollection[A], width: Int): PartitioningInfo =
+  private def assertUtf8[A](collection: Dataset[A], width: Int): PartitioningInfo =
     val info = PartitioningInfo(
       Distribution.Unknown(width),
       OrderingTag.Unsorted,
-      Layout.Utf8Dict(ScarletConf.get.columnarBatchSize),
+      Layout.Utf8Dict(EngineConfig.get.columnarBatchSize),
     )
     infoOf(collection) shouldBe Some(info)
     info
 
-  private def assertNarrow[A](collection: DistCollection[A], width: Int): PartitioningInfo =
+  private def assertNarrow[A](collection: Dataset[A], width: Int): PartitioningInfo =
     val info = infoOf(collection).getOrElse(fail("expected a columnar plan"))
     info.distribution shouldBe Distribution.Unknown(width)
     info.ordering shouldBe OrderingTag.Unsorted
-    info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
+    info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
     info
 
-  private def assertHashed[A](collection: DistCollection[A]): PartitioningInfo =
+  private def assertHashed[A](collection: Dataset[A]): PartitioningInfo =
     val info = infoOf(collection).getOrElse(fail("expected a columnar plan"))
     info.distribution shouldBe Distribution.Hash(
-      ScarletConf.get.defaultShufflePartitions,
+      EngineConfig.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Unsorted
-    info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
+    info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
     info
 
   private final case class JoinFootprint(count: Long, batches: Long, visits: Long)
 
-  private def measuredJoin[A](collection: DistCollection[A]): JoinFootprint =
+  private def measuredJoin[A](collection: Dataset[A]): JoinFootprint =
     ScarletRuntime.get.shuffle.clear()
     ColumnMetrics.withSink(new CountingSink) {
       JoinFootprint(collection.count(), ColumnMetrics.batchCount, ColumnMetrics.visitCount)

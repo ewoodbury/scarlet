@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /** Correlated aggregates, IN, NOT IN, and NOT EXISTS through both paths. */
@@ -144,7 +144,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar shouldBe rows
     columnar
 
-  private def ids(sql: String, tables: Map[String, DistCollection[WideRow]]): Vector[Int] =
+  private def ids(sql: String, tables: Map[String, Dataset[Row]]): Vector[Int] =
     val columnar = listed(sql, tables, columnar = true)
     val rows = listed(sql, tables, columnar = false)
     columnar shouldBe rows
@@ -152,43 +152,43 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def value(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Long =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         if columnar then PhysicalPlanner.lower(plan).isEmpty shouldBe false
         result
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def listed(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[Int] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
+      case QueryResult.Rows(found) =>
         if columnar then PhysicalPlanner.lower(found.plan).isEmpty shouldBe false
         found.collect().toVector.map(intOf).sorted
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
-  private def intOf(row: WideRow): Int = row.cells.headOption match
+  private def intOf(row: Row): Int = row.cells.headOption match
     case Some(Cell.Int32(value)) => value
     case _ => throw new IllegalArgumentException("expected an int column")
 
-  private def outerIds(): DistCollection[WideRow] =
+  private def outerIds(): Dataset[Row] =
     nullableIds(Vector(Some(1), None, Some(3), Some(2)))
 
-  private def poisonIds(): DistCollection[WideRow] =
+  private def poisonIds(): Dataset[Row] =
     nullableIds(Vector(Some(1), None, Some(2), Some(2)))
 
-  private def cleanIds(): DistCollection[WideRow] =
+  private def cleanIds(): Dataset[Row] =
     nullableIds(Vector(Some(1), Some(2), Some(1), Some(2)))
 
-  private def twoKeys(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def twoKeys(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 2, 1, 2)),
         WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -196,8 +196,8 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def nullableIds(values: Vector[Option[Int]]): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def nullableIds(values: Vector[Option[Int]]): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "id",
@@ -215,8 +215,8 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar shouldBe rows
     columnar
 
-  private def nullLines(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def nullLines(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2)),
         WideInput.ints("quantity", Array(7, 3, 4, 9)),
@@ -224,8 +224,8 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       2,
     )
 
-  private def nullHist(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def nullHist(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 2, 1, 1)),
         WideInput.nullableInts(

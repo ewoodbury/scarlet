@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -18,7 +18,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   override protected def testSpillEnabled: Boolean = true
 
   "sortByIntValueDesc" should "lower a scan or a filter stack and refuse a generic sortBy" in {
-    val source = DistCollection.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)
+    val source = Dataset.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)
     val sorted = source.sortByIntValueDesc
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
     PhysicalPlanner
@@ -34,7 +34,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   it should "match sort-then-take on random pairs, including n past the end, one, and zero" in {
     val keys = Array(7, 1, 4, 9, 2, 8, 3, 5, 6, 0, 1, 4)
     val values = Array(10, 40, 10, 5, 40, 0, 7, 40, -3, 8, 11, 12)
-    val source = DistCollection.ofIntPairs(keys, values, 3)
+    val source = Dataset.ofIntPairs(keys, values, 3)
     val sorted = source.sortByIntValueDesc
     val full = rowCollect(sorted)
     Seq(0, 1, 2, 5, full.length, full.length + 4).foreach { count =>
@@ -46,7 +46,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "break an equal value by key ascending" in {
-    val source = DistCollection.ofIntPairs(
+    val source = Dataset.ofIntPairs(
       Array(5, 1, 3, 1, 4, 2),
       Array(9, 9, 9, 8, 9, 9),
       2,
@@ -66,7 +66,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       intPair(boxedInt(3), boxedInt(0)),
       intPair(boxedInt(8), boxedInt(-1)),
     )
-    val source = DistCollection(rows, 2)
+    val source = Dataset(rows, 2)
     val sorted = source.sortByIntValueDesc
     val full = rowCollect(sorted)
     collect(sorted) shouldBe full
@@ -89,7 +89,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       intPair(boxedInt(2), boxedInt(5)),
       intPair(noInt, boxedInt(0)),
     )
-    val source = DistCollection(rows, 2)
+    val source = Dataset(rows, 2)
     val sorted = source.sortByIntValueDesc
     val expected = Seq(
       (Some(1), Some(9)),
@@ -122,7 +122,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     // first batch and row 0 of the second. The three copies are listed in that order.
     val keys = Array(1, 1, 4, 1, 1, 0)
     val values = Array(9, 9, 9, 9, 7, 9)
-    val source = DistCollection.ofIntPairs(keys, values, 2)
+    val source = Dataset.ofIntPairs(keys, values, 2)
     source.plan match
       case Plan.Source(partitions, _) =>
         partitions.length shouldBe 2
@@ -143,7 +143,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   it should "order Int.MaxValue before Int.MinValue by value and the reverse by key" in {
     val keys = Array(Int.MinValue, Int.MaxValue, 0, -1, 1, 2)
     val values = Array(Int.MaxValue, Int.MaxValue, 1, 0, Int.MinValue, Int.MinValue)
-    val source = DistCollection.ofIntPairs(keys, values, 2)
+    val source = Dataset.ofIntPairs(keys, values, 2)
     val sorted = source.sortByIntValueDesc
     val expected = List(
       Int.MinValue -> Int.MaxValue,
@@ -165,7 +165,7 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   it should "agree with a local stable sort of shuffled pairs" in {
     val keys = Array.tabulate(80)(index => (index * 17) % 11)
     val values = Array.tabulate(80)(index => (index * 13) % 19 - 5)
-    val source = DistCollection.ofIntPairs(keys, values, 4)
+    val source = Dataset.ofIntPairs(keys, values, 4)
     val sorted = source.sortByIntValueDesc
     val expected = localOrder(keys, values)
     collect(sorted) shouldBe expected
@@ -173,22 +173,22 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     sorted.take(7) shouldBe expected.take(7)
     CrossEngineShapes.pairChecksum(sorted.take(7)) shouldBe
       CrossEngineShapes.pairChecksum(expected.take(7))
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       sorted.take(7) shouldBe expected.take(7)
       sorted.take(7) shouldBe rowTake(sorted, 7)
       collect(sorted).take(7) shouldBe expected.take(7)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
   it should "heap a filtered owned scan in the same order as the row path" in {
     val keys = Array(5, 1, 3, 1, 4, 2, 8, 0, 6, 2)
     val values = Array(9, 9, 9, 8, 9, 9, -1, 4, 9, 4)
-    val source = DistCollection.ofIntPairs(keys, values, 2)
+    val source = Dataset.ofIntPairs(keys, values, 2)
     val sorted = source
       .filterKeys((key: Int) => key % 3 > 0)
       .filterValues((value: Int) => value >= 0)
@@ -199,13 +199,13 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     sorted.take(full.length) shouldBe full.toList
     sorted.take(full.length + 2) shouldBe full.toList
     collect(sorted) shouldBe full
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnarBatchSize = 1))
+    val saved = EngineConfig.get
+    EngineConfig.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       sorted.take(4) shouldBe full.take(4).toList
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
@@ -216,24 +216,24 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       .map { case (_, key, value) => key -> value }
       .toList
 
-  private def collect[A](collection: DistCollection[A]): Seq[A] =
+  private def collect[A](collection: Dataset[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toSeq
 
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
+  private def rowCollect[A](collection: Dataset[A]): Seq[A] =
     rowAction(collection.collect().toSeq)
 
-  private def rowTake[A](collection: DistCollection[A], count: Int): List[A] =
+  private def rowTake[A](collection: Dataset[A], count: Int): List[A] =
     rowAction(collection.take(count))
 
   private def rowAction[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def present(pair: (Int, Int), ordinal: Int): Boolean =

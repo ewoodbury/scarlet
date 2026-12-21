@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
@@ -76,11 +76,11 @@ class TestColumnarContract
     val stringFilter = Plan.FilterOp(stringSource, (value: String) => value.nonEmpty)
     val stringMap =
       Plan.MapOp(stringSource, (value: String) => value.toUpperCase(java.util.Locale.ENGLISH))
-    val dictionaryMap = DistCollection(stringSource)
+    val dictionaryMap = Dataset(stringSource)
       .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan
-    val dictionaryFilter = DistCollection(stringSource).filterStringIn("red").plan
+    val dictionaryFilter = Dataset(stringSource).filterStringIn("red").plan
     val pairRowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._2 > 10)
     val pairKeyFilter = TypedKeyValue.filterSlot(pairSource, ColumnPick.Key, (key: Int) => key > 1)
     val pairValueFilter =
@@ -118,18 +118,18 @@ class TestColumnarContract
       reduced,
       (left: Int, right: Int) => left + right,
     )
-    val joined = DistCollection(pairSource).join(DistCollection(rightPairSource)).plan
-    val shuffleHashJoin = DistCollection(pairSource)
-      .shuffleHashJoin(DistCollection(rightPairSource))
+    val joined = Dataset(pairSource).join(Dataset(rightPairSource)).plan
+    val shuffleHashJoin = Dataset(pairSource)
+      .shuffleHashJoin(Dataset(rightPairSource))
       .plan
-    val broadcastJoin = DistCollection(pairSource)
-      .broadcastJoin(DistCollection(rightPairSource))
+    val broadcastJoin = Dataset(pairSource)
+      .broadcastJoin(Dataset(rightPairSource))
       .plan
-    val sortMergeJoin = DistCollection(pairSource)
-      .sortMergeJoin(DistCollection(rightPairSource))
+    val sortMergeJoin = Dataset(pairSource)
+      .sortMergeJoin(Dataset(rightPairSource))
       .plan
-    val joinAfterAggregate = DistCollection(reduced).join(DistCollection(rightPairSource)).plan
-    val joinedCollection = DistCollection(tripleSource)
+    val joinAfterAggregate = Dataset(reduced).join(Dataset(rightPairSource)).plan
+    val joinedCollection = Dataset(tripleSource)
     val joinKeyFilter = joinedCollection.filterJoinKey(_ > 0).plan
     val joinLeftFilter = joinedCollection.filterJoinLeft(_ > 0).plan
     val joinRightFilter = joinedCollection.filterJoinRight(_ > 0).plan
@@ -143,8 +143,8 @@ class TestColumnarContract
     )
     val layout = columnarLayout
     val stringLayout = utf8Layout
-    val stringPairLayout = Layout.StringPair(ScarletConf.get.columnarBatchSize)
-    val stringTripleLayout = Layout.StringTriple(ScarletConf.get.columnarBatchSize)
+    val stringPairLayout = Layout.StringPair(EngineConfig.get.columnarBatchSize)
+    val stringTripleLayout = Layout.StringTriple(EngineConfig.get.columnarBatchSize)
     val stringKeys = TypedKeyValue.keys(stringKeySource)
     val stringValues = TypedKeyValue.values(stringKeySource)
     val stringPairMapValues = TypedKeyValue.mapValues(stringKeySource, (value: Int) => value + 1)
@@ -401,25 +401,25 @@ class TestColumnarContract
       AcceptedCase(
         "groupByKey int",
         TypedAggregate.group(pairSource),
-        hashedInfo(Layout.GroupedInt(ScarletConf.get.columnarBatchSize)),
+        hashedInfo(Layout.GroupedInt(EngineConfig.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "keys of int groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(pairSource)),
-        narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
+        narrowInfo(EngineConfig.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       acceptedLong(
         "keys of long groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(longPairSource)),
-        narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
+        narrowInfo(EngineConfig.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
         "keys of string groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(stringKeySource)),
-        narrowInfo(ScarletConf.get.defaultShufflePartitions, stringLayout),
+        narrowInfo(EngineConfig.get.defaultShufflePartitions, stringLayout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
@@ -534,13 +534,13 @@ class TestColumnarContract
       AcceptedCase(
         "groupByKey with string keys",
         TypedAggregate.group(stringKeySource),
-        hashedInfo(Layout.GroupedString(ScarletConf.get.columnarBatchSize)),
+        hashedInfo(Layout.GroupedString(EngineConfig.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "groupByKey with long keys",
         TypedAggregate.group(longPairSource),
-        hashedInfo(Layout.GroupedLong(ScarletConf.get.columnarBatchSize)),
+        hashedInfo(Layout.GroupedLong(EngineConfig.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
@@ -557,43 +557,43 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "long inner join",
-        DistCollection(longPairSource).join(DistCollection(longPairSource)).plan,
+        Dataset(longPairSource).join(Dataset(longPairSource)).plan,
         narrowInfo(2, layout),
         Some("LongBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit shuffle-hash long join",
-        DistCollection(longPairSource).shuffleHashJoin(DistCollection(longPairSource)).plan,
+        Dataset(longPairSource).shuffleHashJoin(Dataset(longPairSource)).plan,
         hashedInfo(layout),
         Some("LongHashJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "explicit broadcast long join",
-        DistCollection(longPairSource).broadcastJoin(DistCollection(longPairSource)).plan,
+        Dataset(longPairSource).broadcastJoin(Dataset(longPairSource)).plan,
         narrowInfo(2, layout),
         Some("LongBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit sort-merge long join",
-        DistCollection(longPairSource).sortMergeJoin(DistCollection(longPairSource)).plan,
+        Dataset(longPairSource).sortMergeJoin(Dataset(longPairSource)).plan,
         hashedInfo(layout),
         Some("LongSortMergeJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "join with string keys",
-        DistCollection(stringKeySource).join(DistCollection(stringKeySource)).plan,
+        Dataset(stringKeySource).join(Dataset(stringKeySource)).plan,
         hashedInfo(stringTripleLayout),
         Some("StringHashJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "explicit broadcast string join",
-        DistCollection(stringKeySource).broadcastJoin(DistCollection(stringKeySource)).plan,
+        Dataset(stringKeySource).broadcastJoin(Dataset(stringKeySource)).plan,
         narrowInfo(1, stringTripleLayout),
         Some("StringBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit sort-merge string join",
-        DistCollection(stringKeySource).sortMergeJoin(DistCollection(stringKeySource)).plan,
+        Dataset(stringKeySource).sortMergeJoin(Dataset(stringKeySource)).plan,
         hashedInfo(stringTripleLayout),
         Some("StringSortMergeJoin(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -690,7 +690,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "right outer join",
-        DistCollection(pairSource).rightOuterJoin(DistCollection(rightPairSource)).plan,
+        Dataset(pairSource).rightOuterJoin(Dataset(rightPairSource)).plan,
         hashedInfo(layout),
         Some("HashRightOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -716,7 +716,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "full outer join",
-        DistCollection(pairSource).fullOuterJoin(DistCollection(rightPairSource)).plan,
+        Dataset(pairSource).fullOuterJoin(Dataset(rightPairSource)).plan,
         hashedInfo(layout),
         Some("HashFullOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -766,7 +766,7 @@ class TestColumnarContract
         "distinct ints",
         TypedDistinct.plan[Int](intSource),
         PartitioningInfo(
-          Distribution.Hash(ScarletConf.get.defaultShufflePartitions, List(0)),
+          Distribution.Hash(EngineConfig.get.defaultShufflePartitions, List(0)),
           OrderingTag.Unsorted,
           layout,
         ),

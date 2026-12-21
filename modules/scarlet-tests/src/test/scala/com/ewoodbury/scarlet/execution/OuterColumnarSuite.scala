@@ -7,7 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,22 +20,22 @@ abstract class OuterColumnarSuite(joinName: String)
     with Matchers
     with BeforeAndAfterEach:
 
-  protected val originalConf: ScarletConf = ScarletConf.get
+  protected val originalConf: EngineConfig = EngineConfig.get
 
-  protected def runningConf: ScarletConf = originalConf.copy(columnarExecution = true)
+  protected def runningConf: EngineConfig = originalConf.copy(columnarExecution = true)
 
-  protected def shuffledConf: ScarletConf =
+  protected def shuffledConf: EngineConfig =
     originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
 
-  protected def spillConf: ScarletConf = shuffledConf
+  protected def spillConf: EngineConfig = shuffledConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(runningConf)
+    EngineConfig.set(runningConf)
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     SortMergeRuns.resetForTest()
     ()
 

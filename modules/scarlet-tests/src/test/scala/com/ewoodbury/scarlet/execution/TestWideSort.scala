@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -20,7 +20,7 @@ class TestWideSort
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -51,7 +51,7 @@ class TestWideSort
   }
 
   "two null keys" should "keep input order after the present values" in {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(1, -1, 2, 2), Array(false, true, false, true)),
         WideInput.ints("id", Array(0, 1, 2, 3)),
@@ -104,7 +104,7 @@ class TestWideSort
   }
 
   "a string column" should "order by the characters" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(Vector(WideInput.strings("s", Array("b", "a", "b"))), 1)
       .sortColumn(0, descending = false)
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
@@ -116,7 +116,7 @@ class TestWideSort
   }
 
   "a descending string" should "keep the earlier tie" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(Vector(WideInput.strings("s", Array("b", "a", "b"))), 1)
       .sortColumn(0, descending = true)
     both(planned) shouldBe List(
@@ -127,7 +127,7 @@ class TestWideSort
   }
 
   "a null string beside an empty string" should "follow the empty string" in {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.nullableStrings("s", Array("", "a", "b"), Array(true, false, true)),
       ),
@@ -146,7 +146,7 @@ class TestWideSort
   }
 
   "a null string" should "order after the present strings and stay null" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableStrings("s", Array("b", "a", "c"), Array(true, false, true)),
@@ -162,7 +162,7 @@ class TestWideSort
   }
 
   "a second int key" should "break the tie and keep input order" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("n", Array(1, 0, 1, 0)),
@@ -181,7 +181,7 @@ class TestWideSort
   }
 
   "a descending first key" should "leave the second key ascending" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("n", Array(1, 0, 1, 0)),
@@ -199,7 +199,7 @@ class TestWideSort
   }
 
   "a long and a string" should "order the string inside one time" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.longs("t", Array(2L, 1L, 1L, 2L)),
@@ -217,7 +217,7 @@ class TestWideSort
   }
 
   "a null time and a null phrase" should "order after the present keys and stay" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.nullableLongs("t", Array(0L, 0L, 1L), Array(false, true, true)),
@@ -234,14 +234,14 @@ class TestWideSort
   }
 
   "a descending second key" should "keep a null last" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 1, 1, 0)),
         WideInput.nullableStrings("s", Array("a", "", "b", "a"), Array(false, true, true, true)),
       ),
       1,
     )
-    val planned = DistCollection(
+    val planned = Dataset(
       WideRel.map(source.plan)(rel =>
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, true)))),
       ),
@@ -256,14 +256,14 @@ class TestWideSort
   }
 
   "a null double" should "follow every present value" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.nullableDoubles("x", Array(0.0, -1.0, 0.0), Array(false, true, true)),
       ),
       1,
     )
     val ascending =
-      DistCollection(
+      Dataset(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
       )
     PhysicalPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
@@ -273,7 +273,7 @@ class TestWideSort
       Vector(Cell.Null),
     )
     val descending =
-      DistCollection(
+      Dataset(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, true))))),
       )
     both(descending) shouldBe List(
@@ -284,14 +284,14 @@ class TestWideSort
   }
 
   "a null decimal" should "follow every present value" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.nullableDecimals("v", 4, 2, Array(0L, -100L, 0L), Array(false, true, true)),
       ),
       1,
     )
     val ascending =
-      DistCollection(
+      Dataset(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
       )
     PhysicalPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
@@ -301,7 +301,7 @@ class TestWideSort
       Vector(Cell.Null),
     )
     val descending =
-      DistCollection(
+      Dataset(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, true))))),
       )
     both(descending) shouldBe List(
@@ -312,14 +312,14 @@ class TestWideSort
   }
 
   "a decimal and a string" should "break ties on the second key" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.decimals("v", 4, 2, Array(100L, 100L, 50L)),
         WideInput.strings("s", Array("b", "a", "c")),
       ),
       1,
     )
-    val planned = DistCollection(
+    val planned = Dataset(
       WideRel.map(source.plan)(rel =>
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false)))),
       ),
@@ -333,7 +333,7 @@ class TestWideSort
   }
 
   "three keys including a decimal" should "break ties on the later keys" in {
-    val source = DistCollection.ofColumns(
+    val source = Dataset.ofColumns(
       Vector(
         WideInput.decimals("v", 4, 2, Array(100L, 100L, 50L, 100L)),
         WideInput.strings("s", Array("a", "a", "c", "b")),
@@ -341,7 +341,7 @@ class TestWideSort
       ),
       1,
     )
-    val planned = DistCollection(
+    val planned = Dataset(
       WideRel.map(source.plan)(rel =>
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false), (2, true)))),
       ),
@@ -356,7 +356,7 @@ class TestWideSort
   }
 
   "a float second key" should "be refused" in {
-    val rows = DistCollection.ofColumns(
+    val rows = Dataset.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 0)),
         WideInput.doubles("x", Array(1.0, 0.0)),
@@ -373,7 +373,7 @@ class TestWideSort
   }
 
   "a string payload" should "follow the int key across partitions" in {
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("n", Array(3, 1, 4, 2)),
@@ -390,8 +390,8 @@ class TestWideSort
     )
   }
 
-  private def numbers: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def numbers: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(0, 2, -1, 0), Array(false, true, true, true)),
         WideInput.ints("id", Array(0, 1, 2, 3)),
@@ -399,8 +399,8 @@ class TestWideSort
       1,
     )
 
-  private def ties: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def ties: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 0, 1, 0)),
         WideInput.ints("id", Array(0, 1, 2, 3)),
@@ -408,8 +408,8 @@ class TestWideSort
       1,
     )
 
-  private def counts: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def counts: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 2, 2, 3)),
         WideInput.ints("m", Array(10, 10, 10, 4, 4, 7)),
@@ -417,10 +417,10 @@ class TestWideSort
       2,
     )
 
-  private def both(planned: DistCollection[WideRow]): List[Vector[Cell]] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def both(planned: Dataset[Row]): List[Vector[Cell]] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = planned.collect().toList.map(_.cells)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = planned.collect().toList.map(_.cells)
     columnar shouldBe rows
     columnar

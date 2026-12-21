@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills an inner broadcast join whose build table does not fit in its budget.
@@ -26,7 +26,7 @@ private[scarlet] object JoinSpill:
    * True when spill is on and one build table for `build` is strictly above the spill budget. An
    * empty build is false: the in-memory join allocates nothing.
    */
-  private[scarlet] def exceeds(build: Vector[ColumnBatch], conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(build: Vector[ColumnBatch], conf: EngineConfig): Boolean =
     if (!conf.spillEnabled) then false
     else
       val rows = rowCount(build)
@@ -42,7 +42,7 @@ private[scarlet] object JoinSpill:
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     if (probe.isEmpty) then Vector.empty

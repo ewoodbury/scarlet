@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
@@ -28,7 +28,7 @@ class TestCrossEnginePlans
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -119,28 +119,28 @@ class TestCrossEnginePlans
     case "filter-sort" => filterInts(intSource, filters).sortByIntKey.plan
     case other => fail(s"unknown query $other")
 
-  private def intSource: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(
+  private def intSource: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(
       Array.tabulate(rows)(index => index % 1024),
       Array.tabulate(rows)(index => index - 24),
       partitions,
     )
 
-  private def longSource: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(
+  private def longSource: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(
       Array.tabulate(rows)(index => (index % 1024).toLong),
       Array.tabulate(rows)(index => (index - 24).toLong),
       partitions,
     )
 
-  private def joinSide: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(0, 1, 2, 3), Array(1, 2, 3, 4), partitions)
+  private def joinSide: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(0, 1, 2, 3), Array(1, 2, 3, 4), partitions)
 
-  private def nullInts: DistCollection[(Int, Int)] =
-    DistCollection(Seq.tabulate(rows)(nullInt), partitions)
+  private def nullInts: Dataset[(Int, Int)] =
+    Dataset(Seq.tabulate(rows)(nullInt), partitions)
 
-  private def nullLongs: DistCollection[(Long, Long)] =
-    DistCollection(Seq.tabulate(rows)(nullLong), partitions)
+  private def nullLongs: Dataset[(Long, Long)] =
+    Dataset(Seq.tabulate(rows)(nullLong), partitions)
 
   private def nullInt(index: Int): (Int, Int) =
     val key = index % 1024
@@ -151,17 +151,17 @@ class TestCrossEnginePlans
     if (index == nullAt) then longPair(boxedLong(key), absentLong) else key -> (index + 1L)
 
   private def filterInts(
-      data: DistCollection[(Int, Int)],
+      data: Dataset[(Int, Int)],
       filters: Int = 2,
-  ): DistCollection[(Int, Int)] =
+  ): Dataset[(Int, Int)] =
     val keyed = data.filterKeys((key: Int) => key % 3 != 0)
     if (filters == 1) then keyed
     else keyed.filterValues((value: Int) => value >= 0)
 
   private def filterLongs(
-      data: DistCollection[(Long, Long)],
+      data: Dataset[(Long, Long)],
       filters: Int,
-  ): DistCollection[(Long, Long)] =
+  ): Dataset[(Long, Long)] =
     val keyed = data.filterKeys((key: Long) => key % 3 != 0)
     if (filters == 1) then keyed
     else keyed.filterValues((value: Long) => value >= 0)

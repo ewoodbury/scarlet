@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -17,7 +17,7 @@ import com.ewoodbury.scarlet.support.Check
  */
 class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
-  private val original = ScarletConf.get
+  private val original = EngineConfig.get
   private val base = original.copy(
     columnarExecution = true,
     columnarBatchSize = 4,
@@ -29,10 +29,10 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
+    EngineConfig.set(base)
 
   override def afterEach(): Unit =
-    ScarletConf.set(original)
+    EngineConfig.set(original)
     ()
 
   "wide and row" should "agree on filter, aggregate, join, sort, and distinct" in {
@@ -62,14 +62,14 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "store each scan's row count and build the smaller join side" in {
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(WideInput.ints("k", Array(1)), WideInput.ints("v", Array(10))),
       1,
     )
     val right = rights()
     val counted = Sql.run("select k from t", Map("t" -> pairs())) match
-      case SqlResult.Rows(found) => found.plan
-      case SqlResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Rows(found) => found.plan
+      case QueryResult.Value(_, _) => fail("expected rows")
     scanRows(counted) shouldBe Some(4L)
     val recorded = left.joinColumns(right, 0, 0).plan match
       case Plan.RelOp(rel, _) => joinScans(rel)
@@ -80,7 +80,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  private def scanRows(plan: Plan[WideRow]): Option[Long] = plan match
+  private def scanRows(plan: Plan[Row]): Option[Long] = plan match
     case Plan.RelOp(rel, _) => firstScan(rel)
     case _ => None
 
@@ -98,8 +98,8 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Aggregate(input, _, _, _) => firstScan(input)
     case _ => None
 
-  private def pairs(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def pairs(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 0, 2, 1), Array(true, false, true, true)),
         WideInput.ints("v", Array(10, 20, 0, 30)),
@@ -107,8 +107,8 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def rights(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def rights(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 3, 1)),
         WideInput.ints("v", Array(7, 8, 9)),
@@ -118,23 +118,23 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def agree(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       ordered: Boolean,
   ): Unit =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       val columnar = run(sql, tables, columnar = true)
       val rows = run(sql, tables, columnar = false)
       if ordered then columnar shouldBe rows
       else columnar.sorted shouldBe rows.sorted
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private def run(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Vector[String] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) => found.collect().map(Check.text).toVector
-      case SqlResult.Value(result, _) => Vector(result.toString)
+      case QueryResult.Rows(found) => found.collect().map(Check.text).toVector
+      case QueryResult.Value(result, _) => Vector(result.toString)

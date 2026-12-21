@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 
 /**
  * Shared cross-engine join generator used by the match-count and value-sum suites.
@@ -12,16 +12,16 @@ import com.ewoodbury.scarlet.api.DistCollection
  */
 trait JoinCrossSupport extends Assertions with Matchers with RowPathSupport:
 
-  protected def crossJoin(rows: Int): DistCollection[(Int, (Int, Int))] =
+  protected def crossJoin(rows: Int): Dataset[(Int, (Int, Int))] =
     val groups = 1024
     val keys = Array.tabulate(rows)(row => row % groups)
     val values = lcg(rows)
-    val left = DistCollection
+    val left = Dataset
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
     val width = 10 * groups
-    val right = DistCollection.ofIntPairs(
+    val right = Dataset.ofIntPairs(
       Array.tabulate(width)(row => row % groups),
       Array.tabulate(width)(row => row % 100),
       2,

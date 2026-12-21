@@ -6,8 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -26,8 +26,8 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     ColumnField("name", ColumnKind.Utf8),
   )
 
-  private def sample(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def sample(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2), Array(true, false)),
         WideInput.nullableStrings("name", Array("ada", "bob"), Array(true, true)),
@@ -122,7 +122,7 @@ class TestParquetErrors extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   it should "refuse a decimal whose scale disagrees" in {
-    val data = DistCollection.ofColumns(
+    val data = Dataset.ofColumns(
       Vector(WideInput.nullableDecimals("amt", 9, 2, Array(150L), Array(true))),
       1,
     )

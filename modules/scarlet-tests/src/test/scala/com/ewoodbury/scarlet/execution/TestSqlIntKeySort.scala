@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.RankSplit
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * An ascending SQL sort on the first of two int columns, with every key present, runs the typed
@@ -23,8 +23,8 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
   private val valued = Array.tabulate(rows)(row => row % 13 != 0)
   private val keyed = Array.tabulate(rows)(row => row % 17 != 0)
 
-  private def table(columns: WideInput*): Map[String, DistCollection[WideRow]] =
-    Map("t" -> DistCollection.ofColumns(columns.toVector, 3))
+  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
+    Map("t" -> Dataset.ofColumns(columns.toVector, 3))
 
   "an int-pair sort on the first column" should "keep ties in input order through the rank split" in {
     val source = table(WideInput.ints("k", keys), WideInput.ints("v", values))
@@ -78,24 +78,24 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   /** Whether the columnar sort ran the rank split. */
-  private def routed(sql: String, source: Map[String, DistCollection[WideRow]]): Boolean =
+  private def routed(sql: String, source: Map[String, Dataset[Row]]): Boolean =
     RankSplit.resetForTest()
     val _ = cells(sql, source, columnar = true)
     RankSplit.mergePassesForTest > 0
 
-  private def run(sql: String, source: Map[String, DistCollection[WideRow]]): List[Vector[Cell]] =
+  private def run(sql: String, source: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     val columnar = cells(sql, source, columnar = true)
     columnar shouldBe cells(sql, source, columnar = false)
     columnar
 
   private def cells(
       sql: String,
-      source: Map[String, DistCollection[WideRow]],
+      source: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, source) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         if columnar then PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")

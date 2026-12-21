@@ -1,9 +1,9 @@
 package com.ewoodbury.scarlet.execution
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Maps that stay off an int key sort, and the selected split. */
@@ -13,13 +13,13 @@ class TestSortAndSplit extends SelectionSortSupport:
     val twice = source
       .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
-    val longs = DistCollection
+    val longs = Dataset
       .ofLongPairs(Array(3L, 1L), Array(30L, 10L), 1)
       .map((pair: (Long, Long)) => (pair._1.toInt, pair._2.toInt))
     val strings =
-      DistCollection(Seq("b" -> 2, "a" -> 1), 1).map((pair: (String, Int)) => (pair._2, pair._2))
+      Dataset(Seq("b" -> 2, "a" -> 1), 1).map((pair: (String, Int)) => (pair._2, pair._2))
     val bad = source.map((pair: (Int, Int)) => stringKey(pair)).sortByIntKey
-    val declined = Seq[(String, DistCollection[(Int, Int)])](
+    val declined = Seq[(String, Dataset[(Int, Int)])](
       "values" -> source.mapValues((value: Int) => value + 1).sortByIntKey,
       "twice.sortByIntKey" -> twice.sortByIntKey,
       "above" -> source
@@ -222,7 +222,7 @@ class TestSortAndSplit extends SelectionSortSupport:
         selected,
         partitions = 2,
         parallelism = 2,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       identical(spilled, memory)
       RankSplitRuns.filesWrittenForTest should be > 0L
@@ -233,7 +233,7 @@ class TestSortAndSplit extends SelectionSortSupport:
         nullSelected,
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       identical(nullSpilled, nullMemory)
       val nullFlat = nullSpilled.flatMap(one => cells(one))
@@ -243,12 +243,12 @@ class TestSortAndSplit extends SelectionSortSupport:
       RankSplitRuns.filesWrittenForTest should be > 0L
     }
     RankSplitRuns.resetForTest()
-    ScarletConf.set(ScarletConf.get.copy(spillEnabled = false, spillBudgetBytes = 0L))
+    EngineConfig.set(EngineConfig.get.copy(spillEnabled = false, spillBudgetBytes = 0L))
     val stayed = RankSplitRuns.sortAndSplitSelected(
       selected,
       partitions = 2,
       parallelism = 1,
-      ScarletConf.get,
+      EngineConfig.get,
     )
     identical(stayed, memory)
     RankSplitRuns.filesWrittenForTest shouldBe 0L
@@ -273,7 +273,7 @@ class TestSortAndSplit extends SelectionSortSupport:
         selected,
         partitions = 2,
         parallelism = 2,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       identical(stayed, memory)
       RankSplitRuns.filesWrittenForTest shouldBe 0L
@@ -283,7 +283,7 @@ class TestSortAndSplit extends SelectionSortSupport:
         nullSelected,
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       identical(nullStayed, nullMemory)
       RankSplitRuns.filesWrittenForTest shouldBe 0L

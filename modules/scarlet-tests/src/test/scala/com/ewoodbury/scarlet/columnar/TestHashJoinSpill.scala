@@ -5,9 +5,9 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.column
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.execution.{PhysicalPlanner, SpillSuiteSupport, TypedActs}
@@ -23,7 +23,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
   import TestHashJoinSpill.*
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     kinds.foreach(_.spill.resetForTest())
     ScarletRuntime.get.shuffle.clear()
 
@@ -71,7 +71,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
       Math.floorMod(kind.hash(0L), width) shouldBe Math.floorMod(kind.hash(4L), width)
 
       withConf(literal(half), batchSize = 8) { dir =>
-        SpillStore.splitCount(half * 2, literal(half * 2), ScarletConf.get) shouldBe 2
+        SpillStore.splitCount(half * 2, literal(half * 2), EngineConfig.get) shouldBe 2
         val spilled = join(build, probe)
         spilled.length shouldBe width
         spilled.map(_.length) shouldBe memory.map(_.length)
@@ -278,13 +278,13 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
     val budget = LongKind.literal(half + 1)
     LongKind.literal(present.length + 1) should be > budget
     withSpill(LongKind, enabled = true, budget) { dir =>
-      val left = DistCollection(
+      val left = Dataset(
         present
           .map((key, value) => pair(longRef(key), longRef(value))) :+ pair(longRef(0L), absent),
         width,
       )
       val right =
-        DistCollection(Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))), width)
+        Dataset(Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))), width)
       val joined = left.shuffleHashJoin(right)
       PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
         "LongHashJoin(Exchange(Scan), Exchange(Scan))",
@@ -310,7 +310,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory(s"scarlet-${kind.name}-hash-join-spill")
     kind.spill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -322,7 +322,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       kind.spill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -368,13 +368,13 @@ object TestHashJoinSpill:
 
   /** Runs `body` on the row path. */
   def rowPath[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
   private def joinedRows[K](rows: Seq[(K, (K, K))], widen: K => Long): Seq[Triple] =
@@ -418,13 +418,13 @@ object TestHashJoinSpill:
       }
     ,
     join = (build, probe) =>
-      ColumnPipeline.innerJoin(build, probe, width, 2, ScarletConf.get.columnarBatchSize),
+      ColumnPipeline.innerJoin(build, probe, width, 2, EngineConfig.get.columnarBatchSize),
     rowJoin = (build, probe) =>
       def ints(rows: Seq[(Long, Long)]) = rows.map((key, value) => (key.toInt, value.toInt))
       rowPath {
         joinedRows(
-          DistCollection(ints(build), width)
-            .join(DistCollection(ints(probe), width))
+          Dataset(ints(build), width)
+            .join(Dataset(ints(probe), width))
             .collect()
             .toSeq,
           _.toLong,
@@ -476,11 +476,11 @@ object TestHashJoinSpill:
       }
     ,
     join = (build, probe) =>
-      ColumnPipeline.longInnerJoin(build, probe, width, 2, ScarletConf.get.columnarBatchSize),
+      ColumnPipeline.longInnerJoin(build, probe, width, 2, EngineConfig.get.columnarBatchSize),
     rowJoin = (build, probe) =>
       rowPath {
         joinedRows(
-          DistCollection(build, width).join(DistCollection(probe, width)).collect().toSeq,
+          Dataset(build, width).join(Dataset(probe, width)).collect().toSeq,
           identity,
         )
       },

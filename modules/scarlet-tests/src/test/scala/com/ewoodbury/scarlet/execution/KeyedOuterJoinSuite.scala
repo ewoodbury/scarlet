@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -22,7 +22,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   /** The suite's subject, e.g. "long outer join". */
   protected def suiteLabel: String = s"$joinName outer join"
 
-  override protected def runningConf: ScarletConf =
+  override protected def runningConf: EngineConfig =
     originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
 
   override def beforeEach(): Unit =
@@ -86,16 +86,16 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   protected def sortMergeSpillText: String
 
   /** The cases' join inputs. */
-  protected def presentPairs: DistCollection[(K, V)]
-  protected def otherPairs: DistCollection[(K, V)]
-  protected def rowPathLeft: DistCollection[(K, V)]
-  protected def rowPathRight: DistCollection[(K, V)]
-  protected def emptyPairs: DistCollection[(K, V)]
-  protected def budgetRight: DistCollection[(K, V)]
-  protected def nullValueLeft: DistCollection[(K, V)]
-  protected def nullValueRight: DistCollection[(K, V)]
-  protected def nullKeyLeft: DistCollection[(K, V)]
-  protected def nullKeyRight: DistCollection[(K, V)]
+  protected def presentPairs: Dataset[(K, V)]
+  protected def otherPairs: Dataset[(K, V)]
+  protected def rowPathLeft: Dataset[(K, V)]
+  protected def rowPathRight: Dataset[(K, V)]
+  protected def emptyPairs: Dataset[(K, V)]
+  protected def budgetRight: Dataset[(K, V)]
+  protected def nullValueLeft: Dataset[(K, V)]
+  protected def nullValueRight: Dataset[(K, V)]
+  protected def nullKeyLeft: Dataset[(K, V)]
+  protected def nullKeyRight: Dataset[(K, V)]
 
   // --- shared helpers ----------------------------------------------------------------
 
@@ -104,7 +104,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       case Some(parts) => parts.iterator.map(_.data.size).sum
       case None => fail("columnar path declined")
 
-  protected def same[A](joined: DistCollection[A]): Unit =
+  protected def same[A](joined: Dataset[A]): Unit =
     joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
 
   protected def outerColumns(plan: Plan[?], label: String): (Vector[ColumnBatch], AbsentSide) =
@@ -115,8 +115,8 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
 
   protected def outerPlan(
       side: String,
-      left: DistCollection[(K, V)],
-      right: DistCollection[(K, V)],
+      left: Dataset[(K, V)],
+      right: Dataset[(K, V)],
       strategy: Option[Plan.JoinStrategy],
   ): Plan[?] =
     side match
@@ -182,7 +182,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       strategies.foreach { strategy =>
         val plan = outerPlan(side, rowPathLeft, rowPathRight, strategy)
         ran(plan) should be > 0
-        same(DistCollection(plan))
+        same(Dataset(plan))
         if (strategy.contains(Plan.JoinStrategy.SortMerge)) then
           SortMergeRuns.filesWrittenForTest shouldBe 0L
           SortMergeRuns.lastDirectoryForTest shouldBe ""
@@ -207,7 +207,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
         ).foreach { (left, right) =>
           val plan = outerPlan(side, left, right, strategy)
           TypedActs.tryRun(plan).isDefined shouldBe true
-          same(DistCollection(plan))
+          same(Dataset(plan))
         }
       }
     }
@@ -223,7 +223,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       }
       thrown.getMessage shouldBe s"a null value on a $side outer join stays on the row path"
       TypedActs.tryRun(plan).shouldBeEmpty
-      same(DistCollection(plan))
+      same(Dataset(plan))
     }
   }
 
@@ -246,7 +246,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     Seq("left", "right", "full").foreach { side =>
       val plan = outerPlan(side, nullKeyLeft, nullKeyRight, None)
       ran(plan) should be > 0
-      same(DistCollection(plan))
+      same(Dataset(plan))
       val (parts, absent) = outerColumns(plan, joinName)
       parts.length shouldBe 4
       parts.zipWithIndex.foreach { (batch, part) =>
@@ -262,7 +262,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   }
 
   it should "throw on an over-budget hash build and write no spill file" in {
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = 1L))
+    EngineConfig.set(EngineConfig.get.copy(broadcastBuildBudgetBytes = 1L))
     checkRetainedBuild()
     val plan = outerPlan("left", presentPairs, budgetRight, Some(Plan.JoinStrategy.Broadcast))
     val thrown = intercept[IllegalStateException] {
@@ -288,8 +288,8 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   }
 
   it should "throw on an over-budget sort-merge and write no spill file" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
+    EngineConfig.set(
+      EngineConfig.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
     )
     val plan = outerPlan("left", presentPairs, otherPairs, Some(Plan.JoinStrategy.SortMerge))
     val thrown = intercept[IllegalStateException] {

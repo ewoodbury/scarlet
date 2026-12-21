@@ -6,10 +6,10 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -68,7 +68,7 @@ class TestSelectionStringJoin
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         // Three rows fit in one batch, so the dense join does not publish an extra slice. The
@@ -148,7 +148,7 @@ class TestSelectionStringJoin
   it should "drop a null key on a selected row and match an empty string" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val build = DistCollection(
+    val build = Dataset(
       Seq("" -> 1, nullKey(99), "red" -> 5, "no" -> 3),
       2,
     )
@@ -161,7 +161,7 @@ class TestSelectionStringJoin
         val _ = valueCalls.incrementAndGet()
         value > 0
       }
-    val probe = DistCollection(Seq("" -> 10, nullKey(7), "red" -> 8), 2)
+    val probe = Dataset(Seq("" -> 10, nullKey(7), "red" -> 8), 2)
     val joined = filtered.join(probe)
     val expected = Seq("" -> ((1, 10)), "red" -> ((5, 8)))
 
@@ -179,10 +179,10 @@ class TestSelectionStringJoin
   }
 
   it should "emit the cartesian product of duplicate keys" in {
-    val build = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
+    val build = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
-    val probe = DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
+    val probe = Dataset(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
     val joined = build.join(probe)
@@ -231,8 +231,8 @@ class TestSelectionStringJoin
   }
 
   it should "keep every row when both filters pass" in {
-    val build = DistCollection(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
-    val probe = DistCollection(Seq("" -> 10, nullKey(8), "red" -> 3), 2)
+    val build = Dataset(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
+    val probe = Dataset(Seq("" -> 10, nullKey(8), "red" -> 3), 2)
     val joined = build
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
@@ -249,10 +249,10 @@ class TestSelectionStringJoin
 
   it should "join one hot key across morsels" in {
     val rows = 20
-    val build = DistCollection(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
+    val build = Dataset(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 0)
-    val joined = build.join(DistCollection(Seq("hot" -> 100), 2))
+    val joined = build.join(Dataset(Seq("hot" -> 100), 2))
     val expected = (1 to rows).map(value => "hot" -> ((value, 100)))
 
     shape(joined) shouldBe broadcastBuildShape
@@ -263,7 +263,7 @@ class TestSelectionStringJoin
   }
 
   it should "match two dictionaries by string when their intern order differs" in {
-    val build = DistCollection(
+    val build = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("b" -> 1, "a" -> 2)),
@@ -271,7 +271,7 @@ class TestSelectionStringJoin
         ),
       ),
     ).filterKeys((key: String) => keepKey(key)).filterValues((value: Int) => value > 0)
-    val probe = DistCollection(
+    val probe = Dataset(
       Plan.Source(
         Seq(
           Partition(Seq("a" -> 10, "z" -> 7)),
@@ -329,10 +329,10 @@ class TestSelectionStringJoin
   }
 
   it should "keep a matched null value" in {
-    val source = DistCollection(
+    val source = Dataset(
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("red"), "red" -> 2)))),
     )
-    val joined = source.filterKeys((_: String) => true).join(DistCollection(Seq("red" -> 3), 1))
+    val joined = source.filterKeys((_: String) => true).join(Dataset(Seq("red" -> 3), 1))
     val op = PhysicalPlanner.lower(joined.plan).getOrElse(fail("null value join did not lower"))
 
     op.shape should include("StringBroadcastJoin")
@@ -443,17 +443,17 @@ class TestSelectionStringJoin
     triples(droppedKey) should contain theSameElementsAs Seq("" -> ((1, 10)))
   }
 
-  private def buildPairs: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(buildLeft), Partition(buildRight))))
+  private def buildPairs: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(buildLeft), Partition(buildRight))))
 
-  private def probePairs: DistCollection[(String, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(probeLeft), Partition(probeRight))))
+  private def probePairs: Dataset[(String, Int)] =
+    Dataset(Plan.Source(Seq(Partition(probeLeft), Partition(probeRight))))
 
   private def keep(
-      source: DistCollection[(String, Int)],
+      source: Dataset[(String, Int)],
       keyCalls: AtomicInteger,
       valueCalls: AtomicInteger,
-  ): DistCollection[(String, Int)] =
+  ): Dataset[(String, Int)] =
     source
       .filterKeys { (key: String) =>
         val _ = keyCalls.incrementAndGet()
@@ -481,11 +481,11 @@ class TestSelectionStringJoin
    * The string join does not slice, so the two batch counts differ by the compact alone.
    */
   private def assertFewerBatches(
-      joined: DistCollection[(String, (Int, Int))],
-      build: DistCollection[(String, Int)],
-      probe: DistCollection[(String, Int)],
-      filteredBuild: Option[DistCollection[(String, Int)]],
-      filteredProbe: Option[DistCollection[(String, Int)]],
+      joined: Dataset[(String, (Int, Int))],
+      build: Dataset[(String, Int)],
+      probe: Dataset[(String, Int)],
+      filteredBuild: Option[Dataset[(String, Int)]],
+      filteredProbe: Option[Dataset[(String, Int)]],
   ): Unit =
     val encode = published {
       val _ = stringBatches(build)
@@ -512,7 +512,7 @@ class TestSelectionStringJoin
     compactPublishes should be > 0L
     (dense - selectedCount) shouldBe compactPublishes
 
-  private def stringBatches(data: DistCollection[(String, Int)]): Vector[ColumnBatch] =
+  private def stringBatches(data: Dataset[(String, Int)]): Vector[ColumnBatch] =
     val op = PhysicalPlanner.lower(data.plan).getOrElse(fail("expected a string-pair plan"))
     StringPairWalk.batches(RunColumns.interpret(op))
 

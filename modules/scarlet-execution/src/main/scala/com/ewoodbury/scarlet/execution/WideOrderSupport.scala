@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideOrderSupport:
 
   private[execution] def compareRows(
-      left: WideRow,
-      right: WideRow,
+      left: Row,
+      right: Row,
       keys: Vector[(Int, Boolean)],
       fields: Vector[ColumnField],
   ): Int =
@@ -22,25 +22,25 @@ private[execution] object WideOrderSupport:
     }
 
   private[execution] def packed(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     WidePack.columnsOf(rows, fields)
 
   private[execution] def packed(
-      rows: Iterator[WideRow],
+      rows: Iterator[Row],
       fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     if fields.nonEmpty && WidePack.unique(fields) then
       val columns = WidePack.toColumns(rows, fields)
       if columns.length == 0 then WidePack.empty(fields) else Seq(Partition(columns))
     else packed(rows.toVector, fields)
 
   private[execution] def sortRows(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       keys: Vector[(Int, Boolean)],
       fields: Vector[ColumnField],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     keys match
       case Vector((ordinal, descending)) =>
         orderedKind(rows, ordinal, descending, kindAt(fields, ordinal))
@@ -55,11 +55,11 @@ private[execution] object WideOrderSupport:
         throw ScarletFailure.unsupported(s"sort of ${other.size} keys is not supported")
 
   private def orderedKind(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
       kind: ColumnKind,
-  ): Vector[WideRow] = kind match
+  ): Vector[Row] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
         ColumnKind.Time =>
       ordered(rows, ordinal, descending)
@@ -69,10 +69,10 @@ private[execution] object WideOrderSupport:
     case other => throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
   private def ordered(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val values = if descending then Ordering.Long.reverse else Ordering.Long
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
@@ -86,10 +86,10 @@ private[execution] object WideOrderSupport:
     Ordering.fromLessThan((left, right) => java.lang.Double.compare(right, left) < 0)
 
   private def orderedDouble(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val values = if descending then doubleDescending else doubleAscending
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
@@ -105,10 +105,10 @@ private[execution] object WideOrderSupport:
     Ordering.fromLessThan((left, right) => TextRule.compare(right, left) < 0)
 
   private def orderedText(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val values = if descending then textDescending else textAscending
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
@@ -116,14 +116,14 @@ private[execution] object WideOrderSupport:
       .map((row, _) => row)
 
   private def orderedPair(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
       kind: ColumnKind,
       second: Int,
       secondDescending: Boolean,
       secondKind: ColumnKind,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     rows.zipWithIndex
       .sortWith { case ((left, leftAt), (right, rightAt)) =>
         val primary = cellOrder(left, right, ordinal, descending, kind)
@@ -136,10 +136,10 @@ private[execution] object WideOrderSupport:
 
   /** Later keys apply while earlier keys tie. Input order is the last key. */
   private def orderedKeys(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       keys: Vector[(Int, Boolean)],
       kinds: Vector[ColumnKind],
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     rows.zipWithIndex
       .sortWith { case ((left, leftAt), (right, rightAt)) =>
         val compared = keys.zip(kinds).foldLeft(0) { (state, key) =>
@@ -153,8 +153,8 @@ private[execution] object WideOrderSupport:
       .map((row, _) => row)
 
   private def keyOrder(
-      left: WideRow,
-      right: WideRow,
+      left: Row,
+      right: Row,
       ordinal: Int,
       descending: Boolean,
       kind: ColumnKind,
@@ -170,8 +170,8 @@ private[execution] object WideOrderSupport:
         case _ => cellOrder(left, right, ordinal, descending, kind)
 
   private def cellOrder(
-      left: WideRow,
-      right: WideRow,
+      left: Row,
+      right: Row,
       ordinal: Int,
       descending: Boolean,
       kind: ColumnKind,
@@ -211,10 +211,10 @@ private[execution] object WideOrderSupport:
     }
 
   private def orderedDecimal(
-      rows: Vector[WideRow],
+      rows: Vector[Row],
       ordinal: Int,
       descending: Boolean,
-  ): Vector[WideRow] =
+  ): Vector[Row] =
     val values = if descending then decimalDescending else decimalAscending
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
@@ -224,21 +224,21 @@ private[execution] object WideOrderSupport:
       .map((row, _) => row)
 
   /** True when this cell is null. A missing ordinal is not a null key. */
-  private def absent(row: WideRow, ordinal: Int): Boolean = row.cells.lift(ordinal) match
+  private def absent(row: Row, ordinal: Int): Boolean = row.cells.lift(ordinal) match
     case Some(Cell.Null) => true
     case Some(_) => false
     case None =>
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
   /** A null sorts after a present value in both directions. Two nulls tie. */
-  private def absentRank(left: WideRow, right: WideRow, ordinal: Int): Int =
+  private def absentRank(left: Row, right: Row, ordinal: Int): Int =
     val leftAbsent = absent(left, ordinal)
     val rightAbsent = absent(right, ordinal)
     if leftAbsent == rightAbsent then 0
     else if leftAbsent then 1
     else -1
 
-  private def decimalKey(row: WideRow, ordinal: Int): (Long, Int) = row.cells.lift(ordinal) match
+  private def decimalKey(row: Row, ordinal: Int): (Long, Int) = row.cells.lift(ordinal) match
     case Some(Cell.Decimal(_, scale, value)) => (value, scale)
     case Some(Cell.Null) => (0L, 0)
     case Some(other) =>
@@ -246,7 +246,7 @@ private[execution] object WideOrderSupport:
     case None =>
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
-  private def doubleKey(row: WideRow, ordinal: Int): Double = row.cells.lift(ordinal) match
+  private def doubleKey(row: Row, ordinal: Int): Double = row.cells.lift(ordinal) match
     case Some(Cell.Float64(value)) => value
     case Some(Cell.Null) => 0.0
     case Some(other) =>
@@ -254,7 +254,7 @@ private[execution] object WideOrderSupport:
     case None =>
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
-  private def textKey(row: WideRow, ordinal: Int): String = row.cells.lift(ordinal) match
+  private def textKey(row: Row, ordinal: Int): String = row.cells.lift(ordinal) match
     case Some(Cell.Utf8(value)) => value
     case Some(Cell.Null) => ""
     case Some(other) =>
@@ -262,7 +262,7 @@ private[execution] object WideOrderSupport:
     case None =>
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
-  private def keyOf(row: WideRow, ordinal: Int): Long =
+  private def keyOf(row: Row, ordinal: Int): Long =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value.toLong
       case Some(Cell.Int64(value)) => value

@@ -5,18 +5,18 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
 class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     SumSpill.resetForTest()
 
   "spill defaults" should "stay off and match the store caps" in {
-    val conf = ScarletConf()
+    val conf = EngineConfig()
 
     conf.spillEnabled shouldBe false
     conf.spillBudgetBytes shouldBe 64L * 1024L * 1024L
@@ -192,7 +192,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   private def withConf(budget: Long)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-sum-spill")
     SumSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = budget,
@@ -203,7 +203,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SumSpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -215,7 +215,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     val memory = sum(batches)
     val dir = Files.createTempDirectory("scarlet-sum-off")
     SumSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = false,
         spillBudgetBytes = 1L,
@@ -227,7 +227,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
       SumSpill.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SumSpill.resetForTest()
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       val _ = Files.deleteIfExists(dir)
@@ -245,7 +245,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     )
     val dir = Files.createTempDirectory("scarlet-sum-cap")
     SumSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
@@ -254,12 +254,12 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
       ),
     )
     try
-      val summed = SumSpill.finish(bucket, parallelism = 1, batchSize = 16, ScarletConf.get)
+      val summed = SumSpill.finish(bucket, parallelism = 1, batchSize = 16, EngineConfig.get)
       groups(Vector(summed)).size shouldBe 64
       SumSpill.filesWrittenForTest should be > 4L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SumSpill.resetForTest()
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       val _ = Files.deleteIfExists(dir)
@@ -268,7 +268,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   "a spill write that exceeds the byte cap" should "leave no file behind" in {
     val dir = Files.createTempDirectory("scarlet-sum-cap-bytes")
     SumSpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
@@ -280,7 +280,7 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
       an[IllegalStateException] should be thrownBy sum(twoPasses)
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       SumSpill.resetForTest()
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       val _ = Files.deleteIfExists(dir)

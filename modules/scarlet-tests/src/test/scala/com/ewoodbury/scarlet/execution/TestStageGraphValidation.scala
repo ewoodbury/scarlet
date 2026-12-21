@@ -330,7 +330,7 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
   }
 
   it should "validate graphs produced by real plans without error" in {
-    ScarletConf.set(ScarletConf())
+    EngineConfig.set(EngineConfig())
     try {
       val source: Plan[(String, Int)] =
         Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2, "a" -> 3))))
@@ -339,6 +339,6 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
       val g = StageBuilder.buildStageGraph(plan)
 
       StageBuilder.validateStageGraph(g)
-    } finally ScarletConf.set(ScarletConf())
+    } finally EngineConfig.set(EngineConfig())
   }
 }

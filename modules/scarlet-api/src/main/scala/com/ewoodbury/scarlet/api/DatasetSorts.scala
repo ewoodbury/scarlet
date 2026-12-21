@@ -3,19 +3,19 @@ package com.ewoodbury.scarlet.api
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Sort transformations for [[DistCollection]]. Mixed into [[DistCollection]]; not a public type.
+ * Sort transformations for [[Dataset]]. Mixed into [[Dataset]]; not a public type.
  */
-private[scarlet] trait DistCollectionSorts[A]:
-  self: DistCollection[A] =>
+private[scarlet] trait DatasetSorts[A]:
+  self: Dataset[A] =>
 
   /**
    * Sorts by one int, long, string, date, timestamp, or time, then an optional second of those
    * kinds.
    */
-  def sortColumn(ordinal: Int, descending: Boolean, second: Option[Int] = None)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    val fields = WideFields.known(DistCollectionErasure.widePlan(plan)).getOrElse {
+  private[scarlet] def sortColumn(ordinal: Int, descending: Boolean, second: Option[Int] = None)(
+      using ev: A =:= Row,
+  ): Dataset[Row] =
+    val fields = WideFields.known(DatasetErasure.widePlan(plan)).getOrElse {
       throw new IllegalArgumentException("sort needs a wide schema")
     }
     acceptSort(fields, ordinal)
@@ -23,8 +23,8 @@ private[scarlet] trait DistCollectionSorts[A]:
     val keys = second match
       case Some(next) => Vector(SortKey(ordinal, descending), SortKey(next, false))
       case None => Vector(SortKey(ordinal, descending))
-    DistCollection(
-      WideRel.map(DistCollectionErasure.widePlan(plan))(rel => Rel.Sort(rel, keys)),
+    Dataset(
+      WideRel.map(DatasetErasure.widePlan(plan))(rel => Rel.Sort(rel, keys)),
     )
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
@@ -40,11 +40,10 @@ private[scarlet] trait DistCollectionSorts[A]:
 
   /**
    * Transformation: Sorts the collection by the specified key function, requiring a shuffle
-   * operation. Returns a new DistCollection representing the sorted data. Does not trigger
-   * computation.
+   * operation. Returns a new Dataset representing the sorted data. Does not trigger computation.
    */
-  def sortBy[B](keyFunc: A => B)(using ordering: Ordering[B]): DistCollection[A] =
-    DistCollection(Plan.SortByOp(this.plan, keyFunc, ordering))
+  def sortBy[B](keyFunc: A => B)(using ordering: Ordering[B]): Dataset[A] =
+    Dataset(Plan.SortByOp(this.plan, keyFunc, ordering))
 
   /**
    * Sorts `(Int, Int)` pairs ascending by column 0. Stores [[com.ewoodbury.scarlet.core.Rel.Sort]]
@@ -62,8 +61,8 @@ private[scarlet] trait DistCollectionSorts[A]:
    * written. At or under the budget, and whenever spill is off, the in-memory split runs and
    * writes nothing.
    */
-  def sortByIntKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.IntKey))
+  private[scarlet] def sortByIntKey(using ev: A =:= (Int, Int)): Dataset[(Int, Int)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.IntKey))
 
   /**
    * Sorts `(Int, Int)` pairs by column 1 descending, then column 0 ascending. Stores
@@ -79,8 +78,8 @@ private[scarlet] trait DistCollectionSorts[A]:
    * a whole-row filter, an aggregate, or a join under the sort stays on the row path. A null value
    * or key orders as zero and stays null. Ties keep input order.
    */
-  def sortByIntValueDesc(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.IntValueDesc))
+  private[scarlet] def sortByIntValueDesc(using ev: A =:= (Int, Int)): Dataset[(Int, Int)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.IntValueDesc))
 
   /**
    * Sorts `(Long, Long)` pairs ascending by column 0. Stores
@@ -99,8 +98,8 @@ private[scarlet] trait DistCollectionSorts[A]:
    * `spillFanIn` at a time. One input partition is still sorted in memory. At or under the budget,
    * and whenever spill is off, the in-memory split runs and writes nothing.
    */
-  def sortByLongKey(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.LongKey))
+  private[scarlet] def sortByLongKey(using ev: A =:= (Long, Long)): Dataset[(Long, Long)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.LongKey))
 
   /**
    * Sorts `(String, Int)` pairs ascending by column 0. Stores
@@ -118,8 +117,8 @@ private[scarlet] trait DistCollectionSorts[A]:
    * sorted in memory. At or under the budget, and whenever spill is off, the in-memory split runs
    * and writes nothing.
    */
-  def sortByStringKey(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.StringKey))
+  private[scarlet] def sortByStringKey(using ev: A =:= (String, Int)): Dataset[(String, Int)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.StringKey))
 
   /**
    * Sorts `(Long, Long)` pairs by column 1 descending, then column 0 ascending. Stores
@@ -130,8 +129,8 @@ private[scarlet] trait DistCollectionSorts[A]:
    * read. A second map, a slot above `mapValues`, a second slot, and a whole-row filter above the
    * project stay on the row path. A null orders as zero and stays null. Ties keep input order.
    */
-  def sortByLongValueDesc(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.LongValueDesc))
+  private[scarlet] def sortByLongValueDesc(using ev: A =:= (Long, Long)): Dataset[(Long, Long)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.LongValueDesc))
 
   /**
    * Sorts `(String, Int)` pairs by the int value descending, then the string key ascending. Stores
@@ -143,21 +142,23 @@ private[scarlet] trait DistCollectionSorts[A]:
    * project stay on the row path. A present key orders by `String.compareTo`. A null key orders as
    * `""` and stays null. A null value orders as zero and stays null. Ties keep input order.
    */
-  def sortByStringValueDesc(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.StringValueDesc))
+  private[scarlet] def sortByStringValueDesc(using
+      ev: A =:= (String, Int),
+  ): Dataset[(String, Int)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.StringValueDesc))
 
   /**
    * Sorts `(Int, Long)` ascending by the int key. A null key orders as zero and stays null. A null
    * long stays null. The widening, or filters of it, lowers. A second map stays on the row path.
    * Generic [[sortBy]] stays on the row path.
    */
-  def sortByIntLongKey(using ev: A =:= (Int, Long)): DistCollection[(Int, Long)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.IntLongKey))
+  private[scarlet] def sortByIntLongKey(using ev: A =:= (Int, Long)): Dataset[(Int, Long)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.IntLongKey))
 
   /**
    * Sorts `(Int, Long)` by the long value descending, then the int key ascending. A null long
    * orders as zero and stays null. One `Long => Long` map of the widening lowers. A filter above
    * that map stays on the row path. Generic [[sortBy]] stays on the row path.
    */
-  def sortByIntLongValueDesc(using ev: A =:= (Int, Long)): DistCollection[(Int, Long)] =
-    DistCollection(TypedSort.plan(DistCollectionErasure.kvPlan(plan), SortKind.IntLongValueDesc))
+  private[scarlet] def sortByIntLongValueDesc(using ev: A =:= (Int, Long)): Dataset[(Int, Long)] =
+    Dataset(TypedSort.plan(DatasetErasure.kvPlan(plan), SortKind.IntLongValueDesc))

@@ -4,8 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -20,7 +20,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
 
   "a float32 scan" should "classify an owned array and agree with the row count" in {
     val values = Array(1.0f, 2.0f, 3.0f)
-    val owned = DistCollection.ofFloats(values, 2)
+    val owned = Dataset.ofFloats(values, 2)
     owned.plan match
       case Plan.Source(_, descriptor) =>
         descriptor shouldBe Plan.SourceDescriptor.Float32s
@@ -32,7 +32,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
   }
 
   it should "classify an unknown descriptor from the first float" in {
-    val plain = DistCollection(Seq(1.0f, 2.0f), 2)
+    val plain = Dataset(Seq(1.0f, 2.0f), 2)
     plain.plan match
       case Plan.Source(_, descriptor) =>
         descriptor shouldBe Plan.SourceDescriptor.Unknown
@@ -43,7 +43,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
 
   it should "leave a leading null on the row path" in {
     val absent: java.lang.Float = null
-    val leading = DistCollection(
+    val leading = Dataset(
       Seq[java.lang.Float](absent, java.lang.Float.valueOf(1.0f)),
       1,
     )
@@ -51,14 +51,14 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
   }
 
   "one float32 filter" should "keep the same values as the row path" in {
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     val filtered = source.filter(value => value > 2.0f)
     filtered.collect().toVector shouldBe Vector(3.0f, 4.0f)
     filtered.collect().toVector shouldBe row(filtered.collect().toVector)
   }
 
   "one float32 map" should "keep the same values as the row path" in {
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     val mapped = source.map(value => value + 1.0f)
     mapped.collect().toVector shouldBe Vector(2.0f, 3.0f, 4.0f, 5.0f)
     mapped.collect().toVector shouldBe row(mapped.collect().toVector)
@@ -66,7 +66,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
 
   it should "run the mapper once, on count, and not while partitioning" in {
     val calls = new AtomicInteger
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     val mapped = source.map { (value: Float) =>
       val _ = calls.incrementAndGet()
       value + 1.0f
@@ -78,7 +78,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
   }
 
   "a float32 map to another type" should "stay on the row path" in {
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f), 2)
     TypedActs.tryRun(source.map(value => value.toInt).plan).isDefined shouldBe false
     TypedActs.tryRun(source.map(value => value.toLong).plan).isDefined shouldBe false
     TypedActs.tryRun(source.map(value => value.toDouble).plan).isDefined shouldBe false
@@ -86,7 +86,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
   }
 
   "two float32 steps" should "stay on the row path" in {
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f, 3.0f), 2)
     val twice = source.filter(value => value > 0.0f).filter(value => value < 3.0f)
     val stacked = source.filter(value => value > 1.0f).map(value => value + 1.0f)
     TypedActs.tryRun(twice.plan).isDefined shouldBe false
@@ -94,11 +94,11 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
   }
 
   "float32 sum" should "add present values and return zero for an empty source" in {
-    val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
+    val source = Dataset.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     source.sum shouldBe 10.0f
     source.sum shouldBe row(source.sum)
     TypedActs.trySumFloat(source.plan) shouldBe Some(10.0f)
-    val empty = DistCollection.ofFloats(Array.emptyFloatArray, 2)
+    val empty = Dataset.ofFloats(Array.emptyFloatArray, 2)
     empty.sum shouldBe 0.0f
     TypedActs.trySumFloat(empty.plan) shouldBe Some(0.0f)
   }
@@ -116,11 +116,11 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       Float.PositiveInfinity,
       Float.NegativeInfinity,
     )
-    val distinct = DistCollection.ofFloats(values, 3).distinct()
+    val distinct = Dataset.ofFloats(values, 3).distinct()
     val columnar = distinct.collect()
     distinct.count() shouldBe 7L
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val onRows = DistCollection.ofFloats(values, 3).distinct().collect()
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val onRows = Dataset.ofFloats(values, 3).distinct().collect()
     floatProfile(columnar) shouldBe floatProfile(onRows)
     floatProfile(columnar) shouldBe (
       3,
@@ -136,11 +136,11 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       java.lang.Float.valueOf(1.0f),
       absent,
     )
-    val kept = DistCollection(boxed, 2).distinct()
+    val kept = Dataset(boxed, 2).distinct()
     val keptRows = kept.collect()
     kept.count() shouldBe 2L
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    nullsOf(keptRows) shouldBe nullsOf(DistCollection(boxed, 2).distinct().collect())
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    nullsOf(keptRows) shouldBe nullsOf(Dataset(boxed, 2).distinct().collect())
     nullsOf(keptRows) shouldBe 1
   }
 
@@ -152,7 +152,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       java.lang.Float.valueOf(4.0f),
       absent,
     )
-    val distinct = asFloats(DistCollection(boxed, 2).distinct())
+    val distinct = asFloats(Dataset(boxed, 2).distinct())
     val filterCalls = new AtomicInteger
     val filtered = distinct.filter { (value: Float) =>
       val _ = filterCalls.incrementAndGet()
@@ -169,18 +169,18 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
     mapped.sum shouldBe 7.0f
     mapCalls.get() shouldBe 2
     TypedActs.trySumFloat(mapped.plan) shouldBe Some(7.0f)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rowSum = asFloats(DistCollection(boxed, 2).distinct()).map(value => value + 1.0f).sum
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
+    val rowSum = asFloats(Dataset(boxed, 2).distinct()).map(value => value + 1.0f).sum
     rowSum shouldBe 8.0f
   }
 
   /**
-   * `DistCollection[java.lang.Float]` does not declare `apply$mcFF$sp`. The plan already holds
-   * `Float` values, including one null. The cast selects the specialized lambda on the next step.
+   * `Dataset[java.lang.Float]` does not declare `apply$mcFF$sp`. The plan already holds `Float`
+   * values, including one null. The cast selects the specialized lambda on the next step.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def asFloats(values: DistCollection[java.lang.Float]): DistCollection[Float] =
-    values.asInstanceOf[DistCollection[Float]]
+  private def asFloats(values: Dataset[java.lang.Float]): Dataset[Float] =
+    values.asInstanceOf[Dataset[Float]]
 
   /** `NaN` count, then the other floats with `-0.0f` written as `0.0f`. */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
@@ -201,8 +201,8 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
     values.iterator.count(_ == null)
 
   private def row[A](read: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       read
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)

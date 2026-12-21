@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.execution.schema.*
  * Pins a value filter under the int-to-long widening.
  *
  * An int-pair scan, a value filter that keeps positive values, then `mapValues` to long, lowers to
- * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and [[KindTable.known]]
- * is [[Output.IntLongPairs]]. The widening asks [[PlanInfo.choose]] on the filter child. The
- * collect publishes a batch and matches the row collect. A value filter and a whole-row filter
- * above that chain lower, and so do the same filters above the map with no filter under it. The
- * shape comparison is the whole string.
+ * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and
+ * [[KindTable.known]] is [[Output.IntLongPairs]]. The widening asks [[PlanInfo.choose]] on the
+ * filter child. The collect publishes a batch and matches the row collect. A value filter and a
+ * whole-row filter above that chain lower, and so do the same filters above the map with no filter
+ * under it. The shape comparison is the whole string.
  */
 class TestFoundationChain extends FoundationPaths:
 
@@ -63,7 +63,7 @@ class TestFoundationChain extends FoundationPaths:
   }
 
   /** Positive value filter, then the int value widened to long. */
-  private def filteredWidened: DistCollection[(Int, Long)] =
+  private def filteredWidened: Dataset[(Int, Long)] =
     intPairs
       .filterValues((value: Int) => value > 0)
       .mapValues[Int, Int, Long]((value: Int) => value.toLong)

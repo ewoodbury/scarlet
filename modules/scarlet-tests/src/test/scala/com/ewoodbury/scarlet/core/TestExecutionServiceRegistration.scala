@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.execution.DefaultExecutionService
 
 /**
@@ -31,7 +31,7 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
     DefaultExecutionService.initialize()
 
     ExecutionService.get should be theSameInstanceAs custom
-    DistCollection(Seq(1, 2, 3), 1).collect() shouldBe empty
+    Dataset(Seq(1, 2, 3), 1).collect() shouldBe empty
     ExecutionService.get should be theSameInstanceAs custom
   }
 
@@ -69,17 +69,17 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
 
     def sumLong(plan: Plan[Long]): Long = 0L
 
-    def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
+    def sumWideLong(plan: Plan[Row], ordinal: Int): Long = 0L
 
-    def minWideInt(plan: Plan[WideRow], ordinal: Int): Int = 0
+    def minWideInt(plan: Plan[Row], ordinal: Int): Int = 0
 
-    def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int = 0
+    def maxWideInt(plan: Plan[Row], ordinal: Int): Int = 0
 
-    def minWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
+    def minWideLong(plan: Plan[Row], ordinal: Int): Long = 0L
 
-    def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
+    def maxWideLong(plan: Plan[Row], ordinal: Int): Long = 0L
 
-    def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long = 0L
+    def countWideDistinct(plan: Plan[Row], ordinal: Int): Long = 0L
 
     def sumDouble(plan: Plan[Double]): Double = 0.0
 

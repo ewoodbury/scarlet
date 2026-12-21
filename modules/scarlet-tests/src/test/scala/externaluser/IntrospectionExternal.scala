@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.WideInput
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -19,7 +19,7 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
 
   test("explain describes a typed plan and runs no user function") {
     val ran = AtomicInteger(0)
-    val orders = DistCollection(Seq(1, 2, 3, 4), 2).map { value =>
+    val orders = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
       val _ = ran.incrementAndGet()
       value + 1
     }
@@ -42,7 +42,7 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
   }
 
   test("a measured collect returns the same rows as a plain collect, with metrics") {
-    val orders = DistCollection(Seq(1, 2, 3, 4, 5), 2).map(_ * 2)
+    val orders = Dataset(Seq(1, 2, 3, 4, 5), 2).map(_ * 2)
     val measured = orders.collectMeasured()
     measured.result.toSeq shouldBe orders.collect().toSeq
     measured.metrics.outputRows shouldBe Some(5L)
@@ -53,17 +53,17 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
   }
 
   test("a measured count matches the plain count and reports no output rows") {
-    val orders = DistCollection(Seq(1, 2, 3, 4, 5), 2)
+    val orders = Dataset(Seq(1, 2, 3, 4, 5), 2)
     val measured = orders.countMeasured()
     measured.result shouldBe orders.count()
     measured.metrics.outputRows.isEmpty shouldBe true
   }
 
-  private def sales: DistCollection[com.ewoodbury.scarlet.core.WideRow] = salesTables("sales")
+  private def sales: Dataset[com.ewoodbury.scarlet.core.Row] = salesTables("sales")
 
-  private def salesTables: Map[String, DistCollection[com.ewoodbury.scarlet.core.WideRow]] =
+  private def salesTables: Map[String, Dataset[com.ewoodbury.scarlet.core.Row]] =
     Map(
-      "sales" -> DistCollection.ofColumns(
+      "sales" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),

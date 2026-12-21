@@ -9,15 +9,15 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Result pins for a typed value count over int pair columns, whatever kernel counts it: the same
  * count as a brute-force reference for the `value-count` and `filter-count` shapes, a key filter
- * alone, a whole-row filter, empty input, and one and four partitions, plus the null behaviour of a
- * boxed source. The visit contract is pinned in the new form: every row range is visited exactly
+ * alone, a whole-row filter, empty input, and one and four partitions, plus the null behaviour of
+ * a boxed source. The visit contract is pinned in the new form: every row range is visited exactly
  * once, and each row's keep is evaluated exactly once. These tests assert no route and no batch
  * shape, so they hold on either side of the move to the SQL count kernel.
  */
@@ -29,7 +29,7 @@ class TestValueCountResult
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -49,7 +49,7 @@ class TestValueCountResult
 
   "a value count" should "match the reference for the value-count shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      DistCollection
+      Dataset
         .ofIntPairs(keys, values, parts)
         .filterValues((value: Int) => value >= 0)
         .count() shouldBe reference((_, value) => value >= 0)
@@ -58,7 +58,7 @@ class TestValueCountResult
 
   it should "match the reference for the filter-count shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      DistCollection
+      Dataset
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0)
@@ -67,14 +67,14 @@ class TestValueCountResult
   }
 
   it should "match the reference under a key filter alone" in {
-    DistCollection
+    Dataset
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .count() shouldBe reference((key, _) => key % 3 != 0)
   }
 
   it should "match the reference under a whole-row filter" in {
-    DistCollection
+    Dataset
       .ofIntPairs(keys, values, 2)
       .filter { case (key, value) => key % 3 != 0 && value >= 0 }
       .count() shouldBe reference((key, value) => key % 3 != 0 && value >= 0)
@@ -82,7 +82,7 @@ class TestValueCountResult
 
   it should "count an empty source as zero in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      DistCollection
+      Dataset
         .ofIntPairs(Array.empty[Int], Array.empty[Int], parts)
         .filterValues((value: Int) => value >= 0)
         .count() shouldBe 0L
@@ -90,9 +90,10 @@ class TestValueCountResult
   }
 
   it should "keep the null behaviour of a boxed source" in {
-    // The null value sits on key 2, which the key filter keeps: the count is the five present keys.
+    /* The null value sits on key 2, which the key filter keeps: the count is the five present
+     * keys. */
     // The value filter drops the null value and the one negative, leaving four.
-    val boxed = DistCollection(
+    val boxed = Dataset(
       Seq(
         (1, 10),
         erased(Some(2), None),
@@ -110,7 +111,7 @@ class TestValueCountResult
   it should "visit each row range exactly once" in {
     List(1, 4).foreach { parts =>
       val (count, ranges) = tracedCount(
-        DistCollection
+        Dataset
           .ofIntPairs(keys, values, parts)
           .filterKeys((key: Int) => key % 3 != 0)
           .filterValues((value: Int) => value >= 0),
@@ -119,7 +120,7 @@ class TestValueCountResult
       everyRangeVisitedOnce(ranges, partitionLengths(rows, parts))
     }
     val (emptyCount, emptyRanges) = tracedCount(
-      DistCollection
+      Dataset
         .ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
         .filterValues((value: Int) => value >= 0),
     )
@@ -129,7 +130,7 @@ class TestValueCountResult
 
   it should "visit each row range exactly once under a whole-row filter" in {
     val (count, ranges) = tracedCount(
-      DistCollection
+      Dataset
         .ofIntPairs(keys, values, 2)
         .filter { case (key, value) => key % 3 != 0 && value >= 0 },
     )
@@ -139,7 +140,7 @@ class TestValueCountResult
 
   it should "evaluate each row's keep exactly once" in {
     val calls = new AtomicInteger
-    val counted = DistCollection
+    val counted = Dataset
       .ofIntPairs(keys, values, 4)
       .filterValues((value: Int) => {
         val _ = calls.incrementAndGet()
@@ -161,7 +162,7 @@ class TestValueCountResult
    * The count, and every owned range it visited as `(partition, start, length)`. Count workers
    * record concurrently, so the queue absorbs them in any order.
    */
-  private def tracedCount(filtered: DistCollection[(Int, Int)]): (Long, Vector[(Int, Int, Int)]) =
+  private def tracedCount(filtered: Dataset[(Int, Int)]): (Long, Vector[(Int, Int, Int)]) =
     val ranges = new ConcurrentLinkedQueue[(Int, Int, Int)]
     val count = PairFoldTrace.withSink({ (partition, start, length) =>
       val _ = ranges.add((partition, start, length))

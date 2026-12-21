@@ -1,5 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -89,11 +89,11 @@ object TpchSlice:
   )
 
   def main(args: Array[String]): Unit =
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(2)
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = 2,
           columnarBatchSize = 8192,
@@ -110,18 +110,18 @@ object TpchSlice:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
   /** Columnar lowering, then the same checksum on the row path. Empty means the slice passed. */
   def failures(): List[String] =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true, spillEnabled = false))
+      EngineConfig.set(saved.copy(columnarExecution = true, spillEnabled = false))
       prove() ++ bothPaths() ++ SubquerySlice.failures()
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
-  def revenuePlan(): DistCollection[WideRow] =
+  def revenuePlan(): Dataset[Row] =
     lineitem()
       .filterColumn(0, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int64(100L)))
       .filterColumn(0, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(200L)))
@@ -130,12 +130,12 @@ object TpchSlice:
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(24L)))
       .compute(ColumnExpr.Mul(3, 1), "revenue")
 
-  def pricingPlan(): DistCollection[WideRow] =
+  def pricingPlan(): Dataset[Row] =
     pricing()
       .filterColumn(0, ColumnCompare(CompareOp.Le, ColumnLiteral.Int64(3000L)))
       .groupColumns(1, 2)
 
-  def shippingPlan(): DistCollection[WideRow] =
+  def shippingPlan(): Dataset[Row] =
     customers()
       .hashJoinColumns(datedOrders(), 0, 1)
       .hashJoinColumns(pricedLines(), 2, 0)
@@ -145,7 +145,7 @@ object TpchSlice:
    * Query 5 reduced to Asia. The supplier's nation must match the customer's nation. Revenue is
    * price times discount. The checker sorts by count, then by the nation name.
    */
-  def localPlan(): DistCollection[WideRow] =
+  def localPlan(): Dataset[Row] =
     val joined = regions()
       .hashJoinColumns(nations(), 0, 1)
       .hashJoinColumns(localCustomers(), 2, 1)
@@ -158,7 +158,7 @@ object TpchSlice:
       .groupColumns(3, 10)
 
   /** Query 13 reduced to one left outer join. A customer with no order stays. */
-  def custOrderPlan(): DistCollection[WideRow] =
+  def custOrderPlan(): Dataset[Row] =
     openCustomers().hashLeftJoinColumns(openOrders(), 0, 1)
 
   /**
@@ -166,7 +166,7 @@ object TpchSlice:
    * before receipt. Orders 0, 1, and 3 are 1995-07-01. Order 2 is 1995-10-01 and stays outside.
    * The group key is the priority.
    */
-  def priorityPlan(): DistCollection[WideRow] =
+  def priorityPlan(): Dataset[Row] =
     val keys = existsLines()
       .compute(ColumnExpr.Compare(CompareOp.Lt, 1, 2), "late")
       .filterColumn(3, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
@@ -179,14 +179,14 @@ object TpchSlice:
       .groupColumns(2, 2)
 
   /** Query 15 reduced to the row whose total equals the greatest total. */
-  def topPlan(): DistCollection[WideRow] =
+  def topPlan(): Dataset[Row] =
     maxRevenue().filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int64(40L)))
 
   /**
    * Query 2 reduced to a cost that equals the minimum offer for the same part. Offers below 8 stay
    * out of that minimum.
    */
-  def minCostPlan(): DistCollection[WideRow] =
+  def minCostPlan(): Dataset[Row] =
     val mins = offers()
       .filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int64(8L)))
       .groupColumns(0, 1)
@@ -197,8 +197,8 @@ object TpchSlice:
       .filterColumn(3, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /** Supply rows for query 2. Part 2's cost 4 is below the filtered minimum. */
-  def supply(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def supply(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2, 3, 3)),
         WideInput.longs("cost", Array(10L, 30L, 9L, 4L, 8L, 20L)),
@@ -207,8 +207,8 @@ object TpchSlice:
     )
 
   /** Offers for query 2. The minimum for part 2 is 4 until the filter drops it. */
-  def offers(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def offers(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2, 3, 3, 4)),
         WideInput.longs("cost", Array(10L, 40L, 4L, 9L, 8L, 12L, 1L)),
@@ -217,8 +217,8 @@ object TpchSlice:
     )
 
   /** Orders for query 4. Orders 0, 1, and 3 are 1995-07-01. Order 2 is 1995-10-01, outside. */
-  def existsOrders(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def existsOrders(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 1, 2, 3)),
         WideInput.longs(
@@ -236,8 +236,8 @@ object TpchSlice:
     )
 
   /** Lines for query 4. Commit and receipt are longs. Order 0 has two late lines. */
-  def existsLines(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def existsLines(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 0, 1, 3, 2, 0)),
         WideInput.longs("commit", Array(5L, 9L, 4L, 8L, 1L, 1L)),
@@ -247,8 +247,8 @@ object TpchSlice:
     )
 
   /** Totals for query 15. Supplier 2 has the greatest total. */
-  def maxRevenue(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def maxRevenue(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("suppkey", Array(1, 2, 3)),
         WideInput.longs("total", Array(10L, 40L, 25L)),
@@ -256,24 +256,24 @@ object TpchSlice:
       partitions,
     )
 
-  def pricingChecksum(rows: Iterable[WideRow]): Long =
+  def pricingChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byKey).foldLeft(0L)(mixIntMeasure)
 
-  def shippingChecksum(rows: Iterable[WideRow]): Long =
+  def shippingChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byRevenue).foldLeft(0L)(mixLongMeasure)
 
-  def localChecksum(rows: Iterable[WideRow]): Long =
+  def localChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byNation).foldLeft(0L)(mixNation)
 
-  def outerChecksum(rows: Iterable[WideRow]): Long =
+  def outerChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byCustomer).foldLeft(0L)(mixOuter)
 
-  def priorityChecksum(rows: Iterable[WideRow]): Long =
+  def priorityChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byKey).foldLeft(0L)(mixIntMeasure)
 
-  def topChecksum(rows: Iterable[WideRow]): Long = rows.toVector.foldLeft(0L)(mixOuter)
+  def topChecksum(rows: Iterable[Row]): Long = rows.toVector.foldLeft(0L)(mixOuter)
 
-  def minCostChecksum(rows: Iterable[WideRow]): Long =
+  def minCostChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(byPartCost).foldLeft(0L)(mixPartCost)
 
   private def prove(): List[String] =
@@ -329,8 +329,8 @@ object TpchSlice:
       both("query 2", minCostMix)(minCostChecksum(minCostPlan().collect())),
     ).flatten
 
-  private def lineitem(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def lineitem(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(lineitemRows)(index => 50L + (index % 200).toLong)),
         WideInput.longs("discount", Array.tabulate(lineitemRows)(index => (index % 11).toLong)),
@@ -343,8 +343,8 @@ object TpchSlice:
       partitions,
     )
 
-  private def pricing(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def pricing(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(lineitemRows)(index => index.toLong)),
         WideInput.ints("flag", Array.tabulate(lineitemRows)(index => index % 3)),
@@ -353,8 +353,8 @@ object TpchSlice:
       partitions,
     )
 
-  private def customers(): DistCollection[WideRow] =
-    DistCollection
+  private def customers(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("custkey", Array.tabulate(32)(index => index)),
@@ -367,8 +367,8 @@ object TpchSlice:
       )
       .filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("BUILDING")))
 
-  private def datedOrders(): DistCollection[WideRow] =
-    DistCollection
+  private def datedOrders(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array.tabulate(orderRows)(index => index)),
@@ -379,8 +379,8 @@ object TpchSlice:
       )
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(128L)))
 
-  private def pricedLines(): DistCollection[WideRow] =
-    DistCollection
+  private def pricedLines(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array.tabulate(orderRows)(index => index)),
@@ -396,8 +396,8 @@ object TpchSlice:
       .filterColumn(1, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int64(32L)))
       .compute(ColumnExpr.Mul(2, 3), "revenue")
 
-  private def regions(): DistCollection[WideRow] =
-    DistCollection
+  private def regions(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("regionkey", Array(0, 1)),
@@ -407,8 +407,8 @@ object TpchSlice:
       )
       .filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("ASIA")))
 
-  private def nations(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def nations(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("nationkey", Array(0, 1, 2)),
         WideInput.ints("regionkey", Array(0, 0, 1)),
@@ -417,8 +417,8 @@ object TpchSlice:
       partitions,
     )
 
-  private def localCustomers(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def localCustomers(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(0, 1, 2)),
         WideInput.ints("nationkey", Array(0, 1, 2)),
@@ -430,8 +430,8 @@ object TpchSlice:
    * Orders for query 5. Orders 0, 1, and 2 are 1994-01-01. Order 3 is 1995-01-01, outside the year
    * window.
    */
-  def localOrderRows(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  def localOrderRows(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 1, 2, 3)),
         WideInput.ints("custkey", Array(0, 1, 2, 0)),
@@ -443,7 +443,7 @@ object TpchSlice:
       partitions,
     )
 
-  private def localOrders(): DistCollection[WideRow] =
+  private def localOrders(): Dataset[Row] =
     localOrderRows()
       .filterColumn(2, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(dayOf("1994-01-01"))))
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(dayOf("1995-01-01"))))
@@ -456,8 +456,8 @@ object TpchSlice:
   private def midnightOf(text: String): Long =
     dayOf(text).toLong * 86400L
 
-  private def localLines(): DistCollection[WideRow] =
-    DistCollection
+  private def localLines(): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(0, 0, 1, 1)),
@@ -469,8 +469,8 @@ object TpchSlice:
       )
       .compute(ColumnExpr.Mul(2, 3), "revenue")
 
-  private def suppliers(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def suppliers(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("suppkey", Array(0, 1, 2)),
         WideInput.ints("nationkey", Array(0, 1, 2)),
@@ -479,16 +479,16 @@ object TpchSlice:
     )
 
   private def both(name: String, expected: Long)(query: => Long): Option[String] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = query
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = query
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     if columnar != expected then Some(s"$name columnar $columnar expected $expected")
     else if rows != expected then Some(s"$name rows $rows expected $expected")
     else None
 
-  private def counted(name: String, plan: Plan[WideRow], expected: Long): Option[String] =
+  private def counted(name: String, plan: Plan[Row], expected: Long): Option[String] =
     Executor.act(plan, QueryContext.compatibility, Executor.TypedAction.Count) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar count $value expected $expected")
@@ -496,7 +496,7 @@ object TpchSlice:
 
   private def summed(
       name: String,
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       expected: Long,
   ): Option[String] =
@@ -505,36 +505,36 @@ object TpchSlice:
       case Some(value) => Some(s"$name columnar sum $value expected $expected")
       case None => Some(s"$name sum did not lower")
 
-  private def shaped(name: String, plan: Plan[WideRow], shape: String): Option[String] =
+  private def shaped(name: String, plan: Plan[Row], shape: String): Option[String] =
     PhysicalPlanner.lower(plan).map(_.shape) match
       case Some(found) if Check.same(found, shape) => None
       case Some(found) => Some(s"$name shape $found expected $shape")
       case None => Some(s"$name did not lower")
 
-  private def byKey(left: WideRow, right: WideRow): Boolean = keyOf(left) < keyOf(right)
+  private def byKey(left: Row, right: Row): Boolean = keyOf(left) < keyOf(right)
 
-  private def byPartCost(left: WideRow, right: WideRow): Boolean =
+  private def byPartCost(left: Row, right: Row): Boolean =
     val (leftPart, leftCost) = partCost(left)
     val (rightPart, rightCost) = partCost(right)
     leftPart < rightPart || (leftPart == rightPart && leftCost < rightCost)
 
-  private def mixPartCost(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixPartCost(acc: Long, row: Row): Long = cells(row) match
     case Vector(Cell.Int32(part), Cell.Int64(cost), _, _) =>
       (acc * 31L + part.toLong) * 31L + cost
     case other => refuse(other.size)
 
-  private def partCost(row: WideRow): (Int, Long) = cells(row) match
+  private def partCost(row: Row): (Int, Long) = cells(row) match
     case Vector(Cell.Int32(part), Cell.Int64(cost), _, _) => (part, cost)
     case other => refuse(other.size)
 
-  private def byNation(left: WideRow, right: WideRow): Boolean =
+  private def byNation(left: Row, right: Row): Boolean =
     val leftCount = countOf(left)
     val rightCount = countOf(right)
     leftCount > rightCount || (leftCount == rightCount && textAt(left, 0).compareTo(
       textAt(right, 0),
     ) < 0)
 
-  private def mixNation(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixNation(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Utf8(key),
           Cell.Int64(count),
@@ -545,12 +545,12 @@ object TpchSlice:
       finish(foldText(acc, key), count, sum, min.toLong, max.toLong)
     case other => refuse(other.size)
 
-  private def byRevenue(left: WideRow, right: WideRow): Boolean =
+  private def byRevenue(left: Row, right: Row): Boolean =
     val leftSum = sumOf(left)
     val rightSum = sumOf(right)
     leftSum > rightSum || (leftSum == rightSum && keyOf(left) < keyOf(right))
 
-  private def mixIntMeasure(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixIntMeasure(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int64(count),
@@ -563,7 +563,7 @@ object TpchSlice:
     case other =>
       refuse(other.size)
 
-  private def mixLongMeasure(acc: Long, row: WideRow): Long = cells(row) match
+  private def mixLongMeasure(acc: Long, row: Row): Long = cells(row) match
     case Vector(
           Cell.Int32(key),
           Cell.Int64(count),
@@ -575,11 +575,11 @@ object TpchSlice:
     case other =>
       refuse(other.size)
 
-  private def countOf(row: WideRow): Long = cells(row) match
+  private def countOf(row: Row): Long = cells(row) match
     case Vector(_, Cell.Int64(count), _, _, _) => count
     case other => refuse(other.size)
 
-  private def textAt(row: WideRow, ordinal: Int): String = Check.at(cells(row), ordinal) match
+  private def textAt(row: Row, ordinal: Int): String = Check.at(cells(row), ordinal) match
     case Cell.Utf8(value) => value
     case _ => refuse(cells(row).size)
 
@@ -589,8 +589,8 @@ object TpchSlice:
   private def finish(acc: Long, count: Long, sum: Long, min: Long, max: Long): Long =
     (((acc * 31L + count) * 31L + sum) * 31L + min) * 31L + max
 
-  private def openCustomers(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def openCustomers(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts("custkey", Array(0, 0, 1, 2), Array(true, false, true, true)),
         WideInput.longs("balance", Array(0L, 99L, 20L, 30L)),
@@ -598,8 +598,8 @@ object TpchSlice:
       partitions,
     )
 
-  private def openOrders(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def openOrders(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "orderkey",
@@ -620,13 +620,13 @@ object TpchSlice:
       partitions,
     )
 
-  private def byCustomer(left: WideRow, right: WideRow): Boolean =
+  private def byCustomer(left: Row, right: Row): Boolean =
     val leftCust = custOf(left)
     val rightCust = custOf(right)
     if (Check.same(leftCust, rightCust)) then orderOf(left) < orderOf(right)
     else leftCust < rightCust
 
-  private def mixOuter(acc: Long, row: WideRow): Long =
+  private def mixOuter(acc: Long, row: Row): Long =
     row.cells.foldLeft(acc)(mixCell)
 
   private def mixCell(acc: Long, cell: Cell): Long = cell match
@@ -639,25 +639,25 @@ object TpchSlice:
 
   private def step(acc: Long, value: Long): Long = acc * 31L + value
 
-  private def custOf(row: WideRow): Long = row.cells.headOption match
+  private def custOf(row: Row): Long = row.cells.headOption match
     case Some(Cell.Int32(key)) => key.toLong
     case _ => throw new IllegalArgumentException("outer key is not an int")
 
-  private def orderOf(row: WideRow): Long = row.cells.drop(2).headOption match
+  private def orderOf(row: Row): Long = row.cells.drop(2).headOption match
     case Some(Cell.Int32(key)) => key.toLong
     case Some(Cell.Null) => Long.MaxValue
     case _ => throw new IllegalArgumentException("outer order is not an int")
 
-  private def keyOf(row: WideRow): Long = cells(row) match
+  private def keyOf(row: Row): Long = cells(row) match
     case Vector(Cell.Int32(key), _, _, _, _) => key.toLong
     case Vector(Cell.Int64(key), _, _, _, _) => key
     case other => refuse(other.size)
 
-  private def sumOf(row: WideRow): Long = cells(row) match
+  private def sumOf(row: Row): Long = cells(row) match
     case Vector(_, _, Cell.Int64(sum), _, _) => sum
     case other => refuse(other.size)
 
-  private def cells(row: WideRow): Vector[Cell] = row.cells
+  private def cells(row: Row): Vector[Cell] = row.cells
 
   private def refuse(width: Int): Nothing =
     throw new IllegalArgumentException(s"group row has $width cells")

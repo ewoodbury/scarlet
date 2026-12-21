@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * One row of a typed-API case table (slim-cd D.3).
@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  */
 final case class TypedCase[A](
     id: String,
-    build: () => DistCollection[A],
+    build: () => Dataset[A],
     expected: Seq[A],
     shape: Option[Option[String]] = None,
     ordered: Boolean = false,
@@ -69,11 +69,11 @@ trait TypedCaseSuite extends AnyFlatSpec with Matchers with RowPathSupport:
     if (typed.rowPath) then withClue("row path rows: ")(same(rowCollect(typed.build()), typed))
 
   private def columnarConf(body: => Unit): Unit =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = true))
+      EngineConfig.set(saved.copy(columnarExecution = true))
       body
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   private def same[A](actual: Seq[A], typed: TypedCase[A]): Unit =
     if (typed.ordered) then actual shouldBe typed.expected

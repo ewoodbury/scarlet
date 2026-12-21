@@ -323,4 +323,4 @@ enum Cell:
   case Decimal(precision: Int, scale: Int, value: Long)
   case Null
 
-final case class WideRow(fields: Vector[ColumnField], cells: Vector[Cell])
+final case class Row(fields: Vector[ColumnField], cells: Vector[Cell])

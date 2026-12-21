@@ -6,9 +6,9 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Package-private reflective loader and accessor for the registered [[ExecutionService]]. Kept out
- * of [[DistCollection]]'s public companion; both the class and the moved actions trait reach it.
+ * of [[Dataset]]'s public companion; both the class and the moved actions trait reach it.
  */
-private[api] object DistCollectionService:
+private[api] object DatasetService:
 
   /**
    * Loads the execution module while the registry is still empty. A missing module leaves

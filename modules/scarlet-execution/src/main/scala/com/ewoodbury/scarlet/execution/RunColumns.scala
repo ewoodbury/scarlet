@@ -219,7 +219,7 @@ private[execution] object RunColumns:
       case data =>
         data.iterator.collectFirst {
           case slice: WideColumnExchange.ColumnSlice => slice.fields
-          case row: WideRow => row.fields
+          case row: Row => row.fields
         })
 
   private def emptyOf(fields: Vector[ColumnField]): ColumnBatch =

@@ -3,72 +3,71 @@ package com.ewoodbury.scarlet.api
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Source constructors for [[DistCollection]]. Public names stay on the [[DistCollection]]
- * companion.
+ * Source constructors for [[Dataset]]. Public names stay on the [[Dataset]] companion.
  */
-private[api] object DistCollectionSource:
+private[api] object DatasetSource:
 
-  def fromIterable[A](data: Iterable[A], numPartitions: Int): DistCollection[A] =
+  def fromIterable[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
     require(numPartitions > 0, "Number of partitions must be positive.")
     val elements = data.toVector
     splitSource(elements.length, numPartitions, Plan.SourceDescriptor.Unknown)((start, end) =>
       elements.slice(start, end),
     )
 
-  /** Implements [[DistCollection.ofInts]]. */
-  def ofInts(values: Array[Int], numPartitions: Int): DistCollection[Int] =
+  /** Implements [[Dataset.ofInts]]. */
+  def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
     import com.ewoodbury.scarlet.core.IntArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Ints) { (start, end) =>
       IntArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofLongs]]. */
-  def ofLongs(values: Array[Long], numPartitions: Int): DistCollection[Long] =
+  /** Implements [[Dataset.ofLongs]]. */
+  def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
     import com.ewoodbury.scarlet.core.LongArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Longs) { (start, end) =>
       LongArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofBools]]. */
-  def ofBools(values: Array[Boolean], numPartitions: Int): DistCollection[Boolean] =
+  /** Implements [[Dataset.ofBools]]. */
+  def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
     import com.ewoodbury.scarlet.core.BoolArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Bools) { (start, end) =>
       BoolArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofStrings]]. */
-  def ofStrings(values: Array[String], numPartitions: Int): DistCollection[String] =
+  /** Implements [[Dataset.ofStrings]]. */
+  def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
     import com.ewoodbury.scarlet.core.StringArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Strings) { (start, end) =>
       StringArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofDoubles]]. */
-  def ofDoubles(values: Array[Double], numPartitions: Int): DistCollection[Double] =
+  /** Implements [[Dataset.ofDoubles]]. */
+  def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
     import com.ewoodbury.scarlet.core.DoubleArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Doubles) { (start, end) =>
       DoubleArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofFloats]]. */
-  def ofFloats(values: Array[Float], numPartitions: Int): DistCollection[Float] =
+  /** Implements [[Dataset.ofFloats]]. */
+  def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
     import com.ewoodbury.scarlet.core.FloatArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Float32s) { (start, end) =>
       FloatArrays.fromOwned(values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofIntPairs]]. */
+  /** Implements [[Dataset.ofIntPairs]]. */
   def ofIntPairs(
       keys: Array[Int],
       values: Array[Int],
       numPartitions: Int,
-  ): DistCollection[(Int, Int)] =
+  ): Dataset[(Int, Int)] =
     import com.ewoodbury.scarlet.core.IntPairArrays
 
     IntPairArrays.requireSameLength(keys, values)
@@ -76,8 +75,8 @@ private[api] object DistCollectionSource:
       IntPairArrays.fromOwned(keys.slice(start, end), values.slice(start, end))
     }
 
-  /** Implements [[DistCollection.ofColumns]]. */
-  def ofColumns(inputs: Vector[WideInput], numPartitions: Int): DistCollection[WideRow] =
+  /** Implements [[Dataset.ofColumns]]. */
+  def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
     import com.ewoodbury.scarlet.core.WideColumns
 
     val table = WideColumns(inputs)
@@ -85,12 +84,12 @@ private[api] object DistCollectionSource:
       table.slice(start, end)
     }
 
-  /** Implements [[DistCollection.ofLongPairs]]. */
+  /** Implements [[Dataset.ofLongPairs]]. */
   def ofLongPairs(
       keys: Array[Long],
       values: Array[Long],
       numPartitions: Int,
-  ): DistCollection[(Long, Long)] =
+  ): Dataset[(Long, Long)] =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
     LongPairArrays.requireSameLength(keys, values)
@@ -108,7 +107,7 @@ private[api] object DistCollectionSource:
       descriptor: Plan.SourceDescriptor,
   )(
       slice: (Int, Int) => Iterable[A],
-  ): DistCollection[A] =
+  ): Dataset[A] =
     require(numPartitions > 0, "Number of partitions must be positive.")
     val baseSize = length / numPartitions
     val remainder = length % numPartitions
@@ -117,5 +116,5 @@ private[api] object DistCollectionSource:
     val partitions = boundaries.zip(boundaries.drop(1)).map { case (start, end) =>
       Partition(slice(start, end))
     }
-    DistCollection(Plan.Source(partitions, descriptor))
-end DistCollectionSource
+    Dataset(Plan.Source(partitions, descriptor))
+end DatasetSource

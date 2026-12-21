@@ -5,19 +5,19 @@ import java.util.concurrent.TimeUnit
 
 import scala.concurrent.duration.FiniteDuration
 
-import com.ewoodbury.scarlet.core.QueryOptions
+import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
 
 /**
  * Per-query bounds for one action, with Java types at the boundary: a working-set memory limit,
- * per-query spill caps, a timeout as a `java.time.Duration`, and a [[JavaCancellation]] handle.
- * Build one with `JavaQueryOptions.builder`; every field defaults to today's behavior (no limit,
- * the process spill caps, no timeout, no cancellation). The options apply to the action that takes
- * them only and never mutate the process conf.
+ * per-query spill caps, a timeout as a `java.time.Duration`, and a [[Cancellation]] handle. Build
+ * one with `QueryOptions.builder`; every field defaults to today's behavior (no limit, the process
+ * spill caps, no timeout, no cancellation). The options apply to the action that takes them only
+ * and never mutate the process conf.
  */
-final class JavaQueryOptions private[javaapi] (private[javaapi] val options: QueryOptions)
+final class QueryOptions private[javaapi] (private[javaapi] val options: CoreQueryOptions)
 
-/** Builds [[JavaQueryOptions]] values. */
-object JavaQueryOptions:
+/** Builds [[QueryOptions]] values. */
+object QueryOptions:
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
@@ -33,7 +33,7 @@ object JavaQueryOptions:
       spillMaxFiles: Option[Int],
       spillMaxBytes: Option[Long],
       timeout: Option[FiniteDuration],
-      cancellation: Option[JavaCancellation],
+      cancellation: Option[Cancellation],
   ):
 
     /**
@@ -69,13 +69,13 @@ object JavaQueryOptions:
      * Guards the query with `cancellation`: calling its `cancel` from any thread stops the query
      * at its next checkpoint with `java.util.concurrent.CancellationException`.
      */
-    def cancellation(cancellation: JavaCancellation): Builder =
+    def cancellation(cancellation: Cancellation): Builder =
       new Builder(memoryLimitBytes, spillMaxFiles, spillMaxBytes, timeout, Some(cancellation))
 
     /** Builds the options; every field left unset keeps its default. */
-    def build(): JavaQueryOptions =
-      new JavaQueryOptions(
-        QueryOptions(
+    def build(): QueryOptions =
+      new QueryOptions(
+        CoreQueryOptions(
           memoryLimitBytes,
           spillMaxFiles,
           spillMaxBytes,

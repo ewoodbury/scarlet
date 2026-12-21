@@ -3,20 +3,20 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan, TypedAggregate}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestDAGScheduler extends AnyFlatSpec with Matchers {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
-    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
+    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
 
   // Unified execution path: every plan (narrow and wide) compiles to a stage graph and runs
   // through the same DAGScheduler entry point.
 
   it should "execute simple narrow transformations" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq(1, 2, 3, 4, 5))
+    val source = toDataset(Seq(1, 2, 3, 4, 5))
     val result = source.map(_ * 2).filter(_ > 5).collect()
 
     result shouldBe Seq(6, 8, 10)
@@ -24,35 +24,35 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "handle sortBy operations" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq(3, 1, 4, 1, 5))
+    val source = toDataset(Seq(3, 1, 4, 1, 5))
     val result = source.sortBy(identity).collect()
     result shouldBe Seq(1, 1, 3, 4, 5)
   }
 
   it should "support mapPartitions" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = toDistCollection(Seq(1, 2, 3, 4, 5))
+    val source = toDataset(Seq(1, 2, 3, 4, 5))
     val result = source.mapPartitions(it => Iterator.single(it.sum)).collect()
     result shouldBe Seq(15)
   }
 
   it should "support repartition" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = toDistCollection(Seq(1, 2, 3, 4, 5))
+    val source = toDataset(Seq(1, 2, 3, 4, 5))
     val result = source.repartition(3).collect()
     result.toSet shouldBe Set(1, 2, 3, 4, 5)
   }
 
   it should "support coalesce" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = toDistCollection(Seq(1, 2, 3, 4, 5))
+    val source = toDataset(Seq(1, 2, 3, 4, 5))
     val result = source.coalesce(3).collect()
     result.toSet shouldBe Set(1, 2, 3, 4, 5)
   }
 
   it should "support partitionBy for key-value datasets" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4))
+    val source = toDataset(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4))
     val result = source
       .partitionBy[String, Int](numPartitions = 3)
       .reduceByKey[String, Int](_ + _)
@@ -65,11 +65,11 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "produce correct results when partitionBy count equals the shuffle default" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4))
+    val source = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4))
 
     // partitionBy(defaultShufflePartitions) enables the shuffle bypass for downstream keyed ops
     val reduced = source
-      .partitionBy[String, Int](ScarletConf.get.defaultShufflePartitions)
+      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
       .reduceByKey[String, Int](_ + _)
       .collect()
       .toMap
@@ -77,7 +77,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
     reduced("b") shouldBe 6
 
     val grouped = source
-      .partitionBy[String, Int](ScarletConf.get.defaultShufflePartitions)
+      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
       .groupByKey
       .collect()
       .toMap
@@ -87,9 +87,9 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "support repartition to the current partition count" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = DistCollection(1 to 10, ScarletConf.get.defaultShufflePartitions)
+    val source = Dataset(1 to 10, EngineConfig.get.defaultShufflePartitions)
 
-    val result = source.repartition(ScarletConf.get.defaultShufflePartitions).collect()
+    val result = source.repartition(EngineConfig.get.defaultShufflePartitions).collect()
 
     result should contain theSameElementsAs (1 to 10)
   }
@@ -97,7 +97,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
   it should "support mapPartitions, repartition, and coalesce together" in {
     ScarletRuntime.get.shuffle.clear()
     val data = (1 to 30).toList
-    val ds = toDistCollection(data)
+    val ds = toDataset(data)
       .mapPartitions(it => Iterator.single(it.sum)) // 1 sum per source partition
       .repartition(7)
       .coalesce(3)
@@ -107,7 +107,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "correctly execute groupByKey operations" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3))
+    val source = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3))
     val result = source.groupByKey.collect().toMap
     result("a") should contain theSameElementsAs Seq(1, 3)
     result("b") should contain theSameElementsAs Seq(2)
@@ -115,14 +115,14 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "handle empty collections" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq.empty[(String, Int)])
+    val source = toDataset(Seq.empty[(String, Int)])
     val result = source.groupByKey.collect()
     result shouldBe empty
   }
 
   it should "handle plans with multiple shuffle operations" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3))
+    val source = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3))
     val result = source.reduceByKey[String, Int](_ + _).groupByKey.collect().toMap
     result("a") should contain theSameElementsAs Seq(4)
     result("b") should contain theSameElementsAs Seq(2)
@@ -130,7 +130,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "execute groupByKey operations end to end" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq(1 -> "a", 2 -> "b", 1 -> "c"))
+    val source = toDataset(Seq(1 -> "a", 2 -> "b", 1 -> "c"))
 
     val result = source.groupByKey.collect().toMap
     result(1) should contain theSameElementsAs Seq("a", "c")
@@ -139,7 +139,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "execute reduceByKey operations end to end" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3))
+    val source = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3))
 
     val result = source.reduceByKey[String, Int](_ + _).collect().toMap
     result("a") shouldBe 4
@@ -148,7 +148,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "handle mixed narrow and wide transformations" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = toDistCollection(Seq(1 -> "a", 2 -> "b", 1 -> "c"))
+    val source = toDataset(Seq(1 -> "a", 2 -> "b", 1 -> "c"))
 
     // Chain narrow transformations before and after shuffle
     val result = source
@@ -164,8 +164,8 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "correctly concatenate results for union of transformed branches" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
-    val left = toDistCollection(Seq(1, 2, 3)).map(_ * 2) // 2,4,6
-    val right = toDistCollection(Seq(4, 5)).filter(_ % 2 == 1) // 5
+    val left = toDataset(Seq(1, 2, 3)).map(_ * 2) // 2,4,6
+    val right = toDataset(Seq(4, 5)).filter(_ % 2 == 1) // 5
 
     val result = left.union(right).collect()
     result shouldBe Seq(2, 4, 6, 5)
@@ -173,9 +173,9 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "allow union chaining and still use staged outputs" in {
     ScarletRuntime.get.shuffle.clear()
-    val a = toDistCollection(Seq(1, 2))
-    val b = toDistCollection(Seq(3)).map(_ + 10) // 13
-    val c = toDistCollection(Seq(4)).filter(_ > 10) // empty
+    val a = toDataset(Seq(1, 2))
+    val b = toDataset(Seq(3)).map(_ + 10) // 13
+    val c = toDataset(Seq(4)).filter(_ > 10) // empty
 
     val res = a.union(b).union(c).collect()
     res shouldBe Seq(1, 2, 13)

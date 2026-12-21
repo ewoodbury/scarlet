@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, IntPairProject}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -33,7 +33,7 @@ class TestProjectedSlotCountSum
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -83,7 +83,7 @@ class TestProjectedSlotCountSum
       .countSumByKey
     shape(counted) shouldBe "WideGroup(FilterKey(Project(Scan)))"
     val nullAt = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       IntPairProject.resetPublishedForTest()
@@ -111,7 +111,7 @@ class TestProjectedSlotCountSum
       .countSumByKey
     shape(counted) shouldBe "WideGroup(FilterKey(Project(Scan)))"
     val measured = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -143,7 +143,7 @@ class TestProjectedSlotCountSum
       }
       .countSumByKey
     val measured = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -170,7 +170,7 @@ class TestProjectedSlotCountSum
       }
       .countSumByKey
     val measured = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
@@ -313,7 +313,7 @@ class TestProjectedSlotCountSum
       .countSumByKey
     shape(counted) shouldBe "WideGroup(FilterKey(MapKey(Scan)))"
     val measured = (size: Int) => {
-      ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+      EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       mapCalls.set(0)
       keyCalls.set(0)
@@ -472,14 +472,14 @@ class TestProjectedSlotCountSum
       row(groups(rowFilter))
   }
 
-  private def pairs(): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+  private def pairs(): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
 
   private def atBatch(
-      counted: DistCollection[(Int, Int, Long)],
+      counted: Dataset[(Int, Int, Long)],
       size: Int,
   ): Map[Int, (Int, Long)] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
     val sink = new CountingSink
@@ -489,10 +489,10 @@ class TestProjectedSlotCountSum
 
   /** Owned `mapIntKey` plus one slot. Neither pair batch is published. */
   private def atMapBatch(
-      counted: DistCollection[(Int, Int, Long)],
+      counted: Dataset[(Int, Int, Long)],
       size: Int,
   ): Map[Int, (Int, Long)] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, columnarBatchSize = size))
     ScarletRuntime.get.shuffle.clear()
     MapIntKey.resetPublishedForTest()
     IntPairProject.resetPublishedForTest()
@@ -508,7 +508,7 @@ class TestProjectedSlotCountSum
 
   /** The arm did not run: the key map was published. */
   private def collectMapPublished(
-      counted: DistCollection[(Int, Int, Long)],
+      counted: Dataset[(Int, Int, Long)],
   ): Map[Int, (Int, Long)] =
     ScarletRuntime.get.shuffle.clear()
     MapIntKey.resetPublishedForTest()
@@ -518,7 +518,7 @@ class TestProjectedSlotCountSum
 
   /** The arm did not run: the project was published. */
   private def collectPublished(
-      counted: DistCollection[(Int, Int, Long)],
+      counted: Dataset[(Int, Int, Long)],
   ): Map[Int, (Int, Long)] =
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
@@ -526,10 +526,10 @@ class TestProjectedSlotCountSum
     IntPairProject.publishedForTest should be > 0
     found
 
-  private def groups(counted: DistCollection[(Int, Int, Long)]): Map[Int, (Int, Long)] =
+  private def groups(counted: Dataset[(Int, Int, Long)]): Map[Int, (Int, Long)] =
     counted.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap
 
-  private def shape(collection: DistCollection[?]): String =
+  private def shape(collection: Dataset[?]): String =
     PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)

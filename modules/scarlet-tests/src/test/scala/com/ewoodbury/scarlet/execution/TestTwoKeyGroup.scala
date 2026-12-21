@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -18,7 +18,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 32,
@@ -94,7 +94,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int and a long key" should "match a row fold" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.ints("a", Array(1, 1, 1, 2)),
         WideInput
@@ -125,7 +125,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "two long keys" should "match a row fold" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.longs("a", Array(1L, 1L, -4L)),
         WideInput.longs("b", Array(8L, 9L, 8L)),
@@ -167,7 +167,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a float key" should "stay off the wide group" in {
-    val table = DistCollection
+    val table = Dataset
       .ofColumns(
         Vector(
           WideInput.ints("a", Array(1, 2)),
@@ -188,8 +188,8 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       rightPresent: Array[Boolean],
       measure: Array[Int],
       measurePresent: Array[Boolean],
-  ): DistCollection[WideRow] =
-    DistCollection
+  ): Dataset[Row] =
+    Dataset
       .ofColumns(
         Vector(
           WideInput.nullableInts("a", left, leftPresent),
@@ -200,15 +200,15 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       )
       .groupColumns(0, 1, 2)
 
-  private def both(table: DistCollection[WideRow]): Vector[Vector[Cell]] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+  private def both(table: Dataset[Row]): Vector[Vector[Cell]] =
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = sorted(table.collect())
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val rows = sorted(table.collect())
     columnar shouldBe rows
     columnar
 
-  private def sorted(rows: Iterable[WideRow]): Vector[Vector[Cell]] =
+  private def sorted(rows: Iterable[Row]): Vector[Vector[Cell]] =
     rows.map(_.cells).toVector.sortWith(before)
 
   private def before(left: Vector[Cell], right: Vector[Cell]): Boolean =

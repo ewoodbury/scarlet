@@ -2,16 +2,16 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Spills one exchange of a wide batch with the existing spill store.
  *
  * The trigger is the estimate the int or long exchange already uses.
  * [[HashJoin.retainedBuildBytes]] prices an int key. [[LongHashJoin.retainedBuildBytes]] prices a
- * long key. Spill is off unless [[ScarletConf.spillEnabled]] is set. A bucket at or under
- * [[ScarletConf.spillBudgetBytes]], an empty bucket, and every bucket while spill is off, stays in
- * memory and opens no store. Every column kind — int, long, float, float32, bool, dictionary
+ * long key. Spill is off unless [[EngineConfig.spillEnabled]] is set. A bucket at or under
+ * [[EngineConfig.spillBudgetBytes]], an empty bucket, and every bucket while spill is off, stays
+ * in memory and opens no store. Every column kind — int, long, float, float32, bool, dictionary
  * strings, decimal, date, and timestamp — is written with its validity words, then its values.
  *
  * [[exchange]] partitions with [[HashExchange.partitionAll]] or
@@ -41,7 +41,11 @@ private[scarlet] object WideExchange:
    * True when spill is on, the bucket has a row, and the exchange estimate is strictly above the
    * budget.
    */
-  private[scarlet] def exceeds(bucket: ColumnBatch, longKey: Boolean, conf: ScarletConf): Boolean =
+  private[scarlet] def exceeds(
+      bucket: ColumnBatch,
+      longKey: Boolean,
+      conf: EngineConfig,
+  ): Boolean =
     conf.spillEnabled && bucket.length > 0 &&
       retainedBytes(bucket.length, longKey) > conf.spillBudgetBytes
 
@@ -55,7 +59,7 @@ private[scarlet] object WideExchange:
       longKey: Boolean,
       partitions: Int,
       parallelism: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "a wide exchange needs a batch")
     require(partitions > 0, s"partitions must be positive, got $partitions")
@@ -75,7 +79,7 @@ private[scarlet] object WideExchange:
   private[scarlet] def hold(
       parts: Array[Seq[ColumnBatch]],
       longKey: Boolean,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Array[Seq[ColumnBatch]] =
     if (!conf.spillEnabled) then parts
     else parts.map(batches => holdOne(batches, longKey, conf))
@@ -94,23 +98,23 @@ private[scarlet] object WideExchange:
   private def holdOne(
       batches: Seq[ColumnBatch],
       longKey: Boolean,
-      conf: ScarletConf,
+      conf: EngineConfig,
   ): Seq[ColumnBatch] =
     val rows = batches.foldLeft(0L)((sum, batch) => sum + batch.length.toLong)
     if rows <= 0L then batches
     else if (over(rows, longKey, conf)) then spillRead(batches.toVector, conf)
     else batches
 
-  private def over(rows: Long, longKey: Boolean, conf: ScarletConf): Boolean =
+  private def over(rows: Long, longKey: Boolean, conf: EngineConfig): Boolean =
     rows > Int.MaxValue.toLong || retainedBytes(rows.toInt, longKey) > conf.spillBudgetBytes
 
-  private def readOne(bucket: ColumnBatch, conf: ScarletConf): ColumnBatch =
+  private def readOne(bucket: ColumnBatch, conf: EngineConfig): ColumnBatch =
     spillRead(Vector(bucket), conf) match
       case Vector(one) => one
       case other =>
         throw new IllegalStateException(s"spill file holds ${other.length} batches")
 
-  private def spillRead(batches: Vector[ColumnBatch], conf: ScarletConf): Vector[ColumnBatch] =
+  private def spillRead(batches: Vector[ColumnBatch], conf: EngineConfig): Vector[ColumnBatch] =
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>

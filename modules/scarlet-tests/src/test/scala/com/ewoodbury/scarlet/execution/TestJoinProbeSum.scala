@@ -5,9 +5,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -28,7 +28,7 @@ class TestJoinProbeSum
     with BeforeAndAfterEach
     with RowPathSupport:
 
-  private val originalConf = ScarletConf.get
+  private val originalConf = EngineConfig.get
   private val partitions = 2
 
   private val hashArm =
@@ -43,7 +43,7 @@ class TestJoinProbeSum
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
@@ -56,7 +56,7 @@ class TestJoinProbeSum
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     super.afterEach()
 
   "a join sum" should "match the row path for both columns" in {
@@ -138,9 +138,9 @@ class TestJoinProbeSum
   it should "run the wide operators when a build bucket exceeds the spill budget" in {
     // The typed probe sum declined an over-budget build bucket and ran the row path. The wide
     // operators do not decline on the budget: the column path runs and the sums still match.
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(spillEnabled = true, spillBudgetBytes = 1L))
+      EngineConfig.set(saved.copy(spillEnabled = true, spillBudgetBytes = 1L))
       ScarletRuntime.get.shuffle.clear()
       val joined = pairs(Array(1, 2), Array(10, 20)).join(pairs(Array(1, 2), Array(3, 4)))
       val summed = joined.sumJoinLeft
@@ -155,7 +155,7 @@ class TestJoinProbeSum
       TypedActs.tryRun(sorted.plan).isDefined shouldBe true
       sorted.collect().toMap shouldBe rowMap(sorted)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
@@ -291,13 +291,13 @@ class TestJoinProbeSum
   it should "run the wide operators when a broadcast build exceeds the broadcast budget" in {
     // The wide broadcast join does not consult broadcastBuildBudgetBytes: the over-budget build
     // the typed probe sum refused runs on columns and matches the row path.
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
       val left = pairs(Array(1, 2), Array(10, 20))
       val right = pairs(Array(1), Array(3))
       val summed = left.broadcastJoin(right).sumJoinLeft
       val estimate = HashJoin.retainedBuildBytes(2)
-      ScarletConf.set(saved.copy(broadcastBuildBudgetBytes = estimate - 1L))
+      EngineConfig.set(saved.copy(broadcastBuildBudgetBytes = estimate - 1L))
       ScarletRuntime.get.shuffle.clear()
       PhysicalPlanner.lower(summed.plan).map(_.shape) shouldBe Some(broadcastArm)
       TypedActs.tryRun(summed.plan).isDefined shouldBe true
@@ -307,7 +307,7 @@ class TestJoinProbeSum
       TypedActs.tryRun(emptyLeft.plan).isDefined shouldBe true
       emptyLeft.collect().toMap shouldBe rowMap(emptyLeft)
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()
   }
 
@@ -410,8 +410,8 @@ class TestJoinProbeSum
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def cell(key: Any, value: Any): (Any, Any) = (key, value)
 
-  private def pairs(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, partitions)
+  private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(
@@ -420,10 +420,10 @@ class TestJoinProbeSum
       "org.wartremover.warts.Null",
     ),
   )
-  private def boxedPairs(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-    DistCollection(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+  private def boxedPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
+    Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
 
-  private def rowMap(data: DistCollection[(Int, Long)]): Map[Int, Long] =
+  private def rowMap(data: Dataset[(Int, Long)]): Map[Int, Long] =
     row(data.collect().toMap)
 
   @SuppressWarnings(
@@ -437,9 +437,9 @@ class TestJoinProbeSum
       left: Seq[(Any, Any)],
       right: Seq[(Any, Any)],
       strategy: Option[Plan.JoinStrategy] = None,
-  ): DistCollection[(Int, (Int, Int))] =
-    def source(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-      DistCollection(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
-    DistCollection(
+  ): Dataset[(Int, (Int, Int))] =
+    def source(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
+      Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+    Dataset(
       TypedJoin.inner(source(left).plan, source(right).plan, TypedJoin.hint(strategy)),
     )

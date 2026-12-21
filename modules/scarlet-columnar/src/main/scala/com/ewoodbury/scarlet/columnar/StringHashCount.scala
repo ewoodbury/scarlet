@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * Counts `(String, _)` rows by dictionary code.
@@ -23,9 +23,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * [[HashExchange.partitionAllUtf8]]. The exchange does not see the source rows. The partial
  * combine before the exchange stays in memory.
  *
- * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set, and that
+ * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set, and that
  * flag defaults off. While it is off, the input-row estimate is compared with
- * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] before any table, partial combine,
+ * [[com.ewoodbury.scarlet.core.EngineConfig.spillBudgetBytes]] before any table, partial combine,
  * or store. [[refuse]] throws [[ClosedKernelRefusal]] when the estimate is over the budget, and
  * the action fails instead of rerunning on rows. While spill is on, that whole-input check is
  * skipped when a one-row table with one dictionary entry and no UTF-8 bytes fits. A budget that
@@ -203,7 +203,7 @@ private[scarlet] object StringHashCount:
     else
       val buckets =
         HashExchange.partitionAllUtf8(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val conf = ScarletConf.get
+      val conf = EngineConfig.get
       if (buckets.exists(bucket => StringHashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => StringHashCountSpill.finish(bucket, parallelism, batchSize, conf))
       else MorselScheduler.map(buckets, parallelism)((_, bucket) => addCounts(bucket))
@@ -261,7 +261,7 @@ private[scarlet] object StringHashCount:
    * Morsels still refuse themselves, and an over-budget bucket spills after the exchange.
    */
   private[scarlet] def refuseBeforeCombine: Boolean =
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     !conf.spillEnabled || inputRowBytes(1L, 1L, 0L) > conf.spillBudgetBytes
 
   /** One table for `rows`, plus the dictionaries of `batches` summed rather than unioned. */
@@ -276,13 +276,13 @@ private[scarlet] object StringHashCount:
 
   /**
    * Refuse before a table exists. This does not read
-   * [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]]. The throw is not a
+   * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]]. The throw is not a
    * [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
    * whole-input call when spill is on and a one-row table fits. A morsel, a partial combine, and a
    * spill fold still call this. `rows` is the count the refusal reports.
    */
   private[scarlet] def refuse(rows: Long, entries: Long, text: Long): Unit =
-    val budget = ScarletConf.get.spillBudgetBytes
+    val budget = EngineConfig.get.spillBudgetBytes
     val bytes = inputRowBytes(rows, entries, text)
     if (bytes > budget) then throw new ClosedKernelRefusal(rows, bytes, budget)
 

@@ -4,11 +4,11 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Parity pins for the typed `countSumByLongKey` move onto SQL's kindless group path.
@@ -31,7 +31,7 @@ class TestLongCountSumKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -45,13 +45,14 @@ class TestLongCountSumKindlessParity
 
   private val rows = 400
   private val keys = Array.tabulate(rows)(row => (row % 200).toLong)
-  private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
+  private val values =
+    Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
 
-  private def longs: DistCollection[(Long, Long)] =
-    DistCollection.ofLongPairs(keys, values, 4)
+  private def longs: Dataset[(Long, Long)] =
+    Dataset.ofLongPairs(keys, values, 4)
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.longs("k", keys), WideInput.longs("v", values)),
       4,
     )
@@ -67,7 +68,9 @@ class TestLongCountSumKindlessParity
   }
 
   "the lowered group" should "be the operator the SQL grouped count and sum run" in {
-    PhysicalPlanner.lower(longs.countSumByLongKey.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(longs.countSumByLongKey.plan).map(_.shape) shouldBe Some(
+      "WideGroup(Scan)",
+    )
   }
 
   "the typed long count-sum" should "reach Optimize like its SQL twin" in {
@@ -93,7 +96,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep the extreme longs and the empty input" in {
-    val extremes = DistCollection.ofLongPairs(
+    val extremes = Dataset.ofLongPairs(
       Array(Long.MinValue, 1L, Long.MaxValue, -1L),
       Array(4L, 1L, -5L, Long.MaxValue),
       2,
@@ -105,7 +108,7 @@ class TestLongCountSumKindlessParity
         Long.MaxValue -> (1, -5L),
         -1L -> (1, Long.MaxValue),
       )
-    val wide = DistCollection.ofLongPairs(
+    val wide = Dataset.ofLongPairs(
       Array(1L, 1L),
       Array(1L << 40, 1L << 41),
       2,
@@ -133,7 +136,7 @@ class TestLongCountSumKindlessParity
     val patternValue = Array(4L, -3L, 5L)
     val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
     val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
-    val dense = DistCollection.ofLongPairs(denseKeys, denseValues, 4)
+    val dense = Dataset.ofLongPairs(denseKeys, denseValues, 4)
     PhysicalPlanner.lower(dense.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -165,7 +168,7 @@ class TestLongCountSumKindlessParity
       Partition(LongPairArrays.fromOwned(Array.empty[Long], Array.empty[Long])),
       Partition(LongPairArrays.fromOwned(Array.fill(reps)(2L), Array.fill(reps)(7L))),
     )
-    val data = DistCollection(Plan.Source(parts, Plan.SourceDescriptor.LongPairs))
+    val data = Dataset(Plan.Source(parts, Plan.SourceDescriptor.LongPairs))
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -174,7 +177,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
-    val data = DistCollection
+    val data = Dataset
       .ofLongPairs(keys, values, 4)
       .filter((pair: (Long, Long)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
@@ -193,7 +196,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "match the row fold on the filtered long two-group fixture" in {
-    val data = DistCollection
+    val data = Dataset
       .ofLongPairs(
         Array(0L, 1L, 2L, 3L, 4L, 5L, 1L, 3L, 6L, 9L),
         Array(4L, -2L, 5L, 1L, 0L, 8L, 3L, 7L, -4L, 2L),
@@ -216,7 +219,7 @@ class TestLongCountSumKindlessParity
       "org.wartremover.warts.Null",
     ),
   )
-  private def nullPairs(): DistCollection[(Long, Long)] =
+  private def nullPairs(): Dataset[(Long, Long)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(
       Seq(
@@ -226,17 +229,17 @@ class TestLongCountSumKindlessParity
         Partition(Seq(cell(5L, 3L), cell(2L, null), cell(null, 8L), cell(7L, 4L))),
       ),
     )
-    DistCollection(source.asInstanceOf[Plan[(Long, Long)]])
+    Dataset(source.asInstanceOf[Plan[(Long, Long)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-  private def emptyPairs(): DistCollection[(Long, Long)] =
+  private def emptyPairs(): Dataset[(Long, Long)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    DistCollection(source.asInstanceOf[Plan[(Long, Long)]])
+    Dataset(source.asInstanceOf[Plan[(Long, Long)]])
 
   private def groupsOf(triples: Iterable[(Long, Int, Long)]): Map[Long, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap
 
-  private def owned(counted: DistCollection[(Long, Int, Long)]): Map[Long, (Int, Long)] =
+  private def owned(counted: Dataset[(Long, Int, Long)]): Map[Long, (Int, Long)] =
     val found = ColumnMetrics.withSink(new CountingSink) {
       val collected = counted.collect()
       ColumnMetrics.primitiveEncodeCount shouldBe 0L
@@ -246,13 +249,13 @@ class TestLongCountSumKindlessParity
     columnar shouldBe onRows(groupsOf(counted.collect()))
     columnar
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   /** The typed plan comes out of [[Optimize.simplify]] unchanged, like its SQL twin. */
-  private def passesOptimize(typed: DistCollection[?]): Unit =
+  private def passesOptimize(typed: Dataset[?]): Unit =
     val typedRel = relOf(typed)
     Optimize.simplify(typedRel) shouldBe typedRel
 
@@ -262,7 +265,7 @@ class TestLongCountSumKindlessParity
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[(Long, Long, Long)] =
@@ -276,26 +279,25 @@ class TestLongCountSumKindlessParity
     triples.map { case (key, count, sum) => (key, count.toLong, sum) }.sorted
 
   private def longTripleChecksum(rows: Iterable[(Long, Int, Long)]): Long =
-    rows.iterator
-      .toSeq
+    rows.iterator.toSeq
       .sortBy { case (key, _, _) => key }
       .foldLeft(0L) { (total, row) =>
         val (key, count, sum) = row
         total + (key * 31L + count.toLong) * 31L + sum
       }
 
-  private def longOf(row: WideRow, ordinal: Int): Long =
+  private def longOf(row: Row, ordinal: Int): Long =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value.toLong
       case Some(Cell.Int64(value)) => value
       case other => fail(s"expected a numeric cell at $ordinal, got $other")
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

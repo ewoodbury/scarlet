@@ -86,15 +86,15 @@ private[execution] object TableScanRun:
       scan: Plan.TableScan,
       projection: Option[Vector[String]],
       limit: Option[Long],
-  ): Plan.Source[WideRow] =
+  ): Plan.Source[Row] =
     val schema = scan.source.schema
     val asked = checkedProjection(schema, projection)
     val cursor = scan.source.scan(asked, limit)
-    val read: Either[Throwable, Seq[Partition[WideRow]]] =
+    val read: Either[Throwable, Seq[Partition[Row]]] =
       try
         CancellationToken.checkCurrent()
-        Right[Throwable, Seq[Partition[WideRow]]](readBatches(schema, asked, limit, cursor))
-      catch case error => Left[Throwable, Seq[Partition[WideRow]]](error)
+        Right[Throwable, Seq[Partition[Row]]](readBatches(schema, asked, limit, cursor))
+      catch case error => Left[Throwable, Seq[Partition[Row]]](error)
     read match
       case Right(partitions) =>
         cursor.close()
@@ -109,7 +109,7 @@ private[execution] object TableScanRun:
       projection: Option[Vector[String]],
       limit: Option[Long],
       cursor: ColumnarCursor,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[Row]] =
     def loop(rows: Long, acc: Vector[WideColumns]): Vector[WideColumns] =
       if !cursor.hasNext || limit.exists(rows >= _) then acc
       else

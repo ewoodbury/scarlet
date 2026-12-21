@@ -4,9 +4,9 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
@@ -53,7 +53,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
     withConf(estimate, batchSize = 1, fanIn = 2, shufflePartitions = 3) { dir =>
       val spilled =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, EngineConfig.get)
 
       identical(spilled, memory)
       RankSplitLongRuns.filesWrittenForTest shouldBe 0L
@@ -65,7 +65,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
   }
 
   "spill disabled" should "match today and write no files even when the budget is zero" in {
-    val source = DistCollection.ofLongPairs(Array(4L, 1L, 3L, 2L), Array(40L, 10L, 30L, 20L), 2)
+    val source = Dataset.ofLongPairs(Array(4L, 1L, 3L, 2L), Array(40L, 10L, 30L, 20L), 2)
 
     withConf(0L, enabled = false, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -84,7 +84,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
   }
 
   "a tiny budget" should "spill a small input, keep the boundaries, and decode only the prefix" in {
-    val source = DistCollection.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
+    val source = Dataset.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
     // Two source partitions, one merge. Three files, one pass. Output widths are 1, 1, 1, 0.
     withConf(0L, batchSize = 2, fanIn = 8, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -136,7 +136,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val serial =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(serial, memory)
       cells(serial.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -153,7 +153,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
       RankSplitLongRuns.resetForTest()
       val parallel =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 3, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 3, EngineConfig.get)
 
       identical(parallel, memory)
       RankSplitLongRuns.filesWrittenForTest shouldBe 9L
@@ -174,7 +174,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val spilled =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -215,7 +215,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val spilled =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -240,7 +240,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
       val spilled =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -257,7 +257,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       // Two rows across five outputs leaves an empty partition between the two occupied ones.
       RankSplitLongRuns.resetForTest()
       val wide =
-        RankSplitLongRuns.sortAndSplit(gapped, partitions = 5, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(gapped, partitions = 5, parallelism = 1, EngineConfig.get)
 
       identical(wide, gappedMemory)
       wide.map(_.length) shouldBe Vector(1, 0, 1, 0, 0)
@@ -272,11 +272,11 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
     val batches = Vector(empty, empty)
     val memory = RankSplitLong.sortAndSplit(batches, partitions = 3, parallelism = 1)
 
-    // A negative spill budget is now rejected at ScarletConf construction; for empty input the
+    // A negative spill budget is now rejected at EngineConfig construction; for empty input the
     // rows == 0 guard takes the in-memory path at any budget, so the pinned behavior is unchanged.
     withConf(0L, batchSize = 1) { dir =>
       val spilled =
-        RankSplitLongRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
+        RankSplitLongRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, EngineConfig.get)
 
       identical(spilled, memory)
       spilled.map(_.length) shouldBe Vector(0, 0, 0)
@@ -294,7 +294,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       longPair(boxedLong(1L), noLong),
       longPair(boxedLong(1L), boxedLong(11L)),
     )
-    val source = DistCollection(rows, 5)
+    val source = Dataset(rows, 5)
     val plan = source.sortByLongKey.plan
 
     val memoryParts = withMemory(plan, shufflePartitions = 2)
@@ -340,7 +340,12 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       RankSplitLongRuns.armWriteFailure()
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitLongRuns.sortAndSplit(
+            batches,
+            partitions = 2,
+            parallelism = 1,
+            EngineConfig.get,
+          )
       }
 
       caught.getMessage shouldBe RankSplitLongRuns.WriteFailed
@@ -359,7 +364,12 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       RankSplitLongRuns.armWriteFailureAfter(5)
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitLongRuns.sortAndSplit(
+            batches,
+            partitions = 2,
+            parallelism = 1,
+            EngineConfig.get,
+          )
       }
 
       caught.getMessage shouldBe RankSplitLongRuns.WriteFailed
@@ -378,7 +388,12 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       RankSplitLongRuns.armPassFailure(2)
       val caught = intercept[IllegalStateException] {
         val _ =
-          RankSplitLongRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitLongRuns.sortAndSplit(
+            batches,
+            partitions = 2,
+            parallelism = 1,
+            EngineConfig.get,
+          )
       }
 
       caught.getMessage shouldBe RankSplitLongRuns.MergeFailed
@@ -413,7 +428,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
   }
 
   "a store that fails to open" should "not record a directory" in {
-    // `spillMaxFiles = 0` is now rejected at ScarletConf construction, so the query's own store
+    // `spillMaxFiles = 0` is now rejected at EngineConfig construction, so the query's own store
     // open is made to fail instead by pointing `spillDirectory` at a regular file; the query-flow
     // pins (no recorded directory, no files written) are kept. The store's `maxFiles` guard and
     // its message are pinned directly as well.
@@ -422,10 +437,10 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       val blocked = dir.resolve("not-a-directory")
       val _ = Files.write(blocked, Array.empty[Byte])
-      ScarletConf.set(ScarletConf.get.copy(spillDirectory = blocked.toString))
+      EngineConfig.set(EngineConfig.get.copy(spillDirectory = blocked.toString))
       val _ = intercept[java.io.IOException] {
         val _ =
-          RankSplitLongRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, ScarletConf.get)
+          RankSplitLongRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, EngineConfig.get)
       }
 
       RankSplitLongRuns.lastDirectoryForTest shouldBe ""
@@ -459,7 +474,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
         selected,
         partitions = 2,
         parallelism = 2,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       val flat = spilled.flatMap(one => cells(one))
 
@@ -478,7 +493,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
         empty,
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
       nothing.map(_.length) shouldBe Vector(0, 0)
       RankSplitLongRuns.filesWrittenForTest shouldBe 0L
@@ -489,7 +504,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
         selected,
         partitions = 2,
         parallelism = 1,
-        ScarletConf.get,
+        EngineConfig.get,
       )
 
       identical(stayed, memory)

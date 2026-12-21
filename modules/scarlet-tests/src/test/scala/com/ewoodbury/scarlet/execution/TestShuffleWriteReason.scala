@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedSet}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, StageId, TypedSet}
 
 // Stage fixtures build existential WideOp values the production types erase.
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
@@ -176,7 +176,7 @@ class TestShuffleWriteReason extends AnyFlatSpec with Matchers {
     // A plan where both a partitionBy and a sortBy stage consume the same upstream (via union of
     // separate branches); each branch builds its own upstream stage, but the reason function must
     // still be order-independent if a stage ever feeds both.
-    ScarletConf.set(ScarletConf(defaultShufflePartitions = 4))
+    EngineConfig.set(EngineConfig(defaultShufflePartitions = 4))
     try {
       val source: Plan[Int] = Plan.Source(Seq(Partition(Seq(1, 2, 3))))
       val kv = Plan.MapOp(source, (x: Int) => (x % 3, x))
@@ -188,6 +188,6 @@ class TestShuffleWriteReason extends AnyFlatSpec with Matchers {
       )
 
       graph.stages.values.count(_.isShuffleStage) should be >= 2
-    } finally ScarletConf.set(ScarletConf())
+    } finally EngineConfig.set(EngineConfig())
   }
 }

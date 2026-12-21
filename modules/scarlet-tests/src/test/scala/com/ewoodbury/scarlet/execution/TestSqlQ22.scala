@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -41,7 +41,7 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |group by cntrycode
       |order by cntrycode""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5)),
@@ -57,5 +57,5 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       ),
     )
 
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 2)
+  private def columns(inputs: WideInput*): Dataset[Row] =
+    Dataset.ofColumns(inputs.toVector, 2)

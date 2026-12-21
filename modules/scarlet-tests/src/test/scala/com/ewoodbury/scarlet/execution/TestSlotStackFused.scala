@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, HashCount, HashReduce, WideGroup}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -29,7 +29,7 @@ class TestSlotStackFused
   private val saved = originalConf
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
@@ -118,18 +118,18 @@ class TestSlotStackFused
   }
 
   /** Two key or value slots over one `mapIntKey`. Keys 1 and 2 drop. */
-  private def stack: DistCollection[(Int, Int)] =
+  private def stack: Dataset[(Int, Int)] =
     pairs
       .mapIntKey((key: Int) => key + 1)
       .filterKeys((key: Int) => key > 2)
       .filterValues((value: Int) => value >= 20)
 
   /** One key slot over one `mapIntKey`. The mapped fold owns this shape. */
-  private def oneFilter: DistCollection[(Int, Int)] =
+  private def oneFilter: Dataset[(Int, Int)] =
     pairs.mapIntKey((key: Int) => key + 1).filterKeys((key: Int) => key > 2)
 
-  private def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+  private def pairs: Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
 
   private def published[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()

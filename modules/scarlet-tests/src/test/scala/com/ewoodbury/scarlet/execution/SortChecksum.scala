@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -17,12 +17,12 @@ import com.ewoodbury.scarlet.support.Check
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Equals"))
 private[execution] object SortChecksum:
 
-  def of(sorted: DistCollection[(Int, Int)]): Long =
+  def of(sorted: Dataset[(Int, Int)]): Long =
     arrays(sorted).getOrElse(collected(sorted.collect()))
 
   /** Columnar sum, when every live key and value is present. `None` keeps the collected recipe. */
-  private def arrays(sorted: DistCollection[(Int, Int)]): Option[Long] =
-    if (!ScarletConf.get.columnarExecution) then None
+  private def arrays(sorted: Dataset[(Int, Int)]): Option[Long] =
+    if (!EngineConfig.get.columnarExecution) then None
     else if (PhysicalPlanner.partitioning(sorted.plan).isEmpty) then None
     else
       PhysicalPlanner.lower(sorted.plan) match

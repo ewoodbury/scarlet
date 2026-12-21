@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -128,10 +128,10 @@ class TestSqlCte extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  private def nullableIds(): DistCollection[WideRow] =
+  private def nullableIds(): Dataset[Row] =
     SqlTables.nullableId
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
       "ids" -> SqlTables.ints("id", Array(1, 2, 3)),
     )

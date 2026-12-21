@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * SQL over TIME columns: bare `HH:MM:SS[.ffffff]` strings fold to [[ColumnLiteral.Time]] beside a
@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  */
 class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
-  private val events: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val events: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 1, 2, 2, 3)),
       WideInput.nullableTimes(
@@ -29,7 +29,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val pairs: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k2", Array(1, 2, 3)),
       WideInput.times(
@@ -40,7 +40,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val castTable: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val castTable: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableStrings(
@@ -52,7 +52,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val badTable: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val badTable: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1)),
       WideInput.strings("bad", Array("25:00:00")),
@@ -60,7 +60,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val days: DistCollection[WideRow] = DistCollection.ofColumns(
+  private val days: Dataset[Row] = Dataset.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2)),
       WideInput.dates("d", Array(0, 5)),
@@ -68,7 +68,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
       "events" -> events,
       "pairs" -> pairs,
@@ -395,10 +395,10 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def scalarValue(
       sql: String,
-      input: Map[String, DistCollection[WideRow]],
+      input: Map[String, Dataset[Row]],
   ): Long =
     Sql.run(sql, input) match
-      case SqlResult.Value(value, _) => value
-      case SqlResult.Rows(_) => fail("expected a scalar")
+      case QueryResult.Value(value, _) => value
+      case QueryResult.Rows(_) => fail("expected a scalar")
 
 end TestSqlTime

@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -34,7 +34,7 @@ class TestTripleOps
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+    EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
 
   "filter" should "match the row path for present rows, including a present zero" in {
@@ -123,7 +123,7 @@ class TestTripleOps
       },
     )
 
-    shows(columnar(DistCollection(mapped))) shouldBe Seq(
+    shows(columnar(Dataset(mapped))) shouldBe Seq(
       "1,11,101",
       "2,null,20",
       "3,null,7",
@@ -143,8 +143,8 @@ class TestTripleOps
   }
 
   "empty partitions" should "publish no row and call neither the predicate nor the map" in {
-    val left = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val right = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val left = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val right = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     val joined = left.join(right)
     val filterCalls = new AtomicInteger
     val mapCalls = new AtomicInteger
@@ -207,7 +207,7 @@ class TestTripleOps
       presentJoin.plan,
       (row: (Int, (Int, Int))) => (row._1.toLong, (row._2._1, row._2._2)),
     )
-    val expected = row(DistCollection(plan).collect().toList)
+    val expected = row(Dataset(plan).collect().toList)
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail("type-changing map was refused by lower"))
     lowered.shape shouldBe "Project(BroadcastJoin(Scan, Scan))"
@@ -230,7 +230,7 @@ class TestTripleOps
     caught.getMessage should include("java.lang.Long")
     TypedActs.tryRun(plan) shouldBe Option.empty[Seq[Partition[?]]]
     ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toList shouldBe expected
+    Dataset(plan).collect().toList shouldBe expected
   }
 
   "chained whole-row filters" should "match the row path without using the slot compaction" in {
@@ -245,8 +245,8 @@ class TestTripleOps
   }
 
   "sort-merge and broadcast" should "run a whole-row filter and a same-type map" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
-    val right = DistCollection.ofIntPairs(Array(1, 2, 3), Array(100, 200, 300), 1)
+    val left = Dataset.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
+    val right = Dataset.ofIntPairs(Array(1, 2, 3), Array(100, 200, 300), 1)
     val broadcast = left.broadcastJoin(right)
     val merged = left.sortMergeJoin(right)
 
@@ -303,14 +303,14 @@ class TestTripleOps
   }
 
   "outer joins and long triples" should "stay on the row path" in {
-    val left = DistCollection.ofIntPairs(Array(1), Array(10), 1)
-    val right = DistCollection.ofIntPairs(Array(1), Array(100), 1)
+    val left = Dataset.ofIntPairs(Array(1), Array(10), 1)
+    val right = Dataset.ofIntPairs(Array(1), Array(100), 1)
     val outer = left.leftOuterJoin(right)
     val outerFilter = outer.filter((row: (Int, (Int, Option[Int]))) => row._2._2.isDefined)
     val outerMap = outer.map((row: (Int, (Int, Option[Int]))) => (row._1, row._2._1))
-    val longJoin = DistCollection
+    val longJoin = Dataset
       .ofLongPairs(Array(1L), Array(10L), 1)
-      .join(DistCollection.ofLongPairs(Array(1L), Array(100L), 1))
+      .join(Dataset.ofLongPairs(Array(1L), Array(100L), 1))
     val longMap = longJoin.map((row: (Long, (Long, Long))) => (row._1, (row._2._1, row._2._2)))
 
     PhysicalPlanner.lower(outerFilter.plan) shouldBe Option.empty[PhysicalOp]
@@ -387,14 +387,14 @@ class TestTripleOps
     empty.length shouldBe 0
   }
 
-  private def presentJoin: DistCollection[(Int, (Int, Int))] =
+  private def presentJoin: Dataset[(Int, (Int, Int))] =
     val keys = Array(1, 2, 3, 4, 5, 6, 7, 8)
-    DistCollection
+    Dataset
       .ofIntPairs(keys, keys.map(_ * 10), 1)
-      .join(DistCollection.ofIntPairs(keys, keys.map(_ * 100), 1))
+      .join(Dataset.ofIntPairs(keys, keys.map(_ * 100), 1))
 
-  private def nullableJoin: DistCollection[(Int, (Int, Int))] =
-    val left = DistCollection(
+  private def nullableJoin: Dataset[(Int, (Int, Int))] =
+    val left = Dataset(
       Seq(
         pair(intRef(1), intRef(10)),
         pair(intRef(2), absent),
@@ -404,7 +404,7 @@ class TestTripleOps
       ),
       1,
     )
-    val right = DistCollection(
+    val right = Dataset(
       Seq(
         pair(intRef(1), intRef(100)),
         pair(intRef(2), intRef(20)),
@@ -448,7 +448,7 @@ class TestTripleOps
     )
 
   private def withConf(batchSize: Int, threads: Int, partitions: Int): Unit =
-    ScarletConf.set(
+    EngineConfig.set(
       original.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,

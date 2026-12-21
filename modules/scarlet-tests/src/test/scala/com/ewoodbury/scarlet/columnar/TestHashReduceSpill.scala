@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.column
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
@@ -19,7 +19,7 @@ class TestHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   import TestHashReduceSpill.*
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     kinds.foreach(_.spill.resetForTest())
 
   kinds.foreach { kind =>
@@ -154,7 +154,7 @@ class TestHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       val bucket = present((0 until rows).map(row => (row % 64).toLong -> row.toLong))
       val cap = 4
       withConf(1L, maxFiles = cap) { dir =>
-        val reduced = kind.finish(bucket, 1, 16, ScarletConf.get)
+        val reduced = kind.finish(bucket, 1, 16, EngineConfig.get)
         groups(Vector(reduced)).size shouldBe 64
         spill.filesWrittenForTest should be > cap.toLong
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -178,7 +178,7 @@ class TestHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory(s"scarlet-${kind.name}-reduce-spill")
     kind.spill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -189,7 +189,7 @@ class TestHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       kind.spill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
@@ -223,7 +223,7 @@ object TestHashReduceSpill:
       /** Key values, value values, and both validity-word arrays. */
       payload: ColumnBatch => (Seq[Long], Seq[Long], Seq[Long], Seq[Long]),
       reduce: (Vector[ColumnBatch], Int, Int, Int) => Vector[ColumnBatch],
-      finish: (ColumnBatch, Int, Int, ScarletConf) => ColumnBatch,
+      finish: (ColumnBatch, Int, Int, EngineConfig) => ColumnBatch,
   ):
     def literal(rows: Int): Long =
       bytes

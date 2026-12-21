@@ -4,14 +4,14 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * The assignment-60 rework partially aggregates each input batch before the shuffle and merges
- * the partial counts and sums by key. This suite pins the behavior the rework must not change at
- * a scale where one key spans many input batches and therefore many partials: 1,024 distinct keys
+ * The assignment-60 rework partially aggregates each input batch before the shuffle and merges the
+ * partial counts and sums by key. This suite pins the behavior the rework must not change at a
+ * scale where one key spans many input batches and therefore many partials: 1,024 distinct keys
  * with 16 rows each, a null value on every 11th row, one key whose values are all null, the
  * empty-string key, and one null-key row. The expected groups are computed from the same rows, so
  * the suite is a result pin on either route.
@@ -25,7 +25,7 @@ class TestStringCountSumManyKeys
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -77,7 +77,7 @@ class TestStringCountSumManyKeys
       "org.wartremover.warts.Null",
     ),
   )
-  private def pairs: DistCollection[(String, Int)] =
+  private def pairs: Dataset[(String, Int)] =
     def cell(row: (String, Integer)): (Any, Any) = (row._1, row._2)
     val all = cells
     val quarter = all.length / 4
@@ -88,23 +88,23 @@ class TestStringCountSumManyKeys
       all.drop(quarter * 3),
     ).map(rows => Partition(rows.map(cell)))
     val source = Plan.Source(partitions)
-    DistCollection(source.asInstanceOf[Plan[(String, Int)]])
+    Dataset(source.asInstanceOf[Plan[(String, Int)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-  private def emptyPairs: DistCollection[(String, Int)] =
+  private def emptyPairs: Dataset[(String, Int)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    DistCollection(source.asInstanceOf[Plan[(String, Int)]])
+    Dataset(source.asInstanceOf[Plan[(String, Int)]])
 
   private def groupsOf(triples: Iterable[(String, Int, Long)]): Map[String, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
   "the string count-sum at 1,024-key scale" should "merge every partial of a key into one group" in {
     val want = expected

@@ -4,8 +4,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
   ExecutionModuleSupport,
@@ -27,7 +27,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     StringGroupByKeySpill.resetForTest()
 
   override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
+    EngineConfig.set(originalConf)
     ScarletRuntime.get.shuffle.clear()
     StringGroupByKeySpill.resetForTest()
     super.afterEach()
@@ -146,7 +146,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
   }
 
   "a null value" should "decline before a file is opened" in {
-    val source = DistCollection(
+    val source = Dataset(
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("blue"))))),
     )
     val grouped = source.groupByKey
@@ -191,7 +191,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     val budget = morselBudget(kept)
     StringGroupByKeySpill.inputRowBytes(kept) should be > budget
     withConf(enabled = true, budget = budget, partitions = 1) { dir =>
-      val source = DistCollection(rows, 1)
+      val source = Dataset(rows, 1)
       val filtered = source
         .filterKeys((key: String) => !Check.same(key, "00"))
         .filterValues((value: Int) => value != 11)
@@ -282,7 +282,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
   )(body: Path => A): A =
     val dir = Files.createTempDirectory("scarlet-string-group-spill")
     StringGroupByKeySpill.resetForTest()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         spillEnabled = enabled,
         spillBudgetBytes = budget,
@@ -297,7 +297,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     )
     try body(dir)
     finally
-      ScarletConf.set(originalConf)
+      EngineConfig.set(originalConf)
       StringGroupByKeySpill.resetForTest()
       SpillStore.listForTest(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)

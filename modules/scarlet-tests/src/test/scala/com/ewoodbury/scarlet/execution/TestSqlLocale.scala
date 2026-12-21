@@ -4,8 +4,8 @@ import java.util.Locale
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
@@ -58,5 +58,5 @@ class TestSqlLocale extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     }
   }
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map("ids" -> SqlTables.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8)))

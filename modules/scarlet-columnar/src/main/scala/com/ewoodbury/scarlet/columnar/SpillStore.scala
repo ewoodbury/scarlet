@@ -12,7 +12,7 @@ import java.util.{Arrays, UUID}
 import scala.annotation.{nowarn, tailrec}
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions, ScarletConf}
+import com.ewoodbury.scarlet.core.{DecimalRules, EngineConfig, QueryOptions}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -319,7 +319,7 @@ private[scarlet] object SpillStore:
    * divide one key (a hot key still lands in one piece), and capped at `spillMaxFiles - 1` because
    * every piece publishes at least one file.
    */
-  private[scarlet] def splitCount(rows: Int, estimated: Long, conf: ScarletConf): Int =
+  private[scarlet] def splitCount(rows: Int, estimated: Long, conf: EngineConfig): Int =
     val room = math.max(1, conf.spillMaxFiles - 1)
     val cap = math.min(math.max(rows, 1), room)
     val splits = divideCeil(estimated, math.max(conf.spillBudgetBytes, 1L))
@@ -327,7 +327,7 @@ private[scarlet] object SpillStore:
     math.min(wanted, cap)
 
   /** `spillDirectory` when set, otherwise [[defaultDirectory]]. */
-  private[scarlet] def directory(conf: ScarletConf): Path =
+  private[scarlet] def directory(conf: EngineConfig): Path =
     if (conf.spillDirectory.isEmpty) then defaultDirectory
     else Path.of(conf.spillDirectory)
 

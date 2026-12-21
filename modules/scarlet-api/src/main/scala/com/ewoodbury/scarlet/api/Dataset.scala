@@ -14,50 +14,56 @@ import com.ewoodbury.scarlet.core.*
  * @tparam A
  *   The type of elements in the collection.
  */
-final case class DistCollection[A](plan: Plan[A])
-    extends DistCollectionSorts[A],
-      DistCollectionJoins[A],
-      DistCollectionActions[A]:
+final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
+    extends DatasetSorts[A],
+      DatasetJoins[A],
+      DatasetActions[A]:
 
   // --- Helper to view the plan ---
-  override def toString: String = s"DistCollection(plan = $plan)"
+  override def toString: String = s"Dataset(plan = $plan)"
+
+  override def equals(other: Any): Boolean = other match
+    case that: Dataset[?] => plan == that.plan
+    case _ => false
+
+  override def hashCode: Int = plan.hashCode
 
   // --- Basic Transformations ---
 
   /**
-   * Transformation: Applies a mapping function lazily. Returns a new DistCollection representing
-   * the result of the map. Does not trigger computation.
+   * Transformation: Applies a mapping function lazily. Returns a new Dataset representing the
+   * result of the map. Does not trigger computation.
    */
-  def map[B](f: A => B)(using input: ElemKind[A], output: ElemKind[B]): DistCollection[B] =
-    DistCollection(ElemChain.map(this.plan, f).getOrElse(Plan.MapOp(this.plan, f)))
+  def map[B](f: A => B)(using input: ElemKind[A], output: ElemKind[B]): Dataset[B] =
+    Dataset(ElemChain.map(this.plan, f).getOrElse(Plan.MapOp(this.plan, f)))
 
   /**
-   * Transformation: Applies a filter predicate lazily. Returns a new DistCollection representing
-   * the filtered result. Does not trigger computation.
+   * Transformation: Applies a filter predicate lazily. Returns a new Dataset representing the
+   * filtered result. Does not trigger computation.
    */
-  def filter(p: A => Boolean)(using ElemKind[A]): DistCollection[A] =
-    DistCollection(ElemChain.filter(this.plan, p).getOrElse(Plan.FilterOp(this.plan, p)))
+  def filter(p: A => Boolean)(using ElemKind[A]): Dataset[A] =
+    Dataset(ElemChain.filter(this.plan, p).getOrElse(Plan.FilterOp(this.plan, p)))
 
   /**
    * Filters one wide-row column against a constant. A null in that column is dropped. A compare
    * the closed set does not name stays on the row path.
    */
-  def filterColumn(ordinal: Int, compare: ColumnCompare)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      WideRel.map(DistCollectionErasure.widePlan(plan))(rel => Rel.Filter(rel, ordinal, compare)),
+  private[scarlet] def filterColumn(ordinal: Int, compare: ColumnCompare)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      WideRel.map(DatasetErasure.widePlan(plan))(rel => Rel.Filter(rel, ordinal, compare)),
     )
 
   /**
    * Drops, reorders, or renames wide-row columns. This does not compute a new column. `spec` is
    * output order: each pair is a source ordinal and the output name.
    */
-  def projectColumns(spec: Vector[(Int, String)])(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      WideRel.map(DistCollectionErasure.widePlan(plan))(rel =>
+  private[scarlet] def projectColumns(spec: Vector[(Int, String)])(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      WideRel.map(DatasetErasure.widePlan(plan))(rel =>
         Rel.Project(rel, spec.map((o, name) => Expr.Col(o) -> name)),
       ),
     )
@@ -71,14 +77,14 @@ final case class DistCollection[A](plan: Plan[A])
    * a string is an int. Other string expressions are not in this set. The input columns must be
    * known.
    */
-  def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
-    val fields = WideFields.known(DistCollectionErasure.widePlan(plan)).getOrElse {
+  private[scarlet] def compute(expr: ColumnExpr, name: String)(using ev: A =:= Row): Dataset[Row] =
+    val fields = WideFields.known(DatasetErasure.widePlan(plan)).getOrElse {
       throw new IllegalArgumentException("a computed column needs known input columns")
     }
     val _ = ColumnExpr.checked(expr, fields, name)
     val kept = fields.zipWithIndex.map((f, o) => Expr.Col(o) -> f.name)
-    DistCollection(
-      WideRel.map(DistCollectionErasure.widePlan(plan))(rel =>
+    Dataset(
+      WideRel.map(DatasetErasure.widePlan(plan))(rel =>
         Rel.Project(rel, kept :+ (Expr.of(expr) -> name)),
       ),
     )
@@ -89,18 +95,18 @@ final case class DistCollection[A](plan: Plan[A])
    * measure is counted and skipped by the other aggregates. One pass. This does not build value
    * lists.
    */
-  def groupColumns(key: Int, measure: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
-    DistCollection(GroupPlan.one(DistCollectionErasure.widePlan(plan), key, measure))
+  private[scarlet] def groupColumns(key: Int, measure: Int)(using ev: A =:= Row): Dataset[Row] =
+    Dataset(GroupPlan.one(DatasetErasure.widePlan(plan), key, measure))
 
   /**
    * Groups by each key and emits count, then one column per measure, in list order. A shape the
    * existing kernels already run stays on those kernels. A null key is dropped. First-seen key
    * order is the order of a shape those kernels do not run.
    */
-  def groupColumns(keys: Vector[Int], measures: Vector[Measure])(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(GroupPlan.listed(DistCollectionErasure.widePlan(plan), keys, measures))
+  private[scarlet] def groupColumns(keys: Vector[Int], measures: Vector[Measure])(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(GroupPlan.listed(DatasetErasure.widePlan(plan), keys, measures))
 
   /**
    * Groups by two columns, each an int, a long, or a string. A numeric measure emits count, sum,
@@ -108,17 +114,17 @@ final case class DistCollection[A](plan: Plan[A])
    * is dropped. A null measure is counted and skipped by the other aggregates. This does not call
    * `groupByKey`.
    */
-  def groupColumns(key: Int, key2: Int, measure: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(GroupPlan.two(DistCollectionErasure.widePlan(plan), key, key2, measure))
+  private[scarlet] def groupColumns(key: Int, key2: Int, measure: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(GroupPlan.two(DatasetErasure.widePlan(plan), key, key2, measure))
 
   /**
    * Exact distinct count of one int, long, or string column. Nulls are skipped. An empty string
    * counts. Empty input, and a column of only nulls, return zero. This does not spill.
    */
-  def countDistinctColumn(ordinal: Int)(using ev: A =:= WideRow): Long =
-    WideFields.known(DistCollectionErasure.widePlan(plan)).foreach { fields =>
+  private[scarlet] def countDistinctColumn(ordinal: Int)(using ev: A =:= Row): Long =
+    WideFields.known(DatasetErasure.widePlan(plan)).foreach { fields =>
       val field = fields.lift(ordinal).getOrElse {
         throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
       }
@@ -128,46 +134,46 @@ final case class DistCollection[A](plan: Plan[A])
           ()
         case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
     }
-    DistCollection.service.countWideDistinct(DistCollectionErasure.widePlan(plan), ordinal)
+    Dataset.service.countWideDistinct(DatasetErasure.widePlan(plan), ordinal)
 
   /**
    * Groups by one int, long, or string column and appends an exact distinct count of one int,
    * long, or string column. The four aggregates stay. The distinct column may differ from the
    * measure. A null key is dropped. A null distinct value is skipped. An empty string counts.
    */
-  def groupDistinct(key: Int, measure: Int, distinct: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      GroupPlan.distinct(DistCollectionErasure.widePlan(plan), key, None, measure, distinct),
+  private[scarlet] def groupDistinct(key: Int, measure: Int, distinct: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      GroupPlan.distinct(DatasetErasure.widePlan(plan), key, None, measure, distinct),
     )
 
   /**
    * Groups by two columns and appends one exact distinct count. The measure and the null rules
    * match [[groupDistinct]].
    */
-  def groupDistinct(key: Int, key2: Int, measure: Int, distinct: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      GroupPlan.distinct(DistCollectionErasure.widePlan(plan), key, Some(key2), measure, distinct),
+  private[scarlet] def groupDistinct(key: Int, key2: Int, measure: Int, distinct: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      GroupPlan.distinct(DatasetErasure.widePlan(plan), key, Some(key2), measure, distinct),
     )
 
   /** Appends the min of one other string. Count, min, and max stay. A null string is skipped. */
-  def groupStringMin(key: Int, measure: Int, textMin: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      GroupPlan.stringMin(DistCollectionErasure.widePlan(plan), key, measure, textMin, None),
+  private[scarlet] def groupStringMin(key: Int, measure: Int, textMin: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      GroupPlan.stringMin(DatasetErasure.widePlan(plan), key, measure, textMin, None),
     )
 
   /** [[groupStringMin]] with an exact distinct count appended after the second min. */
-  def groupStringMin(key: Int, measure: Int, textMin: Int, distinct: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
+  private[scarlet] def groupStringMin(key: Int, measure: Int, textMin: Int, distinct: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
       GroupPlan.stringMin(
-        DistCollectionErasure.widePlan(plan),
+        DatasetErasure.widePlan(plan),
         key,
         measure,
         textMin,
@@ -176,174 +182,173 @@ final case class DistCollection[A](plan: Plan[A])
     )
 
   /** Appends the sum of one other int or long. An average is that sum divided by the count. */
-  def groupSum(key: Int, measure: Int, sum2: Int, distinct: Int)(using
-      ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(
-      GroupPlan.sum(DistCollectionErasure.widePlan(plan), key, measure, sum2, distinct),
+  private[scarlet] def groupSum(key: Int, measure: Int, sum2: Int, distinct: Int)(using
+      ev: A =:= Row,
+  ): Dataset[Row] =
+    Dataset(
+      GroupPlan.sum(DatasetErasure.widePlan(plan), key, measure, sum2, distinct),
     )
 
   /**
    * Keeps the first `count` rows in the child order. A negative count is refused. This is not
    * [[take]].
    */
-  def limitColumns(count: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
+  private[scarlet] def limitColumns(count: Int)(using ev: A =:= Row): Dataset[Row] =
     limitColumns(count, 0)
 
   /** Drops `skip` rows, then keeps `count`. A negative count or skip is refused. */
-  def limitColumns(count: Int, skip: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
+  private[scarlet] def limitColumns(count: Int, skip: Int)(using ev: A =:= Row): Dataset[Row] =
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")
-    DistCollection(
-      WideRel.map(DistCollectionErasure.widePlan(plan))(rel => Rel.Limit(rel, count, skip)),
+    Dataset(
+      WideRel.map(DatasetErasure.widePlan(plan))(rel => Rel.Limit(rel, count, skip)),
     )
 
   /**
    * Sums one long column. A null slot contributes nothing. The total wraps. A columnar plan adds
    * that column with the existing long sum and does not decode the row.
    */
-  def sumLongColumn(ordinal: Int)(using ev: A =:= WideRow): Long =
-    DistCollection.service.sumWideLong(DistCollectionErasure.widePlan(plan), ordinal)
+  private[scarlet] def sumLongColumn(ordinal: Int)(using ev: A =:= Row): Long =
+    Dataset.service.sumWideLong(DatasetErasure.widePlan(plan), ordinal)
 
   /**
    * Minimum of one int column. A null slot is skipped. An empty column, or a column of only nulls,
    * returns zero. A columnar plan reads that column and does not decode the row.
    */
-  def minIntColumn(ordinal: Int)(using ev: A =:= WideRow): Int =
-    DistCollection.service.minWideInt(DistCollectionErasure.widePlan(plan), ordinal)
+  private[scarlet] def minIntColumn(ordinal: Int)(using ev: A =:= Row): Int =
+    Dataset.service.minWideInt(DatasetErasure.widePlan(plan), ordinal)
 
   /** Maximum of one int column. The empty rule matches [[minIntColumn]]. */
-  def maxIntColumn(ordinal: Int)(using ev: A =:= WideRow): Int =
-    DistCollection.service.maxWideInt(DistCollectionErasure.widePlan(plan), ordinal)
+  private[scarlet] def maxIntColumn(ordinal: Int)(using ev: A =:= Row): Int =
+    Dataset.service.maxWideInt(DatasetErasure.widePlan(plan), ordinal)
 
   /** Minimum of one long column. The empty rule matches [[minIntColumn]]. */
-  def minLongColumn(ordinal: Int)(using ev: A =:= WideRow): Long =
-    DistCollection.service.minWideLong(DistCollectionErasure.widePlan(plan), ordinal)
+  private[scarlet] def minLongColumn(ordinal: Int)(using ev: A =:= Row): Long =
+    Dataset.service.minWideLong(DatasetErasure.widePlan(plan), ordinal)
 
   /** Maximum of one long column. The empty rule matches [[minIntColumn]]. */
-  def maxLongColumn(ordinal: Int)(using ev: A =:= WideRow): Long =
-    DistCollection.service.maxWideLong(DistCollectionErasure.widePlan(plan), ordinal)
+  private[scarlet] def maxLongColumn(ordinal: Int)(using ev: A =:= Row): Long =
+    Dataset.service.maxWideLong(DatasetErasure.widePlan(plan), ordinal)
 
   /**
    * Filters strings contained in a literal list. Lists of one to eight non-null strings are
    * recognized by the columnar planner and compared as dictionary codes. Other list sizes and
    * lists containing null use the scalar predicate path.
    */
-  def filterStringIn(values: String*)(using ev: A =:= String): DistCollection[A] =
+  private[scarlet] def filterStringIn(values: String*)(using ev: A =:= String): Dataset[A] =
     filterStringLiterals(values.toVector)
 
   private def filterStringLiterals(values: Vector[String])(using
       ev: A =:= String,
-  ): DistCollection[A] =
+  ): Dataset[A] =
     val predicate = new DictionaryStringPredicate[A](values, ev)
-    DistCollection(Plan.FilterOp(this.plan, predicate))
+    Dataset(Plan.FilterOp(this.plan, predicate))
 
   /**
-   * Transformation: Applies a flatMap function lazily. Returns a new DistCollection representing
-   * the result of the flatMap. Does not trigger computation.
+   * Transformation: Applies a flatMap function lazily. Returns a new Dataset representing the
+   * result of the flatMap. Does not trigger computation.
    */
-  def flatMap[B](f: A => IterableOnce[B]): DistCollection[B] =
-    DistCollection(Plan.FlatMapOp(this.plan, f))
+  def flatMap[B](f: A => IterableOnce[B]): Dataset[B] =
+    Dataset(Plan.FlatMapOp(this.plan, f))
 
   /**
    * Transformation: Applies a function to each partition as an iterator-in/iterator-out
-   * transformation. Returns a new DistCollection representing the result. Does not trigger
+   * transformation. Returns a new Dataset representing the result. Does not trigger computation.
+   */
+  def mapPartitions[B](f: Iterator[A] => Iterator[B]): Dataset[B] =
+    Dataset(Plan.MapPartitionsOp(this.plan, f))
+
+  /**
+   * Transformation: Returns a new Dataset with one copy of each element. A value that appears in
+   * two partitions is kept once. Does not trigger computation.
+   */
+  def distinct(): Dataset[A] =
+    Dataset(TypedDistinct.plan(this.plan))
+
+  /**
+   * Transformation: Returns a new Dataset with the elements of two collections. Does not trigger
    * computation.
    */
-  def mapPartitions[B](f: Iterator[A] => Iterator[B]): DistCollection[B] =
-    DistCollection(Plan.MapPartitionsOp(this.plan, f))
+  def union(other: Dataset[A]): Dataset[A] =
+    Dataset(TypedSet.union(this.plan, other.plan))
 
   /**
-   * Transformation: Returns a new DistCollection with one copy of each element. A value that
-   * appears in two partitions is kept once. Does not trigger computation.
+   * Transformation: Returns a new Dataset with left rows that also appear in `other`. Distinct
+   * keeps the first copy. `all` keeps one copy per matching pair. A null cell compares equal. Does
+   * not trigger computation.
    */
-  def distinct(): DistCollection[A] =
-    DistCollection(TypedDistinct.plan(this.plan))
+  def intersect(other: Dataset[A], all: Boolean = false): Dataset[A] =
+    Dataset(TypedSet.intersect(this.plan, other.plan, all))
 
   /**
-   * Transformation: Returns a new DistCollection with the elements of two collections. Does not
+   * Transformation: Returns a new Dataset with left rows that do not appear in `other`. Distinct
+   * keeps the first copy. `all` subtracts multiplicities. A null cell compares equal. Does not
    * trigger computation.
    */
-  def union(other: DistCollection[A]): DistCollection[A] =
-    DistCollection(TypedSet.union(this.plan, other.plan))
-
-  /**
-   * Transformation: Returns a new DistCollection with left rows that also appear in `other`.
-   * Distinct keeps the first copy. `all` keeps one copy per matching pair. A null cell compares
-   * equal. Does not trigger computation.
-   */
-  def intersect(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
-    DistCollection(TypedSet.intersect(this.plan, other.plan, all))
-
-  /**
-   * Transformation: Returns a new DistCollection with left rows that do not appear in `other`.
-   * Distinct keeps the first copy. `all` subtracts multiplicities. A null cell compares equal.
-   * Does not trigger computation.
-   */
-  def except(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
-    DistCollection(TypedSet.except(this.plan, other.plan, all))
+  def except(other: Dataset[A], all: Boolean = false): Dataset[A] =
+    Dataset(TypedSet.except(this.plan, other.plan, all))
 
   /** Appends one window column per call. Partition keys, then order keys, then the frame. */
-  def windowColumns(
+  private[scarlet] def windowColumns(
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
-  )(using ev: A =:= WideRow): DistCollection[WideRow] =
+  )(using ev: A =:= Row): Dataset[Row] =
     windowColumns(partitions, keys, calls, WindowFrame.default(keys))
 
-  def windowColumns(
+  private[scarlet] def windowColumns(
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
       frame: WindowFrame,
-  )(using ev: A =:= WideRow): DistCollection[WideRow] =
-    DistCollection(
-      TypedWindow.plan(DistCollectionErasure.widePlan(plan), partitions, keys, calls, frame),
+  )(using ev: A =:= Row): Dataset[Row] =
+    Dataset(
+      TypedWindow.plan(DatasetErasure.widePlan(plan), partitions, keys, calls, frame),
     )
 
   /**
    * Transformation: Rebalances data across exactly `numPartitions` partitions (shuffle-based).
-   * Returns a new DistCollection. Does not trigger computation.
+   * Returns a new Dataset. Does not trigger computation.
    */
-  def repartition(numPartitions: Int): DistCollection[A] =
-    DistCollection(Plan.RepartitionOp(this.plan, numPartitions))
+  def repartition(numPartitions: Int): Dataset[A] =
+    Dataset(Plan.RepartitionOp(this.plan, numPartitions))
 
   /**
    * Transformation: Coalesces data into `numPartitions` partitions. Currently implemented via a
-   * shuffle for simplicity. Returns a new DistCollection. Does not trigger computation.
+   * shuffle for simplicity. Returns a new Dataset. Does not trigger computation.
    */
-  def coalesce(numPartitions: Int): DistCollection[A] =
-    DistCollection(Plan.CoalesceOp(this.plan, numPartitions))
+  def coalesce(numPartitions: Int): Dataset[A] =
+    Dataset(Plan.CoalesceOp(this.plan, numPartitions))
 
   /**
    * Transformation: Explicitly partitions a key-value dataset by key using the runtime's
    * configured partitioner into `numPartitions` partitions.
    */
-  def partitionBy[K, V](numPartitions: Int)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(Plan.PartitionByOp(DistCollectionErasure.kvPlan(plan), numPartitions))
+  def partitionBy[K, V](numPartitions: Int)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+    Dataset(Plan.PartitionByOp(DatasetErasure.kvPlan(plan), numPartitions))
 
   // --- Key-Value Transformations ---
 
   /**
-   * Transformation: Extracts the keys from the elements in the collection. Returns a new
-   * DistCollection representing the keys. Does not trigger computation.
+   * Transformation: Extracts the keys from the elements in the collection. Returns a new Dataset
+   * representing the keys. Does not trigger computation.
    */
-  def keys[K, V](using ev: A =:= (K, V)): DistCollection[K] =
-    DistCollection(TypedKeyValue.keys(DistCollectionErasure.kvPlan(plan)))
+  def keys[K, V](using ev: A =:= (K, V)): Dataset[K] =
+    Dataset(TypedKeyValue.keys(DatasetErasure.kvPlan(plan)))
 
   /**
-   * Transformation: Extracts the values from the elements in the collection. Returns a new
-   * DistCollection representing the values. Does not trigger computation.
+   * Transformation: Extracts the values from the elements in the collection. Returns a new Dataset
+   * representing the values. Does not trigger computation.
    */
-  def values[K, V](using ev: A =:= (K, V)): DistCollection[V] =
-    DistCollection(TypedKeyValue.values(DistCollectionErasure.kvPlan(plan)))
+  def values[K, V](using ev: A =:= (K, V)): Dataset[V] =
+    Dataset(TypedKeyValue.values(DatasetErasure.kvPlan(plan)))
 
   /**
    * Transformation: Applies a function to the values of the elements in the collection. Returns a
-   * new DistCollection representing the result of the map. Does not trigger computation.
+   * new Dataset representing the result of the map. Does not trigger computation.
    */
-  def mapValues[K, V, B](f: V => B)(using ev: A =:= (K, V)): DistCollection[(K, B)] =
-    DistCollection(TypedKeyValue.mapValues(DistCollectionErasure.kvPlan(plan), f))
+  def mapValues[K, V, B](f: V => B)(using ev: A =:= (K, V)): Dataset[(K, B)] =
+    Dataset(TypedKeyValue.mapValues(DatasetErasure.kvPlan(plan), f))
 
   /**
    * Maps the key of an `(Int, Int)` pair. A null key stays null and `f` is not called. The value
@@ -352,23 +357,23 @@ final case class DistCollection[A](plan: Plan[A])
    * `Tuple2 => Tuple2`. This drops a hash partitioner, because the key changed: `partitionBy`,
    * then this map, then `countByKey` shuffles on the new key.
    */
-  def mapIntKey(f: Int => Int)(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedKeyValue.mapIntKey(DistCollectionErasure.kvPlan(plan), f))
+  private[scarlet] def mapIntKey(f: Int => Int)(using ev: A =:= (Int, Int)): Dataset[(Int, Int)] =
+    Dataset(TypedKeyValue.mapIntKey(DatasetErasure.kvPlan(plan), f))
 
   /**
-   * Transformation: Filters the elements of the collection by the keys. Returns a new
-   * DistCollection representing the filtered result. Does not trigger computation.
+   * Transformation: Filters the elements of the collection by the keys. Returns a new Dataset
+   * representing the filtered result. Does not trigger computation.
    */
-  def filterKeys[K, V](p: K => Boolean)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(TypedKeyValue.filterSlot(DistCollectionErasure.kvPlan(plan), ColumnPick.Key, p))
+  def filterKeys[K, V](p: K => Boolean)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+    Dataset(TypedKeyValue.filterSlot(DatasetErasure.kvPlan(plan), ColumnPick.Key, p))
 
   /**
-   * Transformation: Filters the elements of the collection by the values. Returns a new
-   * DistCollection representing the filtered result. Does not trigger computation.
+   * Transformation: Filters the elements of the collection by the values. Returns a new Dataset
+   * representing the filtered result. Does not trigger computation.
    */
-  def filterValues[K, V](p: V => Boolean)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(
-      TypedKeyValue.filterSlot(DistCollectionErasure.kvPlan(plan), ColumnPick.Value, p),
+  def filterValues[K, V](p: V => Boolean)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+    Dataset(
+      TypedKeyValue.filterSlot(DatasetErasure.kvPlan(plan), ColumnPick.Value, p),
     )
 
   /**
@@ -377,27 +382,27 @@ final case class DistCollection[A](plan: Plan[A])
    * tuple. On an int inner join it is columnar and drops a null component without calling the
    * predicate. An outer join stays on the row path.
    */
-  def filterJoinKey(p: Int => Boolean)(using
+  private[scarlet] def filterJoinKey(p: Int => Boolean)(using
       ev: A =:= (Int, (Int, Int)),
-  ): DistCollection[A] =
+  ): Dataset[A] =
     filterJoinColumn(p, IntJoinTriplePredicate.Slot.Key)
 
   /** Filters an int join result by the left value without constructing a row tuple. */
-  def filterJoinLeft(p: Int => Boolean)(using
+  private[scarlet] def filterJoinLeft(p: Int => Boolean)(using
       ev: A =:= (Int, (Int, Int)),
-  ): DistCollection[A] =
+  ): Dataset[A] =
     filterJoinColumn(p, IntJoinTriplePredicate.Slot.LeftValue)
 
   /** Filters an int join result by the right value without constructing a row tuple. */
-  def filterJoinRight(p: Int => Boolean)(using
+  private[scarlet] def filterJoinRight(p: Int => Boolean)(using
       ev: A =:= (Int, (Int, Int)),
-  ): DistCollection[A] =
+  ): Dataset[A] =
     filterJoinColumn(p, IntJoinTriplePredicate.Slot.RightValue)
 
   private def filterJoinColumn(
       predicate: Int => Boolean,
       slot: IntJoinTriplePredicate.Slot,
-  )(using ev: A =:= (Int, (Int, Int))): DistCollection[A] =
+  )(using ev: A =:= (Int, (Int, Int))): Dataset[A] =
     val triplePredicate = new IntJoinTriplePredicate[A]:
       val selectedSlot: IntJoinTriplePredicate.Slot = slot
       def keep(value: Int): Boolean = predicate(value)
@@ -407,26 +412,26 @@ final case class DistCollection[A](plan: Plan[A])
           case IntJoinTriplePredicate.Slot.Key => keep(key)
           case IntJoinTriplePredicate.Slot.LeftValue => keep(left)
           case IntJoinTriplePredicate.Slot.RightValue => keep(right)
-    DistCollection(Plan.FilterOp(plan, triplePredicate))
+    Dataset(Plan.FilterOp(plan, triplePredicate))
 
   /**
    * Transformation: Applies a function to the values of the elements in the collection. Returns a
-   * new DistCollection representing the result of the flatMap. Does not trigger computation.
+   * new Dataset representing the result of the flatMap. Does not trigger computation.
    */
   def flatMapValues[K, V, B](f: V => IterableOnce[B])(using
       ev: A =:= (K, V),
-  ): DistCollection[(K, B)] =
-    DistCollection(Plan.FlatMapValuesOp(DistCollectionErasure.kvPlan(plan), f))
+  ): Dataset[(K, B)] =
+    Dataset(Plan.FlatMapValuesOp(DatasetErasure.kvPlan(plan), f))
 
   // --- Wide Transformations (require shuffles) ---
 
   /**
    * Transformation: Groups values by key, requiring a shuffle operation. A null key is dropped and
-   * does not form a group. Returns a new DistCollection representing the grouped data. Does not
-   * trigger computation.
+   * does not form a group. Returns a new Dataset representing the grouped data. Does not trigger
+   * computation.
    */
-  def groupByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Iterable[V])] =
-    DistCollection(TypedAggregate.group(DistCollectionErasure.kvPlan(plan)))
+  def groupByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Iterable[V])] =
+    Dataset(TypedAggregate.group(DatasetErasure.kvPlan(plan)))
 
   /**
    * Transformation: Counts rows per key, requiring a shuffle. A null key is dropped and does not
@@ -434,8 +439,8 @@ final case class DistCollection[A](plan: Plan[A])
    * pair per distinct key. The count is an `Int` and wraps on overflow, the same two's-complement
    * wrap `HashReduce` uses. Does not trigger computation.
    */
-  def countByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Int)] =
-    DistCollection(TypedAggregate.count(DistCollectionErasure.kvPlan(plan)))
+  def countByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Int)] =
+    Dataset(TypedAggregate.count(DatasetErasure.kvPlan(plan)))
 
   /**
    * Counts and sums `(Int, Int)` values by key, requiring a shuffle. A null key is dropped. A null
@@ -445,8 +450,8 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way [[mapIntKey]]
    * is, and the planner does not inspect a grouped map.
    */
-  def countSumByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int, Long)] =
-    DistCollection(TypedAggregate.countSum(DistCollectionErasure.kvPlan(plan)))
+  private[scarlet] def countSumByKey(using ev: A =:= (Int, Int)): Dataset[(Int, Int, Long)] =
+    Dataset(TypedAggregate.countSum(DatasetErasure.kvPlan(plan)))
 
   /**
    * Minimum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is
@@ -456,8 +461,8 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
-  def minByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedAggregate.extremum(DistCollectionErasure.kvPlan(plan), minimum = true))
+  private[scarlet] def minByKey(using ev: A =:= (Int, Int)): Dataset[(Int, Int)] =
+    Dataset(TypedAggregate.extremum(DatasetErasure.kvPlan(plan), minimum = true))
 
   /**
    * Maximum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is
@@ -467,8 +472,8 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
-  def maxByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedAggregate.extremum(DistCollectionErasure.kvPlan(plan), minimum = false))
+  private[scarlet] def maxByKey(using ev: A =:= (Int, Int)): Dataset[(Int, Int)] =
+    Dataset(TypedAggregate.extremum(DatasetErasure.kvPlan(plan), minimum = false))
 
   /**
    * Counts and sums `(Long, Long)` values by key, requiring a shuffle. A null key is dropped. A
@@ -478,8 +483,10 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way [[mapIntKey]]
    * is, and the planner does not inspect a grouped map.
    */
-  def countSumByLongKey(using ev: A =:= (Long, Long)): DistCollection[(Long, Int, Long)] =
-    DistCollection(TypedAggregate.countSum(DistCollectionErasure.kvPlan(plan)))
+  private[scarlet] def countSumByLongKey(using
+      ev: A =:= (Long, Long),
+  ): Dataset[(Long, Int, Long)] =
+    Dataset(TypedAggregate.countSum(DatasetErasure.kvPlan(plan)))
 
   /**
    * Counts and sums `(String, Int)` values by key, requiring a shuffle. A null key is dropped. An
@@ -490,8 +497,10 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way [[mapIntKey]]
    * is, and the planner does not inspect a grouped map.
    */
-  def countSumByStringKey(using ev: A =:= (String, Int)): DistCollection[(String, Int, Long)] =
-    DistCollection(TypedAggregate.countSum(DistCollectionErasure.kvPlan(plan)))
+  private[scarlet] def countSumByStringKey(using
+      ev: A =:= (String, Int),
+  ): Dataset[(String, Int, Long)] =
+    Dataset(TypedAggregate.countSum(DatasetErasure.kvPlan(plan)))
 
   /**
    * Counts and sums `(Int, Long)` values by key, requiring a shuffle. A null key is dropped. A
@@ -501,25 +510,26 @@ final case class DistCollection[A](plan: Plan[A])
    * Generic `groupByKey.map` does not call this. The node is the witness, the way [[mapIntKey]]
    * is, and the planner does not inspect a grouped map.
    */
-  def countSumByIntLongKey(using ev: A =:= (Int, Long)): DistCollection[(Int, Int, Long)] =
-    DistCollection(TypedAggregate.countSum(DistCollectionErasure.kvPlan(plan)))
+  private[scarlet] def countSumByIntLongKey(using
+      ev: A =:= (Int, Long),
+  ): Dataset[(Int, Int, Long)] =
+    Dataset(TypedAggregate.countSum(DatasetErasure.kvPlan(plan)))
 
   /**
    * Transformation: Reduces values by key using the provided function, requiring a shuffle
-   * operation. Returns a new DistCollection representing the reduced data. Does not trigger
-   * computation.
+   * operation. Returns a new Dataset representing the reduced data. Does not trigger computation.
    *
    * `op` must be associative and commutative. Scarlet may combine values within each mapper
    * partition before the shuffle and again after; applying `op` in a different grouping must not
    * change the result. A null key is dropped and is not reduced.
    */
-  def reduceByKey[K, V](using ev: A =:= (K, V))(op: (V, V) => V): DistCollection[(K, V)] =
-    DistCollection(TypedAggregate.reduce(DistCollectionErasure.kvPlan(plan), op))
+  def reduceByKey[K, V](using ev: A =:= (K, V))(op: (V, V) => V): Dataset[(K, V)] =
+    Dataset(TypedAggregate.reduce(DatasetErasure.kvPlan(plan), op))
 
-end DistCollection
+end Dataset
 
-// Companion object for creating a DistCollection from a source
-object DistCollection:
+// Companion object for creating a Dataset from a source
+object Dataset:
 
   /**
    * Sum of an `Int` or `Long` column as a `Long`, a `Double` column as a `Double`, or a `Float`
@@ -545,10 +555,10 @@ object DistCollection:
    * The registered service. Skips the module load when a service is already installed, so a custom
    * service is never reached through a broken module.
    */
-  private def service: ExecutionService = DistCollectionService.get
+  private def service: ExecutionService = DatasetService.get
 
   /**
-   * Creates a DistCollection from an existing Iterable data source, splitting it into exactly
+   * Creates a Dataset from an existing Iterable data source, splitting it into exactly
    * `numPartitions` partitions. Records are distributed deterministically: input order is
    * preserved within each partition, and earlier records land in earlier partitions. Empty inputs
    * produce exactly `numPartitions` empty partitions.
@@ -558,34 +568,57 @@ object DistCollection:
    * @param numPartitions
    *   The desired number of partitions; must be positive.
    * @return
-   *   A new DistCollection.
+   *   A new Dataset.
    */
-  def apply[A](data: Iterable[A], numPartitions: Int): DistCollection[A] =
-    DistCollectionSource.fromIterable(data, numPartitions)
+  /**
+   * Wraps a plan. Callers outside `com.ewoodbury.scarlet` build datasets with [[from]] and the
+   * typed factories, not from a plan.
+   */
+  private[scarlet] def apply[A](plan: Plan[A]): Dataset[A] =
+    new Dataset(plan)
+
+  /** Like [[apply]] with one partition, the same default the readers use. */
+  def from[A](data: Iterable[A]): Dataset[A] =
+    apply(data, 1)
+
+  def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
+    DatasetSource.fromIterable(data, numPartitions)
 
   /**
    * Partitions a primitive `Int` array. Each partition is an
    * [[com.ewoodbury.scarlet.core.IntArrays]] copy of its range. The caller's array is not
    * retained, and the partition array is not publicly mutable.
    */
-  def ofInts(values: Array[Int], numPartitions: Int): DistCollection[Int] =
-    DistCollectionSource.ofInts(values, numPartitions)
+  /** Like [[ofInts]] with one partition, the same default the readers use. */
+  def ofInts(values: Array[Int]): Dataset[Int] =
+    ofInts(values, 1)
+
+  def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
+    DatasetSource.ofInts(values, numPartitions)
 
   /**
    * Partitions a primitive `Long` array. Each partition is a
    * [[com.ewoodbury.scarlet.core.LongArrays]] copy of its range. The caller's array is not
    * retained, and the partition array is not publicly mutable.
    */
-  def ofLongs(values: Array[Long], numPartitions: Int): DistCollection[Long] =
-    DistCollectionSource.ofLongs(values, numPartitions)
+  /** Like [[ofLongs]] with one partition. */
+  def ofLongs(values: Array[Long]): Dataset[Long] =
+    ofLongs(values, 1)
+
+  def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
+    DatasetSource.ofLongs(values, numPartitions)
 
   /**
    * Partitions a primitive `Boolean` array. Each partition is a
    * [[com.ewoodbury.scarlet.core.BoolArrays]] copy of its range. The caller's array is not
    * retained, and the partition array is not publicly mutable.
    */
-  def ofBools(values: Array[Boolean], numPartitions: Int): DistCollection[Boolean] =
-    DistCollectionSource.ofBools(values, numPartitions)
+  /** Like [[ofBools]] with one partition. */
+  def ofBools(values: Array[Boolean]): Dataset[Boolean] =
+    ofBools(values, 1)
+
+  def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
+    DatasetSource.ofBools(values, numPartitions)
 
   /**
    * Partitions a `String` array. Each partition is a [[com.ewoodbury.scarlet.core.StringArrays]]
@@ -595,36 +628,52 @@ object DistCollection:
    * empty. [[apply]] on an `Iterable[String]` stays
    * [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.Unknown]].
    */
-  def ofStrings(values: Array[String], numPartitions: Int): DistCollection[String] =
-    DistCollectionSource.ofStrings(values, numPartitions)
+  /** Like [[ofStrings]] with one partition. */
+  def ofStrings(values: Array[String]): Dataset[String] =
+    ofStrings(values, 1)
+
+  def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
+    DatasetSource.ofStrings(values, numPartitions)
 
   /**
    * Partitions a primitive `Double` array. Each partition is a
    * [[com.ewoodbury.scarlet.core.DoubleArrays]] copy of its range. The caller's array is not
    * retained, and the partition array is not publicly mutable.
    */
-  def ofDoubles(values: Array[Double], numPartitions: Int): DistCollection[Double] =
-    DistCollectionSource.ofDoubles(values, numPartitions)
+  /** Like [[ofDoubles]] with one partition. */
+  def ofDoubles(values: Array[Double]): Dataset[Double] =
+    ofDoubles(values, 1)
+
+  def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
+    DatasetSource.ofDoubles(values, numPartitions)
 
   /**
    * Partitions a primitive `Float` array. Each partition is a
    * [[com.ewoodbury.scarlet.core.FloatArrays]] copy of its range. The caller's array is not
    * retained, and the partition array is not publicly mutable.
    */
-  def ofFloats(values: Array[Float], numPartitions: Int): DistCollection[Float] =
-    DistCollectionSource.ofFloats(values, numPartitions)
+  /** Like [[ofFloats]] with one partition. */
+  def ofFloats(values: Array[Float]): Dataset[Float] =
+    ofFloats(values, 1)
+
+  def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
+    DatasetSource.ofFloats(values, numPartitions)
 
   /**
    * Partitions primitive `(Int, Int)` keys and values. Each partition is an
    * [[com.ewoodbury.scarlet.core.IntPairArrays]] copy of its range and does not expose those
    * arrays.
    */
+  /** Like [[ofIntPairs]] with one partition. */
+  def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    ofIntPairs(keys, values, 1)
+
   def ofIntPairs(
       keys: Array[Int],
       values: Array[Int],
       numPartitions: Int,
-  ): DistCollection[(Int, Int)] =
-    DistCollectionSource.ofIntPairs(keys, values, numPartitions)
+  ): Dataset[(Int, Int)] =
+    DatasetSource.ofIntPairs(keys, values, numPartitions)
 
   /**
    * Partitions owned wide-row columns. Each partition is a
@@ -632,27 +681,35 @@ object DistCollection:
    * The caller's arrays are copied by [[com.ewoodbury.scarlet.core.WideInput]] and are not
    * retained.
    */
-  def ofColumns(inputs: Vector[WideInput], numPartitions: Int): DistCollection[WideRow] =
-    DistCollectionSource.ofColumns(inputs, numPartitions)
+  /** Like [[ofColumns]] with one partition. */
+  def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
+    ofColumns(inputs, 1)
+
+  def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
+    DatasetSource.ofColumns(inputs, numPartitions)
 
   /**
    * A lazy scan of `source`. Rows are read when an action runs, not when this collection is built.
    * The engine closes the scan on every exit. Projection and limit are pushed when the plan
    * allows.
    */
-  def fromSource(source: TableSource): DistCollection[WideRow] =
-    DistCollection(Plan.TableScan(source))
+  def fromSource(source: TableSource): Dataset[Row] =
+    Dataset(Plan.TableScan(source))
 
   /**
    * Partitions primitive `(Long, Long)` keys and values. Each partition is a
    * [[com.ewoodbury.scarlet.core.LongPairArrays]] copy of its range and does not expose those
    * arrays. The descriptor is [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.LongPairs]].
    */
+  /** Like [[ofLongPairs]] with one partition. */
+  def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
+    ofLongPairs(keys, values, 1)
+
   def ofLongPairs(
       keys: Array[Long],
       values: Array[Long],
       numPartitions: Int,
-  ): DistCollection[(Long, Long)] =
-    DistCollectionSource.ofLongPairs(keys, values, numPartitions)
+  ): Dataset[(Long, Long)] =
+    DatasetSource.ofLongPairs(keys, values, numPartitions)
 
-end DistCollection
+end Dataset

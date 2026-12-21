@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.runtime
 
-import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, ScarletConf, WorkerLocals}
+import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutor, MorselExecutors, WorkerLocals}
 import com.ewoodbury.scarlet.runtime.api.*
 import com.ewoodbury.scarlet.runtime.local.*
 
@@ -23,7 +23,7 @@ import com.ewoodbury.scarlet.runtime.local.*
 )
 object ScarletRuntime:
   private val processScheduler: TaskScheduler =
-    new LocalTaskScheduler(ScarletConf.get.threadPoolSize)
+    new LocalTaskScheduler(EngineConfig.get.threadPoolSize)
 
   @volatile private var current: RuntimeComponents =
     RuntimeComponents(

@@ -1,21 +1,21 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, Int64Column}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, WideInput, WideRow}
+import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /**
  * Typed engine versus column engine, one query at a time. Not a test, and not part of `make test`.
  *
- * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
- * bench times (`PhysicalPlanner` / `Executor`), beside the same work written in SQL over the same
- * values as int or long columns (`Executor`). Both arms read the same arrays, filter `k % 3 != 0`
- * and `v >= 0` (the two-filter cell, no nulls), and fold their output into one checksum. A
- * checksum mismatch fails the run.
+ * Each row of the output is one [[CrossEngineBench]] query: the typed `Dataset` plan that bench
+ * times (`PhysicalPlanner` / `Executor`), beside the same work written in SQL over the same values
+ * as int or long columns (`Executor`). Both arms read the same arrays, filter `k % 3 != 0` and
+ * `v >= 0` (the two-filter cell, no nulls), and fold their output into one checksum. A checksum
+ * mismatch fails the run.
  *
  * The typed arm uses the [[CrossEngineBench]] action recipe (`count`, `collect` of a small grouped
  * result, [[SortChecksum]] or [[JoinValueSum]] in place). The column arm builds its plan once and
@@ -61,12 +61,12 @@ object EngineParityBench:
     val rounds = math.max(env("PARITY_ROUNDS", 20), 10)
     val threads = env("PARITY_THREADS", 4)
     val only = sys.env.get("PARITY_QUERY").filter(_.nonEmpty)
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
     var status = 0
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
@@ -104,7 +104,7 @@ object EngineParityBench:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
     if status != 0 then sys.exit(status)
 
@@ -115,18 +115,18 @@ object EngineParityBench:
     lazy val sideWidth = 10 * groups
     lazy val sideKeys = Array.tabulate(sideWidth)(row => row % groups)
     lazy val sideValues = Array.tabulate(sideWidth)(row => row % 100)
-    lazy val ints = DistCollection.ofIntPairs(keys, values, sourcePartitions)
+    lazy val ints = Dataset.ofIntPairs(keys, values, sourcePartitions)
     lazy val longs =
-      DistCollection.ofLongPairs(keys.map(_.toLong), values.map(_.toLong), sourcePartitions)
-    lazy val sorted = DistCollection.ofIntPairs(order, values, sourcePartitions)
-    lazy val side = DistCollection.ofIntPairs(sideKeys, sideValues, sourcePartitions)
+      Dataset.ofLongPairs(keys.map(_.toLong), values.map(_.toLong), sourcePartitions)
+    lazy val sorted = Dataset.ofIntPairs(order, values, sourcePartitions)
+    lazy val side = Dataset.ofIntPairs(sideKeys, sideValues, sourcePartitions)
     lazy val tTable = table(WideInput.ints("k", keys), WideInput.ints("v", values))
     lazy val lTable =
       table(WideInput.longs("k", keys.map(_.toLong)), WideInput.longs("v", values.map(_.toLong)))
     lazy val pTable = table(WideInput.ints("k", order), WideInput.ints("v", values))
     lazy val sTable = table(WideInput.ints("k", sideKeys), WideInput.ints("w", sideValues))
     // Only the tables a statement names are built.
-    def tables(sql: String): Map[String, DistCollection[WideRow]] =
+    def tables(sql: String): Map[String, Dataset[Row]] =
       Vector(
         "t" -> (() => tTable),
         "l" -> (() => lTable),
@@ -295,39 +295,39 @@ object EngineParityBench:
 
   private val joinFilter = "k - t.k / 3 * 3 <> 0 and t.v >= 0"
 
-  private def filterInts(data: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
+  private def filterInts(data: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     data.filterKeys((key: Int) => key % 3 != 0).filterValues((value: Int) => value >= 0)
 
-  private def filterLongs(data: DistCollection[(Long, Long)]): DistCollection[(Long, Long)] =
+  private def filterLongs(data: Dataset[(Long, Long)]): Dataset[(Long, Long)] =
     data.filterKeys((key: Long) => key % 3 != 0).filterValues((value: Long) => value >= 0)
 
-  private def table(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, sourcePartitions)
+  private def table(inputs: WideInput*): Dataset[Row] =
+    Dataset.ofColumns(inputs.toVector, sourcePartitions)
 
-  private def rowsOf(sql: String, tables: Map[String, DistCollection[WideRow]]) =
+  private def rowsOf(sql: String, tables: Map[String, Dataset[Row]]) =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) => throw new IllegalStateException(s"expected rows: $sql")
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) => throw new IllegalStateException(s"expected rows: $sql")
 
-  private def countArm(sql: String, tables: Map[String, DistCollection[WideRow]]): Arm =
+  private def countArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val rows = rowsOf(sql, tables)
     Arm("column", () => rows.count(), rows.plan)
 
-  private def scalarArm(sql: String, tables: Map[String, DistCollection[WideRow]]): Arm =
+  private def scalarArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val plan = Sql.run(sql, tables) match
-      case SqlResult.Value(_, read) => read
-      case SqlResult.Rows(rows) => rows.plan
+      case QueryResult.Value(_, read) => read
+      case QueryResult.Rows(rows) => rows.plan
     Arm(
       "column",
       () =>
         Sql.run(sql, tables) match
-          case SqlResult.Value(result, _) => result
-          case SqlResult.Rows(_) => throw new IllegalStateException(s"expected a value: $sql"),
+          case QueryResult.Value(result, _) => result
+          case QueryResult.Rows(_) => throw new IllegalStateException(s"expected a value: $sql"),
       plan,
     )
 
   /** In-place fold of the staged result: `acc * 31 + field` per row, summed over rows. */
-  private def foldArm(sql: String, tables: Map[String, DistCollection[WideRow]]): Arm =
+  private def foldArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val rows = rowsOf(sql, tables)
     val op = PhysicalPlanner
       .lower(rows.plan)

@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -36,7 +36,7 @@ class TestLongReduceScale
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -151,8 +151,8 @@ class TestLongReduceScale
     val keys = Array.tabulate(rows)(row => row.toLong)
     val values = Array.fill(rows)(1L)
     val steps = List(Selection.Step.Int64(0, keepAll), Selection.Step.Int64(1, keepValue))
-    ScarletConf.set(
-      ScarletConf.get.copy(defaultShufflePartitions = parts, spillBudgetBytes = 1L << 30),
+    EngineConfig.set(
+      EngineConfig.get.copy(defaultShufflePartitions = parts, spillBudgetBytes = 1L << 30),
     )
     ScarletRuntime.get.shuffle.clear()
     DirectLongReduce.resetPeakForTest()
@@ -269,9 +269,9 @@ class TestLongReduceScale
       values: Array[Long],
       parts: Int,
   ): List[(Long, Long)] =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    DistCollection
+    Dataset
       .ofLongPairs(keys, values, parts)
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -280,9 +280,9 @@ class TestLongReduceScale
       .toList
 
   private def reduceAll(keys: Array[Long], values: Array[Long], parts: Int): List[(Long, Long)] =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    DistCollection
+    Dataset
       .ofLongPairs(keys, values, parts)
       .filterKeys((key: Long) => key >= 0L)
       .filterValues((value: Long) => value >= 0L)

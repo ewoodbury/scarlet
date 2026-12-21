@@ -4,11 +4,11 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The typed `countSumByStringKey` on `(String, Int)` pairs moves onto SQL's kindless group path
@@ -32,7 +32,7 @@ class TestStringCountSumKindlessParity
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8,
@@ -54,17 +54,17 @@ class TestStringCountSumKindlessParity
 
   /** The typed family: boxed `(String, Int)` rows, the shape the API stores them in. */
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-  private def pairs: DistCollection[(String, Int)] =
+  private def pairs: Dataset[(String, Int)] =
     def cell(row: Int): (Any, Any) = (keyArr(row), Integer.valueOf(valueArr(row)))
     val cells = 0 until rows
     val half = rows / 2
     val source = Plan.Source(
       Seq(Partition(cells.take(half).map(cell)), Partition(cells.drop(half).map(cell))),
     )
-    DistCollection(source.asInstanceOf[Plan[(String, Int)]])
+    Dataset(source.asInstanceOf[Plan[(String, Int)]])
 
-  private def table: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def table: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.strings("k", keyArr), WideInput.ints("v", valueArr)),
       4,
     )
@@ -181,7 +181,7 @@ class TestStringCountSumKindlessParity
   }
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullPairs(): DistCollection[(String, Int)] =
+  private def nullPairs(): Dataset[(String, Int)] =
     boxedPairs(
       Seq(
         ("a", Integer.valueOf(3)),
@@ -200,7 +200,7 @@ class TestStringCountSumKindlessParity
       "org.wartremover.warts.Null",
     ),
   )
-  private def boxedPairs(cells: Seq[(String, Integer)]): DistCollection[(String, Int)] =
+  private def boxedPairs(cells: Seq[(String, Integer)]): Dataset[(String, Int)] =
     def cell(key: String, value: Integer): (Any, Any) = (key, value)
     val source = Plan.Source(
       Seq(
@@ -208,23 +208,23 @@ class TestStringCountSumKindlessParity
         Partition(cells.drop(4).map { case (key, value) => cell(key, value) }),
       ),
     )
-    DistCollection(source.asInstanceOf[Plan[(String, Int)]])
+    Dataset(source.asInstanceOf[Plan[(String, Int)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-  private def emptyPairs(): DistCollection[(String, Int)] =
+  private def emptyPairs(): Dataset[(String, Int)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    DistCollection(source.asInstanceOf[Plan[(String, Int)]])
+    Dataset(source.asInstanceOf[Plan[(String, Int)]])
 
   private def groupsOf(triples: Iterable[(String, Int, Long)]): Map[String, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap
 
-  private def relOf(collection: DistCollection[?]): Rel =
+  private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   /** The typed plan comes out of [[Optimize.simplify]] unchanged, like its SQL twin. */
-  private def passesOptimize(typed: DistCollection[?]): Unit =
+  private def passesOptimize(typed: Dataset[?]): Unit =
     val typedRel = relOf(typed)
     Optimize.simplify(typedRel) shouldBe typedRel
 
@@ -234,7 +234,7 @@ class TestStringCountSumKindlessParity
 
   private def sqlPlan(sql: String) =
     Sql.run(sql, Map("t" -> table)) match
-      case SqlResult.Rows(result) => result
+      case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
 
   private def sqlRows(sql: String): List[(String, Long, Long)] =
@@ -248,33 +248,31 @@ class TestStringCountSumKindlessParity
     triples.map { (key, count, sum) => (key, count.toLong, sum) }.sorted
 
   private def stringTripleChecksum(rows: Iterable[(String, Int, Long)]): Long =
-    rows.iterator
-      .toSeq
+    rows.iterator.toSeq
       .sortBy { case (key, _, _) => key }
       .foldLeft(0L) { (total, row) =>
         val (key, count, sum) = row
         total + (key.hashCode.toLong * 31L + count.toLong) * 31L + sum
       }
 
-  private def utf8Of(row: WideRow, ordinal: Int): String =
+  private def utf8Of(row: Row, ordinal: Int): String =
     row.cells.lift(ordinal) match
       case Some(Cell.Utf8(value)) => value
       case other => fail(s"expected a string cell at $ordinal, got $other")
 
-  private def longOf(row: WideRow, ordinal: Int): Long =
+  private def longOf(row: Row, ordinal: Int): Long =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value.toLong
       case Some(Cell.Int64(value)) => value
       case other => fail(s"expected a numeric cell at $ordinal, got $other")
 
   private def onRows[A](body: => A): A =
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally
-      ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
 
-  private def shapeOrNone(collection: DistCollection[?]): Option[String] =
+  private def shapeOrNone(collection: Dataset[?]): Option[String] =
     PhysicalPlanner.lower(collection.plan).map(_.shape)

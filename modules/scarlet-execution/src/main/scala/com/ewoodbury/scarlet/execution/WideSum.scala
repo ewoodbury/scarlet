@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnReduce
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
 
 /**
  * Sum of one long column of a wide row.
@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
  */
 private[execution] object WideSum:
 
-  def longColumn(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+  def longColumn(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Long] =
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int64 =>

@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * TPC-H 19 sums three brand branches. The part equality sits in every arm of the OR, so the comma
@@ -32,10 +32,10 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     columnar
 
   private def once(text: String, columnar: Boolean): Long =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(text, tables) match
-      case SqlResult.Value(result, _) => result
-      case SqlResult.Rows(_) => fail("expected a value")
+      case QueryResult.Value(result, _) => result
+      case QueryResult.Rows(_) => fail("expected a value")
 
   protected def sql: String =
     """select sum(l_extendedprice * (1 - l_discount)) as revenue
@@ -74,7 +74,7 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       |where (p_partkey = l_partkey and p_brand = 'Brand#12')
       |or (p_size = 1 and p_brand = 'Brand#23')""".stripMargin
 
-  protected def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, Dataset[Row]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2, 3)),

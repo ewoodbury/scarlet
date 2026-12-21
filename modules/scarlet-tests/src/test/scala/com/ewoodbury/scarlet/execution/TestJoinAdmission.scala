@@ -3,9 +3,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{
   Bound,
   NullAdmission,
@@ -37,7 +37,7 @@ class TestJoinAdmission
   private val saved = originalConf
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
 
   "a hash, broadcast, or sort-merge join" should "report three columns on its Bound" in {
@@ -161,7 +161,7 @@ class TestJoinAdmission
   }
 
   "a source ScanLowering refuses" should "not count through a join" in {
-    val refused = DistCollection(Plan.Source(Seq(Partition(Seq(nullPair)))))
+    val refused = Dataset(Plan.Source(Seq(Partition(Seq(nullPair)))))
     val right = pairs(Array(1), Array(10))
     PhysicalPlanner.lower(refused.plan).shouldBeEmpty
     PhysicalPlanner.lower(refused.join(right).plan).shouldBeEmpty
@@ -182,8 +182,8 @@ class TestJoinAdmission
     case NullPolicy.Absence => true
     case NullPolicy.Present | NullPolicy.Nullable => false
 
-  private def pairs(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 2)
+  private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 2)
 
   private def boundOf(plan: Plan[?]): Bound =
     PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)

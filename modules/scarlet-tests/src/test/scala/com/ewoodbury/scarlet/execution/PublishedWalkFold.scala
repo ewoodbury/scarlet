@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -40,7 +40,7 @@ private[execution] object PublishedWalkFold:
     (2, 4, "2013-06-01", 1),
   )
 
-  def minuteTables(): Map[String, DistCollection[WideRow]] =
+  def minuteTables(): Map[String, Dataset[Row]] =
     PublishedWalk.one(
       "hits",
       PublishedWalk.longs("UserID", minuteRows.map(_._1)*),
@@ -64,7 +64,7 @@ private[execution] object PublishedWalkFold:
         )
       }
 
-  def titleTables(): Map[String, DistCollection[WideRow]] =
+  def titleTables(): Map[String, Dataset[Row]] =
     val dates = titleRows.map { case (_, text, _) => PublishedWalk.day(text) }
     val indexes = titleRows.map(_._3)
     PublishedWalk.one(
@@ -81,7 +81,7 @@ private[execution] object PublishedWalkFold:
       case (title, text, index) if flagsPass(index) && inJuly(text) => title
     })(title => PublishedWalk.line(Cell.Utf8(title)))
 
-  def windowTables(): Map[String, DistCollection[WideRow]] =
+  def windowTables(): Map[String, Dataset[Row]] =
     val dates = windowRows.map { case (_, _, text, _) => PublishedWalk.day(text) }
     val indexes = windowRows.map(_._4)
     PublishedWalk.one(

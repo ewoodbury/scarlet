@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -118,33 +118,33 @@ object FoundationSplit:
   private def watched(name: String, boundary: Long, row: Long, once: Long): Observed =
     Observed(name, boundary, row, once)
 
-  private def onceToString(child: DistCollection[(Int, Int)]): Seq[(Int, String)] =
+  private def onceToString(child: Dataset[(Int, Int)]): Seq[(Int, String)] =
     decoded(child.plan).iterator
       .flatMap(part => part.iterator.map { case (key, value) => (key, value.toString) })
       .toSeq
 
-  private def onceFlatMap(child: DistCollection[Int]): Seq[Int] =
+  private def onceFlatMap(child: Dataset[Int]): Seq[Int] =
     decoded(child.plan).iterator
       .flatMap(part => part.iterator.flatMap(value => Seq(value, value + 1)))
       .toSeq
 
-  private def onceWiden(child: DistCollection[Int]): Seq[Long] =
+  private def onceWiden(child: Dataset[Int]): Seq[Long] =
     decoded(child.plan).iterator.flatMap(part => part.iterator.map(value => value.toLong)).toSeq
 
-  private def onceFlatMapValues(child: DistCollection[(Int, Int)]): Seq[(Int, Int)] =
+  private def onceFlatMapValues(child: Dataset[(Int, Int)]): Seq[(Int, Int)] =
     decoded(child.plan).iterator.flatMap { part =>
       part.iterator.flatMap { case (key, value) =>
         Seq((key, value), (key, value + 1))
       }
     }.toSeq
 
-  private def onceSorted(child: DistCollection[Int], key: Int => Int): Seq[Int] =
+  private def onceSorted(child: Dataset[Int], key: Int => Int): Seq[Int] =
     val frozen = decoded(child.plan).map(part => Partition(part))
     scheduled(Plan.SortByOp(Plan.Source(frozen), key, Ordering.Int))
 
   private def onceCogroup(
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
   ): Seq[(Int, (Iterable[Int], Iterable[Int]))] =
     val leftParts = decoded(left.plan).map(part => Partition(part))
     val rightParts = decoded(right.plan).map(part => Partition(part))
@@ -164,28 +164,28 @@ object FoundationSplit:
     scheduler.executePartitions(plan).iterator.flatMap(_.data.iterator).toSeq
 
   private def withColumnar[A](body: => A): A =
-    val previous = ScarletConf.get
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = true))
+      EngineConfig.set(previous.copy(columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       body
-    finally ScarletConf.set(previous)
+    finally EngineConfig.set(previous)
 
-  private def collect[A](columnar: Boolean, data: DistCollection[A]): Seq[A] =
-    val previous = ScarletConf.get
+  private def collect[A](columnar: Boolean, data: Dataset[A]): Seq[A] =
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = columnar))
+      EngineConfig.set(previous.copy(columnarExecution = columnar))
       ScarletRuntime.get.shuffle.clear()
       data.collect().toSeq
-    finally ScarletConf.set(previous)
+    finally EngineConfig.set(previous)
 
-  private def intPairs(rows: Int): DistCollection[(Int, Int)] =
+  private def intPairs(rows: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
-    DistCollection.ofIntPairs(keys, values, 2)
+    Dataset.ofIntPairs(keys, values, 2)
 
-  private def ints(rows: Int): DistCollection[Int] =
-    DistCollection.ofInts(Array.tabulate(rows)(i => i + 1), 2)
+  private def ints(rows: Int): Dataset[Int] =
+    Dataset.ofInts(Array.tabulate(rows)(i => i + 1), 2)
 
   private def sumPairsString(rows: Seq[(Int, String)]): Long =
     rows.foldLeft(0L)((acc, row) => acc + row._1.toLong * 31L + row._2.hashCode.toLong)

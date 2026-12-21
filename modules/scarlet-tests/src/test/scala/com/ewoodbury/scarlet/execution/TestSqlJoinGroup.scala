@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A group on an inner join's key groups each side first (`JoinedGroup`). Each case compares the
@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
 
   private val tables = Map(
-    "t" -> DistCollection.ofColumns(
+    "t" -> Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -32,7 +32,7 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
       ),
       3,
     ),
-    "s" -> DistCollection.ofColumns(
+    "s" -> Dataset.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -56,8 +56,8 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def rows(sql: String): Vector[String] =
     Sql.run(sql, tables) match
-      case SqlResult.Rows(found) => found.collect().toVector.map(_.cells.mkString(",")).sorted
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Rows(found) => found.collect().toVector.map(_.cells.mkString(",")).sorted
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def same(select: String, where: String = ""): Unit =
     val from = s"from t join s on t.k = s.k $where"

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 /**
  * The per-batch driver [[HashReduce]] and [[LongHashReduce]] share: argument checks, the partial
@@ -41,8 +41,8 @@ private[scarlet] abstract class HashReduceCore:
    * Partial-reduce each morsel, merge those partials per input batch, exchange on the key, then
    * reduce each bucket. An empty input is `numPartitions` empty pair batches.
    *
-   * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A bucket
-   * whose [[spill]] estimate is above [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]]
+   * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. A bucket
+   * whose [[spill]] estimate is above [[com.ewoodbury.scarlet.core.EngineConfig.spillBudgetBytes]]
    * is sub-partitioned, written morsel by morsel, and folded with the one-batch reduce on the
    * concatenation of the running partial and the new one. That path runs one bucket at a time, so
    * the bucket's file is deleted before the next bucket opens a store. A run whose buckets all fit
@@ -124,7 +124,7 @@ private[scarlet] abstract class HashReduceCore:
       op: Op,
   ): Vector[ColumnBatch] =
     val buckets = partition(combined, numPartitions, parallelism)
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     if (buckets.exists(bucket => spill.exceeds(bucket, conf))) then
       buckets.map(bucket => spill.finish(bucket, parallelism, batchSize, conf, op))
     else MorselScheduler.map(buckets, parallelism)((_, bucket) => reduceBatch(bucket, op))

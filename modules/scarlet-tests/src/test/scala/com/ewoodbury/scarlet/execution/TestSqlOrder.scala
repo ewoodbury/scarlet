@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * A second sort key may descend. A tie keeps the input order. Three or more keys stay on the row
@@ -35,7 +35,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a null order key" should "follow the present values" in {
     val source = Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3)),
           WideInput.nullableInts("n", Array(1, 1, 1, 0), Array(true, true, true, true)),
@@ -118,7 +118,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
   /** Columnar and row. The statement's order is the assertion. Three or more keys also lower. */
   private def run(
       sql: String,
-      source: Map[String, DistCollection[WideRow]] = tables,
+      source: Map[String, Dataset[Row]] = tables,
   ): List[Vector[Cell]] =
     val columnar = cells(sql, source, columnar = true, requireShape = true)
     val plain = cells(sql, source, columnar = false, requireShape = false)
@@ -128,7 +128,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
   /** Three or more keys do not lower. Both flags still return the same rows. */
   private def rowsOf(
       sql: String,
-      source: Map[String, DistCollection[WideRow]] = tables,
+      source: Map[String, Dataset[Row]] = tables,
   ): List[Vector[Cell]] =
     val columnar = cells(sql, source, columnar = true, requireShape = false)
     val plain = cells(sql, source, columnar = false, requireShape = false)
@@ -137,21 +137,21 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def cells(
       sql: String,
-      source: Map[String, DistCollection[WideRow]],
+      source: Map[String, Dataset[Row]],
       columnar: Boolean,
       requireShape: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, source) match
-      case SqlResult.Rows(result) =>
+      case QueryResult.Rows(result) =>
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape)
         if requireShape then shape.isDefined shouldBe true
         result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(10, 11, 12, 13, 14)),
           WideInput.strings("k", Array("a", "a", "a", "b", "b")),
@@ -161,9 +161,9 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def parts: Map[String, DistCollection[WideRow]] =
+  private def parts: Map[String, Dataset[Row]] =
     Map(
-      "part" -> DistCollection.ofColumns(
+      "part" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 2, 3, 4, 5, 6)),
           WideInput.strings(
@@ -178,14 +178,14 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "partsupp" -> DistCollection.ofColumns(
+      "partsupp" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 2, 5, 5, 3, 4, 6, 6)),
           WideInput.ints("suppkey", Array(10, 11, 10, 12, 13, 10, 14, 20, 21)),
         ),
         1,
       ),
-      "supplier" -> DistCollection.ofColumns(
+      "supplier" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(11)),
           WideInput.strings("comment", Array("Customer Complaints")),

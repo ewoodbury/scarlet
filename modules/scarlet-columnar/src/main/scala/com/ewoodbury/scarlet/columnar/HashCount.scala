@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
  * with [[PartialCombine]] and then exchange the `(key, count)` partials. The exchange does not see
  * the source rows. The partial combine before the exchange stays in memory.
  *
- * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set, and that
+ * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set, and that
  * flag defaults off. A budget that cannot hold one row refuses the input row count up front, spill
  * on or off: every morsel would refuse, and the reported count is the input rather than whichever
  * morsel failed. [[refuse]] throws [[ClosedKernelRefusal]] when an estimate is over the budget,

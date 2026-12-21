@@ -4,9 +4,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -29,7 +29,7 @@ class TestPairFilterScans
     val rows = 10
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row * 10)
-    val pairs = DistCollection.ofIntPairs(keys, values, 1).filter { case (key, _) => key % 2 == 0 }
+    val pairs = Dataset.ofIntPairs(keys, values, 1).filter { case (key, _) => key % 2 == 0 }
     val cuts = ColumnBatches.cuts(rows, batchSize)
 
     arm(threads = 1)
@@ -54,7 +54,7 @@ class TestPairFilterScans
   }
 
   it should "visit one zero-length morsel when the partition is empty" in {
-    val pairs = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1).filter(_ => true)
+    val pairs = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 1).filter(_ => true)
 
     arm(threads = 1)
     val collected = measure(pairs.collect().toSeq)
@@ -71,7 +71,7 @@ class TestPairFilterScans
     val rows = 15
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row * 10)
-    val pairs = DistCollection.ofIntPairs(keys, values, 2).filter { case (_, value) =>
+    val pairs = Dataset.ofIntPairs(keys, values, 2).filter { case (_, value) =>
       value % 20 == 0
     }
     val lengths = Seq(8, 7)
@@ -100,8 +100,8 @@ class TestPairFilterScans
   "a triple filter" should "visit each morsel of the join output and publish no slice batch" in {
     val rows = 10
     val keys = Array.tabulate(rows)(identity)
-    val build = DistCollection.ofIntPairs(keys, Array.fill(rows)(1), 1)
-    val probe = DistCollection.ofIntPairs(keys, Array.fill(rows)(2), 1)
+    val build = Dataset.ofIntPairs(keys, Array.fill(rows)(1), 1)
+    val probe = Dataset.ofIntPairs(keys, Array.fill(rows)(2), 1)
     val joined = build.shuffleHashJoin(probe)
     val filtered = joined.filterJoinKey(key => key % 2 == 0)
     val cuts = ColumnBatches.cuts(rows, batchSize)
@@ -130,8 +130,8 @@ class TestPairFilterScans
   it should "keep partition order when morsels split a triple filter" in {
     val rows = 9
     val keys = Array.tabulate(rows)(_ + 1)
-    val build = DistCollection.ofIntPairs(keys, Array.tabulate(rows)(row => row * 10), 1)
-    val probe = DistCollection.ofIntPairs(keys, Array.tabulate(rows)(row => row + 3), 2)
+    val build = Dataset.ofIntPairs(keys, Array.tabulate(rows)(row => row * 10), 1)
+    val probe = Dataset.ofIntPairs(keys, Array.tabulate(rows)(row => row + 3), 2)
     val joined = build.join(probe)
     val filtered = joined.filterJoinLeft(left => left % 20 == 0)
     // Even keys fill a 4-row partition (one morsel). Odd keys fill a 5-row partition (two).
@@ -165,7 +165,7 @@ class TestPairFilterScans
 
   private def arm(threads: Int, partitions: Int = 4): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(
+    EngineConfig.set(
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
@@ -176,7 +176,7 @@ class TestPairFilterScans
 
   private final case class Footprint[A](result: A, batches: Long, visits: Long)
 
-  private def interpreted(collection: DistCollection[?]): Footprint[Unit] =
+  private def interpreted(collection: Dataset[?]): Footprint[Unit] =
     measure {
       val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
       val _ = RunColumns.interpret(op)
@@ -188,12 +188,12 @@ class TestPairFilterScans
       Footprint(body, ColumnMetrics.batchCount, ColumnMetrics.visitCount)
     }
 
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
+  private def rowCollect[A](collection: Dataset[A]): Seq[A] =
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(saved.copy(columnarExecution = false))
+      EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
       collection.collect().toSeq
     finally
-      ScarletConf.set(saved)
+      EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

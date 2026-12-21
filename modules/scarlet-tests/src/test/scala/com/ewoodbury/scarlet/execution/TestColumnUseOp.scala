@@ -25,7 +25,7 @@ class TestColumnUseOp
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
+    EngineConfig.set(originalConf.copy(columnarExecution = true))
 
   private def demand(plan: Plan[?]): (String, Set[Int]) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"stayed on rows: $plan"))

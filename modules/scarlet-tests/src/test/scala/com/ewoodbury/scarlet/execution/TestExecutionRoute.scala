@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -15,10 +15,10 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
  * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact and is
  * not that label. A joined sum publishes wide columns: it lowers onto the wide join and the group
- * operators and does not enter [[IntLongReduce]].
- * A count of that project is [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still
- * calls [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass
- * that maps every other tag to the old match is not this test.
+ * operators and does not enter [[IntLongReduce]]. A count of that project is
+ * [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still calls
+ * [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass that
+ * maps every other tag to the old match is not this test.
  */
 class TestExecutionRoute
     extends AnyFlatSpec
@@ -26,10 +26,10 @@ class TestExecutionRoute
     with BeforeAndAfterEach
     with RowPathSupport:
 
-  private val saved = ScarletConf.get
+  private val saved = EngineConfig.get
 
   override def beforeEach(): Unit =
-    ScarletConf.set(saved.copy(columnarExecution = true))
+    EngineConfig.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
     IntLongReduce.resetColumnsForTest()
     HashReduce.resetByKeyForTest()
@@ -40,7 +40,7 @@ class TestExecutionRoute
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
+    EngineConfig.set(saved)
     IntLongReduce.resetColumnsForTest()
     HashReduce.resetByKeyForTest()
     HashCount.resetByKeyForTest()
@@ -174,7 +174,7 @@ class TestExecutionRoute
   }
 
   "a long count" should "run the long kernel" in {
-    val counted = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
+    val counted = Dataset.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
     val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("long count did not lower"))
@@ -190,7 +190,7 @@ class TestExecutionRoute
   }
 
   "a string count" should "run the string kernel" in {
-    val counted = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
+    val counted = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
     val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("string count did not lower"))
@@ -222,16 +222,16 @@ class TestExecutionRoute
 
   private def intAdd: (Int, Int) => Int = (left, right) => left + right
 
-  private def pairs(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(keys, values, 2)
+  private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
+    Dataset.ofIntPairs(keys, values, 2)
 
   private def intPairs: Plan[(Int, Int)] =
     Plan.Source(Seq(Partition(Seq((1, 10)))))
 
   private def project(
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
-  ): DistCollection[(Int, Long)] =
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
+  ): Dataset[(Int, Long)] =
     left.join(right).map { case (key, pair) => (key, pair._1.toLong) }
 
   private def exchangeChild(op: PhysicalOp): PhysicalOp = op match

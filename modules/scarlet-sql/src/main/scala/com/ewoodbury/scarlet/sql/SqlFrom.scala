@@ -10,7 +10,7 @@ import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -46,7 +46,7 @@ private object SqlFrom:
   private[sql] def read(
       from: FromItem,
       joins: java.util.List[Join],
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       where: Expression,
   ): Read =
     val (leftName, left, leftAliased) = opened(from, tables)
@@ -71,7 +71,7 @@ private object SqlFrom:
   private def foldJoins(
       chain: Chain,
       joins: List[Join],
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): (Chain, List[Expression]) = joins match
     case Nil => (chain, rest)
@@ -88,14 +88,14 @@ private object SqlFrom:
   private def defer(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): Boolean = commaJoin(join) && !attached(chain, join, tables, rest)
 
   private def pull(
       chain: Chain,
       tail: List[Join],
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): Option[(Join, List[Join])] =
     val prefix = tail.takeWhile(commaJoin)
@@ -112,7 +112,7 @@ private object SqlFrom:
   private def attached(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): Boolean =
     val rightItem = join.getRightItem
@@ -127,7 +127,7 @@ private object SqlFrom:
   private def step(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rest: List[Expression],
   ): (Chain, List[Expression]) =
     if join.isRight || join.isFull || join.isCross || join.isSemi || join.isNatural ||
@@ -148,7 +148,7 @@ private object SqlFrom:
   private def link(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): Chain =
     val rightItem = join.getRightItem
     val (rightName, right, rightAliased) = opened(rightItem, tables)
@@ -162,7 +162,7 @@ private object SqlFrom:
   private def comma(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rightItem: FromItem,
       rest: List[Expression],
   ): (Chain, List[Expression]) =
@@ -186,7 +186,7 @@ private object SqlFrom:
   private def commaOpened(
       chain: Chain,
       join: Join,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       rightItem: FromItem,
       rest: List[Expression],
   ): (Chain, List[Expression]) =
@@ -212,7 +212,7 @@ private object SqlFrom:
       chain: Chain,
       join: Join,
       rightName: String,
-      right: DistCollection[WideRow],
+      right: Dataset[Row],
       rightAliased: Boolean,
       rightFields: Vector[ColumnField],
       equation: EqualsTo,
@@ -257,8 +257,8 @@ private object SqlFrom:
   /** A table name, a table alias, or a parenthesized select under its alias. */
   private def opened(
       item: FromItem,
-      tables: Map[String, DistCollection[WideRow]],
-  ): (String, DistCollection[WideRow], Boolean) = item match
+      tables: Map[String, Dataset[Row]],
+  ): (String, Dataset[Row], Boolean) = item match
     case derived: ParenthesedSelect =>
       val (name, rows) = SqlDerived.open(derived, tables)
       (name, rows, false)
@@ -288,12 +288,12 @@ private object SqlFrom:
    */
   private def narrow(
       chain: Chain,
-      right: DistCollection[WideRow],
+      right: Dataset[Row],
       rightName: String,
       rightFields: Vector[ColumnField],
       filters: List[Expression],
       outer: Boolean,
-  ): (SqlConvert.Frame, DistCollection[WideRow]) =
+  ): (SqlConvert.Frame, Dataset[Row]) =
     val (leftRev, rightRev) =
       filters.foldLeft((List.empty[Expression], List.empty[Expression])) { (state, part) =>
         val (lefts, rights) = state

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnExtremum}
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
 
 /**
  * Minimum or maximum of one numeric column of a wide row.
@@ -11,28 +11,28 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
  */
 private[execution] object WideExtremum:
 
-  def minInt(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Int] =
+  def minInt(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Int] =
     batches(plan, ordinal, ColumnKind.Int32, query).map(rows =>
       ColumnExtremum.minInt32(rows, ordinal),
     )
 
-  def maxInt(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Int] =
+  def maxInt(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Int] =
     batches(plan, ordinal, ColumnKind.Int32, query).map(rows =>
       ColumnExtremum.maxInt32(rows, ordinal),
     )
 
-  def minLong(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+  def minLong(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Long] =
     batches(plan, ordinal, ColumnKind.Int64, query).map(rows =>
       ColumnExtremum.minInt64(rows, ordinal),
     )
 
-  def maxLong(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+  def maxLong(plan: Plan[Row], ordinal: Int, query: QueryContext): Option[Long] =
     batches(plan, ordinal, ColumnKind.Int64, query).map(rows =>
       ColumnExtremum.maxInt64(rows, ordinal),
     )
 
   private def batches(
-      plan: Plan[WideRow],
+      plan: Plan[Row],
       ordinal: Int,
       kind: ColumnKind,
       query: QueryContext,

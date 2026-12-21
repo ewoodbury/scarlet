@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 
 import ColumnPipeline.JoinInput
 
@@ -86,7 +86,7 @@ private[execution] object JoinProbeAggregate:
   ): (Vector[ColumnBatch], Vector[ColumnBatch]) =
     val builds = exchange(build, slice)
     val probes = exchange(probe, slice)
-    val conf = ScarletConf.get
+    val conf = EngineConfig.get
     if builds.exists(bucket => HashJoinSpill.exceeds(bucket, conf)) then
       throw new ColumnarFallback(
         s"a projected join $what over the spill budget stays on the row path",

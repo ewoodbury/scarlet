@@ -4,8 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 
 class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -269,12 +269,12 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   }
 
   it should "reuse one retained table across two collects of one filtered reduce" in {
-    val saved = ScarletConf.get
+    val saved = EngineConfig.get
     try
-      ScarletConf.set(
+      EngineConfig.set(
         saved.copy(columnarExecution = true, threadPoolSize = 1, defaultShufflePartitions = 1),
       )
-      val reduced = DistCollection
+      val reduced = Dataset
         .ofLongPairs(Array(1L, 1L, 2L, 3L, 2L), Array(10L, 1L, 4L, 5L, 6L), 1)
         .filterKeys((key: Long) => key > 0L)
         .filterValues((value: Long) => value >= 0L)
@@ -288,7 +288,7 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       second should contain theSameElementsAs Seq((1L, 11L), (2L, 10L), (3L, 5L))
       LongHashReduce.tablesAllocatedForTest shouldBe allocated
       LongHashReduce.tablesReusedForTest should be > reused
-    finally ScarletConf.set(saved)
+    finally EngineConfig.set(saved)
   }
 
   private def reducedBy(

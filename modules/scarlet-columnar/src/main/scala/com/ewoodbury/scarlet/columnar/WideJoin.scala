@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, DecimalRules, ScarletConf}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, DecimalRules, EngineConfig}
 
 /**
  * Inner join of wide batches on one int, long, or decimal key.
@@ -33,7 +33,7 @@ private[scarlet] object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
@@ -87,7 +87,7 @@ private[scarlet] object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
-      conf: ScarletConf,
+      conf: EngineConfig,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)

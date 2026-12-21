@@ -9,9 +9,9 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The public failure categories from outside `com.ewoodbury.scarlet`. Existing catches still
@@ -22,8 +22,8 @@ import com.ewoodbury.scarlet.sql.Sql
  */
 class ErrorsExternal extends AnyFunSuite with Matchers:
 
-  private def sales: DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def sales: Dataset[Row] =
+    Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.ints("amount", Array(10, 20, 30)),
@@ -33,14 +33,14 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
 
   test("an empty statement is a user error and an IllegalArgumentException") {
     val thrown = intercept[IllegalArgumentException] {
-      Sql.run("", Map.empty[String, DistCollection[WideRow]])
+      Sql.run("", Map.empty[String, Dataset[Row]])
     }
     thrown shouldBe a[ScarletUserException]
     thrown shouldBe a[ScarletUserFailure]
     thrown shouldBe a[NonRetryable]
     thrown.getMessage shouldBe "requirement failed: sql must not be empty"
     an[IllegalArgumentException] should be thrownBy
-      Sql.run("", Map.empty[String, DistCollection[WideRow]])
+      Sql.run("", Map.empty[String, Dataset[Row]])
   }
 
   test("a syntax error is a user error and keeps the parser cause") {
@@ -81,7 +81,13 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
 
   test("a memory limit is a resource error and the existing exception") {
     val thrown = intercept[MemoryLimitExceededException] {
-      sales.groupColumns(0, 1).collect(QueryOptions(memoryLimitBytes = Some(1L)))
+      Sql.run(
+        "select id, sum(amount) as total from sales group by id",
+        Map("sales" -> sales),
+      ) match
+        case QueryResult.Rows(rows) =>
+          rows.collect(QueryOptions(memoryLimitBytes = Some(1L)))
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
     }
     thrown shouldBe a[ScarletResourceException]
     thrown shouldBe a[IllegalArgumentException]
@@ -93,13 +99,13 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     val token = CancellationToken()
     token.cancel()
     val thrown = intercept[CancellationException] {
-      DistCollection(Seq(1, 2, 3), 2).collect(QueryOptions(cancellation = Some(token)))
+      Dataset(Seq(1, 2, 3), 2).collect(QueryOptions(cancellation = Some(token)))
     }
     thrown shouldBe a[ScarletCancelledException]
     thrown shouldBe a[ScarletCancellationException]
     thrown.getMessage shouldBe "query cancelled"
     an[CancellationException] should be thrownBy
-      DistCollection(Seq(1), 1).collect(QueryOptions(cancellation = Some(token)))
+      Dataset(Seq(1), 1).collect(QueryOptions(cancellation = Some(token)))
   }
 
   test("a query timeout is cancellation and a TimeoutException") {
@@ -121,7 +127,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
           def close(): Unit =
             val _ = open.set(false)
     val thrown = intercept[TimeoutException] {
-      DistCollection
+      Dataset
         .fromSource(slow)
         .collect(
           QueryOptions(

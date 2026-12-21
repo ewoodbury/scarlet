@@ -3,11 +3,11 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Official TPC-H shapes on a few generated rows.
@@ -51,7 +51,7 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def run(sql: String, tables: Map[String, DistCollection[WideRow]]): List[Vector[Cell]] =
+  private def run(sql: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     val columnar = cells(sql, tables, columnar = true)
     val plain = cells(sql, tables, columnar = false)
     columnar shouldBe plain
@@ -59,13 +59,13 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def cells(
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def query4: String =
     """select o_orderpriority, count(*) as order_count
@@ -80,7 +80,7 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
       |group by o_orderpriority
       |order by o_orderpriority""".stripMargin
 
-  private def tables4: Map[String, DistCollection[WideRow]] =
+  private def tables4: Map[String, Dataset[Row]] =
     val july = dayOf("1993-07-01")
     val august = dayOf("1993-08-01")
     val september = dayOf("1993-09-30")
@@ -116,7 +116,7 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
       |group by n_name
       |order by revenue desc""".stripMargin
 
-  private def tables5: Map[String, DistCollection[WideRow]] =
+  private def tables5: Map[String, Dataset[Row]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1, 2)),
@@ -172,7 +172,7 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
       |group by supp_nation, cust_nation, l_year
       |order by supp_nation, cust_nation, l_year""".stripMargin
 
-  private def tables7: Map[String, DistCollection[WideRow]] =
+  private def tables7: Map[String, Dataset[Row]] =
     Map(
       "supplier" -> columns(
         WideInput.ints("s_suppkey", Array(10, 20)),
@@ -216,7 +216,7 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
       |group by c_name, c_custkey, o_orderkey, o_orderdate, o_totalprice
       |order by o_totalprice desc, o_orderdate""".stripMargin
 
-  private def tables18: Map[String, DistCollection[WideRow]] =
+  private def tables18: Map[String, Dataset[Row]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1)),

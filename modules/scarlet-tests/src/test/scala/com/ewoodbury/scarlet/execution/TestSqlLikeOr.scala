@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
 
 /** `LIKE` inside AND, OR, and NOT. A lone `LIKE` stays a column filter. */
@@ -133,7 +133,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     refused("select count(*) from books where 'a%' like title", "a pattern is not ordered")
   }
 
-  private final case class Counted(result: Long, shape: String, plan: Plan[WideRow])
+  private final case class Counted(result: Long, shape: String, plan: Plan[Row])
 
   private def titles(sql: String): List[Vector[Cell]] =
     val columnar = listed(sql, columnar = true)
@@ -142,13 +142,13 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     columnar
 
   private def listed(sql: String, columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(rows) =>
+      case QueryResult.Rows(rows) =>
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def count(sql: String): Counted =
     val columnar = once(sql, columnar = true)
@@ -157,13 +157,13 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     columnar
 
   private def once(sql: String, columnar: Boolean): Counted =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
+      case QueryResult.Value(result, plan) =>
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         Counted(result, shape, plan)
-      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+      case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def refused(sql: String, node: String): Unit =
     val thrown = the[IllegalArgumentException] thrownBy {
@@ -171,16 +171,16 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     }
     thrown.getMessage should include(node)
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map("books" -> books())
 
-  private def books(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
+  private def books(): Dataset[Row] =
+    Dataset.ofColumns(
       Vector(WideInput.strings("title", Array("alpha", "alpine", "beta", "other"))),
       2,
     )
 
-  private def columnFilter(plan: Plan[WideRow], op: CompareOp, pattern: String): Unit =
+  private def columnFilter(plan: Plan[Row], op: CompareOp, pattern: String): Unit =
     bound(plan) match
       case Rel.Filter(input, 0, ColumnCompare(found, ColumnLiteral.Utf8(text))) =>
         Check.same(found, op) shouldBe true
@@ -188,12 +188,12 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
         computes(input) shouldBe List.empty[ColumnExpr]
       case other => fail(s"expected a column filter, found $other")
 
-  private def booleanExprs(plan: Plan[WideRow]): List[ColumnExpr] = bound(plan) match
+  private def booleanExprs(plan: Plan[Row]): List[ColumnExpr] = bound(plan) match
     case Rel.Filter(input, _, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
       computes(input)
     case other => fail(s"expected a boolean filter, found $other")
 
-  private def bound(plan: Plan[WideRow]): Rel = plan match
+  private def bound(plan: Plan[Row]): Rel = plan match
     case Plan.RelOp(rel, _) => rel
     case other =>
       RelOf.fromWide(other).getOrElse(fail(s"expected Rel, found $other"))

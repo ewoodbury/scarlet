@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
 class TestPartitioningInfo extends AnyFlatSpec with Matchers:
 
-  private val shuffleN: Int = ScarletConf.get.defaultShufflePartitions
+  private val shuffleN: Int = EngineConfig.get.defaultShufflePartitions
   private val rowKey: Seq[Int] = PartitioningInfo.RowKeyOrdinals
 
   private def source(width: Int): Plan.Source[Int] =

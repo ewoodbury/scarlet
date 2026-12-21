@@ -1,16 +1,16 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, WideInput}
 
 /**
  * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
- * with `JavaTable.builder`; the builder copies the arrays it is given, so the caller may modify
- * them afterwards. A table is immutable once built and is any action target: [[JavaEngine]],
- * `com.ewoodbury.scarlet.javaapi.sql.JavaSql`, or any engine action.
+ * with `Table.builder`; the builder copies the arrays it is given, so the caller may modify them
+ * afterwards. A table is immutable once built and is any action target: [[ScarletEngine]],
+ * `com.ewoodbury.scarlet.javaapi.sql.Sql`, or any engine action.
  */
-final class JavaTable private[javaapi] (
-    private[javaapi] val collection: DistCollection[WideRow],
+final class Table private[javaapi] (
+    private[javaapi] val collection: Dataset[Row],
     private[javaapi] val fields: Vector[ColumnField],
 ):
 
@@ -22,8 +22,8 @@ final class JavaTable private[javaapi] (
   def columnNames(): Array[String] =
     fields.map(_.name).toArray
 
-/** Builds a [[JavaTable]] from named columns. */
-object JavaTable:
+/** Builds a [[Table]] from named columns. */
+object Table:
 
   /** Starts an empty builder. */
   def builder(): Builder =
@@ -109,10 +109,72 @@ object JavaTable:
         WideInput.nullableDecimals(name, precision, scale, values, present),
       )
 
+    /** Adds a `Date` column of days since 1970-01-01, copying `values`. */
+    def date(name: String, values: Array[Int]): Builder =
+      add(ColumnField(name, ColumnKind.Date), WideInput.dates(name, values))
+
+    /** Adds a nullable `Date` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableDate(name: String, values: Array[Int], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Date), WideInput.nullableDates(name, values, present))
+
+    /** Adds a `Timestamp` column of microseconds since the epoch, copying `values`. */
+    def timestamp(name: String, values: Array[Long]): Builder =
+      add(ColumnField(name, ColumnKind.Timestamp), WideInput.timestamps(name, values))
+
+    /** Adds a nullable `Timestamp` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableTimestamp(name: String, values: Array[Long], present: Array[Boolean]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Timestamp),
+        WideInput.nullableTimestamps(name, values, present),
+      )
+
+    /** Adds a `Time` column of microseconds since midnight, copying `values`. */
+    def time(name: String, values: Array[Long]): Builder =
+      add(ColumnField(name, ColumnKind.Time), WideInput.times(name, values))
+
+    /** Adds a nullable `Time` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableTime(name: String, values: Array[Long], present: Array[Boolean]): Builder =
+      add(ColumnField(name, ColumnKind.Time), WideInput.nullableTimes(name, values, present))
+
+    /** Adds a `Binary` column, copying `values`. Entries must not be null. */
+    def binary(name: String, values: Array[BinaryBytes]): Builder =
+      add(ColumnField(name, ColumnKind.Binary), WideInput.binaries(name, values))
+
+    /** Adds a nullable `Binary` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableBinary(
+        name: String,
+        values: Array[BinaryBytes],
+        present: Array[Boolean],
+    ): Builder =
+      add(
+        ColumnField(name, ColumnKind.Binary),
+        WideInput.nullableBinaries(name, values, present),
+      )
+
+    /** Adds a `Uuid` column from `(msb, lsb)` pairs, copying both arrays. */
+    def uuid(name: String, msbs: Array[Long], lsbs: Array[Long]): Builder =
+      add(ColumnField(name, ColumnKind.Uuid), WideInput.uuids(name, msbs, lsbs))
+
+    /** Adds a nullable `Uuid` column; see [[nullableInt32]] for the `present` contract. */
+    def nullableUuid(
+        name: String,
+        msbs: Array[Long],
+        lsbs: Array[Long],
+        present: Array[Boolean],
+    ): Builder =
+      add(
+        ColumnField(name, ColumnKind.Uuid),
+        WideInput.nullableUuids(name, msbs, lsbs, present),
+      )
+
+    /** Builds the table over one partition. Requires at least one column. */
+    def build(): Table =
+      build(1)
+
     /** Builds the table over `numPartitions` partitions. Requires at least one column. */
-    def build(numPartitions: Int): JavaTable =
+    def build(numPartitions: Int): Table =
       require(inputs.nonEmpty, "a table needs at least one column")
-      new JavaTable(DistCollection.ofColumns(inputs, numPartitions), fields)
+      new Table(Dataset.ofColumns(inputs, numPartitions), fields)
 
     private def add(field: ColumnField, input: WideInput): Builder =
       new Builder(inputs :+ input, fields :+ field)

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -168,9 +168,9 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
    * id 1 is true or null. id 2 is false or null. id 6 is false and null, or flag 2. A fully
    * present row leads so the scan has a witness.
    */
-  private def tables: Map[String, DistCollection[WideRow]] =
+  private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> DistCollection.ofColumns(
+      "t" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(5, 1, 2, 3, 4, 6)),
           WideInput.ints("flag", Array(1, 1, 0, 0, 0, 2)),
@@ -184,9 +184,9 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
       ),
     )
 
-  private def existsTables: Map[String, DistCollection[WideRow]] =
+  private def existsTables: Map[String, Dataset[Row]] =
     Map(
-      "outerline" -> DistCollection.ofColumns(
+      "outerline" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("id", Array(2, 1)),
           WideInput.ints("orderkey", Array(1, 1)),
@@ -194,7 +194,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
         ),
         1,
       ),
-      "lineitem" -> DistCollection.ofColumns(
+      "lineitem" -> Dataset.ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(1, 1)),
           WideInput.ints("suppkey", Array(10, 20)),

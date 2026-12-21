@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -28,7 +28,7 @@ class TestIntLongSort
     with IntLongPairSupport:
 
   "sortByIntLongKey" should "order present keys and keep one filter" in {
-    val widened = DistCollection
+    val widened = Dataset
       .ofIntPairs(Array(3, 1, -2, 8), Array(10, 4, 7, 1), 2)
       .mapValues((value: Int) => value.toLong)
     val sorted = widened.sortByIntLongKey
@@ -60,7 +60,7 @@ class TestIntLongSort
   }
 
   it should "refuse a second map" in {
-    val widened = DistCollection
+    val widened = Dataset
       .ofIntPairs(Array(1, 2), Array(10, 20), 1)
       .mapValues((value: Int) => value.toLong)
     val mapped = widened.mapValues((value: Long) => value + 1L).sortByIntLongKey
@@ -69,7 +69,7 @@ class TestIntLongSort
   }
 
   "sortByIntLongValueDesc" should "order the long, then the int, and match present rows" in {
-    val widened = DistCollection
+    val widened = Dataset
       .ofIntPairs(Array(3, 1, 4, 2), Array(5, 9, 5, 1), 2)
       .mapValues((value: Int) => value.toLong)
     val sorted = widened.sortByIntLongValueDesc

@@ -6,7 +6,7 @@ import net.sf.jsqlparser.expression.{AllValue, LongValue, NullValue}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -27,9 +27,9 @@ private[sql] object SqlUnion:
 
   def apply(
       set: SetOperationList,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
-  ): SqlResult =
+  ): QueryResult =
     val bound = SqlWith.bind(set, tables)
     val selects =
       Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
@@ -46,7 +46,7 @@ private[sql] object SqlUnion:
           combine(left, right, op, set)
         }
       case _ => SqlConvert.unsupported(set)
-    SqlResult.Rows(limit(set, order(set, combined)))
+    QueryResult.Rows(limit(set, order(set, combined)))
 
   private def setOp(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
     op match
@@ -56,11 +56,11 @@ private[sql] object SqlUnion:
       case _ => false
 
   private def combine(
-      left: DistCollection[WideRow],
-      right: DistCollection[WideRow],
+      left: Dataset[Row],
+      right: Dataset[Row],
       op: net.sf.jsqlparser.statement.select.SetOperation,
       node: SetOperationList,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val aligned = alignRight(left, right)
     op match
       case union: SqlUnionOp if union.isAll && !union.isDistinct => left.union(aligned)
@@ -71,10 +71,10 @@ private[sql] object SqlUnion:
 
   private def arm(
       select: Select,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
       node: SetOperationList,
       explainOnly: Boolean,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     select match
       case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
       case body: ParenthesedSelect =>
@@ -85,25 +85,25 @@ private[sql] object SqlUnion:
           nested match
             case set: SetOperationList =>
               apply(set, tables, explainOnly) match
-                case SqlResult.Rows(rows) => rows
-                case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+                case QueryResult.Rows(rows) => rows
+                case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
             case plain: PlainSelect =>
               rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
             case other => SqlConvert.unsupported(other)
       case set: SetOperationList =>
         apply(set, tables, explainOnly) match
-          case SqlResult.Rows(rows) => rows
-          case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+          case QueryResult.Rows(rows) => rows
+          case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
       case other => SqlConvert.unsupported(other)
 
   private def rowsOf(
-      result: SqlResult,
+      result: QueryResult,
       plain: PlainSelect,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     result match
-      case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(value, _) =>
-        DistCollection.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(value, _) =>
+        Dataset.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
 
   private def valueName(plain: PlainSelect): String =
     SqlConvert.itemsOf(plain) match
@@ -112,9 +112,9 @@ private[sql] object SqlUnion:
       case _ => "count"
 
   private def alignRight(
-      left: DistCollection[WideRow],
-      right: DistCollection[WideRow],
-  ): DistCollection[WideRow] =
+      left: Dataset[Row],
+      right: Dataset[Row],
+  ): Dataset[Row] =
     val leftFields = SqlConvert.fieldsOf(left)
     val rightFields = SqlConvert.fieldsOf(right)
     if leftFields.size != rightFields.size then
@@ -129,8 +129,8 @@ private[sql] object SqlUnion:
 
   private def order(
       set: SetOperationList,
-      rows: DistCollection[WideRow],
-  ): DistCollection[WideRow] =
+      rows: Dataset[Row],
+  ): Dataset[Row] =
     val elements = set.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
@@ -142,16 +142,16 @@ private[sql] object SqlUnion:
             (next, keys :+ key)
         }
       val sorted =
-        ready.copy(plan = WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        Dataset(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
       else
         sorted.projectColumns(output.zipWithIndex.map((field, ordinal) => (ordinal, field.name)))
 
   private def sortKey(
       element: OrderByElement,
-      rows: DistCollection[WideRow],
+      rows: Dataset[Row],
       width: Int,
-  ): (DistCollection[WideRow], (Int, Boolean)) =
+  ): (Dataset[Row], (Int, Boolean)) =
     if element.getNullOrdering != null || element.isMysqlWithRollup then
       SqlConvert.unsupported(element)
     val expr = element.getExpression
@@ -181,8 +181,8 @@ private[sql] object SqlUnion:
 
   private def limit(
       set: SetOperationList,
-      rows: DistCollection[WideRow],
-  ): DistCollection[WideRow] =
+      rows: Dataset[Row],
+  ): Dataset[Row] =
     val skip = skipOf(set)
     val node = set.getLimit
     val fetch = set.getFetch

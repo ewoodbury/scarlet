@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The 43 published ClickBench statements, on one generated hits row.
@@ -220,7 +220,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def q(parts: String*): String = parts.mkString(" ")
 
-  private def hits: DistCollection[WideRow] =
+  private def hits: Dataset[Row] =
     val day = dayOf("2013-07-14")
     val epoch = day.toLong * 86400L
     val inputs = HitsLoad.fields.map { field =>
@@ -230,7 +230,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
         case LoadKind.Utf8 => WideInput.strings(field.name, Array(textOf(field.name)))
         case LoadKind.Int64 => WideInput.longs(field.name, Array(longOf(field.name)))
     }
-    DistCollection.ofColumns(inputs, 1)
+    Dataset.ofColumns(inputs, 1)
 
   private def longOf(name: String): Long =
     val pinned = Map(
@@ -269,7 +269,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
   private def differ(
       index: Int,
       sql: String,
-      tables: Map[String, DistCollection[WideRow]],
+      tables: Map[String, Dataset[Row]],
   ): Option[String] =
     try
       val columnar = show(run(sql, columnar = true, tables))
@@ -280,9 +280,9 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
       case error: Exception =>
         Some(s"$index ${error.getClass.getSimpleName}: ${String.valueOf(error.getMessage)}")
 
-  private def show(result: SqlResult): String = result match
-    case SqlResult.Value(value, _) => value.toString
-    case SqlResult.Rows(rows) =>
+  private def show(result: QueryResult): String = result match
+    case QueryResult.Value(value, _) => value.toString
+    case QueryResult.Rows(rows) =>
       rows
         .collect()
         .map { row =>
@@ -308,7 +308,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
   private def run(
       sql: String,
       columnar: Boolean,
-      tables: Map[String, DistCollection[WideRow]],
-  ): SqlResult =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
+      tables: Map[String, Dataset[Row]],
+  ): QueryResult =
+    EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables)

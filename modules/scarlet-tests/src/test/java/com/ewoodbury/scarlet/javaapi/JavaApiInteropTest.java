@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.javaapi;
 
-import com.ewoodbury.scarlet.javaapi.sql.JavaQueryResult;
-import com.ewoodbury.scarlet.javaapi.sql.JavaSql;
+import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
+import com.ewoodbury.scarlet.javaapi.sql.Sql;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -24,7 +24,7 @@ public final class JavaApiInteropTest {
 
     /** Builds a table from primitive arrays, then counts and collects it through an engine. */
     public static void buildTableFromArrays() {
-        JavaTable table = JavaTable.builder()
+        Table table = Table.builder()
                 .int32("id", new int[] {1, 2, 3, 4})
                 .utf8("name", new String[] {"a", "b", "c", "d"})
                 .float64("score", new double[] {1.5, 2.5, 3.5, 4.5})
@@ -32,17 +32,17 @@ public final class JavaApiInteropTest {
         checkEquals(3, table.columnCount(), "column count");
         checkEquals("[id, name, score]", java.util.Arrays.toString(table.columnNames()), "column names");
 
-        JavaEngine engine = JavaEngine.create();
+        ScarletEngine engine = ScarletEngine.create();
         try {
             checkEquals(4L, engine.count(table), "count");
-            JavaRow[] rows = engine.collect(table);
+            Row[] rows = engine.collect(table);
             checkEquals(4, rows.length, "collected rows");
-            JavaRow first = rows[0];
+            Row first = rows[0];
             checkEquals(3, first.columnCount(), "row column count");
             checkEquals(Integer.valueOf(1), first.values()[0], "first row id");
             checkEquals("a", first.values()[1], "first row name");
             checkEquals(Double.valueOf(1.5), first.values()[2], "first row score");
-            JavaRow[] sorted = rows.clone();
+            Row[] sorted = rows.clone();
             java.util.Arrays.sort(sorted, (left, right) ->
                     Integer.compare((Integer) left.values()[0], (Integer) right.values()[0]));
             checkEquals(Integer.valueOf(4), sorted[3].values()[0], "sorted last id");
@@ -53,30 +53,30 @@ public final class JavaApiInteropTest {
 
     /** Runs a SQL filter and a GROUP BY aggregate with a scalar `count(*)`, plus explain. */
     public static void sqlFilterAndGroup() {
-        JavaTable orders = JavaTable.builder()
+        Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
                 .build(2);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaQueryResult filtered = JavaSql.run(engine,
+            QueryResult filtered = Sql.run(engine,
                     "select customer, amount from orders where amount > 20 order by customer, amount",
                     tables);
             check(!filtered.isScalar(), "filter result is rows");
-            JavaRow[] rows = filtered.rows();
+            Row[] rows = filtered.rows();
             checkEquals(3, rows.length, "filtered row count");
             checkEquals("a", rows[0].values()[0], "first filtered customer");
             checkEquals(Long.valueOf(30L), rows[0].values()[1], "first filtered amount");
             checkEquals("b", rows[2].values()[0], "last filtered customer");
             checkEquals(Long.valueOf(40L), rows[2].values()[1], "last filtered amount");
 
-            JavaQueryResult grouped = JavaSql.run(engine,
+            QueryResult grouped = Sql.run(engine,
                     "select customer, sum(amount) as total from orders group by customer order by customer",
                     tables);
-            JavaCursor cursor = grouped.openCursor();
+            Cursor cursor = grouped.openCursor();
             try {
                 int groups = 0;
                 while (cursor.hasNext()) {
@@ -93,11 +93,11 @@ public final class JavaApiInteropTest {
                 cursor.close();
             }
 
-            JavaQueryResult counted = JavaSql.run(engine, "select count(*) as n from orders", tables);
+            QueryResult counted = Sql.run(engine, "select count(*) as n from orders", tables);
             check(counted.isScalar(), "count(*) is a scalar");
             checkEquals(5L, counted.scalarValue(), "count(*) value");
 
-            String plan = JavaSql.explain(engine,
+            String plan = Sql.explain(engine,
                     "select customer from orders where amount > 20", tables);
             check(!plan.isEmpty(), "explain returns the plan description");
         } finally {
@@ -107,17 +107,17 @@ public final class JavaApiInteropTest {
 
     /** Reads columnar batches through a cursor, including a null cell's presence bit. */
     public static void cursorReadsBatches() {
-        JavaTable people = JavaTable.builder()
+        Table people = Table.builder()
                 .nullableInt32("id", new int[] {1, 2, 3}, new boolean[] {true, true, false})
                 .utf8("note", new String[] {"x", "y", "z"})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaQueryResult result = JavaSql.run(engine, "select id, note from people", tables);
-            JavaCursor cursor = result.openCursor();
+            QueryResult result = Sql.run(engine, "select id, note from people", tables);
+            Cursor cursor = result.openCursor();
             try {
                 int seen = 0;
                 boolean sawNull = false;
@@ -160,32 +160,32 @@ public final class JavaApiInteropTest {
 
     /** Applies a generous timeout with a memory limit, and cancels a query before it runs. */
     public static void timeoutAndCancellationOptions() {
-        JavaTable orders = JavaTable.builder()
+        Table orders = Table.builder()
                 .int64("amount", new long[] {10L, 20L, 30L})
                 .build(1);
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         try {
-            JavaQueryOptions generous = JavaQueryOptions.builder()
+            QueryOptions generous = QueryOptions.builder()
                     .timeout(Duration.ofMinutes(1))
                     .memoryLimitBytes(64L * 1024L * 1024L)
                     .build();
-            JavaQueryResult result = JavaSql.run(engine, "select sum(amount) as total from orders",
+            QueryResult result = Sql.run(engine, "select sum(amount) as total from orders",
                     tables, generous);
             check(result.isScalar(), "sum is a scalar");
             checkEquals(60L, result.scalarValue(), "sum value under options");
 
-            JavaCancellation cancel = JavaCancellation.create();
+            Cancellation cancel = Cancellation.create();
             check(!cancel.isCancelled(), "a fresh handle is not cancelled");
             cancel.cancel();
             check(cancel.isCancelled(), "a cancelled handle reports cancelled");
-            JavaQueryOptions cancelled = JavaQueryOptions.builder()
+            QueryOptions cancelled = QueryOptions.builder()
                     .cancellation(cancel)
                     .build();
             try {
-                JavaSql.run(engine, "select sum(amount) as total from orders", tables, cancelled);
+                Sql.run(engine, "select sum(amount) as total from orders", tables, cancelled);
                 throw new AssertionError("expected CancellationException for a cancelled query");
             } catch (CancellationException expected) {
                 // the documented cooperative-cancellation failure
@@ -197,15 +197,15 @@ public final class JavaApiInteropTest {
 
     /** Closes the engine idempotently, fails actions after close, and keeps a borrowed pool running. */
     public static void engineCloseSemantics() {
-        JavaTable table = JavaTable.builder()
+        Table table = Table.builder()
                 .int32("id", new int[] {1, 2, 3})
                 .build(1);
 
-        Map<String, JavaTable> tables = new HashMap<>();
+        Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
-        JavaEngine engine = JavaEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create(2);
         check(!engine.isClosed(), "a fresh engine is open");
-        JavaQueryResult pendingSql = JavaSql.run(engine, "select id from t", tables);
+        QueryResult pendingSql = Sql.run(engine, "select id from t", tables);
         engine.close();
         engine.close();
         check(engine.isClosed(), "close is idempotent and marks the engine closed");
@@ -225,18 +225,18 @@ public final class JavaApiInteropTest {
             pendingSql.rows();
             throw new AssertionError("expected IllegalStateException for SQL rows after engine close");
         } catch (IllegalStateException expected) {
-            // row results from JavaSql.run(engine, ...) stay bound to that engine
+            // row results from Sql.run(engine, ...) stay bound to that engine
         }
         try {
             pendingSql.openCursor();
             throw new AssertionError("expected IllegalStateException for SQL cursor after engine close");
         } catch (IllegalStateException expected) {
-            // cursor results from JavaSql.run(engine, ...) stay bound to that engine
+            // cursor results from Sql.run(engine, ...) stay bound to that engine
         }
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            JavaEngine borrowed = JavaEngine.create(pool);
+            ScarletEngine borrowed = ScarletEngine.create(pool);
             check(!borrowed.isClosed(), "a borrowed-pool engine is open");
             borrowed.close();
             check(!pool.isShutdown(), "a borrowed pool keeps running after close");

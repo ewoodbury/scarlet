@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{WideBatch, WideExpr}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
@@ -105,14 +105,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "keep a decimal payload through an int join" in {
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2)),
         WideInput.decimals("m", 4, 2, Array(150L, 250L)),
       ),
       2,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 1)),
         WideInput.ints("q", Array(7, 8)),
@@ -137,7 +137,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       Array(150L, 0L, 250L),
       Array(true, false, true),
     )
-    val planned = DistCollection
+    val planned = Dataset
       .ofColumns(Vector(input), 1)
       .filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Decimal(4, 2, 200L)))
     val kept = collect(planned)
@@ -148,7 +148,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     val values = Array.tabulate(rows)(row => (row % 1000).toLong - 20L)
     val present = Array.tabulate(rows)(row => row != 7)
     val (least, most) = extremes(values, present)
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(WideInput.nullableDecimals("a", 4, 0, values, present)),
       4,
     )
@@ -159,7 +159,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "return null from a global group of an empty column" in {
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(WideInput.decimals("a", 4, 2, Array.emptyLongArray)),
       1,
     )
@@ -168,7 +168,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a grouped decimal min" should "skip nulls and stay null when a group saw nothing" in {
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 2, 3)),
         WideInput.nullableDecimals(
@@ -199,7 +199,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a decimal distinct" should "skip nulls and count equal unscaled values once" in {
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -216,7 +216,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a decimal group key" should "drop a null and sum each present price" in {
-    val planned = DistCollection.ofColumns(
+    val planned = Dataset.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -240,7 +240,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a decimal join key" should "match equal unscaled values and skip a null key" in {
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -253,7 +253,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       ),
       2,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(50L, 150L)),
         WideInput.ints("qty", Array(8, 9)),
@@ -271,14 +271,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "match equal values at different scales" in {
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(120L)),
         WideInput.ints("id", Array(1)),
       ),
       1,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(
         WideInput.decimals("price", 3, 1, Array(12L)),
         WideInput.ints("qty", Array(7)),
@@ -291,14 +291,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "keep a present left key with no partner on a left outer join" in {
-    val left = DistCollection.ofColumns(
+    val left = Dataset.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(150L, 50L)),
         WideInput.ints("id", Array(1, 2)),
       ),
       2,
     )
-    val right = DistCollection.ofColumns(
+    val right = Dataset.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(50L)),
         WideInput.ints("qty", Array(8)),
@@ -589,7 +589,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     longThrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
-  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
+  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     WideBatch.decode(batch, fields)
 
@@ -609,9 +609,9 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     if !seen then throw new IllegalArgumentException("expected a present decimal")
     (least, most)
 
-  private def collect(planned: DistCollection[WideRow]): List[WideRow] =
+  private def collect(planned: Dataset[Row]): List[Row] =
     val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val folded = planned.collect().toList
     columnar shouldBe folded
     columnar

@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 
@@ -28,11 +28,11 @@ object PerfCheck:
   private val topLimit = 100
 
   def main(args: Array[String]): Unit =
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
@@ -47,24 +47,24 @@ object PerfCheck:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
   private def run(): List[String] =
     val values = lcgValues(rows)
     val keys = Array.tabulate(rows)(row => row % groups)
     val sortKeys = permutation(rows)
-    val pairs = DistCollection.ofIntPairs(keys, values, 2)
+    val pairs = Dataset.ofIntPairs(keys, values, 2)
     val filtered = pairs
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
-    val sorted = DistCollection
+    val sorted = Dataset
       .ofIntPairs(sortKeys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
       .sortByIntKey
 
-    val top = DistCollection
+    val top = Dataset
       .ofIntPairs(sortKeys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -115,8 +115,8 @@ object PerfCheck:
   private final case class Measured(millis: Double, checksum: Long, batchProblem: Option[String])
 
   private def measure(name: String, columnar: Boolean, action: () => Any): Measured =
-    val conf = ScarletConf.get
-    ScarletConf.set(conf.copy(columnarExecution = columnar))
+    val conf = EngineConfig.get
+    EngineConfig.set(conf.copy(columnarExecution = columnar))
     var round = 0
     while (round < warmup) do
       action()

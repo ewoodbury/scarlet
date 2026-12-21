@@ -5,7 +5,7 @@ import java.util.Arrays
 import scala.io.Source
 import scala.util.Using
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 
@@ -53,11 +53,11 @@ object BenchSlice:
   private final case class SliceCase(name: String, rows: Int, expected: Long, action: () => Long)
 
   private def runBody(): Boolean =
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
     try
-      ScarletConf.set(
+      EngineConfig.set(
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
@@ -75,7 +75,7 @@ object BenchSlice:
     finally
       try scheduler.shutdown()
       finally
-        ScarletConf.set(savedConf)
+        EngineConfig.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
   private def run(): List[String] =

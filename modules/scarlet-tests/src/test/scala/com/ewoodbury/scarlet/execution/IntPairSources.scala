@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
 /**
@@ -60,10 +60,10 @@ trait IntPairSources extends Assertions with Matchers with RowPathSupport:
       "org.wartremover.warts.Null",
     ),
   )
-  protected def nullIntValueSource(): DistCollection[(Int, Int)] =
+  protected def nullIntValueSource(): Dataset[(Int, Int)] =
     def cell(key: Int, value: Any): (Int, Int) =
       Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4, 4), cell(1, null))))))
+    Dataset(Plan.Source(Seq(Partition(Seq(cell(4, 4), cell(1, null))))))
 
   /**
    * A present pair witnesses the column. A later null key stays absent. The value is a present
@@ -76,10 +76,10 @@ trait IntPairSources extends Assertions with Matchers with RowPathSupport:
       "org.wartremover.warts.Null",
     ),
   )
-  protected def nullIntKeySource(): DistCollection[(Int, Int)] =
+  protected def nullIntKeySource(): Dataset[(Int, Int)] =
     def cell(key: Any, value: Int): (Int, Int) =
       Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
+    Dataset(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),

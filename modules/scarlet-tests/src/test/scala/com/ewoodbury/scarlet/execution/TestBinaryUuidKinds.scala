@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -18,7 +18,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, spillEnabled = false))
+    EngineConfig.set(EngineConfig.get.copy(columnarExecution = true, spillEnabled = false))
 
   private val alpha = BinaryBytes(Array[Byte](1, 2, 3))
   private val beta = BinaryBytes(Array[Byte](1, 2, 4))
@@ -70,7 +70,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "wide columns" should "round-trip bytes, uuids, nulls, and the empty array" in {
     val present = Array(true, true, false)
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.nullableBinaries("b", Array(alpha, emptyBytes, emptyBytes), present),
         WideInput.nullableUuids(
@@ -103,7 +103,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val values = Array(alpha, beta)
     val msbs = Array(1L, 2L)
     val lssbs = Array(3L, 4L)
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(WideInput.binaries("b", values), WideInput.uuids("u", msbs, lssbs)),
       1,
     )
@@ -132,7 +132,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   "a binary filter" should "keep equality, inequality, and list membership and drop nulls" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.nullableBinaries(
           "b",
@@ -167,7 +167,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   "a uuid filter" should "keep equality, inequality, and list membership and drop nulls" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.nullableUuids(
           "u",
@@ -257,7 +257,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   "sorts, distinct, group keys, and join keys" should "refuse binary and uuid by name" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.binaries("b", Array(alpha, beta)),
         WideInput.uuids("u", Array(u1._1, u2._1), Array(u1._2, u2._2)),
@@ -304,7 +304,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   "count of binary and uuid" should "count only present values" in {
-    val table = DistCollection.ofColumns(
+    val table = Dataset.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2)),
         WideInput.nullableBinaries(
@@ -333,15 +333,15 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
     )
   }
 
-  private def both(table: DistCollection[WideRow]): List[Vector[Cell]] =
-    val previous = ScarletConf.get
+  private def both(table: Dataset[Row]): List[Vector[Cell]] =
+    val previous = EngineConfig.get
     try
-      ScarletConf.set(previous.copy(columnarExecution = true))
+      EngineConfig.set(previous.copy(columnarExecution = true))
       val columnar = table.collect().map(_.cells).toList
-      ScarletConf.set(previous.copy(columnarExecution = false))
+      EngineConfig.set(previous.copy(columnarExecution = false))
       val row = table.collect().map(_.cells).toList
       row shouldBe columnar
       columnar
-    finally ScarletConf.set(previous)
+    finally EngineConfig.set(previous)
 
 end TestBinaryUuidKinds

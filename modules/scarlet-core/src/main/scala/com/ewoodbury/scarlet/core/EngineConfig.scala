@@ -6,7 +6,7 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
  * Centralized configuration for Scarlet runtime defaults.
  */
 @SuppressWarnings(Array("org.wartremover.warts.DefaultArguments"))
-final case class ScarletConf(
+final case class EngineConfig(
     /** Number of partitions to use for shuffle outputs when not otherwise specified. */
     defaultShufflePartitions: Int = 4,
     /** Size of the thread pool backing the local TaskScheduler. */
@@ -179,35 +179,36 @@ final case class ScarletConf(
     "org.wartremover.warts.Null",
   ),
 )
-object ScarletConf {
+object EngineConfig {
 
   /** `SCARLET_TRACE_LOWERING=1` is the only value that turns the trace on. */
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")
 
-  @volatile private var current: ScarletConf =
-    ScarletConf(traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING")))
+  @volatile private var current: EngineConfig =
+    EngineConfig(traceLowering = traceEnabled(sys.env.get("SCARLET_TRACE_LOWERING")))
 
   // A thread-scoped engine override. A ScarletEngine action installs the engine's conf here so
-  // the direct ScarletConf.get reads across the modules see it on the calling thread;
+  // the direct EngineConfig.get reads across the modules see it on the calling thread;
   // WorkerLocals snapshots it so the action's pool workers see it too. Outside an engine action
   // it is unset and get returns the process conf exactly as before.
-  private val threadLocal: ThreadLocal[ScarletConf | Null] = new ThreadLocal[ScarletConf | Null]()
+  private val threadLocal: ThreadLocal[EngineConfig | Null] =
+    new ThreadLocal[EngineConfig | Null]()
 
   /**
    * Returns the active configuration: this thread's engine override when one is set, else the
    * process conf.
    */
-  def get: ScarletConf = Option(threadLocal.get()).getOrElse(current)
+  def get: EngineConfig = Option(threadLocal.get()).getOrElse(current)
 
   /** Overrides the active configuration at runtime. */
-  def set(conf: ScarletConf): Unit = {
+  def set(conf: EngineConfig): Unit = {
     current = conf
   }
 
   /**
    * Runs `body` on this thread with `conf` as the engine override; restores the previous state.
    */
-  private[scarlet] def withOverride[A](conf: ScarletConf)(body: => A): A = {
+  private[scarlet] def withOverride[A](conf: EngineConfig)(body: => A): A = {
     val previous = threadLocal.get()
     threadLocal.set(conf)
     try body
@@ -233,5 +234,5 @@ object ScarletConf {
   }
 
   /** This thread's engine override, or null outside one. [[WorkerLocals]] snapshots it. */
-  private[core] def currentOverride: ScarletConf | Null = threadLocal.get()
+  private[core] def currentOverride: EngineConfig | Null = threadLocal.get()
 }

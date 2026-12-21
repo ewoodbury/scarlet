@@ -6,9 +6,9 @@ import java.util.Locale
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SortMergeRuns, SumSpill}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 
@@ -27,10 +27,10 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * budget, must publish no file. The matching `resetForTest` runs before every attempt. A run that
  * misses its batch count or its file count fails, and no time is printed.
  *
- * Before any sample, the stress result is compared with the in-memory columnar result and with
- * the row path (`columnarExecution` false). Grouped sum compares the folded total. Sort-merge
- * checks every joined row against the generators and compares the order-independent multiset
- * digest. Each measured result is compared again, outside the timer. A mismatch fails the run.
+ * Before any sample, the stress result is compared with the in-memory columnar result and with the
+ * row path (`columnarExecution` false). Grouped sum compares the folded total. Sort-merge checks
+ * every joined row against the generators and compares the order-independent multiset digest. Each
+ * measured result is compared again, outside the timer. A mismatch fails the run.
  *
  * Grouped sum is 1e6 rows in two source partitions. Keys are `row % groupedKeys`. The partial sum
  * folds a source partition before the spill check, so the exchanged bucket is what has to exceed
@@ -38,7 +38,7 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * evenly across two shuffle partitions, and each side of a partition is one morsel past that
  * fan-in, so the merge depth is two.
  *
- * The default budget is [[ScarletConf]]'s 64 MiB. These inputs fit in it, so that row is spill
+ * The default budget is [[EngineConfig]]'s 64 MiB. These inputs fit in it, so that row is spill
  * turned on with nothing written. It runs at width 1. The 64 KiB row is the forced-spill case and
  * runs at widths 1 and 4.
  *
@@ -55,7 +55,7 @@ object SpillBench:
   private val schemaName = "spill-bench-2"
   private val warmup = 2
   private val measure = 5
-  private val confDefaults = new ScarletConf()
+  private val confDefaults = new EngineConfig()
   private val defaultBudgetBytes = confDefaults.spillBudgetBytes
   private val stressBudgetBytes = 64L * 1024L
   private val spillDirectoryName = "scarlet-spill-bench"
@@ -88,7 +88,7 @@ object SpillBench:
   /** Spill off. The budget is the default and is not consulted. */
   private case object Off extends Mode
 
-  /** Spill on at [[ScarletConf]]'s default budget. Width 1 only. These inputs write nothing. */
+  /** Spill on at [[EngineConfig]]'s default budget. Width 1 only. These inputs write nothing. */
   private case object DefaultBudget extends Mode
 
   /** Spill on at 64 KiB, so every measured bucket and sort-merge partition spills. */
@@ -122,7 +122,7 @@ object SpillBench:
     require(args.isEmpty, s"usage: SpillBench, got ${args.mkString(" ")}")
     val started = System.nanoTime()
     checkHarness()
-    val savedConf = ScarletConf.get
+    val savedConf = EngineConfig.get
     val savedRuntime = ScarletRuntime.get
     val directory = freshSpillDirectory()
     val schedulers = threadCounts.map { threads =>
@@ -168,7 +168,7 @@ object SpillBench:
       try schedulers.values.foreach(_.shutdown())
       finally
         try
-          ScarletConf.set(savedConf)
+          EngineConfig.set(savedConf)
           ScarletRuntime.set(savedRuntime)
         finally deleteSpillDirectory(directory)
 
@@ -222,7 +222,10 @@ object SpillBench:
       "grouped bucket rows drifted",
     )
     val groupedEstimate = SumSpill.retainedBytes(groupedBucketRows)
-    require(groupedEstimate > stressBudgetBytes, s"grouped bucket of $groupedBucketRows does not exceed the stress budget")
+    require(
+      groupedEstimate > stressBudgetBytes,
+      s"grouped bucket of $groupedBucketRows does not exceed the stress budget",
+    )
     require(groupedEstimate <= defaultBudgetBytes, "grouped bucket exceeds the default budget")
     val grouped = groupedSpill(stressBudgetBytes)
     require(grouped.pieces >= 2, s"grouped split is ${grouped.pieces}")
@@ -240,7 +243,10 @@ object SpillBench:
     require(sideRows % batchSize == 0, "sort-merge side is not a whole number of morsels")
     require(sideRows / batchSize == fanIn + 1, "sort-merge does not pass the fan-in by one")
     val pairBytes = SortMergeRuns.retainedBytes(sideRows) + SortMergeRuns.retainedBytes(sideRows)
-    require(pairBytes > stressBudgetBytes, s"sort-merge pair of $pairBytes bytes does not exceed the stress budget")
+    require(
+      pairBytes > stressBudgetBytes,
+      s"sort-merge pair of $pairBytes bytes does not exceed the stress budget",
+    )
     require(pairBytes <= defaultBudgetBytes, "sort-merge pair exceeds the default budget")
     val merge = sortMergeSpill()
     require(merge.depth == 2, s"merge depth ${merge.depth}")
@@ -292,9 +298,12 @@ object SpillBench:
     val maxPieceRows = counts.foldLeft(0) { (highest, part) =>
       part.foldLeft(highest)((soFar, rows) => if (rows > soFar) then rows else soFar)
     }
-    val files = counts.map { part =>
-      part.map(rows => morselCount(rows)).sum
-    }.sum.toLong
+    val files = counts
+      .map { part =>
+        part.map(rows => morselCount(rows)).sum
+      }
+      .sum
+      .toLong
     GroupedSpill(pieces, files, maxPieceRows)
 
   private def morselCount(rows: Int): Int =
@@ -354,27 +363,27 @@ object SpillBench:
       finally stream.close()
     val _ = Files.deleteIfExists(path)
 
-  private def groupedSource(): DistCollection[(Int, Int)] =
+  private def groupedSource(): Dataset[(Int, Int)] =
     val keys = Array.tabulate(groupedRows)(row => row % groupedKeys)
     val values = Array.tabulate(groupedRows)(row => row)
-    DistCollection.ofIntPairs(keys, values, sourcePartitions)
+    Dataset.ofIntPairs(keys, values, sourcePartitions)
 
-  private def sortMergeSides(): (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
+  private def sortMergeSides(): (Dataset[(Int, Int)], Dataset[(Int, Int)]) =
     val keys = Array.tabulate(sortMergeRows)(row => row)
     val leftValues = Array.tabulate(sortMergeRows)(row => row + 1)
     val rightValues = Array.tabulate(sortMergeRows)(row => row * 3 + 7)
-    val left = DistCollection.ofIntPairs(keys, leftValues, sourcePartitions)
-    val right = DistCollection.ofIntPairs(keys, rightValues, sourcePartitions)
+    val left = Dataset.ofIntPairs(keys, leftValues, sourcePartitions)
+    val right = Dataset.ofIntPairs(keys, rightValues, sourcePartitions)
     (left, right)
 
   private def verify(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      grouped: DistCollection[(Int, Int)],
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      grouped: Dataset[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
   ): Oracle =
     val expected = groupedRows.toLong * (groupedRows - 1L) / 2L
     val spilledSum = groupedTotal(baseline, runtime, schedulers, directory, grouped, Stress)
@@ -394,7 +403,8 @@ object SpillBench:
     val memoryDigest = JoinDigest.from(memoryJoin)
     val rowDigest = JoinDigest.from(rowJoin)
     require(
-      JoinDigest.agrees(spilledDigest, memoryDigest) && JoinDigest.agrees(spilledDigest, rowDigest),
+      JoinDigest.agrees(spilledDigest, memoryDigest) && JoinDigest
+        .agrees(spilledDigest, rowDigest),
       "sort-merge digest disagreed: " +
         s"spilled/memory ${JoinDigest.difference(spilledDigest, memoryDigest)}, " +
         s"spilled/row ${JoinDigest.difference(spilledDigest, rowDigest)}",
@@ -416,11 +426,11 @@ object SpillBench:
     require(seen.forall(present => present), "a sort-merge key is missing")
 
   private def groupedTotal(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      source: DistCollection[(Int, Int)],
+      source: Dataset[(Int, Int)],
       mode: Mode,
   ): Long =
     val attempt = runGrouped(baseline, runtime, schedulers, directory, source, threads = 1, mode)
@@ -428,25 +438,34 @@ object SpillBench:
     attempt.total
 
   private def groupedOnRows(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      source: DistCollection[(Int, Int)],
+      source: Dataset[(Int, Int)],
   ): Long =
     val attempt =
-      runGrouped(baseline, runtime, schedulers, directory, source, threads = 1, Off, columnar = false)
+      runGrouped(
+        baseline,
+        runtime,
+        schedulers,
+        directory,
+        source,
+        threads = 1,
+        Off,
+        columnar = false,
+      )
     require(attempt.batches == 0L, s"row grouped sum published ${attempt.batches} column batches")
     require(attempt.counts.files == 0L && attempt.counts.passes == 0L, "row grouped sum spilled")
     attempt.total
 
   private def joined(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
       mode: Mode,
       columnar: Boolean,
   ): Vector[(Int, (Int, Int))] =
@@ -468,13 +487,13 @@ object SpillBench:
     attempt.rows
 
   private def rounds(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      grouped: DistCollection[(Int, Int)],
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      grouped: Dataset[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
       oracle: Oracle,
       samples: Samples,
       times: Int,
@@ -508,13 +527,13 @@ object SpillBench:
     }
 
   private def attempt(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      grouped: DistCollection[(Int, Int)],
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      grouped: Dataset[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
       oracle: Oracle,
       samples: Samples,
       work: Work,
@@ -542,11 +561,11 @@ object SpillBench:
   private final case class GroupedRun(elapsed: Long, counts: Counts, total: Long, batches: Long)
 
   private def runGrouped(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      source: DistCollection[(Int, Int)],
+      source: Dataset[(Int, Int)],
       threads: Int,
       mode: Mode,
       columnar: Boolean = true,
@@ -572,12 +591,12 @@ object SpillBench:
   )
 
   private def runSortMerge(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
-      left: DistCollection[(Int, Int)],
-      right: DistCollection[(Int, Int)],
+      left: Dataset[(Int, Int)],
+      right: Dataset[(Int, Int)],
       threads: Int,
       mode: Mode,
       columnar: Boolean,
@@ -634,7 +653,7 @@ object SpillBench:
       )
 
   private def install(
-      baseline: ScarletConf,
+      baseline: EngineConfig,
       runtime: ScarletRuntime.RuntimeComponents,
       schedulers: Map[Int, LocalTaskScheduler],
       directory: Path,
@@ -646,7 +665,7 @@ object SpillBench:
       threads,
       throw new IllegalStateException(s"no scheduler for width $threads"),
     )
-    ScarletConf.set(
+    EngineConfig.set(
       baseline.copy(
         threadPoolSize = threads,
         columnarExecution = columnar,
@@ -735,7 +754,10 @@ object SpillBench:
       threads: Int,
   ): (Long, Long, Long) =
     val taken = samples.elapsed(caseIndex(work))(modeIndex(mode))(widthIndex(threads)).clone()
-    require(taken.forall(sample => sample >= 0L), s"${nameOf(work)} ${modeName(mode)} t$threads missing")
+    require(
+      taken.forall(sample => sample >= 0L),
+      s"${nameOf(work)} ${modeName(mode)} t$threads missing",
+    )
     java.util.Arrays.sort(taken)
     (
       taken(rankIndex(taken.length, 50)),

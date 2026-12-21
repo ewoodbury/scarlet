@@ -205,10 +205,10 @@ private[execution] object Executor:
     case GroupedIntLongs(parts: Vector[GroupedIntLongBatch])
 
   /** Runs `op`, or refuses a tree with a node this stage does not accept. */
-  def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
+  def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[Row]] =
     run(op, query).getOrElse(refuse(op))
 
-  def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[WideRow]] =
+  def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[Row]] =
     Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
 
   def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
@@ -296,7 +296,7 @@ private[execution] object Executor:
         frame: WindowFrame,
     )
 
-  def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
+  def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[Row]]] =
     compiled(op).map { tree =>
       scoped(query) {
         val finished = eval(tree, query)
@@ -806,7 +806,7 @@ private[execution] object Executor:
       else WideOrder.limit(slices.map(_.batch), count, skip)
     Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch)))
 
-  private def rowsOf(table: (Vector[ColumnField], ColumnBatch)): Vector[WideRow] =
+  private def rowsOf(table: (Vector[ColumnField], ColumnBatch)): Vector[Row] =
     val (fields, batch) = table
     if fields.isEmpty || batch.length == 0 then Vector.empty
     else WideBatch.decode(batch, fields)

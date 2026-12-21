@@ -4,16 +4,16 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, TableSource, WideRow}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, Row, TableSource}
 
 /**
  * Streaming CSV reader: chunked reads straight into typed column arrays, RFC 4180 quoting, no
  * dependency beyond the JDK.
  *
- *   - `read` materializes the file's columns into a `DistCollection[WideRow]` (a file source is
- *     built when the collection is built; a lazy file scan is out of scope), split into the
- *     requested contiguous partitions.
+ *   - `read` materializes the file's columns into a `Dataset[Row]` (a file source is built when
+ *     the collection is built; a lazy file scan is out of scope), split into the requested
+ *     contiguous partitions.
  *   - `batches` is the larger-than-heap path: an `AutoCloseable` iterator of column chunks that
  *     holds at most `chunkRows` rows plus the parse buffers.
  *   - `infer` reads the header record for names and samples up to `sampleRows` data records to
@@ -41,8 +41,15 @@ object CsvReader:
       delimiter: Char = ',',
       hasHeader: Boolean = true,
       projection: Option[Vector[String]] = None,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     read(Files.newInputStream(path), schema, numPartitions, delimiter, hasHeader, projection)
+
+  /**
+   * Like the path [[read]] for a stream: one partition, comma separator, a header row, and every
+   * column. Closes `in`.
+   */
+  def read(in: InputStream, schema: Vector[ColumnField]): Dataset[Row] =
+    read(in, schema, 1, ',', true, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
   def read(
@@ -52,7 +59,7 @@ object CsvReader:
       delimiter: Char,
       hasHeader: Boolean,
       projection: Option[Vector[String]],
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     readWithBuffer(in, schema, numPartitions, delimiter, hasHeader, projection, DefaultBufferBytes)
 
   private[io] def readWithBuffer(
@@ -63,7 +70,7 @@ object CsvReader:
       hasHeader: Boolean,
       projection: Option[Vector[String]],
       bufferBytes: Int,
-  ): DistCollection[WideRow] =
+  ): Dataset[Row] =
     val prepared =
       try
         require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
@@ -73,7 +80,7 @@ object CsvReader:
     try
       if hasHeader then checkHeader(scanner, schema)
       while scanner.readRecord() do ()
-      DistCollection.ofColumns(prepared.builders.map(_.input).toVector, numPartitions)
+      Dataset.ofColumns(prepared.builders.map(_.input).toVector, numPartitions)
     finally scanner.close()
 
   def batches(
