@@ -3,14 +3,14 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{ColumnLiteral, SortKey, WindowCall, WindowFn, WindowFrame}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * [[WideWindow.copyPicked]] materializes one LAG/LEAD result column from the picked row indexes.
  * The coverage-gap survey (2026-12-12) found the window tests exercise it only through Int32
  * sources. These drive [[WideWindow.rank]] directly and pin the long and double arms, the
- * out-of-range default literal, the null fill (a picked null source row stays null; a default
- * only replaces a row outside the partition), and Int/Long extremes.
+ * out-of-range default literal, the null fill (a picked null source row stays null; a default only
+ * replaces a row outside the partition), and Int/Long extremes.
  */
 final class TestWideWindowPicks extends AnyFlatSpec with Matchers:
 
@@ -98,3 +98,36 @@ final class TestWideWindowPicks extends AnyFlatSpec with Matchers:
     intPicks(out, 2) shouldBe Seq(None, Some(Int.MaxValue), Some(Int.MinValue))
     intPicks(out, 3) shouldBe Seq(Some(Int.MinValue), Some(0), Some(7))
   }
+
+  it should "copy binary and uuid lag values by contents, and fill only an out-of-range row" in {
+    val present = Validity.pack(3, row => row != 1)
+    val binary = BinaryColumn.of(Array(0, 3, 3, 5), Array[Byte](1, 2, 3, 9, 9), present, 3)
+    val uuid = UuidColumn.of(Array(1L, 0L, 4L), Array(2L, 0L, 8L), present, 3)
+    val binaryDefault = BinaryBytes(Array[Byte](7))
+    val lagBinary =
+      WindowCall(WindowFn.Lag(1, 1, Some(ColumnLiteral.Binary(binaryDefault))), "prev")
+    val leadBinary =
+      WindowCall(WindowFn.Lead(1, 1, Some(ColumnLiteral.Binary(binaryDefault))), "next")
+    val lagUuid = WindowCall(WindowFn.Lag(1, 1, Some(ColumnLiteral.Uuid(9L, 9L))), "prev")
+
+    val binaryOut = run(binary, lagBinary, leadBinary)
+    binaryPicks(binaryOut, 2) shouldBe Seq(Some(Seq[Byte](7)), Some(Seq[Byte](1, 2, 3)), None)
+    binaryPicks(binaryOut, 3) shouldBe Seq(None, Some(Seq[Byte](9, 9)), Some(Seq[Byte](7)))
+    uuidPicks(run(uuid, lagUuid), 2) shouldBe Seq(Some((9L, 9L)), Some((1L, 2L)), None)
+  }
+
+  private def binaryPicks(batch: ColumnBatch, ordinal: Int): Seq[Option[Seq[Byte]]] =
+    columnOf(batch, ordinal) match
+      case column: BinaryColumn =>
+        (0 until batch.length).map(row =>
+          if column.isValid(row) then Some(column.value(row).toSeq) else None,
+        )
+      case other => fail(s"expected a binary window column, got $other")
+
+  private def uuidPicks(batch: ColumnBatch, ordinal: Int): Seq[Option[(Long, Long)]] =
+    columnOf(batch, ordinal) match
+      case column: UuidColumn =>
+        (0 until batch.length).map(row =>
+          if column.isValid(row) then Some((column.msbs(row), column.lssbs(row))) else None,
+        )
+      case other => fail(s"expected a uuid window column, got $other")

@@ -33,9 +33,10 @@ private[scarlet] object WideCase:
       case ColumnKind.Utf8 => texts(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Decimal(precision, scale) =>
         decimals(batch, choice, thenArm, elseArm, precision, scale, length)
-      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-          ColumnKind.Uuid =>
-        throw new IllegalArgumentException(s"$kind is not supported")
+      case ColumnKind.Binary => binaries(batch, choice, thenArm, elseArm, length)
+      case ColumnKind.Uuid => uuids(batch, choice, thenArm, elseArm, length)
+      case other =>
+        throw new IllegalArgumentException(s"$other is not supported")
 
   /** 0 is a null condition, 1 takes the then arm, and 2 takes the else arm. */
   private def choices(column: Column, length: Int): Array[Byte] = column match
@@ -208,6 +209,67 @@ private[scarlet] object WideCase:
       row += 1
     DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
+  private def binaries(
+      batch: ColumnBatch,
+      choice: Array[Byte],
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+      length: Int,
+  ): BinaryColumn =
+    val thenColumn = binaryArm(batch, thenArm)
+    val elseColumn = binaryArm(batch, elseArm)
+    val offsets = new Array[Int](length + 1)
+    val present = new Array[Boolean](length)
+    var total = 0
+    var row = 0
+    while row < length do
+      val source = picked(choice(row), thenColumn, elseColumn)
+      source match
+        case Some(column) if column.isValid(row) =>
+          present(row) = true
+          total += column.offsets(row + 1) - column.offsets(row)
+        case _ => ()
+      row += 1
+      offsets(row) = total
+    val bytes = new Array[Byte](total)
+    var write = 0
+    row = 0
+    while row < length do
+      if present(row) then
+        val source = picked(choice(row), thenColumn, elseColumn)
+        source match
+          case Some(column) =>
+            val size = offsets(row + 1) - offsets(row)
+            System.arraycopy(column.bytes, column.offsets(row), bytes, write, size)
+            write += size
+          case None => ()
+      row += 1
+    BinaryColumn.of(offsets, bytes, Validity.packed(present), length)
+
+  private def uuids(
+      batch: ColumnBatch,
+      choice: Array[Byte],
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+      length: Int,
+  ): UuidColumn =
+    val thenColumn = uuidArm(batch, thenArm)
+    val elseColumn = uuidArm(batch, elseArm)
+    val msbs = new Array[Long](length)
+    val lssbs = new Array[Long](length)
+    val present = new Array[Boolean](length)
+    var row = 0
+    while row < length do
+      val source = picked(choice(row), thenColumn, elseColumn)
+      source match
+        case Some(column) if column.isValid(row) =>
+          present(row) = true
+          msbs(row) = column.msbs(row)
+          lssbs(row) = column.lssbs(row)
+        case _ => ()
+      row += 1
+    UuidColumn.of(msbs, lssbs, Validity.packed(present), length)
+
   private def picked[C](choice: Byte, thenColumn: Option[C], elseColumn: Option[C]): Option[C] =
     choice match
       case Then => thenColumn
@@ -241,6 +303,12 @@ private[scarlet] object WideCase:
   ): Option[DecimalColumn] =
     arm.map(ordinal => decimalColumn(at(batch, ordinal), precision, scale))
 
+  private def binaryArm(batch: ColumnBatch, arm: Option[Int]): Option[BinaryColumn] =
+    arm.map(ordinal => binaryColumn(at(batch, ordinal)))
+
+  private def uuidArm(batch: ColumnBatch, arm: Option[Int]): Option[UuidColumn] =
+    arm.map(ordinal => uuidColumn(at(batch, ordinal)))
+
   private def intColumn(column: Column): Int32Column = column match
     case values: Int32Column => values
     case other =>
@@ -270,6 +338,16 @@ private[scarlet] object WideCase:
     case values: DictUtf8Column => values
     case other =>
       throw new IllegalArgumentException(s"expected a string, found ${other.logicalType}")
+
+  private def binaryColumn(column: Column): BinaryColumn = column match
+    case values: BinaryColumn => values
+    case other =>
+      throw new IllegalArgumentException(s"expected a binary, found ${other.logicalType}")
+
+  private def uuidColumn(column: Column): UuidColumn = column match
+    case values: UuidColumn => values
+    case other =>
+      throw new IllegalArgumentException(s"expected a uuid, found ${other.logicalType}")
 
   private def decimalColumn(column: Column, precision: Int, scale: Int): DecimalColumn =
     column match
