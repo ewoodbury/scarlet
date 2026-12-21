@@ -332,6 +332,14 @@ private[scarlet] object WideOrder:
               present(at) = true
             at += 1
             row += 1
+        case times: TimeColumn =>
+          var row = 0
+          while row < length do
+            if times.isValid(row) then
+              keys(at) = times.values(row)
+              present(at) = true
+            at += 1
+            row += 1
         case other =>
           throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
       batch += 1
@@ -500,7 +508,8 @@ private[scarlet] object WideOrder:
       total: Int,
   ): SortKey =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Date | LogicalType.Timestamp =>
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Date | LogicalType.Timestamp |
+          LogicalType.Time =>
         val (values, present) = keysOf(batches, ordinal, total)
         SortKey.Number(values, present, descending)
       case LogicalType.Utf8Dict =>
@@ -622,7 +631,8 @@ private[scarlet] object WideOrder:
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
-          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp =>
+          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp |
+          LogicalType.Time =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")

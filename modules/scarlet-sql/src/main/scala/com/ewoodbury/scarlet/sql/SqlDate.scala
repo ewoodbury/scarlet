@@ -8,15 +8,16 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{Addition, Subtraction}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A date literal, a timestamp literal, and the one interval folded onto a date.
+ * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.
  *
  * A `YYYY-MM-DD` literal is an int32 day count. Compared with an int64 column it is midnight
  * seconds. A timestamp literal is int64 seconds; a fraction is a timestamp microsecond count.
  * Compared with a date column a date literal is a day count and a timestamp is its midnight
  * microseconds; compared with a timestamp column a date is midnight microseconds and a timestamp
- * is microseconds. A month or a year is [[DateRule.plusMonth]] repeated, and only from the first
- * of a month. A day interval subtracts with [[DateRule.minusDays]]. Anything else is absent, so
- * the caller keeps its old refusal.
+ * is microseconds. A `HH:MM:SS[.ffffff]` literal is a time microsecond count beside a time column.
+ * A month or a year is [[DateRule.plusMonth]] repeated, and only from the first of a month. A day
+ * interval subtracts with [[DateRule.minusDays]]. Anything else is absent, so the caller keeps its
+ * old refusal.
  */
 private[sql] object SqlDate:
 
@@ -33,6 +34,7 @@ private[sql] object SqlDate:
       case Found.Bad(message) => throw ScarletFailure.classified(message)
       case Found.Day(day) => forKind(day, kind)
       case Found.Stamp(micros) => forStamp(micros, kind)
+      case Found.Time(micros) => forTime(micros, kind)
 
   /**
    * One constant. A date is int32. A timestamp is int64 seconds, even when the seconds fit in an
@@ -46,6 +48,7 @@ private[sql] object SqlDate:
       case Found.Stamp(micros) =>
         if micros % MicrosPerSecond == 0L then Some(ColumnLiteral.Int64(micros / MicrosPerSecond))
         else Some(ColumnLiteral.Timestamp(micros))
+      case Found.Time(micros) => Some(ColumnLiteral.Time(micros))
 
   /** Bind that constant, or none when `expr` is not a date. A malformed date throws. */
   private[sql] def bindLiteral(
@@ -54,11 +57,18 @@ private[sql] object SqlDate:
   ): Option[(SqlConvert.Frame, Int)] =
     constant(expr).map(value => frame.bind(ColumnExpr.Lit(value)))
 
-  /** True when `expr` folds to a date or a timestamp. A malformed date throws. */
+  /** True when `expr` folds to a date, timestamp, or time. A malformed temporal throws. */
   private[sql] def binds(expr: Expression): Boolean =
     read(expr) match
-      case Found.Day(_) | Found.Stamp(_) => true
+      case Found.Day(_) | Found.Stamp(_) | Found.Time(_) => true
       case Found.Absent => false
+      case Found.Bad(message) => throw ScarletFailure.classified(message)
+
+  /** True when `expr` folds to a time. A malformed temporal throws. */
+  private[sql] def bindsTime(expr: Expression): Boolean =
+    read(expr) match
+      case Found.Time(_) => true
+      case Found.Day(_) | Found.Stamp(_) | Found.Absent => false
       case Found.Bad(message) => throw ScarletFailure.classified(message)
 
   private def forKind(day: Int, kind: ColumnKind): Option[ColumnLiteral] =
@@ -73,6 +83,11 @@ private[sql] object SqlDate:
    * Midnight seconds for an int64 column and microseconds for a timestamp column. A fraction has
    * no seconds form, so it stays unmatched beside anything but a timestamp column.
    */
+  private def forTime(micros: Long, kind: ColumnKind): Option[ColumnLiteral] =
+    kind match
+      case ColumnKind.Time => Some(ColumnLiteral.Time(micros))
+      case _ => None
+
   private def forStamp(micros: Long, kind: ColumnKind): Option[ColumnLiteral] =
     if micros % MicrosPerSecond != 0L then
       kind match
@@ -97,6 +112,10 @@ private[sql] object SqlDate:
         textOf(cast) match
           case Some(text) => stampText(text)
           case None => Found.Absent
+      case cast: CastExpression if cast.isTime =>
+        textOf(cast) match
+          case Some(text) => timeText(text)
+          case None => Found.Absent
       case add: Addition => shift(add.getLeftExpression, add.getRightExpression, subtract = false)
       case sub: Subtraction =>
         shift(sub.getLeftExpression, sub.getRightExpression, subtract = true)
@@ -117,8 +136,12 @@ private[sql] object SqlDate:
     else
       DateRule.parseMicros(text) match
         case Some(micros) => Found.Stamp(micros)
-        case None if text.indexOf('-') >= 0 => Found.Bad(s"$text is not a date")
-        case None => Found.Absent
+        case None =>
+          DateRule.parseTime(text) match
+            case Some(micros) => Found.Time(micros)
+            case None if text.indexOf('-') >= 0 => Found.Bad(s"$text is not a date")
+            case None if text.indexOf(':') >= 0 => Found.Bad(s"$text is not a time")
+            case None => Found.Absent
 
   private def dayText(text: String): Found =
     DateRule.parseDay(text) match
@@ -130,6 +153,11 @@ private[sql] object SqlDate:
       case Some(micros) => Found.Stamp(micros)
       case None => Found.Bad(s"$text is not a date")
 
+  private def timeText(text: String): Found =
+    DateRule.parseTime(text) match
+      case Some(micros) => Found.Time(micros)
+      case None => Found.Bad(s"$text is not a time")
+
   private def shift(left: Expression, right: Expression, subtract: Boolean): Found =
     if left == null || right == null then Found.Absent
     else
@@ -137,7 +165,7 @@ private[sql] object SqlDate:
         case interval: IntervalExpression =>
           read(left) match
             case Found.Day(day) => applyInterval(day, interval, subtract)
-            case Found.Stamp(_) => Found.Bad("that interval is not supported")
+            case Found.Stamp(_) | Found.Time(_) => Found.Bad("that interval is not supported")
             case other => other
         case _ =>
           read(left) match
@@ -186,5 +214,6 @@ private[sql] object SqlDate:
   private enum Found:
     case Day(day: Int)
     case Stamp(micros: Long)
+    case Time(micros: Long)
     case Absent
     case Bad(message: String)

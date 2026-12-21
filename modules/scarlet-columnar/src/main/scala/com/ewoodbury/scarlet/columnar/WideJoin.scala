@@ -183,13 +183,13 @@ private[scarlet] object WideJoin:
     val joined = kind match
       case ColumnKind.Int32 | ColumnKind.Date =>
         HashJoin.innerInt32(buildSide, probeSide)
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         LongHashJoin.innerInt64(buildSide, probeSide)
       case ColumnKind.Decimal(_, _) =>
         DecimalHashJoin.inner(buildSide, probeSide)
       case other =>
         throw new IllegalArgumentException(
-          s"wide join key must be int, long, decimal, date, or timestamp, found $other",
+          s"wide join key must be int, long, decimal, date, timestamp, or time, found $other",
         )
     val rows = joined.length
     val buildAt = new Array[Int](rows)
@@ -229,7 +229,7 @@ private[scarlet] object WideJoin:
   private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
     kind match
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val ids = new Array[Long](rows)
         var row = 0
         while (row < rows) {
@@ -307,7 +307,7 @@ private[scarlet] object WideJoin:
       width: Int,
   ): Int =
     val hash = kind match
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         java.lang.Long.hashCode(longHashKey(batch, keyOrdinal, kind).values(row))
       case ColumnKind.Decimal(_, _) =>
         val column = ColumnHash.decimalAt(batch, keyOrdinal)
@@ -368,6 +368,8 @@ private[scarlet] object WideJoin:
         DateColumn.of(new Array[Int](length), missing, length)
       case _: TimestampColumn =>
         TimestampColumn.of(new Array[Long](length), missing, length)
+      case _: TimeColumn =>
+        TimeColumn.of(new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
     val columns =
@@ -412,6 +414,8 @@ private[scarlet] object WideJoin:
       DateColumn.of(Array.emptyIntArray, Validity.allValid(0), 0)
     case ColumnKind.Timestamp =>
       TimestampColumn.of(Array.emptyLongArray, Validity.allValid(0), 0)
+    case ColumnKind.Time =>
+      TimeColumn.of(Array.emptyLongArray, Validity.allValid(0), 0)
 
   private def keyKind(
       leftFields: Vector[ColumnField],
@@ -432,14 +436,17 @@ private[scarlet] object WideJoin:
       case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
       case (ColumnKind.Date, ColumnKind.Date) => kind
       case (ColumnKind.Timestamp, ColumnKind.Timestamp) => kind
+      case (ColumnKind.Time, ColumnKind.Time) => kind
       case _ =>
         throw new IllegalArgumentException(
-          s"wide join key must be int, long, decimal, date, or timestamp, found $kind and $other",
+          s"wide join key must be int, long, decimal, date, timestamp, or time, found $kind and $other",
         )
 
-  /** Timestamp hashes as a long. Date hashes as an int. Both spill with the exchange. */
+  /**
+   * Timestamp and Time hash as a long. Date hashes as an int. All spill with the exchange.
+   */
   private def hashedLong(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int64 | ColumnKind.Timestamp => true
+    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time => true
     case _ => false
 
   /** Day counts share the int hash. The view is read-only and is not the output column. */
@@ -464,6 +471,13 @@ private[scarlet] object WideJoin:
           case other =>
             throw new IllegalArgumentException(
               s"column $ordinal is ${other.logicalType}, expected Timestamp",
+            )
+      case ColumnKind.Time =>
+        ColumnKernel.columnAt(batch, ordinal) match
+          case times: TimeColumn => Int64Column.of(times.values, times.validity, times.length)
+          case other =>
+            throw new IllegalArgumentException(
+              s"column $ordinal is ${other.logicalType}, expected Time",
             )
       case _ => ColumnHash.int64At(batch, ordinal)
 

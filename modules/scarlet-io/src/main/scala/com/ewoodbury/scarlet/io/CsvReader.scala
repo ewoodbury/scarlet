@@ -20,8 +20,8 @@ import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, TableSo
  *     guess each column's kind. The rule, per column over the non-empty sample values: all parse
  *     as `Int32` -> `Int32`; else all as `Int64` -> `Int64`; else all `true`/`false` -> `Bool`;
  *     else all a strict number shape -> `Float64`; else `Utf8`. A column with no present value is
- *     `Utf8`. Inference never produces `Float32`, `Decimal`, `Date`, or `Timestamp`; pass an
- *     explicit schema for those.
+ *     `Utf8`. Inference never produces `Float32`, `Decimal`, `Date`, `Timestamp`, or `Time`; pass
+ *     an explicit schema for those.
  *
  * An empty field is a null for every kind. A malformed value throws an `IllegalArgumentException`
  * naming the record and the column. The stream passed to any entry point is closed when the read

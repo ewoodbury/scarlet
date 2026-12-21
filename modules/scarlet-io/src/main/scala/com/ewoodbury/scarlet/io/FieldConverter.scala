@@ -130,6 +130,19 @@ private[io] object FieldConverter:
               ),
           ),
         )
+      case ColumnKind.Time =>
+        val builder = new TimeBuilder(field)
+        (
+          builder,
+          of(
+            field.name,
+            () => builder.addAbsent(),
+            (bytes, from, until) =>
+              builder.add(
+                TemporalCodec.time(new String(bytes, from, until, StandardCharsets.UTF_8)),
+              ),
+          ),
+        )
 
   private def of(
       name: String,

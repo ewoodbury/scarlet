@@ -73,6 +73,26 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     direct.ints(0).toVector shouldBe Vector(7, 8)
   }
 
+  test("a time column exposes times through columnar batches") {
+    val rows = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableTimes(
+          "t",
+          Array(0L, 3_723_500_000L, 0L),
+          Array(true, true, false),
+        ),
+      ),
+      1,
+    )
+    val batches = rows.collectColumns()
+    rowsOf(batches) shouldBe rows.collect().toVector
+    val first = batches.headOption.getOrElse(fail("expected a batch"))
+    first.fields.map(_.kind) shouldBe Vector(ColumnKind.Int32, ColumnKind.Time)
+    first.times(1).toVector shouldBe Vector(0L, 3_723_500_000L, 0L)
+    first.presence(1).toVector shouldBe Vector(true, true, false)
+  }
+
   test("openColumns yields the same batches and closes on close and at the end") {
     val expected = rowsOf(table.collectColumns())
     val cursor = table.openColumns()
@@ -223,6 +243,11 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
             val values = batch.timestamps(ordinal)
             Array.tabulate[Cell](batch.length) { row =>
               if present(row) then Cell.Timestamp(values(row)) else Cell.Null
+            }
+          case ColumnKind.Time =>
+            val values = batch.times(ordinal)
+            Array.tabulate[Cell](batch.length) { row =>
+              if present(row) then Cell.Time(values(row)) else Cell.Null
             }
       }.toArray
       Vector.tabulate(batch.length) { row =>

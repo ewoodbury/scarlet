@@ -71,7 +71,8 @@ private[scarlet] object BatchFold:
   private def scalar(value: ColumnLiteral): Option[ColumnLiteral] = value match
     case _: ColumnLiteral.Int32s | _: ColumnLiteral.Int64s | _: ColumnLiteral.Float64s |
         _: ColumnLiteral.Float32s | _: ColumnLiteral.Bools | _: ColumnLiteral.Utf8s |
-        _: ColumnLiteral.Dates | _: ColumnLiteral.Timestamps | _: ColumnLiteral.Decimals =>
+        _: ColumnLiteral.Dates | _: ColumnLiteral.Timestamps | _: ColumnLiteral.Times |
+        _: ColumnLiteral.Decimals =>
       None
     case other => Some(other)
 
@@ -98,9 +99,11 @@ private[scarlet] object BatchFold:
         DictUtf8Column.allValid(Array(text))
       case ColumnLiteral.Date(days) => DateColumn.of(Array(days), valid, 1)
       case ColumnLiteral.Timestamp(micros) => TimestampColumn.of(Array(micros), valid, 1)
+      case ColumnLiteral.Time(micros) => TimeColumn.of(Array(micros), valid, 1)
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
-          ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+          ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   private def literalOf(cell: Cell): Option[ColumnLiteral] = cell match
@@ -114,4 +117,5 @@ private[scarlet] object BatchFold:
     case Cell.Utf8(value) => Some(ColumnLiteral.Utf8(value))
     case Cell.Date(value) => Some(ColumnLiteral.Date(value))
     case Cell.Timestamp(value) => Some(ColumnLiteral.Timestamp(value))
+    case Cell.Time(value) => Some(ColumnLiteral.Time(value))
     case Cell.Null => None

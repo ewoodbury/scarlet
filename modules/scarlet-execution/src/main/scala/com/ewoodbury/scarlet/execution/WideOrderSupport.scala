@@ -60,7 +60,8 @@ private[execution] object WideOrderSupport:
       descending: Boolean,
       kind: ColumnKind,
   ): Vector[WideRow] = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
       ordered(rows, ordinal, descending)
     case ColumnKind.Utf8 => orderedText(rows, ordinal, descending)
     case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending)
@@ -179,7 +180,8 @@ private[execution] object WideOrderSupport:
     if rank != 0 then rank
     else
       val compared = kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time =>
           java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
@@ -266,6 +268,7 @@ private[execution] object WideOrderSupport:
       case Some(Cell.Int64(value)) => value
       case Some(Cell.Date(days)) => days.toLong
       case Some(Cell.Timestamp(micros)) => micros
+      case Some(Cell.Time(micros)) => micros
       case Some(Cell.Null) => 0L
       case Some(other) =>
         throw new IllegalArgumentException(s"sort cell is $other")

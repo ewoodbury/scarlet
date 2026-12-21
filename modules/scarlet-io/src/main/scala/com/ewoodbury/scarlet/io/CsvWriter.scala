@@ -87,6 +87,8 @@ object CsvWriter:
         temporalText("Date", row, column)(TemporalCodec.dayText(days))
       case Cell.Timestamp(micros) =>
         temporalText("Timestamp", row, column)(TemporalCodec.microsText(micros))
+      case Cell.Time(micros) =>
+        temporalText("Time", row, column)(TemporalCodec.timeText(micros))
 
   private def temporalText(kind: String, row: Int, column: Int)(text: => String): String =
     try text

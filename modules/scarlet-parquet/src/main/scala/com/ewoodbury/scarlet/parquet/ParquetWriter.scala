@@ -23,7 +23,7 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
  * above it, the unscaled long the wide representation stores; precision above 18 is refused for
  * the same reason. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros
- * annotated TIMESTAMP_MICROS.
+ * annotated TIMESTAMP_MICROS. Time columns are refused by name in this stage.
  */
 object ParquetWriter:
 
@@ -142,6 +142,8 @@ object ParquetWriter:
         val bounds = intBounds(values)(PlainCodecs.statInt64)
         minBytes = bounds._1
         maxBytes = bounds._2
+      case ColumnKind.Time =>
+        throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Decimal(precision, _) =>
         val values =
           gather(where, s"Decimal($precision)", groupRows, column, levels, decimalPick(precision))
@@ -403,6 +405,8 @@ object ParquetWriter:
     case ColumnKind.Decimal(precision, _) => ParquetFormat.decimalPhysical(precision)
     case ColumnKind.Date => ParquetFormat.TypeInt32
     case ColumnKind.Timestamp => ParquetFormat.TypeInt64
+    case ColumnKind.Time =>
+      throw new IllegalArgumentException("a TIME column has no Parquet physical type")
 
   private def checkCell(field: ColumnField, cell: Cell): Unit =
     (field.kind, cell) match
@@ -421,6 +425,10 @@ object ParquetWriter:
       case (ColumnKind.Decimal(_, _), Cell.Null) => ()
       case (ColumnKind.Date, Cell.Date(_) | Cell.Null) => ()
       case (ColumnKind.Timestamp, Cell.Timestamp(_) | Cell.Null) => ()
+      case (ColumnKind.Time, _) =>
+        throw new IllegalArgumentException(
+          s"column '${field.name}' is a TIME, which this writer does not map",
+        )
       case _ =>
         throw new IllegalArgumentException(s"${field.name} stores $cell, expected ${field.kind}")
 

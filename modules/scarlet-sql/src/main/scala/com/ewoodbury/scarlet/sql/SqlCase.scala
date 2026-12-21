@@ -91,8 +91,9 @@ private[sql] object SqlCase:
     val text = value.getValue
     if text == null then SqlConvert.unsupported(value)
     val literal =
-      if text.length == 10 || DateRule.parseEpoch(text).isDefined then
-        SqlDate.constant(value).getOrElse(SqlConvert.unsupported(value))
+      if text.length == 10 || DateRule.parseEpoch(text).isDefined ||
+        DateRule.parseTime(text).isDefined
+      then SqlDate.constant(value).getOrElse(SqlConvert.unsupported(value))
       else ColumnLiteral.Utf8(text)
     val (next, ordinal) = frame.bind(ColumnExpr.Lit(literal))
     (next, Some(ordinal))

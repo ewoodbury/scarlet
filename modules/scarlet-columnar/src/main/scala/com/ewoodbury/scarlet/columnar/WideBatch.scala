@@ -64,6 +64,8 @@ private[scarlet] object WideBatch:
         WideMembers.filterDate(batch, ordinal, value => compare.keep(Cell.Date(value)))
       case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp) =>
         WideMembers.filterTimestamp(batch, ordinal, value => compare.keep(Cell.Timestamp(value)))
+      case (ColumnKind.Time, _: ColumnLiteral.Time) =>
+        WideMembers.filterTime(batch, ordinal, value => compare.keep(Cell.Time(value)))
       case _ if WideMembers.accepts(compare.literal) =>
         WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>
@@ -116,6 +118,8 @@ private[scarlet] object WideBatch:
       DateColumn.of(date.values, bits(date), date.length)
     case timestamp: WideTimestamp =>
       TimestampColumn.of(timestamp.values, bits(timestamp), timestamp.length)
+    case time: WideTime =>
+      TimeColumn.of(time.values, bits(time), time.length)
 
   private def bits(column: WideColumn): Validity =
     Validity.pack(column.length, row => column.isPresent(row))
@@ -154,6 +158,7 @@ private[scarlet] object WideBatch:
     case LogicalType.Float32 => ColumnKind.Float32
     case LogicalType.Date => ColumnKind.Date
     case LogicalType.Timestamp => ColumnKind.Timestamp
+    case LogicalType.Time => ColumnKind.Time
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
 
   private def sameType(logical: LogicalType, kind: ColumnKind): Boolean =
@@ -166,6 +171,7 @@ private[scarlet] object WideBatch:
       case (LogicalType.Float32, ColumnKind.Float32) => true
       case (LogicalType.Date, ColumnKind.Date) => true
       case (LogicalType.Timestamp, ColumnKind.Timestamp) => true
+      case (LogicalType.Time, ColumnKind.Time) => true
       case (
             LogicalType.Decimal(leftPrecision, leftScale),
             ColumnKind.Decimal(rightPrecision, rightScale),
@@ -202,6 +208,7 @@ private[scarlet] object WideBatch:
         case (date: DateColumn, ColumnKind.Date) => Cell.Date(date.values(row))
         case (timestamp: TimestampColumn, ColumnKind.Timestamp) =>
           Cell.Timestamp(timestamp.values(row))
+        case (time: TimeColumn, ColumnKind.Time) => Cell.Time(time.values(row))
         case _ =>
           throw new IllegalArgumentException(
             s"column $ordinal is ${column.logicalType}, field is $kind",

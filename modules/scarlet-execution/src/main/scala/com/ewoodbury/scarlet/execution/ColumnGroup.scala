@@ -94,5 +94,6 @@ private[execution] object ColumnGroup:
       case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
       case ColumnKind.Date => HashExchange.partitionAllDate(batches, key, width, par)
       case ColumnKind.Timestamp => HashExchange.partitionAllTimestamp(batches, key, width, par)
+      case ColumnKind.Time => HashExchange.partitionAllTime(batches, key, width, par)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")

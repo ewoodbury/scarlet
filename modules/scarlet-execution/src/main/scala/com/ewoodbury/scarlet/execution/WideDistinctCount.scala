@@ -15,7 +15,7 @@ private[execution] object WideDistinctCount:
     WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp =>
+            ColumnKind.Timestamp | ColumnKind.Time =>
           Some(WideDistinct.count(Executor.batches(op, query), ordinal, kind))
         case _ => None
     }

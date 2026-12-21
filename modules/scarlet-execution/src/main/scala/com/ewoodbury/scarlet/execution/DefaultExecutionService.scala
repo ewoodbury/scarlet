@@ -560,7 +560,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
     kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-          ColumnKind.Timestamp =>
+          ColumnKind.Timestamp | ColumnKind.Time =>
         cellAt(row, ordinal) match
           case Cell.Null => ()
           case cell =>

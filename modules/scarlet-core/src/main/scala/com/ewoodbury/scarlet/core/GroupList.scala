@@ -55,13 +55,13 @@ private[scarlet] object GroupList:
       cellAt(row, ordinal) match
         case Cell.Null => None
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
-            Cell.Timestamp(_)) =>
+            Cell.Timestamp(_) | Cell.Time(_)) =>
           Some((cell, cell))
         case cell @ Cell.Decimal(_, scale, value) =>
           Some((cell, DecimalRules.keyCell(value, scale)))
         case other =>
           throw new IllegalArgumentException(
-            s"group key $other is not int, long, string, decimal, date, or timestamp",
+            s"group key $other is not int, long, string, decimal, date, timestamp, or time",
           )
     }
     if parts.exists(_.isEmpty) then None
@@ -88,7 +88,7 @@ private[scarlet] object GroupList:
     fields.lift(ordinal).exists { field =>
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-            ColumnKind.Date | ColumnKind.Timestamp =>
+            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
           true
         case _ => false
     }
@@ -126,6 +126,7 @@ private[scarlet] object GroupList:
     case Cell.Decimal(_, _, value) => acc.minLong(index, value)
     case Cell.Date(value) => acc.minInt(index, value)
     case Cell.Timestamp(value) => acc.minLong(index, value)
+    case Cell.Time(value) => acc.minLong(index, value)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addMax(acc: Acc, index: Int, cell: Cell): Unit = cell match
@@ -138,6 +139,7 @@ private[scarlet] object GroupList:
     case Cell.Decimal(_, _, value) => acc.maxLong(index, value)
     case Cell.Date(value) => acc.maxInt(index, value)
     case Cell.Timestamp(value) => acc.maxLong(index, value)
+    case Cell.Time(value) => acc.maxLong(index, value)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addDistinct(
@@ -148,7 +150,8 @@ private[scarlet] object GroupList:
       measure: Measure,
   ): Unit = cell match
     case Cell.Null => ()
-    case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) =>
+    case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) |
+        Cell.Time(_) =>
       acc.noteDistinct(index, cell)
     case Cell.Decimal(_, scale, value) =>
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
@@ -165,7 +168,7 @@ private[scarlet] object GroupList:
   ): Unit = cell match
     case Cell.Null => ()
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) |
-        Cell.Decimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) =>
+        Cell.Decimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) =>
       acc.addPresent(index)
     case _ =>
       val kind = fieldKind(fields, measure)
@@ -349,4 +352,5 @@ private[scarlet] object GroupList:
       case ColumnKind.Date => Cell.Date(if least then intMin(index) else intMax(index))
       case ColumnKind.Timestamp =>
         Cell.Timestamp(if least then longMin(index) else longMax(index))
+      case ColumnKind.Time => Cell.Time(if least then longMin(index) else longMax(index))
       case other => throw new IllegalArgumentException(s"measure $other does not aggregate")

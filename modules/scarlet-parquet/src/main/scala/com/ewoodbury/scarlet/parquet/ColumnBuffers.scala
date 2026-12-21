@@ -167,3 +167,7 @@ private[parquet] object ColumnBuffer:
     case ColumnKind.Decimal(precision, scale) => DecimalBuffer(field.name, precision, scale)
     case ColumnKind.Date => DateBuffer(field.name)
     case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis)
+    case ColumnKind.Time =>
+      throw new IllegalArgumentException(
+        s"column '${field.name}' is a TIME, which this reader does not map",
+      )

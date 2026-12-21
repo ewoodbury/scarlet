@@ -222,9 +222,12 @@ private[scarlet] object WideExpr:
         DateColumn.of(Array.tabulate(length)(_ => days), present, length)
       case ColumnLiteral.Timestamp(micros) =>
         TimestampColumn.of(Array.tabulate(length)(_ => micros), present, length)
+      case ColumnLiteral.Time(micros) =>
+        TimeColumn.of(Array.tabulate(length)(_ => micros), present, length)
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
-          ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Decimals(_, _, _) =>
+          ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+          ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -251,6 +254,8 @@ private[scarlet] object WideExpr:
         return compareDays(op, leftDates, rightDates, length)
       case (leftStamps: TimestampColumn, rightStamps: TimestampColumn) =>
         return compareMicros(op, leftStamps, rightStamps, length)
+      case (leftTimes: TimeColumn, rightTimes: TimeColumn) =>
+        return compareTime(op, leftTimes, rightTimes, length)
       case _ => ()
     val kind = ColumnExpr.wider(kindOf(leftColumn), kindOf(rightColumn))
     if (!kind.contains(ColumnKind.Float32)) then
@@ -316,6 +321,28 @@ private[scarlet] object WideExpr:
     }
     BoolColumn.of(out, Validity.packed(present), length)
 
+  // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def compareTime(
+      op: CompareOp,
+      left: TimeColumn,
+      right: TimeColumn,
+      length: Int,
+  ): Column =
+    val out = new Array[Byte](length)
+    val present = new Array[Boolean](length)
+    val lp = presence(left, length)
+    val rp = presence(right, length)
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        if CompareOp.signed(op, java.lang.Long.compare(left.values(row), right.values(row)))
+        then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(present), length)
+
   /** A NaN on either side does not pass, including inequality. */
   private def relate(op: CompareOp, left: Float, right: Float): Boolean =
     if (java.lang.Float.isNaN(left) || java.lang.Float.isNaN(right)) then false
@@ -350,6 +377,7 @@ private[scarlet] object WideExpr:
         )
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
+      case ColumnKind.Time => timeTarget(column, length)
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
 
@@ -416,6 +444,36 @@ private[scarlet] object WideExpr:
     case other =>
       throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to timestamp")
 
+  /**
+   * A TIME target reads a TIME column's microseconds or parses a string column as
+   * `HH:MM:SS[.ffffff]`. A null slot stays null. A string that is not a time names the text.
+   */
+  // The cast fills the target array by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def timeTarget(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Long](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = timeOf(column, row)
+      row += 1
+    }
+    TimeColumn.of(out, Validity.packed(live), length)
+
+  private def timeOf(column: Column, row: Int): Long = column match
+    case values: TimeColumn => values.values(row)
+    case texts: DictUtf8Column =>
+      val text = texts.dictionary(texts.codes(row))
+      DateRule
+        .parseTime(text)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"$text is not a TIME, expected HH:MM:SS[.ffffff]",
+          ),
+        )
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to time")
+
   private val MicrosPerDay = 86_400_000_000L
 
   // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
@@ -445,6 +503,13 @@ private[scarlet] object WideExpr:
           throw new IllegalArgumentException(
             s"$micros has no TIMESTAMP text, its year is outside 0001..9999",
           ),
+        )
+    case values: TimeColumn =>
+      val micros = values.values(row)
+      DateRule
+        .timeText(micros)
+        .getOrElse(
+          throw new IllegalArgumentException(s"$micros has no TIME text"),
         )
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to varchar")
 
@@ -555,4 +620,5 @@ private[scarlet] object WideExpr:
     case LogicalType.Float32 => ColumnKind.Float32
     case LogicalType.Date => ColumnKind.Date
     case LogicalType.Timestamp => ColumnKind.Timestamp
+    case LogicalType.Time => ColumnKind.Time
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)

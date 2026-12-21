@@ -148,7 +148,7 @@ private[scarlet] object WideGroupPair:
           if (valid) then values(row) = column.values(row).toLong
           row += 1
         }
-      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val column = longColumn(batch, ordinal)
         var row = 0
         while (row < batch.length) {
@@ -159,7 +159,7 @@ private[scarlet] object WideGroupPair:
         }
       case other =>
         throw new IllegalArgumentException(
-          s"group key $other is not int, long, string, date, or timestamp",
+          s"group key $other is not int, long, string, date, timestamp, or time",
         )
     new KeyLongs(values, texts, present)
 
@@ -191,7 +191,9 @@ private[scarlet] object WideGroupPair:
       DateColumn.of(days, Validity.allValid(rows), rows)
     case ColumnKind.Timestamp =>
       TimestampColumn.of(values, Validity.allValid(rows), rows)
+    case ColumnKind.Time =>
+      TimeColumn.of(values, Validity.allValid(rows), rows)
     case other =>
       throw new IllegalArgumentException(
-        s"group key $other is not int, long, string, date, or timestamp",
+        s"group key $other is not int, long, string, date, timestamp, or time",
       )

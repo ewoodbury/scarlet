@@ -496,6 +496,45 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
     }
   }
 
+  test("round-trips a Time column, including a clear bit") {
+    withDir { dir =>
+      val present = Validity.pack(2, row => row == 0)
+      val times = TimeColumn.of(Array(3_723_500_000L, 0L), present, 2)
+      val batch = new ColumnBatch(Vector(LogicalType.Time), Vector(times), 2)
+      val store = SpillStore.open(dir)
+      try
+        SpillLayout.Version shouldBe 5
+        SpillLayout.TimeTag shouldBe 11
+        val read = store.write(Vector(batch)).read()
+        read should have length 1
+        val columns = Check.first(read).columns
+        columns.length shouldBe 1
+        Check.at(columns, 0) match
+          case column: TimeColumn =>
+            column.values(0) shouldBe 3_723_500_000L
+            column.isValid(0) shouldBe true
+            column.isValid(1) shouldBe false
+          case other => fail(s"expected Time, got ${other.logicalType}")
+      finally store.close()
+    }
+  }
+
+  test("a version-4 file refuses a time tag") {
+    withDir { dir =>
+      val column = TimeColumn.of(Array(3_723_500_000L), Validity.allValid(1), 1)
+      val batch = new ColumnBatch(Vector(LogicalType.Time), Vector(column), 1)
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 4)
+        val refused = intercept[IllegalArgumentException] {
+          val _ = file.read()
+        }
+        refused.getMessage should include("unknown spill column tag")
+      finally store.close()
+    }
+  }
+
   test("a version-3 file refuses a decimal tag") {
     withDir { dir =>
       val column = DecimalColumn.of(4, 2, Array(150L), Validity.allValid(1), 1)

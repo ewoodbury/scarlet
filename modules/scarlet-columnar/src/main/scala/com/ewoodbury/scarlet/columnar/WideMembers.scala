@@ -13,11 +13,13 @@ private[scarlet] object WideMembers:
   def accepts(literal: ColumnLiteral): Boolean = literal match
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
         ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
-        ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Decimals(_, _, _) =>
+        ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+        ColumnLiteral.Decimals(_, _, _) =>
       true
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
-        ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
+        ColumnLiteral.Decimal(_, _, _) =>
       false
 
   def filter(batch: ColumnBatch, ordinal: Int, literal: ColumnLiteral): ColumnBatch =
@@ -41,9 +43,12 @@ private[scarlet] object WideMembers:
         filterDate(batch, ordinal, value => values.contains(value))
       case ColumnLiteral.Timestamps(values) =>
         filterTimestamp(batch, ordinal, value => values.contains(value))
+      case ColumnLiteral.Times(values) =>
+        filterTime(batch, ordinal, value => values.contains(value))
       case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
-          ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Decimal(_, _, _) =>
+          ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
+          ColumnLiteral.Decimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a filter")
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */
@@ -93,6 +98,14 @@ private[scarlet] object WideMembers:
     keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         TimestampColumn.of(values, Validity.prefixValid(column.length, count), count)
+    }
+
+  /** Keeps rows whose time passes `predicate`. A null does not, and is not passed in. */
+  def filterTime(batch: ColumnBatch, ordinal: Int, predicate: Long => Boolean): ColumnBatch =
+    val column = timeOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
+      (values, count) =>
+        TimeColumn.of(values, Validity.prefixValid(column.length, count), count)
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -175,6 +188,13 @@ private[scarlet] object WideMembers:
     case other =>
       throw new IllegalArgumentException(
         s"column $ordinal is ${other.logicalType}, expected Timestamp",
+      )
+
+  private def timeOf(column: Column, ordinal: Int): TimeColumn = column match
+    case values: TimeColumn => values
+    case other =>
+      throw new IllegalArgumentException(
+        s"column $ordinal is ${other.logicalType}, expected Time",
       )
 
   private def float32(column: Column, ordinal: Int): Float32Column = column match

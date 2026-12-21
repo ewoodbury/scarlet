@@ -152,7 +152,8 @@ private[sql] object SqlBetween:
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
     SqlConvert.kindAt(frame, ordinal) match
-      case kind @ (ColumnKind.Date | ColumnKind.Timestamp) if SqlDate.binds(expr) =>
+      case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
+          if SqlDate.binds(expr) =>
         SqlExpr
           .typedLiteral(SqlConvert.unwrap(expr), kind)
           .map(literal => frame.bind(ColumnExpr.Lit(literal)))
@@ -296,7 +297,9 @@ private[sql] object SqlBetween:
         if inner == null then None
         else signedNumber(signed.getSign, inner, column)
       case value: StringValue => stringKind(value, column)
+      case cast: CastExpression if cast.isTime => Some(Kind.Time)
       case cast: CastExpression if cast.isDate || cast.isTimeStamp => Some(Kind.Date)
+      case other if SqlDate.bindsTime(other) => Some(Kind.Time)
       case other if SqlDate.binds(other) => Some(Kind.Date)
       case _ => None
 
@@ -312,17 +315,21 @@ private[sql] object SqlBetween:
     val text = value.getValue
     if text == null then None
     else if column == ColumnKind.Utf8 then Some(Kind.Text)
+    else if column == ColumnKind.Time then if timeShaped(text) then Some(Kind.Time) else None
     else if dateShaped(text) then Some(Kind.Date)
     else None
 
   private def dateShaped(text: String): Boolean =
     text.length == 10 || DateRule.parseMicros(text).isDefined
 
+  private def timeShaped(text: String): Boolean = DateRule.parseTime(text).isDefined
+
   private def accepted(bound: Kind, column: ColumnKind): Boolean = (bound, column) match
     case (Kind.Number, ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32) => true
     case (Kind.Text, ColumnKind.Utf8) => true
     case (Kind.Date, ColumnKind.Int32 | ColumnKind.Int64) => true
     case (Kind.Date, ColumnKind.Date | ColumnKind.Timestamp) => true
+    case (Kind.Time, ColumnKind.Time) => true
     case _ => false
 
   private enum Ends:
@@ -333,4 +340,4 @@ private[sql] object SqlBetween:
   private final case class Bounds(ordinal: Int, low: ColumnLiteral, high: ColumnLiteral)
 
   private enum Kind:
-    case Number, Text, Date
+    case Number, Text, Date, Time

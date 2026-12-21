@@ -100,6 +100,27 @@ private[io] final class TimestampBuilder(
   def input: WideInput =
     WideInput.nullableTimestamps(field.name, values.toArray, present.toArray)
 
+// A text scanner appends one value per field until the batch closes.
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[io] final class TimeBuilder(
+    val field: ColumnField,
+) extends ColumnBuilder:
+  private val values = ArrayBuffer.empty[Long]
+  private val present = ArrayBuffer.empty[Boolean]
+
+  def rows: Int = present.size
+  def reset(): Unit =
+    values.clear()
+    present.clear()
+  def addAbsent(): Unit =
+    values += 0L
+    present += false
+  def add(value: Long): Unit =
+    values += value
+    present += true
+  def input: WideInput =
+    WideInput.nullableTimes(field.name, values.toArray, present.toArray)
+
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[io] final class Float64Builder(
     val field: ColumnField,

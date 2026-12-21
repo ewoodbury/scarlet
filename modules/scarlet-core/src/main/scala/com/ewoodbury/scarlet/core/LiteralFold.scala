@@ -37,6 +37,7 @@ private[scarlet] object LiteralFold:
     case ColumnLiteral.Utf8(value) => Some(Cell.Utf8(value))
     case ColumnLiteral.Date(value) => Some(Cell.Date(value))
     case ColumnLiteral.Timestamp(value) => Some(Cell.Timestamp(value))
+    case ColumnLiteral.Time(value) => Some(Cell.Time(value))
     case _ => None
 
   def same(left: ColumnLiteral, right: ColumnLiteral): Boolean = (left, right) match
@@ -53,4 +54,5 @@ private[scarlet] object LiteralFold:
       leftPrecision == rightPrecision && leftScale == rightScale && leftValue == rightValue
     case (ColumnLiteral.Date(a), ColumnLiteral.Date(b)) => a == b
     case (ColumnLiteral.Timestamp(a), ColumnLiteral.Timestamp(b)) => a == b
+    case (ColumnLiteral.Time(a), ColumnLiteral.Time(b)) => a == b
     case _ => false

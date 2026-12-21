@@ -3,10 +3,12 @@ package com.ewoodbury.scarlet.io
 import com.ewoodbury.scarlet.core.DateRule
 
 /**
- * The text forms of DATE and TIMESTAMP for the text readers and writers, on the same civil
- * calendar engine as the kernels: a DATE is `YYYY-MM-DD` (days since 1970-01-01) and a TIMESTAMP
- * is `YYYY-MM-DDTHH:MM:SS` with an optional one-to-six-digit fraction (microseconds since
- * 1970-01-01T00:00:00). There is no time zone, and a year outside 0001..9999 has no text form.
+ * The text forms of DATE, TIMESTAMP, and TIME for the text readers and writers, on the same
+ * temporal engine as the kernels: a DATE is `YYYY-MM-DD` (days since 1970-01-01), a TIMESTAMP is
+ * `YYYY-MM-DDTHH:MM:SS` with an optional one-to-six-digit fraction (microseconds since
+ * 1970-01-01T00:00:00), and a TIME is `HH:MM:SS` with an optional one-to-six-digit fraction
+ * (microseconds since midnight). There is no time zone, and a year outside 0001..9999 has no text
+ * form.
  *
  * On read the date and clock may be joined by a space or a `T`, the shapes the calendar rules
  * accept; on write the separator is always `T`, and the fraction is written only when it is
@@ -41,6 +43,21 @@ private[io] object TemporalCodec:
       )
     val fraction = if dot < 0 then 0L else fractionMicros(text.substring(dot + 1))
     seconds * microsPerSecond + fraction
+
+  /** The microseconds since midnight of a `HH:MM:SS[.ffffff]` text. */
+  def time(text: String): Long =
+    DateRule
+      .parseTime(text)
+      .getOrElse(throw new IllegalArgumentException("not a TIME, expected HH:MM:SS[.ffffff]"))
+
+  /**
+   * The `HH:MM:SS[.ffffff]` text of a microsecond count: the fraction appears only when it is
+   * non-zero, as exactly six digits. A value outside 00:00:00..23:59:59.999999 is a refusal.
+   */
+  def timeText(micros: Long): String =
+    DateRule
+      .timeText(micros)
+      .getOrElse(throw new IllegalArgumentException(s"$micros is not a TIME"))
 
   /** The `YYYY-MM-DD` text of a day count; a year outside 0001..9999 is a refusal. */
   def dayText(days: Int): String =

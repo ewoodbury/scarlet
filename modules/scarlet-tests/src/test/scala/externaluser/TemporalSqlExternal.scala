@@ -86,6 +86,45 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
     )
   }
 
+  test("a time column matches a literal, a between, casts, and formats") {
+    val rows = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3, 4)),
+        WideInput.nullableTimes(
+          "t",
+          Array(0L, 3_723_000_000L, 86_399_999_999L, 0L),
+          Array(true, true, true, false),
+        ),
+        WideInput.strings("s", Array("01:02:03", "23:59:59.999999", "00:00:00.5", "12:00:00")),
+      ),
+      1,
+    )
+    val tables = Map("clocks" -> rows)
+    cells("select id from clocks where t = '01:02:03' order by id", tables) shouldBe List(
+      Vector(Cell.Int32(2)),
+    )
+    cells(
+      "select id from clocks where t between '00:00:00' and '01:02:03' order by id",
+      tables,
+    ) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
+    cells(
+      "select id from clocks where t in ('00:00:00', '23:59:59.999999') order by id",
+      tables,
+    ) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
+    cells("select id, cast(s as time) as c from clocks order by id", tables) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Time(3_723_000_000L)),
+      Vector(Cell.Int32(2), Cell.Time(86_399_999_999L)),
+      Vector(Cell.Int32(3), Cell.Time(500_000L)),
+      Vector(Cell.Int32(4), Cell.Time(43_200_000_000L)),
+    )
+    cells("select id, cast(t as varchar) as txt from clocks order by id", tables) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Utf8("00:00:00")),
+      Vector(Cell.Int32(2), Cell.Utf8("01:02:03")),
+      Vector(Cell.Int32(3), Cell.Utf8("23:59:59.999999")),
+      Vector(Cell.Int32(4), Cell.Null),
+    )
+  }
+
   private def cells(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],

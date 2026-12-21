@@ -104,6 +104,7 @@ private[execution] object PlanParity:
       mix(6L, precision.toLong) * 31L + mix(scale.toLong, value)
     case Cell.Date(days) => mix(7L, days.toLong)
     case Cell.Timestamp(micros) => mix(8L, micros)
+    case Cell.Time(micros) => mix(9L, micros)
 
   private def mix(left: Long, right: Long): Long = left * 31L + right
 
