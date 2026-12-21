@@ -186,7 +186,7 @@ private[scarlet] object NarrowPipeline:
   /** False when `step` cannot be the first fused step, judged from field kinds alone. */
   private def opens(fields: Vector[ColumnField], step: Step): Boolean = step match
     case Step.Filter(column, _) =>
-      fields.lift(column).map(field => code(field.kind)).exists(k => k == B || numeric(k))
+      fields.lift(column).map(field => code(field.kind)).exists(k => k != Other)
     case Step.Compute(expr, _) => computable(expr, fields.map(field => code(field.kind)))
     case Step.Project(_) => true
 
@@ -219,7 +219,12 @@ private[scarlet] object NarrowPipeline:
     case ColumnKind.Bool => B
     case ColumnKind.Float32 => F
     case ColumnKind.Decimal(_, _) => M
-    case _ => Other
+    case ColumnKind.Utf8 => U
+    case ColumnKind.Date => A
+    case ColumnKind.Timestamp => S
+    case ColumnKind.Time => T
+    case ColumnKind.Binary => N
+    case ColumnKind.Uuid => Q
 
   private def numeric(kind: Int): Boolean = kind == I || kind == L || kind == D
 
@@ -253,6 +258,8 @@ private[scarlet] object NarrowPipeline:
       case ColumnExpr.Cast(input, to) =>
         val (from, kind) = (at(input), code(to))
         numeric(kind) && (numeric(from) || from == F || from == M)
+      case ColumnExpr.IsNull(input) => kinds.lift(input).exists(_ != Other)
+      case ColumnExpr.IsTrue(input) => at(input) == B
       case _ => false
 
   /** A scalar literal as (kind, bits). A double keeps its raw bits. */
@@ -370,12 +377,10 @@ private[scarlet] object NarrowPipeline:
         slots = spec.map((ordinal, _) => slots(ordinal))
         true
       case Step.Filter(column, compare) =>
-        val kind = kindAt(column)
-        val scalar = constant(compare.literal)
-        val fits = (kind == B || numeric(kind)) && scalar.exists(_._1 == kind) &&
-          compare.allows(fields(column).kind) && !compare.keepsAbsent(fields(column).kind)
-        if fits then filter(slots(column), kind, compare.op, scalar.map(_._2).getOrElse(0L))
-        fits
+        fields.lift(column) match
+          case Some(field) =>
+            planFilter(slots(column), kindAt(column), field, compare)
+          case None => false
       case Step.Compute(expr, name) =>
         if !computable(expr, slots.map(regs(_).kind)) then false
         else
@@ -411,6 +416,165 @@ private[scarlet] object NarrowPipeline:
         val want: Byte = if (op == CompareOp.Eq) == (bits == 1L) then 1 else 0
         kernels += keep(use(slot), want)
       else kernels += compare(kind, op, use(slot), add(Reg.Lit(kind, bits)), -1)
+
+    /** Plans one filter on `slot`, or false when the compare is not fused. */
+    private def planFilter(
+        slot: Int,
+        kind: Int,
+        field: ColumnField,
+        compare: ColumnCompare,
+    ): Boolean =
+      val source = regs(slot) match
+        case Reg.Src(column, _, _) => Some(column)
+        case _ => None
+      val marked = source.exists {
+        case c: Int32Column => c.absence.isDefined
+        case c: Int64Column => c.absence.isDefined
+        case _ => false
+      }
+      if compare.keepsAbsent(field.kind) then
+        if marked then false
+        else
+          filters += 1
+          kernels += absent(use(slot))
+          true
+      else if !compare.allows(field.kind) then false
+      else
+        val op = compare.op
+        compare.literal match
+          case ColumnLiteral.Float32(constant) if kind == F =>
+            filters += 1
+            kernels += filterFloat32(use(slot), op, constant)
+            true
+          case ColumnLiteral.Float32s(values) if kind == F && op == CompareOp.Eq =>
+            filters += 1
+            kernels += filterFloat32List(use(slot), values)
+            true
+          case ColumnLiteral.Date(constant) if kind == A =>
+            filters += 1
+            kernels += filterIntLiteral(use(slot), op, constant)
+            true
+          case ColumnLiteral.Dates(values) if kind == A && op == CompareOp.Eq =>
+            filters += 1
+            kernels += filterIntList(use(slot), values)
+            true
+          case ColumnLiteral.Timestamp(constant) if kind == S =>
+            filters += 1
+            kernels += filterLongLiteral(use(slot), op, constant)
+            true
+          case ColumnLiteral.Timestamps(values) if kind == S && op == CompareOp.Eq =>
+            filters += 1
+            kernels += filterLongList(use(slot), values)
+            true
+          case ColumnLiteral.Time(constant) if kind == T =>
+            filters += 1
+            kernels += filterLongLiteral(use(slot), op, constant)
+            true
+          case ColumnLiteral.Times(values) if kind == T && op == CompareOp.Eq =>
+            filters += 1
+            kernels += filterLongList(use(slot), values)
+            true
+          case ColumnLiteral.Decimal(precision, scale, constant) if kind == M =>
+            DecimalRules.check(precision, scale)
+            if !DecimalRules.fits(constant, precision) then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision $precision",
+              )
+            val columnScale = field.kind match
+              case ColumnKind.Decimal(_, columnScale) => columnScale
+              case _ => 0
+            filters += 1
+            kernels += filterDecimal(use(slot), op, columnScale, constant, scale)
+            true
+          case ColumnLiteral.Decimals(precision, scale, values)
+              if kind == M && op == CompareOp.Eq =>
+            DecimalRules.check(precision, scale)
+            if values.exists(value => !DecimalRules.fits(value, precision)) then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision $precision",
+              )
+            val columnScale = field.kind match
+              case ColumnKind.Decimal(_, columnScale) => columnScale
+              case _ => 0
+            filters += 1
+            kernels += filterDecimalList(use(slot), columnScale, values, scale)
+            true
+          case ColumnLiteral.Utf8(constant)
+              if kind == U && (op == CompareOp.Eq || op == CompareOp.Ne) =>
+            source match
+              case Some(column: DictUtf8Column) =>
+                filters += 1
+                kernels += filterDict(
+                  use(slot),
+                  dictMask(column, Vector(constant)),
+                  op == CompareOp.Eq,
+                )
+                true
+              case _ => false
+          case ColumnLiteral.Utf8s(values) if kind == U && op == CompareOp.Eq =>
+            source match
+              case Some(column: DictUtf8Column) =>
+                filters += 1
+                kernels += filterDict(use(slot), dictMask(column, values), equal = true)
+                true
+              case _ => false
+          case ColumnLiteral.Binary(constant) if kind == N =>
+            source match
+              case Some(column: BinaryColumn) =>
+                filters += 1
+                kernels += filterBinary(
+                  use(slot),
+                  column,
+                  Array(constant.toArray),
+                  op == CompareOp.Eq,
+                )
+                true
+              case _ => false
+          case ColumnLiteral.Binaries(values) if kind == N && op == CompareOp.Eq =>
+            source match
+              case Some(column: BinaryColumn) =>
+                filters += 1
+                kernels += filterBinary(
+                  use(slot),
+                  column,
+                  values.map(_.toArray).toArray,
+                  equal = true,
+                )
+                true
+              case _ => false
+          case ColumnLiteral.Uuid(msb, lsb) if kind == Q =>
+            source match
+              case Some(column: UuidColumn) =>
+                filters += 1
+                kernels += filterUuid(
+                  use(slot),
+                  column,
+                  Vector(msb),
+                  Vector(lsb),
+                  op == CompareOp.Eq,
+                )
+                true
+              case _ => false
+          case ColumnLiteral.Uuids(msbs, lssbs) if kind == Q && op == CompareOp.Eq =>
+            source match
+              case Some(column: UuidColumn) =>
+                filters += 1
+                kernels += filterUuid(use(slot), column, msbs, lssbs, equal = true)
+                true
+              case _ => false
+          case _ =>
+            val scalar = constant(compare.literal)
+            val fits = (kind == B || numeric(kind)) && scalar.exists(_._1 == kind)
+            if fits then filter(slot, kind, op, scalar.map(_._2).getOrElse(0L))
+            fits
+
+    private def dictMask(column: DictUtf8Column, values: Iterable[String]): Array[Boolean] =
+      val mask = new Array[Boolean](column.dictionary.length)
+      values.iterator.foreach { value =>
+        val code = column.codeOf(value)
+        if code >= 0 then mask(code) = true
+      }
+      mask
 
     /** Key and value keeps are separate kernel classes, so each call site sees one function. */
     def keepInts(ordinal: Int, f: Int => Boolean): Unit =
@@ -507,6 +671,16 @@ private[scarlet] object NarrowPipeline:
           kernels += negate(a, out)
           out
         case ColumnExpr.Cast(input, _) => widen(slots(input), kind)
+        case ColumnExpr.IsNull(input) =>
+          val a = use(slots(input))
+          val out = add(Reg.Tmp(B, false))
+          kernels += isNull(a, out)
+          out
+        case ColumnExpr.IsTrue(input) =>
+          val a = use(slots(input))
+          val out = add(Reg.Tmp(B, false))
+          kernels += isTrue(a, out)
+          out
         case other =>
           val (litKind, bits) = other match
             case ColumnExpr.Lit(literal) => constant(literal).getOrElse((Other, 0L))
@@ -657,6 +831,10 @@ private[scarlet] object NarrowPipeline:
       case c: BoolColumn => s.bytes(r) = c.values
       case c: Float32Column => s.floats(r) = c.values
       case c: DecimalColumn => s.longs(r) = c.values
+      case c: DictUtf8Column => s.ints(r) = c.codes
+      case c: DateColumn => s.ints(r) = c.values
+      case c: TimestampColumn => s.longs(r) = c.values
+      case c: TimeColumn => s.longs(r) = c.values
       case _ => ()
 
     private def setup(s: State, r: Int): Unit =
