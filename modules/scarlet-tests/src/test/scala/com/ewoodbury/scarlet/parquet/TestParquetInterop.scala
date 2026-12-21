@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
  * The interop surface, both directions, against DuckDB's own Parquet writer and reader: a DuckDB
  * `COPY ... TO` fixture reads back cell for cell through every mapped kind and decimal precision,
  * DuckDB-written DATE and TIMESTAMP columns read back as days and micros, and Scarlet-written ones
- * read through `read_parquet` with their nulls intact; a compressed DuckDB fixture is refused by
- * codec name; and the row-group filter works on DuckDB-written statistics.
+ * read through `read_parquet` with their nulls intact; an unsupported compressed DuckDB fixture is
+ * refused by codec name; and the row-group filter works on DuckDB-written statistics.
  */
 class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -157,12 +157,13 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   it should "refuse a compressed file by codec name" in {
     withDuckDb { path =>
       duckExecute(
-        s"""COPY (SELECT 1 AS id) TO '${path.toString}' (FORMAT PARQUET)""".stripMargin,
+        s"""COPY (SELECT 1 AS id) TO '${path.toString}' (FORMAT PARQUET, COMPRESSION 'gzip')""".stripMargin,
       )
       val failure = intercept[IllegalArgumentException](
         ParquetReader.read(path, Vector(ColumnField("id", ColumnKind.Int32))),
       )
       failure.getMessage should include("compression codec")
+      failure.getMessage should include("GZIP")
       failure.getMessage should include("not supported")
     }
   }

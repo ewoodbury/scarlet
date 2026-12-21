@@ -11,13 +11,13 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
 
 /**
- * The Parquet writer: it collects the rows in partition order and writes an uncompressed,
- * PLAIN-encoded file with every column OPTIONAL, definition levels RLE-encoded, one data page per
- * column per row group, and per-column statistics (null count everywhere, min/max for the ordered
- * integer-like and text kinds; float and boolean columns carry no bound, since PLAIN statistics
- * for them have no agreed NaN and bit semantics). Memory holds the collected rows and the
- * assembled file, which is the writer's documented bound; a row group's page buffers are the only
- * per-group state.
+ * The Parquet writer: it collects the rows in partition order and writes a PLAIN-encoded file with
+ * every column OPTIONAL, definition levels RLE-encoded, one data page per column per row group,
+ * optional page compression ([[ParquetCompression]]; the default is uncompressed), and per-column
+ * statistics (null count everywhere, min/max for the ordered integer-like and text kinds; float
+ * and boolean columns carry no bound, since PLAIN statistics for them have no agreed NaN and bit
+ * semantics). Memory holds the collected rows and the assembled file, which is the writer's
+ * documented bound; a row group's page buffers are the only per-group state.
  *
  * The schema comes from the collection's first row, so an empty collection is refused: there is
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
@@ -31,19 +31,32 @@ object ParquetWriter:
       collection: DistCollection[WideRow],
       path: Path,
       rowGroupRows: Int = 65536,
+      compression: ParquetCompression = ParquetCompression.Uncompressed,
   ): Unit =
     require(rowGroupRows >= 1, s"rowGroupRows $rowGroupRows must be positive")
     val out = Files.newOutputStream(path)
-    try write(collection, out, rowGroupRows)
+    try write(collection, out, rowGroupRows, compression)
     finally out.close()
 
   /**
-   * Writes and flushes; `out` stays open — the caller owns it. The path form carries the defaults.
+   * Writes and flushes uncompressed; `out` stays open — the caller owns it. The path form carries
+   * the defaults.
    */
   def write(
       collection: DistCollection[WideRow],
       out: OutputStream,
       rowGroupRows: Int,
+  ): Unit =
+    write(collection, out, rowGroupRows, ParquetCompression.Uncompressed)
+
+  /**
+   * Writes and flushes with `compression`; `out` stays open — the caller owns it.
+   */
+  def write(
+      collection: DistCollection[WideRow],
+      out: OutputStream,
+      rowGroupRows: Int,
+      compression: ParquetCompression,
   ): Unit =
     require(rowGroupRows >= 1, s"rowGroupRows $rowGroupRows must be positive")
     val rows = collection.collect().toVector
@@ -69,7 +82,7 @@ object ParquetWriter:
     val groups = rows.grouped(rowGroupRows).toVector
     val rowGroups = groups.map { groupRows =>
       val chunks = schema.zipWithIndex.map { (field, column) =>
-        writeColumnChunk(file, groupRows, field, column)._2
+        writeColumnChunk(file, groupRows, field, column, compression)._2
       }
       ParquetMeta.RowGroupMeta(groupRows.length.toLong, chunks)
     }
@@ -96,6 +109,7 @@ object ParquetWriter:
       groupRows: Vector[WideRow],
       field: ColumnField,
       column: Int,
+      compression: ParquetCompression,
   ): (String, ParquetMeta.ColumnChunkMeta) =
     val where = s"column '${field.name}'"
     val levels = new Array[Int](groupRows.length)
@@ -172,18 +186,23 @@ object ParquetWriter:
     body.write((levelsBytes.length >>> 24) & 0xff)
     body.write(levelsBytes)
     body.write(valueOut.toByteArray)
-    val header = dataPageHeader(groupRows.length, body.size())
+    val uncompressedBody = body.toByteArray
+    val compressedBody =
+      ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
+    val header = dataPageHeader(groupRows.length, uncompressedBody.length, compressedBody.length)
     val dataPageOffset = file.size().toLong
     file.write(header)
-    file.write(body.toByteArray)
-    val total = (header.length + body.size()).toLong
+    file.write(compressedBody)
+    val compressedTotal = (header.length + compressedBody.length).toLong
+    val uncompressedTotal = (header.length + uncompressedBody.length).toLong
     (
       field.name,
       ParquetMeta.ColumnChunkMeta(
         physicalOf(field.kind),
-        ParquetFormat.Uncompressed,
+        compression.codecId,
         groupRows.length.toLong,
-        total,
+        uncompressedTotal,
+        compressedTotal,
         dataPageOffset,
         None,
         Some(
@@ -196,12 +215,16 @@ object ParquetWriter:
       ),
     )
 
-  /** The v1 data page header for `bodySize` uncompressed page bytes. */
-  private def dataPageHeader(numValues: Int, bodySize: Int): Array[Byte] =
+  /** The v1 data page header for the uncompressed and compressed page payload sizes. */
+  private def dataPageHeader(
+      numValues: Int,
+      uncompressedSize: Int,
+      compressedSize: Int,
+  ): Array[Byte] =
     val header = ThriftStruct(ByteArrayOutputStream())
     header.intField(1, ParquetFormat.DataPage.toLong)
-    header.intField(2, bodySize.toLong)
-    header.intField(3, bodySize.toLong)
+    header.intField(2, uncompressedSize.toLong)
+    header.intField(3, compressedSize.toLong)
     header.structField(5) { data =>
       data.intField(1, numValues.toLong)
       data.intField(2, ParquetFormat.Plain.toLong)
@@ -253,7 +276,8 @@ object ParquetWriter:
     meta.listHeader(4, rowGroups.length, Thrift.StructType)
     val nameArray = schema.map(_.name).toArray
     rowGroups.foreach { group =>
-      val groupBytes = group.chunks.foldLeft(0L)((acc, chunk) => acc + chunk.totalCompressedSize)
+      val groupBytes =
+        group.chunks.foldLeft(0L)((acc, chunk) => acc + chunk.totalUncompressedSize)
       meta.listStruct { rowGroup =>
         rowGroup.listHeader(1, group.chunks.length, Thrift.StructType)
         group.chunks.zipWithIndex.foreach { (chunk, column) =>
@@ -266,9 +290,9 @@ object ParquetWriter:
               metaData.intElement(ParquetFormat.Rle.toLong)
               metaData.listHeader(3, 1, Thrift.Binary)
               metaData.stringElement(nameArray(column))
-              metaData.intField(4, ParquetFormat.Uncompressed.toLong)
+              metaData.intField(4, chunk.codec.toLong)
               metaData.longField(5, chunk.numValues)
-              metaData.longField(6, chunk.totalCompressedSize)
+              metaData.longField(6, chunk.totalUncompressedSize)
               metaData.longField(7, chunk.totalCompressedSize)
               metaData.longField(9, chunk.dataPageOffset)
               chunk.statistics.foreach { stats =>
