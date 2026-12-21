@@ -275,9 +275,16 @@ private[scarlet] object WideExpr:
       case (leftDates: DateColumn, rightDates: DateColumn) =>
         return compareDays(op, leftDates, rightDates, length)
       case (leftStamps: TimestampColumn, rightStamps: TimestampColumn) =>
-        return compareMicros(op, leftStamps, rightStamps, length)
+        return compareLongs(
+          op,
+          leftStamps,
+          leftStamps.values,
+          rightStamps,
+          rightStamps.values,
+          length,
+        )
       case (leftTimes: TimeColumn, rightTimes: TimeColumn) =>
-        return compareTime(op, leftTimes, rightTimes, length)
+        return compareLongs(op, leftTimes, leftTimes.values, rightTimes, rightTimes.values, length)
       case (leftBinary: BinaryColumn, rightBinary: BinaryColumn) =>
         return compareBinary(op, leftBinary, rightBinary, length)
       case (leftUuid: UuidColumn, rightUuid: UuidColumn) =>
@@ -327,10 +334,12 @@ private[scarlet] object WideExpr:
     BoolColumn.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def compareMicros(
+  private def compareLongs(
       op: CompareOp,
-      left: TimestampColumn,
-      right: TimestampColumn,
+      left: Column,
+      leftValues: Array[Long],
+      right: Column,
+      rightValues: Array[Long],
       length: Int,
   ): Column =
     val out = new Array[Byte](length)
@@ -341,30 +350,8 @@ private[scarlet] object WideExpr:
     while (row < length) {
       if (lp(row) && rp(row)) then
         present(row) = true
-        if CompareOp.signed(op, java.lang.Long.compare(left.values(row), right.values(row)))
-        then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
-
-  // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def compareTime(
-      op: CompareOp,
-      left: TimeColumn,
-      right: TimeColumn,
-      length: Int,
-  ): Column =
-    val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        if CompareOp.signed(op, java.lang.Long.compare(left.values(row), right.values(row)))
-        then out(row) = 1.toByte
+        if CompareOp.signed(op, java.lang.Long.compare(leftValues(row), rightValues(row))) then
+          out(row) = 1.toByte
       row += 1
     }
     BoolColumn.of(out, Validity.packed(present), length)

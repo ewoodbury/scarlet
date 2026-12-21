@@ -565,28 +565,26 @@ private[scarlet] object ColumnBatches:
     DateColumn.of(values, Validity.fromWords(words, total), total)
 
   private def appendTimestamp(columns: Vector[TimestampColumn], total: Int): TimestampColumn =
-    val values = new Array[Long](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
-    TimestampColumn.of(values, Validity.fromWords(words, total), total)
+    appendLongs(columns, (column: TimestampColumn) => column.values, total)(TimestampColumn.of)
 
   private def appendTime(columns: Vector[TimeColumn], total: Int): TimeColumn =
+    appendLongs(columns, (column: TimeColumn) => column.values, total)(TimeColumn.of)
+
+  private def appendLongs[A <: Column, B <: Column](
+      columns: Vector[A],
+      valuesOf: A => Array[Long],
+      total: Int,
+  )(build: (Array[Long], Validity, Int) => B): B =
     val values = new Array[Long](total)
     val words = Validity.allocate(total)
     val written = columns.foldLeft(0) { (offset, column) =>
       val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
+      System.arraycopy(valuesOf(column), 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
       offset + length
     }
     require(written == total, s"copied $written rows into $total")
-    TimeColumn.of(values, Validity.fromWords(words, total), total)
+    build(values, Validity.fromWords(words, total), total)
 
   /* The append walks each column's offsets and bytes by index; while loops avoid iterator
    * allocations. */

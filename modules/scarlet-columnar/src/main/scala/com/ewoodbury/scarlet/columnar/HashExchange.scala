@@ -17,22 +17,15 @@ private[scarlet] object HashExchange:
   /** Partition a null key lands in when `carryNullKeys` is set. Matches `HashPartitioner`. */
   private val nullKeyPartition = 0
 
+  /** Partition an `Int32` key: bucket `floorMod(key, numPartitions)`. */
   def partitionInt32(
       batch: ColumnBatch,
       keyOrdinal: Int,
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int32At(batch, keyOrdinal)
-    // One partition already holds every row. Sharing the batch is safe when null keys are kept,
-    // and when there is no null key to drop.
-    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
-    else
-      val keyValues = keys.values
-      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(keyValues(row), numPartitions)
-      }
+    partitionIntKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
   /**
    * Split one parent int bucket into `parts` pieces. The formula and null-key rule are in
@@ -67,16 +60,8 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int64At(batch, keyOrdinal)
-    // One partition already holds every row. Sharing the batch is safe when null keys are kept,
-    // and when there is no null key to drop.
-    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
-    else
-      val keyValues = keys.values
-      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
-      }
+    partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
   /**
    * Partition on a date key. The bucket is `floorMod(days, numPartitions)`, the same rule as
@@ -88,14 +73,8 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = dateAt(batch, keyOrdinal)
-    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
-    else
-      val keyValues = keys.values
-      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(keyValues(row), numPartitions)
-      }
+    partitionIntKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
   /**
    * Partition on a timestamp key. The bucket is `floorMod(Long.hashCode(micros), numPartitions)`,
@@ -107,14 +86,8 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = timestampAt(batch, keyOrdinal)
-    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
-    else
-      val keyValues = keys.values
-      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
-      }
+    partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
   /**
    * Partition on a time key. The bucket is `floorMod(Long.hashCode(micros), numPartitions)`, the
@@ -126,13 +99,35 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = timeAt(batch, keyOrdinal)
+    partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
+
+  private def partitionIntKey(
+      batch: ColumnBatch,
+      keys: Column,
+      values: Array[Int],
+      numPartitions: Int,
+      carryNullKeys: Boolean,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val keyValues = keys.values
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
+        Math.floorMod(values(row), numPartitions)
+      }
+
+  private def partitionLongKey(
+      batch: ColumnBatch,
+      keys: Column,
+      values: Array[Long],
+      numPartitions: Int,
+      carryNullKeys: Boolean,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(java.lang.Long.hashCode(values(row)), numPartitions)
       }
 
   /**
@@ -170,11 +165,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAll needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionInt32(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAll", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionInt32(batch, keyOrdinal, parts, carry)
     }
-    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAll]] for a second split inside a parent bucket. Piece assignment is
@@ -243,11 +236,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAllInt64 needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionInt64(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAllInt64", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionInt64(batch, keyOrdinal, parts, carry)
     }
-    concatParts(scattered, numPartitions)
 
   /** [[partitionAll]] for a date key. Bucket assignment is [[partitionDate]]. */
   def partitionAllDate(
@@ -257,11 +248,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAllDate needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionDate(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAllDate", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionDate(batch, keyOrdinal, parts, carry)
     }
-    concatParts(scattered, numPartitions)
 
   /** [[partitionAll]] for a timestamp key. Bucket assignment is [[partitionTimestamp]]. */
   def partitionAllTimestamp(
@@ -271,11 +260,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAllTimestamp needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionTimestamp(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAllTimestamp", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionTimestamp(batch, keyOrdinal, parts, carry)
     }
-    concatParts(scattered, numPartitions)
 
   /** [[partitionAll]] for a time key. Bucket assignment is [[partitionTime]]. */
   def partitionAllTime(
@@ -285,11 +272,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAllTime needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionTime(batch, keyOrdinal, numPartitions, carryNullKeys)
+    partitionAllWith(batches, "partitionAllTime", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionTime(batch, keyOrdinal, parts, carry)
     }
-    concatParts(scattered, numPartitions)
 
   /**
    * Partition on a decimal key. The bucket is `floorMod(DecimalRules.hash(unscaled, scale),
@@ -321,9 +306,20 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
-    require(batches.nonEmpty, "partitionAllDecimal needs at least one batch")
+    partitionAllWith(batches, "partitionAllDecimal", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionDecimal(batch, keyOrdinal, parts, carry)
+    }
+
+  private def partitionAllWith(
+      batches: Vector[ColumnBatch],
+      label: String,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean,
+  )(partition: (ColumnBatch, Int, Boolean) => Vector[ColumnBatch]): Vector[ColumnBatch] =
+    require(batches.nonEmpty, s"$label needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionDecimal(batch, keyOrdinal, numPartitions, carryNullKeys)
+      partition(batch, numPartitions, carryNullKeys)
     }
     concatParts(scattered, numPartitions)
 
@@ -624,17 +620,22 @@ private[scarlet] object HashExchange:
         )
       case time: TimeColumn =>
         scatterValues(time.values, time.validity, dest, counts, dest.length, s => s)(TimeColumn.of)
-      case binary: BinaryColumn => scatterBinary(binary, dest, counts)
-      case uuid: UuidColumn => scatterUuid(uuid, dest, counts)
+      case binary: BinaryColumn =>
+        scatterIndexed(dest, counts)((indices, count) =>
+          BinaryColumn.gather(binary, indices, count, count),
+        )
+      case uuid: UuidColumn =>
+        scatterIndexed(dest, counts)((indices, count) =>
+          UuidColumn.gather(uuid, indices, count, count),
+        )
 
   /* The scatter fills one index array per part by slot; a while loop avoids an iterator
    * allocation. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def scatterBinary(
-      c: BinaryColumn,
+  private def scatterIndexed(
       dest: Array[Int],
       counts: Array[Int],
-  ): Vector[Column] =
+  )(gather: (Array[Int], Int) => Column): Vector[Column] =
     val indices = counts.map(count => new Array[Int](count))
     val cursor = new Array[Int](counts.length)
     var slot = 0
@@ -645,31 +646,7 @@ private[scarlet] object HashExchange:
         cursor(part) += 1
       slot += 1
     }
-    indices.indices.map { part =>
-      BinaryColumn.gather(c, indices(part), counts(part), counts(part))
-    }.toVector
-
-  /* The scatter fills one index array per part by slot; a while loop avoids an iterator
-   * allocation. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def scatterUuid(
-      c: UuidColumn,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val indices = counts.map(count => new Array[Int](count))
-    val cursor = new Array[Int](counts.length)
-    var slot = 0
-    while (slot < dest.length) {
-      val part = dest(slot)
-      if (part >= 0) then
-        indices(part)(cursor(part)) = slot
-        cursor(part) += 1
-      slot += 1
-    }
-    indices.indices.map { part =>
-      UuidColumn.gather(c, indices(part), counts(part), counts(part))
-    }.toVector
+    indices.indices.map(part => gather(indices(part), counts(part))).toVector
 
   private def scatterSelected(
       column: Column,
