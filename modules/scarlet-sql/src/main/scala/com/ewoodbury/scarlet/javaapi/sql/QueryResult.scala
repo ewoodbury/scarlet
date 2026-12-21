@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import java.util.function.Consumer
 
 import com.ewoodbury.scarlet.api.ScarletEngine
-import com.ewoodbury.scarlet.javaapi.{Batch, Cursor, Row}
+import com.ewoodbury.scarlet.core.{ScarletFailure, WideFields}
+import com.ewoodbury.scarlet.javaapi.{Batch, Cursor, Records, Row}
 import com.ewoodbury.scarlet.sql.QueryResult as ScalaResult
 
 /**
@@ -76,6 +77,22 @@ final class QueryResult private[javaapi] (
           .onClose(() => cursor.close())
       case ScalaResult.Value(_, _) =>
         throw new IllegalStateException("this result is a scalar; stream() needs a row result")
+
+  /**
+   * Executes the row result and builds one record of `recordClass` per row. Columns match record
+   * component names, in any order. A missing name, a wrong kind, or a null in a primitive
+   * component throws and names the field. A scalar result is refused.
+   */
+  def as[R](recordClass: Class[R]): java.util.List[R] =
+    result match
+      case ScalaResult.Value(_, _) =>
+        throw ScarletFailure.user("this result is a scalar; as needs a row result")
+      case ScalaResult.Rows(rows) =>
+        val fields = WideFields
+          .known(rows.plan)
+          .getOrElse(throw ScarletFailure.user("the result schema is not known"))
+        val collected = engine.fold(rows.collect())(bound => bound.collect(rows))
+        Records.read(recordClass, fields, collected)
 
 private final class RowSpliterator(cursor: Cursor) extends Spliterator[Row]:
 

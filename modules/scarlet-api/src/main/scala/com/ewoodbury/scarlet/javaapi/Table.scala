@@ -36,6 +36,14 @@ object Table:
     new Table(TableSources.dataset(source), source.columns().fields)
 
   /**
+   * A table whose columns are the components of `recordClass`, in declaration order. `rows` is
+   * read immediately. A boxed component may be null; a primitive null, a non-record class, or an
+   * unmapped component type is refused and the message names the field.
+   */
+  def fromRecords[R](recordClass: Class[R], rows: java.lang.Iterable[R]): Table =
+    Records.fromRecords(recordClass, rows)
+
+  /**
    * Collects named columns and builds the table. Each column keeps the order it was added; names
    * must be unique. Building runs nothing: the table is a plan until an action executes it.
    */
