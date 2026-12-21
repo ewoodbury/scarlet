@@ -161,6 +161,8 @@ jobs:
       # Publish the umbrella locally, then compile and run a throwaway consumer outside
       # com.ewoodbury.scarlet whose only dependency is the umbrella artifact. It runs the
       # README Purchases example and one SQL group-by; a non-zero exit fails the job.
+      # The consumer stays on 3.10.1 on purpose: the artifact was just published from the
+      # 3.9 LTS floor, and a 3.10 compiler must be able to read that TASTy.
       - name: Umbrella publishLocal consumer smoke
         run: |
           sbt -J-Xmx4g -batch publishLocal
@@ -169,6 +171,7 @@ jobs:
           mkdir -p "$consumer/project" "$consumer/src/main/scala/com/example/app"
           printf 'sbt.version=1.10.11\n' > "$consumer/project/build.properties"
           cat > "$consumer/build.sbt" <<'CONSUMER_SBT'
+          // Intentional: Scala 3.10 reads the 3.9 LTS TASTy this job just published.
           ThisBuild / scalaVersion := "3.10.1"
           ThisBuild / version := "0.1.0-check"
           libraryDependencies += "com.ewoodbury" %% "scarlet" % "0.1.0-SNAPSHOT"
@@ -224,3 +227,46 @@ jobs:
           CONSUMER_SCALA
           cd "$consumer"
           sbt -batch run
+
+  # Compile-only. Primary gates stay on the 3.9 LTS floor in build.sbt. scarlet-bench is
+  # not aggregated, so name it. This does not replace lint, gates, gates-jdk17, bench, or perf.
+  forward-3-10:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Cache coursier and sbt
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.sbt
+            ~/.ivy2/cache
+          key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-${{ runner.os }}-
+
+      - name: Cache compiled classes
+        uses: actions/cache@v6
+        with:
+          path: |
+            **/target
+            project/target
+            project/project/target
+          key: sbt-forward-310-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-forward-310-classes-${{ runner.os }}-
+
+      # The bang forces 3.10.1. Without it, an unlisted version falls back to the 3.9.0
+      # floor and this job would pass without compiling 3.10.
+      - name: Compile on Scala 3.10.1
+        run: |
+          sbt -J-Xmx4g -batch "++3.10.1!; Test/compile; scarlet-bench/Test/compile"

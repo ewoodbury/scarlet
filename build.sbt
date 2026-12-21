@@ -1,5 +1,10 @@
 ThisBuild / organization := "com.ewoodbury"
-ThisBuild / scalaVersion := "3.10.1"
+// Latest stable Scala 3.9 LTS on Maven Central (3.9.1 is only an RC).
+// A 3.10 compiler can read this TASTy; a 3.9 compiler cannot read 3.10 TASTy.
+ThisBuild / scalaVersion := "3.9.0"
+// 3.10.1 is not a published floor. It is listed so `++3.10.1` is a real switch.
+// Without this, sbt falls back to 3.9.0 and the forward check compiles nothing new.
+ThisBuild / crossScalaVersions := Seq("3.9.0", "3.10.1")
 ThisBuild / version := "0.1.0-SNAPSHOT"
 ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / description := "A single-node, typed, columnar data processing engine for Scala 3."
@@ -79,7 +84,8 @@ lazy val commonSettings = Seq(
     // E029: a new enum case without a match arm is a compile error, not a runtime MatchError.
     "-Wconf:name=PatternMatchExhaustivity:e",
     // Real compiler warnings, not wartremover: deprecations, feature/unchecked, unreachable cases,
-    // unused params/imports, catching Throwable, value discard / non-unit statements, unset vars.
+    // unused params/imports, value discard / non-unit statements, unset vars.
+    // Catching Throwable (E235) is version-specific; see the split below.
     "-Wconf:cat=deprecation:e",
     "-Wconf:cat=feature:e",
     "-Wconf:cat=unchecked:e",
@@ -88,9 +94,22 @@ lazy val commonSettings = Seq(
     "-Wconf:id=E175:e",
     "-Wconf:id=E176:e",
     "-Wconf:id=E198:e",
-    "-Wconf:id=E235:e",
+    // E235 is not a Scala 3.9 message id. Leaving id=E235 in this list makes 3.9
+    // reject the whole -Wconf configuration. The 3.10 filter is added below.
     "-Wconf:msg=unset local variable:e",
   ),
+  // E235 is the Scala 3.10 "catching Throwable" warning. Site @nowarn("id=E235")
+  // annotations keep the intentional catches (close files on OOM, capture a worker
+  // failure) and a new unsuppressed site still fails. Scala 3.9 does not emit E235,
+  // so those annotations warn "Unknown error message number"; silence only that.
+  scalacOptions ++= {
+    val minor = CrossVersion.partialVersion(scalaVersion.value) match {
+      case Some((3, n)) => n
+      case _            => 0L
+    }
+    if (minor >= 10) Seq("-Wconf:id=E235:e")
+    else Seq("-Wconf:msg=Unknown error message number:s")
+  },
   // Main library code enforces no discarded values or non-unit statements; Test omits these
   // because ScalaTest assertions return Assertion rather than Unit.
   Compile / scalacOptions ++= List(
@@ -233,8 +252,9 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     publish / skip := true,
     commonSettings,
     // Scala 3.10.1 reports this used import as unused (a known CheckUnused false positive for
-    // named-argument uses); removing it breaks the compile. Silenced for unused imports in this
-    // file only; the last matching -Wconf wins, so this follows the E198 error rule.
+    // named-argument uses). The suppression stays so that report cannot fail -Werror on the
+    // 3.10.1 forward check. Silenced for unused imports in this file only; the last matching
+    // -Wconf wins, so this follows the E198 error rule.
     scalacOptions += "-Wconf:src=.*TestPhysicalPlan\\.scala&msg=unused import:s",
     libraryDependencies ++= Seq(
       scalatest % Test,
