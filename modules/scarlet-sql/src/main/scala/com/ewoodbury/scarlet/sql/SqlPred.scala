@@ -251,9 +251,10 @@ private object SqlPred:
     rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
-   * A string beside a string column stays text, including a date-shaped literal. A date,
-   * timestamp, or time literal beside a temporal column stays in that kind. Any other string keeps
-   * the date literal path, so a non-date still names its node.
+   * A string beside a string column stays text, including a date-shaped literal. A canonical uuid
+   * string beside a uuid column is a [[ColumnLiteral.Uuid]]. A date, timestamp, or time literal
+   * beside a temporal column stays in that kind. Any other string keeps the date literal path, so
+   * a non-date still names its node.
    */
   private def compareSide(
       expr: Expression,
@@ -266,7 +267,9 @@ private object SqlPred:
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
       case _ =>
-        typedFloat32(expr, peer, frame).orElse(typedTemporal(expr, peer, frame)) match
+        typedFloat32(expr, peer, frame)
+          .orElse(typedUuid(expr, peer, frame))
+          .orElse(typedTemporal(expr, peer, frame)) match
           case Some(literal) => frame.bind(ColumnExpr.Lit(literal))
           case None => SqlExpr.side(expr, frame)
 
@@ -279,6 +282,23 @@ private object SqlPred:
     SqlConvert.plainColumn(peer, frame) match
       case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float32 =>
         SqlExpr.typedLiteral(expr, ColumnKind.Float32).filter(_.kind == ColumnKind.Float32)
+      case _ => None
+
+  /**
+   * A canonical uuid string beside a uuid column stays in Uuid; a malformed one names its text.
+   */
+  private def typedUuid(
+      expr: Expression,
+      peer: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[ColumnLiteral] =
+    SqlConvert.plainColumn(peer, frame) match
+      case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Uuid =>
+        SqlConvert.unwrap(expr) match
+          case value: StringValue =>
+            if value.getValue == null then SqlConvert.unsupported(value)
+            else SqlExpr.typedLiteral(value, ColumnKind.Uuid)
+          case _ => None
       case _ => None
 
   /**

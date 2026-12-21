@@ -480,8 +480,8 @@ private[columnar] object SpillLayout:
 
   val MagicText: String = "SCRSPILL"
 
-  /** Writer version. Readers also accept versions 2 through 4. */
-  val Version: Int = 5
+  /** Writer version. Readers also accept versions 2 through 5. */
+  val Version: Int = 6
 
   /** Float and bool tags exist from this version on. */
   val FloatVersion: Int = 3
@@ -491,6 +491,9 @@ private[columnar] object SpillLayout:
 
   /** Date, timestamp, and time tags exist from this version on. */
   val TemporalVersion: Int = 5
+
+  /** Binary and uuid tags exist from this version on. */
+  val BinaryVersion: Int = 6
 
   val Int32Tag: Int = 1
   val Int64Tag: Int = 2
@@ -513,6 +516,18 @@ private[columnar] object SpillLayout:
 
   /** A time tag, present since version 5. The payload is long microseconds since midnight. */
   val TimeTag: Int = 11
+
+  /**
+   * A binary tag, present since version 6. The payload is validity, `length + 1` little-endian
+   * offsets, and the raw bytes up to the last offset.
+   */
+  val BinaryTag: Int = 12
+
+  /**
+   * A uuid tag, present since version 6. The payload is validity, then `length` most-significant
+   * longs, then `length` least-significant longs.
+   */
+  val UuidTag: Int = 13
 
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
@@ -540,11 +555,13 @@ private[columnar] object SpillLayout:
     case LogicalType.Date => DateTag
     case LogicalType.Timestamp => TimestampTag
     case LogicalType.Time => TimeTag
+    case LogicalType.Binary => BinaryTag
+    case LogicalType.Uuid => UuidTag
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag
-   * needs version 4. Date, timestamp, and time tags need version 5, so an older file that carries
-   * one is refused here.
+   * needs version 4. Date, timestamp, and time tags need version 5. Binary and uuid tags need
+   * version 6, so an older file that carries one is refused here.
    */
   def logicalType(tag: Int, version: Int): LogicalType =
     if (version >= DecimalVersion && (tag & 0xff) == DecimalTag) then
@@ -563,10 +580,13 @@ private[columnar] object SpillLayout:
         case DateTag if version >= TemporalVersion => LogicalType.Date
         case TimestampTag if version >= TemporalVersion => LogicalType.Timestamp
         case TimeTag if version >= TemporalVersion => LogicalType.Time
+        case BinaryTag if version >= BinaryVersion => LogicalType.Binary
+        case UuidTag if version >= BinaryVersion => LogicalType.Uuid
         case other => throw new IllegalArgumentException(s"unknown spill column tag $other")
 
   def accepts(version: Int): Boolean =
-    version == 2 || version == FloatVersion || version == DecimalVersion || version == Version
+    version == 2 || version == FloatVersion || version == DecimalVersion ||
+      version == TemporalVersion || version == Version
 
 private[columnar] object SpillCodec:
 
@@ -672,6 +692,14 @@ private[columnar] object SpillCodec:
       case times: TimeColumn =>
         writeValidity(channel, crc, times.validity, times.length) +
           writeLongs(channel, crc, times.values, times.length)
+      case binary: BinaryColumn =>
+        writeValidity(channel, crc, binary.validity, binary.length) +
+          writeInts(channel, crc, binary.offsets, binary.length + 1) +
+          writeBytes(channel, crc, binary.bytes, binary.offsets(binary.length))
+      case uuid: UuidColumn =>
+        writeValidity(channel, crc, uuid.validity, uuid.length) +
+          writeLongs(channel, crc, uuid.msbs, uuid.length) +
+          writeLongs(channel, crc, uuid.lssbs, uuid.length)
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
@@ -1048,6 +1076,12 @@ private[columnar] object SpillCodec:
         TimestampColumn.of(readLongs(cursor, rows), validity, rows)
       case SpillLayout.TimeTag =>
         TimeColumn.of(readLongs(cursor, rows), validity, rows)
+      case SpillLayout.BinaryTag =>
+        val offsets = readOffsets(cursor, rows)
+        val bytes = cursor.getBytes(offsets(rows))
+        BinaryColumn.of(offsets, bytes, validity, rows)
+      case SpillLayout.UuidTag =>
+        UuidColumn.of(readLongs(cursor, rows), readLongs(cursor, rows), validity, rows)
       case tag if (tag & 0xff) == SpillLayout.DecimalTag =>
         SpillLayout.logicalType(tag, SpillLayout.Version) match
           case LogicalType.Decimal(precision, scale) =>
@@ -1090,6 +1124,21 @@ private[columnar] object SpillCodec:
     val values = new Array[Int](rows)
     (0 until rows).foreach(row => values(row) = cursor.getInt)
     values
+
+  // The offset validation walks the array by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def readOffsets(cursor: Cursor, rows: Int): Array[Int] =
+    val offsets = readInts(cursor, rows + 1)
+    require(offsets(0) == 0, "spill binary offsets must start at zero")
+    var row = 1
+    var previous = 0
+    while (row <= rows) {
+      require(offsets(row) >= previous, "spill binary offsets must not decrease")
+      previous = offsets(row)
+      row += 1
+    }
+    require(cursor.remaining >= previous, "truncated spill binary column")
+    offsets
 
   private def readLongs(cursor: Cursor, rows: Int): Array[Long] =
     val values = new Array[Long](rows)

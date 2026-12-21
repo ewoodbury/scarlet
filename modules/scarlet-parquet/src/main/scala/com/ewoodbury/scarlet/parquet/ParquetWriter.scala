@@ -8,7 +8,7 @@ import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
+import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, WideRow}
 
 /**
  * The Parquet writer: it collects the rows in partition order and writes an uncompressed,
@@ -23,7 +23,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideRow}
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
  * above it, the unscaled long the wide representation stores; precision above 18 is refused for
  * the same reason. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros
- * annotated TIMESTAMP_MICROS. Time columns are refused by name in this stage.
+ * annotated TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns bare
+ * FIXED_LEN_BYTE_ARRAY(16) values without annotations (the first eight big-endian bytes are the
+ * msb and the last eight the lsb). Time columns are refused by name in this stage.
  */
 object ParquetWriter:
 
@@ -144,6 +146,22 @@ object ParquetWriter:
         maxBytes = bounds._2
       case ColumnKind.Time =>
         throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
+      case ColumnKind.Binary =>
+        val values = gather(where, "Binary", groupRows, column, levels, binaryPick)
+        val raw = values.map(_.toArray)
+        PlainCodecs.byteArray(valueOut, raw)
+        val bounds = bytesBounds(raw)
+        minBytes = bounds._1
+        maxBytes = bounds._2
+      case ColumnKind.Uuid =>
+        val values = gather(where, "Uuid", groupRows, column, levels, uuidPick)
+        values.foreach { (msb, lsb) =>
+          PlainCodecs.fixed(valueOut, msb, 8)
+          PlainCodecs.fixed(valueOut, lsb, 8)
+        }
+        val bounds = bytesBounds(values.map(uuidBytes))
+        minBytes = bounds._1
+        maxBytes = bounds._2
       case ColumnKind.Decimal(precision, _) =>
         val values =
           gather(where, s"Decimal($precision)", groupRows, column, levels, decimalPick(precision))
@@ -246,6 +264,10 @@ object ParquetWriter:
             element.intField(6, ParquetFormat.ConvertedDate.toLong)
           case ColumnKind.Timestamp =>
             element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
+          case ColumnKind.Uuid =>
+            // A uuid leaf is bare FIXED(16) with no annotation: the first eight bytes are the
+            // most-significant long, the last eight the least-significant, both big-endian.
+            element.intField(2, 16)
           case _ => ()
       }
     }
@@ -321,6 +343,14 @@ object ParquetWriter:
     case Cell.Utf8(value) => Some(value)
     case _ => None
 
+  private def binaryPick(cell: Cell): Option[BinaryBytes] = cell match
+    case Cell.Binary(value) => Some(value)
+    case _ => None
+
+  private def uuidPick(cell: Cell): Option[(Long, Long)] = cell match
+    case Cell.Uuid(msb, lsb) => Some((msb, lsb))
+    case _ => None
+
   private def decimalPick(precision: Int): Cell => Option[Long] = cell =>
     cell match
       case Cell.Decimal(found, _, value) if found == precision => Some(value)
@@ -376,13 +406,27 @@ object ParquetWriter:
     if values.isEmpty then (None, None)
     else
       val encoded = values.map(_.getBytes(StandardCharsets.UTF_8))
-      var min = encoded(0)
-      var max = encoded(0)
-      encoded.foreach { bytes =>
+      bytesBounds(encoded)
+
+  /** Raw byte bounds compare unsigned, the way the format orders byte arrays. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def bytesBounds(values: Array[Array[Byte]]): (Option[Array[Byte]], Option[Array[Byte]]) =
+    if values.isEmpty then (None, None)
+    else
+      var min = values(0)
+      var max = values(0)
+      values.foreach { bytes =>
         if compareBytes(bytes, min) < 0 then min = bytes
         if compareBytes(bytes, max) > 0 then max = bytes
       }
       (Some(min), Some(max))
+
+  /** The FIXED(16) form of a uuid: the most-significant long, then the least-significant. */
+  private def uuidBytes(uuid: (Long, Long)): Array[Byte] =
+    val out = ByteArrayOutputStream()
+    PlainCodecs.fixed(out, uuid._1, 8)
+    PlainCodecs.fixed(out, uuid._2, 8)
+    out.toByteArray
 
   /** One forward pass with running comparison state; the `var`s are the scan itself. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -405,6 +449,8 @@ object ParquetWriter:
     case ColumnKind.Decimal(precision, _) => ParquetFormat.decimalPhysical(precision)
     case ColumnKind.Date => ParquetFormat.TypeInt32
     case ColumnKind.Timestamp => ParquetFormat.TypeInt64
+    case ColumnKind.Binary => ParquetFormat.TypeByteArray
+    case ColumnKind.Uuid => ParquetFormat.TypeFixed
     case ColumnKind.Time =>
       throw new IllegalArgumentException("a TIME column has no Parquet physical type")
 
@@ -425,6 +471,8 @@ object ParquetWriter:
       case (ColumnKind.Decimal(_, _), Cell.Null) => ()
       case (ColumnKind.Date, Cell.Date(_) | Cell.Null) => ()
       case (ColumnKind.Timestamp, Cell.Timestamp(_) | Cell.Null) => ()
+      case (ColumnKind.Binary, Cell.Binary(_) | Cell.Null) => ()
+      case (ColumnKind.Uuid, Cell.Uuid(_, _) | Cell.Null) => ()
       case (ColumnKind.Time, _) =>
         throw new IllegalArgumentException(
           s"column '${field.name}' is a TIME, which this writer does not map",

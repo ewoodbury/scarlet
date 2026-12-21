@@ -624,6 +624,52 @@ private[scarlet] object HashExchange:
         )
       case time: TimeColumn =>
         scatterValues(time.values, time.validity, dest, counts, dest.length, s => s)(TimeColumn.of)
+      case binary: BinaryColumn => scatterBinary(binary, dest, counts)
+      case uuid: UuidColumn => scatterUuid(uuid, dest, counts)
+
+  /* The scatter fills one index array per part by slot; a while loop avoids an iterator
+   * allocation. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def scatterBinary(
+      c: BinaryColumn,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    val indices = counts.map(count => new Array[Int](count))
+    val cursor = new Array[Int](counts.length)
+    var slot = 0
+    while (slot < dest.length) {
+      val part = dest(slot)
+      if (part >= 0) then
+        indices(part)(cursor(part)) = slot
+        cursor(part) += 1
+      slot += 1
+    }
+    indices.indices.map { part =>
+      BinaryColumn.gather(c, indices(part), counts(part), counts(part))
+    }.toVector
+
+  /* The scatter fills one index array per part by slot; a while loop avoids an iterator
+   * allocation. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def scatterUuid(
+      c: UuidColumn,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    val indices = counts.map(count => new Array[Int](count))
+    val cursor = new Array[Int](counts.length)
+    var slot = 0
+    while (slot < dest.length) {
+      val part = dest(slot)
+      if (part >= 0) then
+        indices(part)(cursor(part)) = slot
+        cursor(part) += 1
+      slot += 1
+    }
+    indices.indices.map { part =>
+      UuidColumn.gather(c, indices(part), counts(part), counts(part))
+    }.toVector
 
   private def scatterSelected(
       column: Column,

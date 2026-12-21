@@ -4,7 +4,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput}
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -71,6 +71,50 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
         column.kind() shouldBe "Time"
         column.name() shouldBe "t"
         column.present().toVector shouldBe Vector(true, false)
+      finally cursor.close()
+    finally engine.close()
+  }
+
+  test("exposes binary bytes and uuid values in rows and cursor kinds") {
+    ExecutionModuleSupport.initialize()
+    val bytes = BinaryBytes(Array[Byte](1, 2, 3))
+    val uuid = java.util.UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val fields = Vector(
+      ColumnField("id", ColumnKind.Int32),
+      ColumnField("b", ColumnKind.Binary),
+      ColumnField("u", ColumnKind.Uuid),
+    )
+    val table = new JavaTable(
+      DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 2)),
+          WideInput.nullableBinaries("b", Array(bytes, BinaryBytes.empty), Array(true, false)),
+          WideInput.nullableUuids(
+            "u",
+            Array(uuid.getMostSignificantBits, 0L),
+            Array(uuid.getLeastSignificantBits, 0L),
+            Array(true, false),
+          ),
+        ),
+        1,
+      ),
+      fields,
+    )
+    val engine = JavaEngine.create()
+    try
+      val rows = engine.collect(table)
+      rows.length shouldBe 2
+      java.util.Arrays.deepToString(rows(0).values()) shouldBe
+        "[1, [1, 2, 3], 123e4567-e89b-12d3-a456-426614174000]"
+      rows(0).values()(2) shouldBe uuid
+      java.util.Arrays.deepToString(rows(1).values()) shouldBe "[2, null, null]"
+      val cursor = engine.openCursor(table)
+      try
+        val batch = cursor.next()
+        batch.column("b").kind() shouldBe "Binary"
+        batch.column("u").kind() shouldBe "Uuid"
+        batch.column("b").present().toVector shouldBe Vector(true, false)
+        batch.column("u").present().toVector shouldBe Vector(true, false)
       finally cursor.close()
     finally engine.close()
   }

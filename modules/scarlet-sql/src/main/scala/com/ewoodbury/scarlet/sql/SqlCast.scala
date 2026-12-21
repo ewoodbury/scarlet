@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import java.util.Locale
 
-import net.sf.jsqlparser.expression.CastExpression
+import net.sf.jsqlparser.expression.{CastExpression, StringValue}
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
@@ -21,9 +21,10 @@ import com.ewoodbury.scarlet.core.*
  * directions. A date, timestamp, or time literal still folds in [[SqlDate]]. `CAST` to an unsized
  * varchar (`text`, `string`) runs for int, long, bool, string, date, timestamp, and time: digits,
  * `true`/`false`, identity, the I/O text forms, and null stays null. Float and decimal to varchar
- * stay refused, because DuckDB prints them differently. A sized varchar, boolean, or a conversion
- * the kernel does not run names the node. A `decimal` target must name precision and scale, at
- * most 18 digits.
+ * stay refused, because DuckDB prints them differently. `BINARY`, `BYTEA`, and `UUID` targets are
+ * the identity for a column of that kind only: a string literal or another kind is refused, and no
+ * cast from text to binary or uuid runs. A sized varchar, boolean, or a conversion the kernel does
+ * not run names the node. A `decimal` target must name precision and scale, at most 18 digits.
  */
 private[sql] object SqlCast:
 
@@ -38,6 +39,11 @@ private[sql] object SqlCast:
     val inner = cast.getLeftExpression
     if inner == null then SqlConvert.unsupported(cast)
     val to = kindOf(cast.getColDataType).getOrElse(SqlConvert.unsupported(cast))
+    val literalText = SqlConvert.unwrap(inner) match
+      case _: StringValue => true
+      case _ => false
+    if (to == ColumnKind.Binary || to == ColumnKind.Uuid) && literalText then
+      SqlConvert.unsupported(cast)
     val (placed, ordinal) =
       if to == ColumnKind.Utf8 then
         if SqlString.isNull(inner) then SqlString.nullText(frame)
@@ -61,6 +67,8 @@ private[sql] object SqlCast:
         case "date" => Some(ColumnKind.Date)
         case "timestamp" | "timestamp without time zone" => Some(ColumnKind.Timestamp)
         case "time" | "time without time zone" => Some(ColumnKind.Time)
+        case "binary" | "bytea" if !sized => Some(ColumnKind.Binary)
+        case "uuid" if !sized => Some(ColumnKind.Uuid)
         case DecimalName(_, precision, scale) if precision != null =>
           decimalKind(precision, Option(scale).getOrElse("0"))
         case _ => None
@@ -94,4 +102,6 @@ private[sql] object SqlCast:
     case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
     case (ColumnKind.Time, ColumnKind.Time) => true
     case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => true
+    case (ColumnKind.Binary, ColumnKind.Binary) => true
+    case (ColumnKind.Uuid, ColumnKind.Uuid) => true
     case _ => false

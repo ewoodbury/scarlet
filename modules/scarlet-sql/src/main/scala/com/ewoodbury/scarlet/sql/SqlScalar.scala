@@ -119,6 +119,8 @@ private[sql] object SqlScalar:
     case ColumnKind.Date => ColumnLiteral.Date(0)
     case ColumnKind.Timestamp => ColumnLiteral.Timestamp(0L)
     case ColumnKind.Time => ColumnLiteral.Time(0L)
+    case ColumnKind.Binary => ColumnLiteral.Binary(BinaryBytes.empty)
+    case ColumnKind.Uuid => ColumnLiteral.Uuid(0L, 0L)
 
   private def native(row: WideRow): ColumnLiteral = row.cells match
     case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
@@ -132,6 +134,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Date(value)) => ColumnLiteral.Date(value)
     case Vector(Cell.Timestamp(value)) => ColumnLiteral.Timestamp(value)
     case Vector(Cell.Time(value)) => ColumnLiteral.Time(value)
+    case Vector(Cell.Binary(value)) => ColumnLiteral.Binary(value)
+    case Vector(Cell.Uuid(msb, lsb)) => ColumnLiteral.Uuid(msb, lsb)
     case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
 
   private def tooMany(): Nothing =
@@ -148,6 +152,8 @@ private[sql] object SqlScalar:
     case Vector(Cell.Date(value)) => Found.Kept(ColumnLiteral.Date(value))
     case Vector(Cell.Timestamp(value)) => Found.Kept(ColumnLiteral.Timestamp(value))
     case Vector(Cell.Time(value)) => Found.Kept(ColumnLiteral.Time(value))
+    case Vector(Cell.Binary(value)) => Found.Kept(ColumnLiteral.Binary(value))
+    case Vector(Cell.Uuid(msb, lsb)) => Found.Kept(ColumnLiteral.Uuid(msb, lsb))
     case Vector(Cell.Int32(value)) => Found.Kept(SqlExpr.literalFor(value.toLong, kind))
     case Vector(Cell.Int64(value)) => Found.Kept(SqlExpr.literalFor(value, kind))
     case _ => throw ScarletFailure.classified("a scalar subquery must be one column")

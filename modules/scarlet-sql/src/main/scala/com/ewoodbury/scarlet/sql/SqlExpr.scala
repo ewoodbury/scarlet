@@ -243,6 +243,16 @@ private object SqlExpr:
       case value: StringValue =>
         kind match
           case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(value.getValue))
+          case ColumnKind.Uuid =>
+            val text = value.getValue
+            if text == null then SqlConvert.unsupported(value)
+            else
+              try
+                val (msb, lsb) = UuidRule.parse(text)
+                Some(ColumnLiteral.Uuid(msb, lsb))
+              catch
+                case error: IllegalArgumentException =>
+                  throw ScarletFailure.classified(error.getMessage, error)
           case _ => SqlDate.literal(value, kind)
       case other => SqlDate.literal(other, kind)
 

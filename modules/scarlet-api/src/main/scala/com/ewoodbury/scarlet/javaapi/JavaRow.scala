@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.core.{Cell, WideRow}
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
  * Java type — `Integer` (Int32 and Date, days since 1970-01-01), `Long` (Int64, Timestamp
  * microseconds since 1970-01-01T00:00:00, Time microseconds since midnight, and Decimal unscaled),
- * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), and `null` for a null
- * cell.
+ * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
+ * `java.util.UUID` (Uuid), and `null` for a null cell.
  */
 final class JavaRow private[javaapi] (row: WideRow):
 
@@ -42,4 +42,6 @@ final class JavaRow private[javaapi] (row: WideRow):
       case Cell.Date(days) => Integer.valueOf(days)
       case Cell.Timestamp(micros) => java.lang.Long.valueOf(micros)
       case Cell.Time(micros) => java.lang.Long.valueOf(micros)
+      case Cell.Binary(value) => value.toArray
+      case Cell.Uuid(msb, lsb) => java.util.UUID(msb, lsb)
       case Cell.Null => null

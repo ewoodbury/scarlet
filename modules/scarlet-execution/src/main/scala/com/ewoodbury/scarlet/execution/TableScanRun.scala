@@ -180,6 +180,9 @@ private[execution] object TableScanRun:
           case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(row))
           case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(row))
           case ColumnKind.Time => Cell.Time(batch.times(ordinal)(row))
+          case ColumnKind.Binary => Cell.Binary(batch.binaries(ordinal)(row))
+          case ColumnKind.Uuid =>
+            Cell.Uuid(batch.uuidMsbs(ordinal)(row), batch.uuidLssbs(ordinal)(row))
     }
 
   private def emptyTable(schema: Vector[ColumnField]): WideColumns =

@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.Arrays
+
 import com.ewoodbury.scarlet.core.{DateRule, DecimalRules}
 
 /**
@@ -550,3 +552,150 @@ private[scarlet] object TimeColumn:
       row += 1
     }
     new TimeColumn(values, validity, length)
+
+/**
+ * One run of bytes per row in an offsets and bytes layout: row `row` spans `bytes` from
+ * `offsets(row)` up to `offsets(row + 1)`. `offsets` has `length + 1` entries and never decreases.
+ * A null slot is not a value; its two offsets are equal. There is no absence bitmap.
+ */
+private[scarlet] final class BinaryColumn private (
+    val offsets: Array[Int],
+    val bytes: Array[Byte],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Binary
+
+  /** A fresh copy of the bytes of row `row`. Bounds match [[isValid]]. */
+  def value(row: Int): Array[Byte] =
+    require(row >= 0 && row < length, s"row $row outside column length $length")
+    Arrays.copyOfRange(bytes, offsets(row), offsets(row + 1))
+
+private[scarlet] object BinaryColumn:
+
+  /**
+   * Retains `offsets` and `bytes`. The offsets must never decrease and the last must fit `bytes`.
+   */
+  def of(offsets: Array[Int], bytes: Array[Byte], validity: Validity, length: Int): BinaryColumn =
+    require(length >= 0, s"length must be >= 0, got $length")
+    require(
+      offsets.length == length + 1,
+      s"offsets capacity ${offsets.length} must be length + 1",
+    )
+    require(
+      validity.capacity >= length,
+      s"validity capacity ${validity.capacity} is shorter than length $length",
+    )
+    require(
+      bytes.length >= offsets(length),
+      s"bytes length ${bytes.length} is shorter than the last offset ${offsets(length)}",
+    )
+    new BinaryColumn(offsets, bytes, validity, length)
+
+  /** One contiguous range. `start` is a row of `column` and `length` is the copied live count. */
+  // The slice walks offsets by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def slice(column: BinaryColumn, start: Int, length: Int): BinaryColumn =
+    val base = column.offsets(start)
+    val offsets = new Array[Int](length + 1)
+    var row = 0
+    while (row <= length) {
+      offsets(row) = column.offsets(start + row) - base
+      row += 1
+    }
+    val bytes = Arrays.copyOfRange(column.bytes, base, column.offsets(start + length))
+    of(
+      offsets,
+      bytes,
+      Validity.pack(length, index => column.validity.isValid(start + index)),
+      length,
+    )
+
+  /**
+   * Rows `index(0 until count)` in that order. A null source row stays null. `capacity` is at
+   * least `count` and sizes the presence flags.
+   */
+  // The gather walks the index twice by slot; while loops avoid iterator allocations.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def gather(column: BinaryColumn, index: Array[Int], count: Int, capacity: Int): BinaryColumn =
+    val offsets = new Array[Int](count + 1)
+    val present = new Array[Boolean](capacity)
+    var slot = 0
+    var total = 0
+    while (slot < count) {
+      val row = index(slot)
+      if (column.isValid(row)) then
+        present(slot) = true
+        total += column.offsets(row + 1) - column.offsets(row)
+      slot += 1
+      offsets(slot) = total
+    }
+    val bytes = new Array[Byte](total)
+    var write = 0
+    slot = 0
+    while (slot < count) {
+      if (present(slot)) then
+        val row = index(slot)
+        val size = offsets(slot + 1) - offsets(slot)
+        System.arraycopy(column.bytes, column.offsets(row), bytes, write, size)
+        write += size
+      slot += 1
+    }
+    of(offsets, bytes, Validity.pack(capacity, row => present(row)), count)
+
+/**
+ * The two longs of a UUID per row: the most significant bits and the least significant bits. A
+ * null slot stores `0` and is not a value. There is no absence bitmap.
+ */
+private[scarlet] final class UuidColumn private (
+    val msbs: Array[Long],
+    val lssbs: Array[Long],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Uuid
+
+private[scarlet] object UuidColumn:
+
+  /** Retains `msbs` and `lssbs`; both must have the same capacity. */
+  def of(msbs: Array[Long], lssbs: Array[Long], validity: Validity, length: Int): UuidColumn =
+    Column.check(length, msbs.length, validity)
+    require(
+      msbs.length == lssbs.length,
+      s"lsb capacity ${lssbs.length} does not match msb capacity ${msbs.length}",
+    )
+    new UuidColumn(msbs, lssbs, validity, length)
+
+  /** One contiguous range. `start` is a row of `column` and `length` is the copied live count. */
+  def slice(column: UuidColumn, start: Int, length: Int): UuidColumn =
+    val msbs = new Array[Long](length)
+    val lssbs = new Array[Long](length)
+    System.arraycopy(column.msbs, start, msbs, 0, length)
+    System.arraycopy(column.lssbs, start, lssbs, 0, length)
+    of(
+      msbs,
+      lssbs,
+      Validity.pack(length, index => column.validity.isValid(start + index)),
+      length,
+    )
+
+  /**
+   * Rows `index(0 until count)` in that order. A null source row stays null. `capacity` is at
+   * least `count` and sizes the value arrays.
+   */
+  // The gather walks the index by slot; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def gather(column: UuidColumn, index: Array[Int], count: Int, capacity: Int): UuidColumn =
+    val msbs = new Array[Long](capacity)
+    val lssbs = new Array[Long](capacity)
+    val present = new Array[Boolean](capacity)
+    var slot = 0
+    while (slot < count) {
+      val row = index(slot)
+      if (column.isValid(row)) then
+        present(slot) = true
+        msbs(slot) = column.msbs(row)
+        lssbs(slot) = column.lssbs(row)
+      slot += 1
+    }
+    of(msbs, lssbs, Validity.pack(capacity, row => present(row)), count)

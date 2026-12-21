@@ -227,8 +227,14 @@ private object SqlConvert:
 
   private def countPresent(expr: Expression, frame: Frame): SqlResult.Value =
     val (placed, ordinal) = SqlExpr.side(expr, frame)
-    val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
-    val filtered = marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    val filtered = kindAt(placed, ordinal) match
+      case ColumnKind.Binary | ColumnKind.Uuid =>
+        val (flagged, absent) = placed.bind(ColumnExpr.IsNull(ordinal))
+        val (marked, present) = flagged.bind(ColumnExpr.Not(absent))
+        marked.filter(present, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case _ =>
+        val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
+        marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     SqlResult.Value(filtered.rows.count(), filtered.rows.plan)
 
   private def scalar(kind: Aggregate, incoming: Frame): SqlResult =
@@ -288,7 +294,7 @@ private object SqlConvert:
           value.toLong
         case ColumnKind.Int64 =>
           if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
-        case other => throw ScarletFailure.classified(s"min of $other is not supported")
+        case other => throw ScarletFailure.classified(s"$stem of $other is not supported")
 
   private def temporalKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true

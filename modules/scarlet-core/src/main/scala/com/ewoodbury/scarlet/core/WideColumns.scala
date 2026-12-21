@@ -127,6 +127,21 @@ object WideInput:
         WideInput.nullableTimestamps(field.name, fill(timestampCell, 0L), present)
       case ColumnKind.Time =>
         WideInput.nullableTimes(field.name, fill(timeCell, 0L), present)
+      case ColumnKind.Binary =>
+        WideInput.nullableBinaries(field.name, fill(binaryCell, BinaryBytes.empty), present)
+      case ColumnKind.Uuid =>
+        val msbs = new Array[Long](cells.length)
+        val lssbs = new Array[Long](cells.length)
+        cells.iterator.zipWithIndex.foreach { (cell, row) =>
+          cell match
+            case Cell.Uuid(msb, lsb) =>
+              present(row) = true
+              msbs(row) = msb
+              lssbs(row) = lsb
+            case Cell.Null => ()
+            case other => refuse(field, other)
+        }
+        WideInput.nullableUuids(field.name, msbs, lssbs, present)
 
   private def intCell(cell: Cell): Option[Int] = cell match
     case Cell.Int32(value) => Some(value)
@@ -166,6 +181,10 @@ object WideInput:
 
   private def timeCell(cell: Cell): Option[Long] = cell match
     case Cell.Time(micros) => Some(micros)
+    case _ => None
+
+  private def binaryCell(cell: Cell): Option[BinaryBytes] = cell match
+    case Cell.Binary(value) => Some(value)
     case _ => None
 
   private def refuse(field: ColumnField, cell: Cell): Nothing =
@@ -297,6 +316,43 @@ object WideInput:
       row += 1
     }
     new TimeInput(name, copied, bits)
+
+  /** Binary columns. Copies the value array; [[BinaryBytes]] values are immutable. */
+  def binaries(name: String, values: Array[BinaryBytes]): WideInput =
+    nullableBinaries(name, values, allPresent(values.length))
+
+  /**
+   * Nullable `Binary` column. A clear presence bit is null and stores the empty value. Copies the
+   * value array; the elements are immutable. The value array must not contain null.
+   */
+  /* A null element in the value array is a caller error; the check names it like the string
+   * contract. */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def nullableBinaries(
+      name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    require(values.forall(value => value != null), s"column $name stores null in the value array")
+    new BinaryInput(name, values.clone(), present.clone())
+
+  /** UUID columns as `(msb, lsb)` pairs. Copies both arrays. */
+  def uuids(name: String, msbs: Array[Long], lssbs: Array[Long]): WideInput =
+    nullableUuids(name, msbs, lssbs, allPresent(msbs.length))
+
+  /**
+   * Nullable `Uuid` column. A clear presence bit is null and stores `0`. Copies both arrays.
+   */
+  def nullableUuids(
+      name: String,
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, msbs.length, present.length)
+    require(msbs.length == lssbs.length, s"column $name msb and lsb lengths differ")
+    new UuidInput(name, msbs.clone(), lssbs.clone(), present.clone())
 
   /**
    * Owned dense `Int32` column. Takes `values` without copying. The caller must not modify
@@ -586,6 +642,25 @@ object WideInput:
     private[scarlet] def toColumn: WideColumn =
       new WideTime(ColumnField(name, ColumnKind.Time), values, present)
 
+  private final class BinaryInput(
+      val name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+  ) extends WideInput:
+    def length: Int = values.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideBinary(ColumnField(name, ColumnKind.Binary), values, present)
+
+  private final class UuidInput(
+      val name: String,
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+  ) extends WideInput:
+    def length: Int = msbs.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideUuid(ColumnField(name, ColumnKind.Uuid), msbs, lssbs, present)
+
   private final class DecimalInput(
       val name: String,
       precision: Int,
@@ -835,3 +910,65 @@ private[scarlet] final class WideTime private[scarlet] (
       index += 1
     }
     new WideTime(field, out, bits)
+
+/**
+ * An immutable run of bytes per row. A clear presence bit is null; the stored value of a null row
+ * is the empty value and never read.
+ */
+private[scarlet] final class WideBinary private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val values: Array[BinaryBytes],
+    private[scarlet] val present: Array[Boolean],
+) extends WideColumn:
+  def length: Int = values.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell = if (present(row)) then Cell.Binary(values(row)) else Cell.Null
+  def renamed(name: String): WideColumn =
+    new WideBinary(field.copy(name = name), values, present)
+
+  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val out = new Array[BinaryBytes](count)
+    val bits = new Array[Boolean](count)
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      bits(index) = present(row)
+      out(index) = if (present(row)) then values(row) else BinaryBytes.empty
+      index += 1
+    }
+    new WideBinary(field, out, bits)
+
+/**
+ * The two longs of a UUID per row. A clear presence bit is null and stores `0`.
+ */
+private[scarlet] final class WideUuid private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val msbs: Array[Long],
+    private[scarlet] val lssbs: Array[Long],
+    private[scarlet] val present: Array[Boolean],
+) extends WideColumn:
+  def length: Int = msbs.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell =
+    if (present(row)) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
+  def renamed(name: String): WideColumn =
+    new WideUuid(field.copy(name = name), msbs, lssbs, present)
+
+  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val outMsb = new Array[Long](count)
+    val outLsb = new Array[Long](count)
+    val bits = new Array[Boolean](count)
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      bits(index) = present(row)
+      if (present(row)) then
+        outMsb(index) = msbs(row)
+        outLsb(index) = lssbs(row)
+      index += 1
+    }
+    new WideUuid(field, outMsb, outLsb, bits)

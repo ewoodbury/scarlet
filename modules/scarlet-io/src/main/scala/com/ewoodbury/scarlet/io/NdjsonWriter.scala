@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideRow}
+import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
 
 /**
  * Streaming NDJSON writer: the collection is collected in partition order and written one JSON
@@ -69,6 +69,8 @@ object NdjsonWriter:
         )
       case Cell.Time(micros) =>
         TextCodec.jsonString(temporalText("Time", row, column)(TemporalCodec.timeText(micros)))
+      case Cell.Binary(value) => TextCodec.jsonString(BinaryCodec.encode(value))
+      case Cell.Uuid(msb, lsb) => TextCodec.jsonString(UuidRule.format(msb, lsb))
 
   private def temporalText(kind: String, row: Int, column: Int)(text: => String): String =
     try text

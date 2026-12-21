@@ -246,7 +246,7 @@ private[scarlet] object StringHashCount:
       case LogicalType.Utf8Dict => ()
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Float32 |
           LogicalType.Bool | LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp |
-          LogicalType.Time =>
+          LogicalType.Time | LogicalType.Binary | LogicalType.Uuid =>
         throw new ColumnarFallback(
           s"countByKey expects a Utf8Dict key column, found $keyType",
         )

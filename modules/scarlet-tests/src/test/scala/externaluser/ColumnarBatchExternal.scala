@@ -249,6 +249,17 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
             Array.tabulate[Cell](batch.length) { row =>
               if present(row) then Cell.Time(values(row)) else Cell.Null
             }
+          case ColumnKind.Binary =>
+            val values = batch.binaries(ordinal)
+            Array.tabulate[Cell](batch.length) { row =>
+              if present(row) then Cell.Binary(values(row)) else Cell.Null
+            }
+          case ColumnKind.Uuid =>
+            val msbs = batch.uuidMsbs(ordinal)
+            val lssbs = batch.uuidLssbs(ordinal)
+            Array.tabulate[Cell](batch.length) { row =>
+              if present(row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
+            }
       }.toArray
       Vector.tabulate(batch.length) { row =>
         WideRow(batch.fields, columns.iterator.map(column => column(row)).toVector)

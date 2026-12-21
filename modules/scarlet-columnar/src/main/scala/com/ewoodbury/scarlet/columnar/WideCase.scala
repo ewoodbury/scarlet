@@ -33,7 +33,8 @@ private[scarlet] object WideCase:
       case ColumnKind.Utf8 => texts(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Decimal(precision, scale) =>
         decimals(batch, choice, thenArm, elseArm, precision, scale, length)
-      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+      case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+          ColumnKind.Uuid =>
         throw new IllegalArgumentException(s"$kind is not supported")
 
   /** 0 is a null condition, 1 takes the then arm, and 2 takes the else arm. */

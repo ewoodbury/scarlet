@@ -204,7 +204,7 @@ private[sql] object SqlGroup:
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
           ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
-          ColumnKind.Time =>
+          ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
       case other => throw ScarletFailure.classified(s"count of $other is not supported")
 

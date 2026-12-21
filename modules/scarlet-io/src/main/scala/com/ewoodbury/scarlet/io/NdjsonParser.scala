@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io
 
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.{ColumnField, UuidRule}
 
 /**
  * One NDJSON line's worth of parsing. A line must be exactly one JSON object; each key is looked
@@ -94,10 +94,15 @@ private[io] final class NdjsonParser(
         val text = parseString()
         builder match
           case utf8: Utf8Builder => utf8.add(text)
-          case typed: DateBuilder => typed.add(decodeTemporal(key, text)(TemporalCodec.day(text)))
+          case typed: DateBuilder => typed.add(decodeText(key, text)(TemporalCodec.day(text)))
           case typed: TimestampBuilder =>
-            typed.add(decodeTemporal(key, text)(TemporalCodec.micros(text)))
-          case typed: TimeBuilder => typed.add(decodeTemporal(key, text)(TemporalCodec.time(text)))
+            typed.add(decodeText(key, text)(TemporalCodec.micros(text)))
+          case typed: TimeBuilder => typed.add(decodeText(key, text)(TemporalCodec.time(text)))
+          case binary: BinaryBuilder =>
+            binary.add(decodeText(key, text)(BinaryCodec.decodeText(text)))
+          case typed: UuidBuilder =>
+            val (msb, lsb) = decodeText(key, text)(UuidRule.parse(text))
+            typed.add(msb, lsb)
           case _ => refuse(key, "a string", builder)
       case '{' | '[' =>
         fail(s"column '$key' is nested JSON, which Scarlet does not read")
@@ -155,10 +160,10 @@ private[io] final class NdjsonParser(
     val text = line.substring(start, stop)
     if text.length <= 64 then text else text.take(64) + "..."
 
-  // TemporalCodec throws bare messages ("not a DATE, expected YYYY-MM-DD"); the CSV reader's
+  // The text codecs throw bare messages ("not a DATE, expected YYYY-MM-DD"); the CSV reader's
   // FieldConverter wraps them with the line and the column, and this makes the NDJSON reader
-  // report the same shape for a temporal string.
-  private def decodeTemporal[T](key: String, text: String)(thunk: => T): T =
+  // report the same shape for a temporal, uuid, or binary string.
+  private def decodeText[T](key: String, text: String)(thunk: => T): T =
     try thunk
     catch
       case error: IllegalArgumentException =>

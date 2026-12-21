@@ -148,8 +148,10 @@ private[parquet] final case class LeafSchema(
       case (TypeInt32, _, Some(LogicalDecimal)) | (TypeInt64, _, Some(LogicalDecimal)) |
           (TypeFixed, _, Some(LogicalDecimal)) =>
         decimal(name, physical, typeLength)
+      case (TypeFixed, None, None) if typeLength.contains(16) => ColumnKind.Uuid
       case (TypeFixed, _, _) =>
         throw refusal(s"column '$name' is FIXED_LEN_BYTE_ARRAY without a decimal annotation")
+      case (TypeByteArray, None, None) => ColumnKind.Binary
       case (TypeByteArray, _, _) =>
         throw refusal(s"column '$name' is BYTE_ARRAY without a UTF8 annotation")
       case (TypeInt96, _, _) =>

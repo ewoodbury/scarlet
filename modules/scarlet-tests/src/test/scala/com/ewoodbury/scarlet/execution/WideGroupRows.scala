@@ -203,7 +203,7 @@ private[execution] object WideGroupRows:
         kind match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
               ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
-              ColumnKind.Time =>
+              ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
             Cell.Int64(present.size.toLong)
           case other =>
             throw new IllegalArgumentException(s"count of $other is not supported")
@@ -357,6 +357,10 @@ private[execution] object WideGroupRows:
           case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) |
               Cell.Time(_) =>
             val _ = values.add(cell)
+          case Cell.Binary(_) =>
+            throw new IllegalArgumentException("distinct of Binary is not supported")
+          case Cell.Uuid(_, _) =>
+            throw new IllegalArgumentException("distinct of Uuid is not supported")
           case Cell.Float64(_) =>
             throw new IllegalArgumentException("distinct of Float64 is not supported")
           case Cell.Float32(_) =>
