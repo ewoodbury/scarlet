@@ -1,0 +1,459 @@
+package com.ewoodbury.scarlet.sql
+
+import java.sql.DriverManager
+
+import org.scalatest.flatspec.AnyFlatSpec
+
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
+
+/**
+ * SQL `SELECT DISTINCT`, window functions, set operations, `CASE`, `COALESCE`, and `NULLIF` on
+ * Binary and Uuid columns.
+ *
+ * Equality-based `SELECT DISTINCT`, distinct set operations, Binary/Uuid window keys, Binary/Uuid
+ * value windows, and Binary/Uuid `CASE`/`COALESCE`/`NULLIF` are refused by the current engine
+ * kernels; each refusal is pinned by substring on optimize on, optimize off, and the row path.
+ * `UNION ALL` and window `count` over a Binary/Uuid measure (with integer keys) work and are
+ * pinned cell for cell, with DuckDB as the value oracle for the supported shapes. Fixtures use
+ * three partitions for `events` and two for `more`.
+ */
+class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+
+  private val uuid1Text = "00000000-0000-0000-0000-000000000001"
+  private val uuid2Text = "123e4567-e89b-12d3-a456-426614174000"
+  private val uuid3Text = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  private val uuid1 = UuidRule.parse(uuid1Text)
+  private val uuid2 = UuidRule.parse(uuid2Text)
+  private val uuid3 = UuidRule.parse(uuid3Text)
+
+  private val bytesA = BinaryBytes(Array[Byte](1, 2, 3))
+  private val bytesB = BinaryBytes(Array[Byte](-1, 0))
+  private val emptyBytes = BinaryBytes.empty
+
+  private val events: Dataset[Row] = Dataset.ofColumns(
+    Vector(
+      WideInput.ints("id", Array(1, 2, 3, 4, 5)),
+      WideInput.ints("tag", Array(10, 20, 30, 40, 50)),
+      WideInput.nullableBinaries(
+        "b",
+        Array(bytesA, emptyBytes, bytesA, bytesB, emptyBytes),
+        Array(true, true, true, true, false),
+      ),
+      WideInput.nullableUuids(
+        "u",
+        Array(uuid1._1, uuid2._1, uuid1._1, uuid3._1, 0L),
+        Array(uuid1._2, uuid2._2, uuid1._2, uuid3._2, 0L),
+        Array(true, true, true, true, false),
+      ),
+      WideInput.nullableBinaries(
+        "b2",
+        Array(emptyBytes, bytesB, bytesA, bytesA, emptyBytes),
+        Array(false, true, true, true, false),
+      ),
+      WideInput.nullableUuids(
+        "u2",
+        Array(0L, uuid3._1, uuid1._1, uuid1._1, 0L),
+        Array(0L, uuid3._2, uuid1._2, uuid1._2, 0L),
+        Array(false, true, true, true, false),
+      ),
+      WideInput.strings("s", Array("x", "y", "x", "z", "w")),
+    ),
+    3,
+  )
+
+  private val more: Dataset[Row] = Dataset.ofColumns(
+    Vector(
+      WideInput.ints("tag", Array(15, 25, 35, 45)),
+      WideInput.nullableBinaries(
+        "b",
+        Array(bytesA, bytesB, emptyBytes, emptyBytes),
+        Array(true, true, true, false),
+      ),
+      WideInput.nullableUuids(
+        "u",
+        Array(uuid1._1, uuid3._1, uuid2._1, 0L),
+        Array(uuid1._2, uuid3._2, uuid2._2, 0L),
+        Array(true, true, true, false),
+      ),
+    ),
+    2,
+  )
+
+  private val tables: Map[String, Dataset[Row]] =
+    Map("events" -> events, "more" -> more)
+
+  private val paths: Vector[(Boolean, Boolean)] =
+    Vector((true, true), (false, true), (true, false))
+
+  private def checked(sql: String, expected: List[Vector[Cell]]): Unit =
+    withClue(sql) {
+      val (rows, _) = samePaths(sql, tables)
+      rows shouldBe expected
+    }
+
+  private def refusedAll(sql: String, expected: String): Unit =
+    withClue(sql) {
+      paths.foreach { (optimize, columnar) =>
+        EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
+        val thrown = the[IllegalArgumentException] thrownBy {
+          Sql.run(sql, tables) match
+            case QueryResult.Rows(result) => val _ = result.collect()
+            case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+        }
+        thrown.getMessage should include(expected)
+      }
+    }
+
+  private val unionBExpected: List[Vector[Cell]] = List(
+    Vector(Cell.Int32(10), Cell.Binary(bytesA)),
+    Vector(Cell.Int32(15), Cell.Binary(bytesA)),
+    Vector(Cell.Int32(20), Cell.Binary(emptyBytes)),
+    Vector(Cell.Int32(25), Cell.Binary(bytesB)),
+    Vector(Cell.Int32(30), Cell.Binary(bytesA)),
+    Vector(Cell.Int32(35), Cell.Binary(emptyBytes)),
+    Vector(Cell.Int32(40), Cell.Binary(bytesB)),
+    Vector(Cell.Int32(45), Cell.Null),
+    Vector(Cell.Int32(50), Cell.Null),
+  )
+
+  private val unionUExpected: List[Vector[Cell]] = List(
+    Vector(Cell.Int32(10), Cell.Uuid(uuid1._1, uuid1._2)),
+    Vector(Cell.Int32(15), Cell.Uuid(uuid1._1, uuid1._2)),
+    Vector(Cell.Int32(20), Cell.Uuid(uuid2._1, uuid2._2)),
+    Vector(Cell.Int32(25), Cell.Uuid(uuid3._1, uuid3._2)),
+    Vector(Cell.Int32(30), Cell.Uuid(uuid1._1, uuid1._2)),
+    Vector(Cell.Int32(35), Cell.Uuid(uuid2._1, uuid2._2)),
+    Vector(Cell.Int32(40), Cell.Uuid(uuid3._1, uuid3._2)),
+    Vector(Cell.Int32(45), Cell.Null),
+    Vector(Cell.Int32(50), Cell.Null),
+  )
+
+  private val countExpected: List[Vector[Cell]] = List(
+    Vector(Cell.Int32(1), Cell.Int64(4), Cell.Int64(4), Cell.Int64(1), Cell.Int64(1)),
+    Vector(Cell.Int32(2), Cell.Int64(4), Cell.Int64(4), Cell.Int64(2), Cell.Int64(2)),
+    Vector(Cell.Int32(3), Cell.Int64(4), Cell.Int64(4), Cell.Int64(3), Cell.Int64(3)),
+    Vector(Cell.Int32(4), Cell.Int64(4), Cell.Int64(4), Cell.Int64(4), Cell.Int64(4)),
+    Vector(Cell.Int32(5), Cell.Int64(4), Cell.Int64(4), Cell.Int64(4), Cell.Int64(4)),
+  )
+
+  private def duckRows(sql: String): Vector[Vector[Option[String]]] =
+    val _ = Class.forName("org.duckdb.DuckDBDriver")
+    val connection = DriverManager.getConnection("jdbc:duckdb:")
+    try
+      val statement = connection.createStatement()
+      try
+        val result = statement.executeQuery(sql)
+        try
+          val width = result.getMetaData.getColumnCount
+          def loop(acc: Vector[Vector[Option[String]]]): Vector[Vector[Option[String]]] =
+            if result.next() then
+              val row = Vector.tabulate(width)(index => Option(result.getString(index + 1)))
+              loop(acc :+ row)
+            else acc
+          loop(Vector.empty)
+        finally result.close()
+      finally statement.close()
+    finally connection.close()
+
+  "SELECT DISTINCT on Binary and Uuid" should "be refused by kind on every path" in {
+    refusedAll("select distinct b from events", "Binary is not supported")
+    refusedAll("select distinct u from events", "Uuid is not supported")
+    refusedAll("select distinct b, tag from events order by tag", "Binary is not supported")
+    refusedAll("select distinct u, tag from events order by tag", "Uuid is not supported")
+    refusedAll("select distinct b from events limit 2", "Binary is not supported")
+  }
+
+  "window count over Binary and Uuid" should "count present values with integer keys" in {
+    checked(
+      "select id, count(b) over () as cb, count(u) over () as cu, " +
+        "count(b) over (order by id) as rb, count(u) over (order by id) as ru " +
+        "from events order by id",
+      countExpected,
+    )
+    val duckSql =
+      """WITH d(id, b, u) AS (VALUES
+        |  (1, from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (2, from_hex(''), UUID '123e4567-e89b-12d3-a456-426614174000'),
+        |  (3, from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (4, from_hex('FF00'), UUID 'ffffffff-ffff-ffff-ffff-ffffffffffff'),
+        |  (5, NULL, NULL)
+        |)
+        |SELECT id, count(b) OVER () AS cb, count(u) OVER () AS cu,
+        |  count(b) OVER (ORDER BY id) AS rb, count(u) OVER (ORDER BY id) AS ru
+        |FROM d ORDER BY id""".stripMargin
+    duckRows(duckSql) shouldBe Vector(
+      Vector(Some("1"), Some("4"), Some("4"), Some("1"), Some("1")),
+      Vector(Some("2"), Some("4"), Some("4"), Some("2"), Some("2")),
+      Vector(Some("3"), Some("4"), Some("4"), Some("3"), Some("3")),
+      Vector(Some("4"), Some("4"), Some("4"), Some("4"), Some("4")),
+      Vector(Some("5"), Some("4"), Some("4"), Some("4"), Some("4")),
+    )
+  }
+
+  "window keys and value offsets over Binary and Uuid" should "be refused by kind" in {
+    refusedAll(
+      "select id, row_number() over (partition by b order by id) as rn from events order by id",
+      "is Binary",
+    )
+    refusedAll(
+      "select id, rank() over (order by b) as rk from events order by id",
+      "is Binary",
+    )
+    refusedAll(
+      "select id, dense_rank() over (partition by b order by id) as rk " +
+        "from events order by id",
+      "is Binary",
+    )
+    refusedAll(
+      "select id, count(b) over (partition by b) as c from events order by id",
+      "is Binary",
+    )
+    refusedAll(
+      "select id, lag(b) over (order by id) as p from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, lead(b) over (order by id) as n from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, first_value(b) over (order by id rows between unbounded preceding " +
+        "and unbounded following) as fv from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, last_value(b) over (order by id rows between unbounded preceding " +
+        "and unbounded following) as lv from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, row_number() over (partition by u order by id) as rn from events order by id",
+      "is Uuid",
+    )
+    refusedAll(
+      "select id, rank() over (order by u) as rk from events order by id",
+      "is Uuid",
+    )
+    refusedAll(
+      "select id, dense_rank() over (partition by u order by id) as rk " +
+        "from events order by id",
+      "is Uuid",
+    )
+    refusedAll(
+      "select id, count(u) over (partition by u) as c from events order by id",
+      "is Uuid",
+    )
+    refusedAll(
+      "select id, lag(u) over (order by id) as p from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, lead(u) over (order by id) as n from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, first_value(u) over (order by id rows between unbounded preceding " +
+        "and unbounded following) as fv from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, last_value(u) over (order by id rows between unbounded preceding " +
+        "and unbounded following) as lv from events order by id",
+      "Uuid is not supported",
+    )
+  }
+
+  "sum and avg window aggregates of Binary and Uuid" should "be refused by kind" in {
+    refusedAll(
+      "select id, sum(b) over (partition by id) as s from events order by id",
+      "sum of Binary is not supported",
+    )
+    refusedAll(
+      "select id, sum(u) over (partition by id) as s from events order by id",
+      "sum of Uuid is not supported",
+    )
+    refusedAll(
+      "select id, avg(b) over (partition by id) as s from events order by id",
+      "avg of Binary is not supported",
+    )
+    refusedAll(
+      "select id, avg(u) over (partition by id) as s from events order by id",
+      "avg of Uuid is not supported",
+    )
+  }
+
+  "UNION ALL on Binary and Uuid" should "keep duplicates, nulls, and empty binaries ordered by tag" in {
+    checked(
+      "select tag, b from events union all select tag, b from more order by tag",
+      unionBExpected,
+    )
+    checked(
+      "select tag, u from events union all select tag, u from more order by tag",
+      unionUExpected,
+    )
+    val duckSql =
+      """WITH e(tag, b, u) AS (VALUES
+        |  (10, from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (20, from_hex(''), UUID '123e4567-e89b-12d3-a456-426614174000'),
+        |  (30, from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (40, from_hex('FF00'), UUID 'ffffffff-ffff-ffff-ffff-ffffffffffff'),
+        |  (50, NULL, NULL)
+        |),
+        |m(tag, b, u) AS (VALUES
+        |  (15, from_hex('010203'), UUID '00000000-0000-0000-0000-000000000001'),
+        |  (25, from_hex('FF00'), UUID 'ffffffff-ffff-ffff-ffff-ffffffffffff'),
+        |  (35, from_hex(''), UUID '123e4567-e89b-12d3-a456-426614174000'),
+        |  (45, NULL, NULL)
+        |)
+        |SELECT tag, hex(b) AS b, CAST(u AS VARCHAR) AS u FROM e
+        |UNION ALL
+        |SELECT tag, hex(b), CAST(u AS VARCHAR) FROM m
+        |ORDER BY tag""".stripMargin
+    duckRows(duckSql) shouldBe Vector(
+      Vector(Some("10"), Some("010203"), Some(uuid1Text)),
+      Vector(Some("15"), Some("010203"), Some(uuid1Text)),
+      Vector(Some("20"), Some(""), Some(uuid2Text)),
+      Vector(Some("25"), Some("FF00"), Some(uuid3Text)),
+      Vector(Some("30"), Some("010203"), Some(uuid1Text)),
+      Vector(Some("35"), Some(""), Some(uuid2Text)),
+      Vector(Some("40"), Some("FF00"), Some(uuid3Text)),
+      Vector(Some("45"), None, None),
+      Vector(Some("50"), None, None),
+    )
+  }
+
+  "distinct set operations on Binary and Uuid" should "be refused by kind" in {
+    refusedAll(
+      "select b from events union select b from more",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select u from events union select u from more",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select b from events intersect select b from more",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select u from events intersect select u from more",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select b from events except select b from more",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select u from events except select u from more",
+      "Uuid is not supported",
+    )
+  }
+
+  "set operations with mismatched arms" should "name the disagreement" in {
+    refusedAll(
+      "select u from events union all select b from more",
+      "union column kinds disagree",
+    )
+    refusedAll(
+      "select b from events union all select s from events",
+      "union column kinds disagree",
+    )
+    refusedAll(
+      "select b from events union all select tag from events",
+      "union column kinds disagree",
+    )
+    refusedAll(
+      "select u from events intersect select b from more",
+      "union column kinds disagree",
+    )
+    refusedAll(
+      "select b from events except select s from events",
+      "union column kinds disagree",
+    )
+  }
+
+  "ordering a Binary or Uuid set-operation result" should "be refused by kind" in {
+    refusedAll(
+      "select tag, b from events union all select tag, b from more order by b",
+      "OrderByElement is not supported",
+    )
+    refusedAll(
+      "select tag, u from events union all select tag, u from more order by u",
+      "OrderByElement is not supported",
+    )
+    refusedAll(
+      "select b from events order by b",
+      "sort by Binary is not supported",
+    )
+    refusedAll(
+      "select u from events order by u",
+      "sort by Uuid is not supported",
+    )
+  }
+
+  "CASE, COALESCE, and NULLIF producing Binary or Uuid" should "be refused by kind" in {
+    refusedAll(
+      "select id, case when id = 1 then b else b2 end as x from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then u else u2 end as x from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then b else null end as x from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then u else null end as x from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then b end as x from events order by id",
+      "CaseExpression is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then u end as x from events order by id",
+      "CaseExpression is not supported",
+    )
+    refusedAll(
+      "select id, case when id = 1 then b else u end as x from events order by id",
+      "CaseExpression is not supported",
+    )
+    refusedAll(
+      "select id, coalesce(b, b2) as x from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, coalesce(null, u, u2) as x from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, coalesce(b, u) as x from events order by id",
+      "Function is not supported",
+    )
+    refusedAll(
+      "select id, coalesce(b, s) as x from events order by id",
+      "Function is not supported",
+    )
+    refusedAll(
+      "select id, nullif(b, b2) as x from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, nullif(u, u2) as x from events order by id",
+      "Uuid is not supported",
+    )
+    refusedAll(
+      "select id, nullif(b, null) as x from events order by id",
+      "Binary is not supported",
+    )
+    refusedAll(
+      "select id, nullif(b, u) as x from events order by id",
+      "Function is not supported",
+    )
+  }
+
+end TestSqlBinaryUuidDistinctWindowSet
