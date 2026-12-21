@@ -336,7 +336,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     csvText should include("01:02:03.500000")
     csvText should not include "01:02:03.000000"
     CsvReader
-      .read(new ByteArrayInputStream(csv.toByteArray), schema, 1, ',', false, None)
+      .read(new ByteArrayInputStream(csv.toByteArray), schema, ',', false, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
@@ -346,7 +346,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     jsonText should include("\"00:00:00\"")
     jsonText should include("\"01:02:03.500000\"")
     NdjsonReader
-      .read(new ByteArrayInputStream(json.toByteArray), schema, 1, None)
+      .read(new ByteArrayInputStream(json.toByteArray), schema, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
@@ -359,7 +359,6 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           "00:00:00\n23:59:59.999999\n01:02:03.5\n".getBytes(StandardCharsets.UTF_8),
         ),
         Vector(ColumnField("t", ColumnKind.Time)),
-        1,
         ',',
         false,
         None,
@@ -380,7 +379,6 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         .read(
           new ByteArrayInputStream("24:00:00\n".getBytes(StandardCharsets.UTF_8)),
           Vector(ColumnField("t", ColumnKind.Time)),
-          1,
           ',',
           false,
           None,
@@ -393,7 +391,6 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         .read(
           new ByteArrayInputStream("1:02:03\n".getBytes(StandardCharsets.UTF_8)),
           Vector(ColumnField("t", ColumnKind.Time)),
-          1,
           ',',
           false,
           None,
@@ -406,7 +403,6 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         .read(
           new ByteArrayInputStream("{\"t\":\"25:00:00\"}\n".getBytes(StandardCharsets.UTF_8)),
           Vector(ColumnField("t", ColumnKind.Time)),
-          1,
           None,
         )
         .collect()

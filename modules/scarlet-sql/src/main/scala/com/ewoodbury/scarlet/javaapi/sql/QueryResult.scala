@@ -104,7 +104,7 @@ private final class RowSpliterator(cursor: Cursor) extends Spliterator[Row]:
     val found = current()
     if found == null then false
     else
-      action.accept(found.row(index.getAndIncrement()))
+      action.accept(Batch.Access.row(found, index.getAndIncrement()))
       true
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

@@ -233,7 +233,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "the reader" should "close the stream when the read fails" in {
     val stream = tracking("{\"id\":\"x\"}\n")
-    the[IllegalArgumentException] thrownBy NdjsonReader.read(stream, schema, 1, None)
+    the[IllegalArgumentException] thrownBy NdjsonReader.read(stream, schema, None)
     stream.closes.get() shouldBe 1
   }
 
@@ -242,7 +242,6 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     the[IllegalArgumentException] thrownBy NdjsonReader.read(
       stream,
       schema,
-      1,
       Some(Vector("missing")),
     )
     stream.closes.get() shouldBe 1
@@ -280,7 +279,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "strip one leading UTF-8 BOM for read and batches, and keep a BOM elsewhere as data" in {
     val bytes = Array[Byte](0xef.toByte, 0xbb.toByte, 0xbf.toByte) ++
       basic.getBytes(StandardCharsets.UTF_8)
-    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bytes), schema, 1, None)) shouldBe Vector(
+    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bytes), schema, None)) shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Float64(1.5), Cell.Utf8("ada"), Cell.Bool(true)),
       Vector(Cell.Int32(2), Cell.Float64(2.5), Cell.Utf8("bob"), Cell.Bool(false)),
     )
@@ -290,7 +289,7 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     iterator.next().size shouldBe schema.size
     iterator.hasNext shouldBe false
     val bomOnly = Array[Byte](0xef.toByte, 0xbb.toByte, 0xbf.toByte)
-    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bomOnly), schema, 1, None)) shouldBe
+    cellsOf(NdjsonReader.read(new ByteArrayInputStream(bomOnly), schema, None)) shouldBe
       Vector.empty[Vector[Cell]]
     NdjsonReader.batches(new ByteArrayInputStream(bomOnly), schema, 4, None).hasNext shouldBe false
     // A BOM elsewhere stays data: after the opening brace it is not a key, so the record fails.
@@ -304,12 +303,9 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       numPartitions: Int = 1,
       projection: Option[Vector[String]] = None,
   ): Dataset[Row] =
-    NdjsonReader.read(
-      new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
-      table,
-      numPartitions,
-      projection,
-    )
+    val in = new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))
+    if numPartitions == 1 then NdjsonReader.read(in, table, projection)
+    else NdjsonReader.readPartitioned(in, table, numPartitions, projection)
 
   private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector

@@ -10,9 +10,11 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, Wi
  * `com.ewoodbury.scarlet.javaapi.sql.Sql`, or any engine action.
  */
 final class Table private[javaapi] (
-    private[javaapi] val collection: Dataset[Row],
-    private[javaapi] val fields: Vector[ColumnField],
+    collection: Dataset[Row],
+    fields: Vector[ColumnField],
 ):
+
+  Table.Access.register(this, collection, fields)
 
   /** The number of columns, in build order. */
   def columnCount(): Int =
@@ -25,6 +27,30 @@ final class Table private[javaapi] (
 /** Builds a [[Table]] from named columns. */
 object Table:
 
+  /** Internal bridge for javaapi subpackages; keeps the Scala fields off the public class. */
+  private[javaapi] object Access:
+    private val values =
+      java.util.Collections.synchronizedMap(
+        new java.util.WeakHashMap[Table, (Dataset[Row], Vector[ColumnField])](),
+      )
+
+    def register(
+        table: Table,
+        collection: Dataset[Row],
+        fields: Vector[ColumnField],
+    ): Unit =
+      val _ = values.put(table, (collection, fields))
+
+    def collection(table: Table): Dataset[Row] =
+      Option(values.get(table))
+        .map(_._1)
+        .getOrElse(throw new IllegalStateException("a Table is missing its data"))
+
+    def fields(table: Table): Vector[ColumnField] =
+      Option(values.get(table))
+        .map(_._2)
+        .getOrElse(throw new IllegalStateException("a Table is missing its data"))
+
   /** Starts an empty builder. */
   def builder(): Builder =
     new Builder(Vector.empty, Vector.empty)
@@ -33,7 +59,7 @@ object Table:
    * A lazy table over `source`. Rows are read when an action runs. The engine closes each scan.
    */
   def from(source: TableSource): Table =
-    new Table(TableSources.dataset(source), source.columns().fields)
+    new Table(TableSources.dataset(source), Columns.Access.fields(source.columns()))
 
   /**
    * A table whose columns are the components of `recordClass`, in declaration order. `rows` is

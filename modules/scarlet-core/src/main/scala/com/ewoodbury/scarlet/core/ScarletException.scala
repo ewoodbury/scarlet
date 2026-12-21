@@ -3,9 +3,8 @@ package com.ewoodbury.scarlet.core
 import java.util.concurrent.CancellationException
 
 /**
- * A failure Scarlet has classified for a host. Every category is [[NonRetryable]]: a
- * [[RetryPolicy]] does not retry it, even when the JDK superclass is listed in
- * `retryableExceptions`.
+ * A failure Scarlet has classified for a host. Every category is [[NonRetryable]]: a `RetryPolicy`
+ * does not retry it, even when the JDK superclass is listed in `retryableExceptions`.
  *
  * The categories are traits because Java allows one superclass. Existing failures keep the
  * superclass a host already catches:

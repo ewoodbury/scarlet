@@ -3,18 +3,18 @@ package com.ewoodbury.scarlet.core
 /**
  * A read-only columnar view of one result partition of wide rows.
  *
- * The batch exposes its schema ([[fields]]), row count ([[length]] / [[rowCount]]), and per-column
- * typed arrays plus a presence array. Every accessor returns a view over the batch's own storage;
- * the caller must not modify a returned array, because doing so can corrupt the batch or a cached
- * columnar encoding. Copy an array before changing it. Values at a clear presence bit are
- * placeholders and must be ignored.
+ * The batch exposes its schema ([[fields]]), row count ([[rowCount]]), and per-column typed arrays
+ * plus a presence array. Every accessor returns a view over the batch's own storage; the caller
+ * must not modify a returned array, because doing so can corrupt the batch or a cached columnar
+ * encoding. Copy an array before changing it. Values at a clear presence bit are placeholders and
+ * must be ignored.
  *
  * A batch with a decimal column returns the unscaled `Long` values from [[longs]]; the column's
  * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A date column returns days since
  * 1970-01-01 from [[dates]]. A timestamp column returns microseconds since 1970-01-01T00:00:00
  * from [[timestamps]] and carries no zone. A time column returns microseconds since midnight from
  * [[times]]. A binary column returns immutable [[BinaryBytes]] values from [[binaries]]. A uuid
- * column returns the two long halves from [[uuidMsbs]] and [[uuidLssbs]].
+ * column returns the two long halves from [[uuidMsbs]] and [[uuidLsbs]].
  */
 final class ColumnarBatch private[scarlet] (
     private[scarlet] val buffers: Vector[WideColumn],
@@ -22,10 +22,10 @@ final class ColumnarBatch private[scarlet] (
   /** The schema of this batch, in column order. */
   val fields: Vector[ColumnField] = buffers.map(_.field)
 
-  /** Number of rows in this batch. */
-  val length: Int = buffers.headOption.map(_.length).getOrElse(0)
+  /** Number of rows in this batch; package-visible alias for [[rowCount]]. */
+  private[scarlet] val length: Int = buffers.headOption.map(_.length).getOrElse(0)
 
-  /** Number of rows in this batch; an alias for [[length]]. */
+  /** Number of rows in this batch. */
   def rowCount: Int = length
 
   /** Number of columns in this batch. */
@@ -118,7 +118,7 @@ final class ColumnarBatch private[scarlet] (
    * Read-only view of the least significant longs of a `Uuid` column. The caller must not modify
    * the returned array.
    */
-  def uuidLssbs(ordinal: Int): Array[Long] = column(ordinal) match
+  def uuidLsbs(ordinal: Int): Array[Long] = column(ordinal) match
     case found: WideUuid => found.lssbs
     case other => mismatch(ordinal, other, "Uuid")
 

@@ -289,11 +289,11 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
         expected,
       )
 
-      sameRows(cellsOf(CsvReader.read(headerCsv, schema, numPartitions = 3)), expected)
+      sameRows(cellsOf(CsvReader.readPartitioned(headerCsv, schema, 3)), expected)
 
       val jsonPath = dir.resolve("options.ndjson")
       NdjsonWriter.write(table, jsonPath)
-      sameRows(cellsOf(NdjsonReader.read(jsonPath, schema, numPartitions = 3)), expected)
+      sameRows(cellsOf(NdjsonReader.readPartitioned(jsonPath, schema, 3)), expected)
 
       val reordered = dir.resolve("reordered.ndjson")
       val content =

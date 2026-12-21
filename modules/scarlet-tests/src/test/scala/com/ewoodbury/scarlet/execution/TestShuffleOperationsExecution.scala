@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -49,7 +49,7 @@ class TestShuffleOperationsExecution extends AnyFlatSpec with Matchers {
     val left = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3))
     val right = toDataset(Seq("a" -> 10, "c" -> 30))
 
-    val result = left.cogroup(right).collect().toMap
+    val result = TestDatasetSupport.cogroup(left, right).collect().toMap
 
     result should have size 3
     result("a")._1 should contain theSameElementsAs Seq(1, 3)

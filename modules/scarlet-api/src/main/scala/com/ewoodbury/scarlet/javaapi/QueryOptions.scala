@@ -14,10 +14,26 @@ import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
  * limit, the process spill caps, no timeout, no cancellation). The options apply to the action
  * that takes them only and never mutate the process conf.
  */
-final class QueryOptions private[javaapi] (private[javaapi] val options: CoreQueryOptions)
+final class QueryOptions private[javaapi] (options: CoreQueryOptions):
+
+  QueryOptions.Access.register(this, options)
 
 /** Builds [[QueryOptions]] values. */
 object QueryOptions:
+
+  /** Internal bridge for javaapi subpackages; keeps the Scala field off the public class. */
+  private[javaapi] object Access:
+    private val values =
+      java.util.Collections.synchronizedMap(
+        new java.util.WeakHashMap[QueryOptions, CoreQueryOptions](),
+      )
+
+    def register(query: QueryOptions, options: CoreQueryOptions): Unit =
+      val _ = values.put(query, options)
+
+    def options(query: QueryOptions): CoreQueryOptions =
+      Option(values.get(query))
+        .getOrElse(throw new IllegalStateException("QueryOptions is missing its options"))
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
@@ -93,7 +109,7 @@ object QueryOptions:
           spillMaxFiles = spillMaxFiles,
           spillMaxBytes = spillMaxBytes,
           timeout = timeout,
-          cancellation = cancellation.map(handle => handle.token),
+          cancellation = cancellation.map(handle => Cancellation.Access.token(handle)),
         ),
       )
 

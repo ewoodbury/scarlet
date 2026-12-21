@@ -194,7 +194,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   it should "honor numPartitions" in {
     withTempPath { path =>
       ParquetWriter.write(collection(), path)
-      val read = ParquetReader.read(path, schema, numPartitions = 3)
+      val read = ParquetReader.readPartitioned(path, schema, 3)
       read.plan match
         case Plan.Source(partitions, _) => partitions.size shouldBe 3
         case other => throw new AssertionError(s"expected a source plan, got $other")

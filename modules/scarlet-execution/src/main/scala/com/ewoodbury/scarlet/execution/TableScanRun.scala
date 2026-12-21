@@ -434,7 +434,7 @@ private[execution] object TableScanRun:
           case ColumnKind.Time => Cell.Time(batch.times(ordinal)(row))
           case ColumnKind.Binary => Cell.Binary(batch.binaries(ordinal)(row))
           case ColumnKind.Uuid =>
-            Cell.Uuid(batch.uuidMsbs(ordinal)(row), batch.uuidLssbs(ordinal)(row))
+            Cell.Uuid(batch.uuidMsbs(ordinal)(row), batch.uuidLsbs(ordinal)(row))
     }
 
   private def checkedProjection(

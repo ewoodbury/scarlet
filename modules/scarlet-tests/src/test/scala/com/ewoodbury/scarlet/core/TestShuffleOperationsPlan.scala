@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 
 class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
@@ -66,7 +66,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   it should "create cogroup transformations without triggering computation" in {
     val left = toDataset(Seq(1 -> "one", 2 -> "two"))
     val right = toDataset(Seq(1 -> "uno", 2 -> "dos"))
-    val cogrouped = left.cogroup(right)
+    val cogrouped = TestDatasetSupport.cogroup(left, right)
 
     // Should create the transformation successfully
     cogrouped.plan shouldBe a[Plan.CoGroupOp[?, ?, ?]]

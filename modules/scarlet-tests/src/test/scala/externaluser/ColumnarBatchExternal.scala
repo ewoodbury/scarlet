@@ -49,7 +49,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     val expected = rows.collect().toVector
     val batches = rows.collectColumns()
     batches.length shouldBe 1
-    batches.map(_.length).sum shouldBe 4
+    batches.map(_.rowCount).sum shouldBe 4
     batches.map(_.fields).distinct should have size 1
     rowsOf(batches) shouldBe expected
     val first = batches.headOption.getOrElse(fail("expected a batch"))
@@ -65,7 +65,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     first.presence(5).toVector shouldBe Vector(true, false, true, true)
     first.longs(6).toVector shouldBe Vector(125L, 0L, 250L, 400L)
     first.fields.lift(6).map(_.kind) shouldBe Some(ColumnKind.Decimal(6, 2))
-    first.rowCount shouldBe first.length
+    first.rowCount shouldBe 4
     first.columnCount shouldBe 7
     an[IllegalArgumentException] should be thrownBy first.doubles(0)
   }
@@ -159,7 +159,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
       case QueryResult.Rows(rows) => rows
       case other => fail(s"expected rows, got $other")
     an[CancellationException] should be thrownBy sqlRows.collectColumns()
-    sqlRows.collectColumns(QueryOptions()).map(_.length).sum shouldBe 4
+    sqlRows.collectColumns(QueryOptions()).map(_.rowCount).sum shouldBe 4
   }
 
   test("openColumns honors QueryOptions cancellation") {
@@ -189,67 +189,67 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
         field.kind match
           case ColumnKind.Int32 =>
             val values = batch.ints(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Int32(values(row)) else Cell.Null
             }
           case ColumnKind.Int64 =>
             val values = batch.longs(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Int64(values(row)) else Cell.Null
             }
           case ColumnKind.Float64 =>
             val values = batch.doubles(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Float64(values(row)) else Cell.Null
             }
           case ColumnKind.Float32 =>
             val values = batch.floats(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Float32(values(row)) else Cell.Null
             }
           case ColumnKind.Bool =>
             val values = batch.bools(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Bool(values(row)) else Cell.Null
             }
           case ColumnKind.Utf8 =>
             val values = batch.strings(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Utf8(values(row)) else Cell.Null
             }
           case ColumnKind.Decimal(precision, scale) =>
             val values = batch.longs(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Decimal(precision, scale, values(row)) else Cell.Null
             }
           case ColumnKind.Date =>
             val values = batch.dates(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Date(values(row)) else Cell.Null
             }
           case ColumnKind.Timestamp =>
             val values = batch.timestamps(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Timestamp(values(row)) else Cell.Null
             }
           case ColumnKind.Time =>
             val values = batch.times(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Time(values(row)) else Cell.Null
             }
           case ColumnKind.Binary =>
             val values = batch.binaries(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Binary(values(row)) else Cell.Null
             }
           case ColumnKind.Uuid =>
             val msbs = batch.uuidMsbs(ordinal)
-            val lssbs = batch.uuidLssbs(ordinal)
-            Array.tabulate[Cell](batch.length) { row =>
+            val lssbs = batch.uuidLsbs(ordinal)
+            Array.tabulate[Cell](batch.rowCount) { row =>
               if present(row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
             }
       }.toArray
-      Vector.tabulate(batch.length) { row =>
+      Vector.tabulate(batch.rowCount) { row =>
         Row(batch.fields, columns.iterator.map(column => column(row)).toVector)
       }
     }

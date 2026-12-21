@@ -15,31 +15,32 @@ import com.ewoodbury.scarlet.core.{EngineConfig, Row as CoreRow}
  * action after close fails with `IllegalStateException`. A pool passed to `create` is borrowed:
  * the engine leaves it running when it closes.
  */
-final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
-    extends java.lang.AutoCloseable:
+final class ScarletEngine private[javaapi] (engine: Engine) extends java.lang.AutoCloseable:
+
+  ScarletEngine.Access.register(this, engine)
 
   /**
    * Action: the count of `table`'s rows, run under this engine's conf and runtime. Fails with
    * `IllegalStateException` after [[close]].
    */
   def count(table: Table): Long =
-    engine.count(table.collection)
+    engine.count(Table.Access.collection(table))
 
   /** Like [[count]], with per-query `options` applied to this action only. */
   def count(table: Table, options: QueryOptions): Long =
-    engine.count(table.collection, options.options)
+    engine.count(Table.Access.collection(table), QueryOptions.Access.options(options))
 
   /**
    * Action: collects `table`'s rows and returns them as one array of [[Row]], in the engine's
    * deterministic row order. Fails with `IllegalStateException` after [[close]].
    */
   def collect(table: Table): Array[Row] =
-    engine.collect(table.collection).toArray.map(row => new Row(row))
+    engine.collect(Table.Access.collection(table)).toArray.map(row => new Row(row))
 
   /** Like [[collect]], with per-query `options` applied to this action only. */
   def collect(table: Table, options: QueryOptions): Array[Row] =
     engine
-      .collect(table.collection, options.options)
+      .collect(Table.Access.collection(table), QueryOptions.Access.options(options))
       .toArray
       .map(row => new Row(row))
 
@@ -48,22 +49,24 @@ final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
    * views. Close the cursor when done. Fails with `IllegalStateException` after [[close]].
    */
   def openCursor(table: Table): Cursor =
-    new Cursor(engine.openColumns(table.collection))
+    new Cursor(engine.openColumns(Table.Access.collection(table)))
 
   /** Like [[openCursor]], with per-query `options` applied to this run only. */
   def openCursor(table: Table, options: QueryOptions): Cursor =
-    new Cursor(engine.openColumns(table.collection, options.options))
+    new Cursor(
+      engine.openColumns(Table.Access.collection(table), QueryOptions.Access.options(options)),
+    )
 
   /**
    * Action: collects `table` and returns the rows together with the metrics of that run.
    */
   def collectMeasured(table: Table): Measured[Array[Row]] =
-    val measured = engine.collectMeasured(table.collection)
+    val measured = engine.collectMeasured(Table.Access.collection(table))
     new Measured(rowsOf(measured.result), new ExecutionMetrics(measured.metrics))
 
   /** Action: the count of `table`'s rows, together with the metrics of that run. */
   def countMeasured(table: Table): Measured[java.lang.Long] =
-    val measured = engine.countMeasured(table.collection)
+    val measured = engine.countMeasured(Table.Access.collection(table))
     new Measured(java.lang.Long.valueOf(measured.result), new ExecutionMetrics(measured.metrics))
 
   private def rowsOf(rows: Iterable[CoreRow]): Array[Row] =
@@ -74,7 +77,7 @@ final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
    * `IllegalStateException` after [[close]].
    */
   def explain(table: Table): String =
-    engine.explain(table.collection)
+    engine.explain(Table.Access.collection(table))
 
   /** True once [[close]] has run; every action then fails with `IllegalStateException`. */
   def isClosed(): Boolean =
@@ -88,6 +91,20 @@ final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
     engine.close()
 
 object ScarletEngine:
+
+  /** Internal bridge for javaapi subpackages; keeps the Scala field off the public class. */
+  private[javaapi] object Access:
+    private val values =
+      java.util.Collections.synchronizedMap(
+        new java.util.WeakHashMap[ScarletEngine, Engine](),
+      )
+
+    def register(handle: ScarletEngine, engine: Engine): Unit =
+      val _ = values.put(handle, engine)
+
+    def engine(handle: ScarletEngine): Engine =
+      Option(values.get(handle))
+        .getOrElse(throw new IllegalStateException("a ScarletEngine is missing its engine"))
 
   /**
    * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its

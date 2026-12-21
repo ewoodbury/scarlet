@@ -57,7 +57,7 @@ private final class RowIterator(cursor: ColumnarCursor)
     val current = batch.getOrElse(
       throw new NoSuchElementException("the result set iterator is exhausted"),
     )
-    val row = new Batch(current).row(index)
+    val row = Batch.Access.rowOf(current, index)
     index += 1
     row.values()
 

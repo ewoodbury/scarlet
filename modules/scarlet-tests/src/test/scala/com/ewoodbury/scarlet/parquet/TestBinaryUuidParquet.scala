@@ -67,7 +67,7 @@ class TestBinaryUuidParquet extends AnyFlatSpec with Matchers with BeforeAndAfte
       ParquetWriter.write(table, path, rowGroupRows = 2)
       ParquetReader.read(path, schema).collect().map(_.cells).toVector shouldBe expected
       ParquetReader
-        .read(path, schema, numPartitions = 2)
+        .readPartitioned(path, schema, 2)
         .collect()
         .map(_.cells)
         .toVector shouldBe expected

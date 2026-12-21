@@ -1,9 +1,10 @@
 package com.ewoodbury.scarlet.execution
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -70,7 +71,7 @@ class TestBoundaryOracle
   "two int-pair scans under cogroup" should "skip both row children" in {
     val left = pairScan
     val right = latePairs
-    val grouped = left.cogroup(right)
+    val grouped = TestDatasetSupport.cogroup(left, right)
     PhysicalPlanner.lower(grouped.plan).isDefined shouldBe false
     kept(grouped, 2L)
   }

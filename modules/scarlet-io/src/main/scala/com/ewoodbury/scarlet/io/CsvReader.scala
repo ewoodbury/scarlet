@@ -11,9 +11,8 @@ import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, Row, Ta
  * Streaming CSV reader: chunked reads straight into typed column arrays, RFC 4180 quoting, no
  * dependency beyond the JDK.
  *
- *   - `read` materializes the file's columns into a `Dataset[Row]` (a file source is built when
- *     the collection is built; a lazy file scan is out of scope), split into the requested
- *     contiguous partitions.
+ *   - `read` materializes the file's columns into a `Dataset[Row]` in one partition (a file source
+ *     is built when the collection is built; a lazy file scan is out of scope).
  *   - `batches` is the larger-than-heap path: an `AutoCloseable` iterator of column chunks that
  *     holds at most `chunkRows` rows plus the parse buffers.
  *   - `infer` reads the header record for names and samples up to `sampleRows` data records to
@@ -37,22 +36,49 @@ object CsvReader:
   def read(
       path: Path,
       schema: Vector[ColumnField],
-      numPartitions: Int = 1,
       delimiter: Char = ',',
       hasHeader: Boolean = true,
       projection: Option[Vector[String]] = None,
   ): Dataset[Row] =
-    read(Files.newInputStream(path), schema, numPartitions, delimiter, hasHeader, projection)
+    readPartitioned(path, schema, 1, delimiter, hasHeader, projection)
 
   /**
    * Like the path [[read]] for a stream: one partition, comma separator, a header row, and every
    * column. Closes `in`.
    */
   def read(in: InputStream, schema: Vector[ColumnField]): Dataset[Row] =
-    read(in, schema, 1, ',', true, None)
+    read(in, schema, ',', true, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
   def read(
+      in: InputStream,
+      schema: Vector[ColumnField],
+      delimiter: Char,
+      hasHeader: Boolean,
+      projection: Option[Vector[String]],
+  ): Dataset[Row] =
+    readWithBuffer(in, schema, 1, delimiter, hasHeader, projection, DefaultBufferBytes)
+
+  /** Internal multi-partition path read; public reads always produce one partition. */
+  private[io] def readPartitioned(
+      path: Path,
+      schema: Vector[ColumnField],
+      numPartitions: Int,
+      delimiter: Char = ',',
+      hasHeader: Boolean = true,
+      projection: Option[Vector[String]] = None,
+  ): Dataset[Row] =
+    readPartitioned(
+      Files.newInputStream(path),
+      schema,
+      numPartitions,
+      delimiter,
+      hasHeader,
+      projection,
+    )
+
+  /** Internal multi-partition stream read; public reads always produce one partition. */
+  private[io] def readPartitioned(
       in: InputStream,
       schema: Vector[ColumnField],
       numPartitions: Int,

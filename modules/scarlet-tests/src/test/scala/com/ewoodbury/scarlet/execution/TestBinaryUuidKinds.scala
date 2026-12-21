@@ -94,7 +94,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val batch = batches.headOption.getOrElse(fail("expected one batch"))
     batch.binaries(0).toVector shouldBe Vector(alpha, emptyBytes, emptyBytes)
     batch.uuidMsbs(1).toVector shouldBe Vector(u1._1, u2._1, 0L)
-    batch.uuidLssbs(1).toVector shouldBe Vector(u1._2, u2._2, 0L)
+    batch.uuidLsbs(1).toVector shouldBe Vector(u1._2, u2._2, 0L)
     batch.presence(0).toVector shouldBe present.toVector
     batch.presence(1).toVector shouldBe present.toVector
   }
