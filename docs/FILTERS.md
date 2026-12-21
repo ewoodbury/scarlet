@@ -2,7 +2,7 @@
 
 `filter`, `filterColumn`, `filterStringIn`, `filterKeys`, `filterValues`,
 `filterJoinKey`, `filterJoinLeft`, and `filterJoinRight`. Checked on `origin/main`
-(`ae475c65`). Method rows are in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
+(`0b0db22b`). Method rows are in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md).
 The compare set, NaN, and column kinds are in [COLUMN-KINDS.md](COLUMN-KINDS.md).
 `WHERE` is in [SQL-REFERENCE.md](SQL-REFERENCE.md).
 
@@ -83,22 +83,29 @@ A null in the predicate column is dropped. The absence compare is legal on both 
 
 A literal of another kind, such as an `Int32` literal on a `Date` column, is not allowed.
 `filterColumn` does not throw; the row fallback keeps a row only when `matches` is true,
-and `matches` is false when the literal does not apply, so every row is dropped. SQL does not
-bind a date or timestamp constant as a `Date` or `Timestamp` literal (`SqlDate.scala:55-59`), so a
-`WHERE` comparison on a `Date` column becomes a computed boolean column. That expression is refused
-with `$expr does not apply to $kinds`, for example `Compare(Gt,0,2) does not apply to
-[Date,Int32,Int32]` (`ColumnExpr.scala:249-256`). `IS NULL` on a `Date` column still works.
+and `matches` is false when the literal does not apply, so every row is dropped. SQL does
+bind a date-shaped or timestamp-shaped literal beside a `Date` or `Timestamp` column
+(`SqlPred.typedTemporal`, `SqlPred.scala:288-298`; `SqlDate.literal`, `SqlDate.scala:30-35`),
+and the compare stays in that kind. A date literal beside a `Date` column is a day count and
+beside a `Timestamp` column midnight microseconds; a timestamp literal beside a `Timestamp`
+column is its microseconds (`SqlDate.scala:64-70`, `:76-85`). So `select k from events where
+d > '1970-01-02'` runs and drops the null-date row. A numeric literal beside a temporal column
+is left to the old path, which refuses it with `Date is not supported` (`SqlExpr.scala:259`).
+A timestamp literal beside a `Date` column is not bound as a date literal, so the compare spans
+kinds and is refused with `$expr does not apply to $kinds`, for example
+`Compare(Gt,1,3) does not apply to [Int32,Date,Timestamp,Int64]`
+(`ColumnExpr.scala:249-256`). `IS NULL` on a `Date` column still works.
 
 ## filterStringIn
 
-`filterStringIn(values*)` keeps strings contained in the list (`DistCollection.scala:225-237`).
+`filterStringIn(values*)` keeps strings contained in the list (`DistCollection.scala:227-239`).
 It always stores `Plan.FilterOp` and a `DictionaryStringPredicate`. `apply` is
 `membership.contains` (`DistCollectionPredicates.scala:8-15`). The class does not reject a
 null. The planner reads `literals` and does not call `apply`. It recognizes a list of one
 to eight non-null strings (`PlanNarrow.scala:306-322`) and builds `Utf8Literals`, which
 filters dictionary codes (`PredicatePlan.scala:385-387`, `:95-96`,
 `ColumnKernel.scala:176-180`). An empty list, a list longer than eight, or a list that
-contains null stays on that scalar `contains` path (`DistCollection.scala:226-228`).
+contains null stays on that scalar `contains` path (`DistCollection.scala:228-230`).
 
 ## filterKeys and filterValues
 
@@ -151,7 +158,7 @@ The kernel above is what a lowered slot filter runs.
 and `NOT` build a boolean column and filter it with `Eq` of `true`. A comparison, `LIKE`,
 or `BETWEEN` that names one column and a literal becomes `Frame.filter`, which calls
 `filterColumn` only when `allows` is true and otherwise throws `$op on $kind is not
-supported` (`SqlConvert.scala:739-743`, `SqlPred.scala:164-172`). `IS NULL` and
+supported` (`SqlConvert.scala:748-752`, `SqlPred.scala:164-172`). `IS NULL` and
 `IS NOT NULL` are a bool that is never null, then the same `Eq true` filter
 (`SqlPred.scala:14-17`, `:75-77`). The shapes are listed in
 [SQL-REFERENCE.md](SQL-REFERENCE.md).
