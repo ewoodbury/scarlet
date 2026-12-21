@@ -227,6 +227,105 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     lazyRows.union(lazyRows).count() shouldBe 8L
   }
 
+  test("a filter and limit stream batches and close the cursor early") {
+    val pulled = new AtomicInteger(0)
+    val closed = new AtomicInteger(0)
+    val source = batched((1 to 20).toVector, 2, pulled, closed, _ => ())
+    val rows = rowsOf(
+      Sql.run("select a from t where a >= 5 limit 1", Map[String, TableSource]("t" -> source)),
+    )
+    cells(rows) shouldBe Vector(Vector(Cell.Int32(5)))
+    pulled.get() should be <= 3
+    closed.get() shouldBe 1
+  }
+
+  test("a predicate hint is offered and the residual filter still runs") {
+    val seen = new AtomicReference[Option[TablePredicate]](None)
+    val base = new MemoryTable(pairs)
+    val source = new TableSource:
+      val schema: Vector[ColumnField] = base.schema
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        base.scan(projection, limit)
+      override def scan(
+          projection: Option[Seq[String]],
+          limit: Option[Long],
+          predicate: Option[TablePredicate],
+      ): ColumnarCursor =
+        val _ = seen.set(predicate)
+        scan(projection, limit)
+    val rows =
+      rowsOf(Sql.run("select a from t where a > 1", Map[String, TableSource]("t" -> source)))
+    cells(rows) shouldBe Vector(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+    )
+    seen.get() shouldBe Some(TablePredicate.Compare("a", TableCompareOp.Gt, Cell.Int32(1)))
+  }
+
+  test("explain reports the pushed projection, predicates, and limit") {
+    val source = new MemoryTable(pairs)
+    val filtered =
+      Sql.explain("select a from t where a > 1 limit 1", Map[String, TableSource]("t" -> source))
+    filtered should include(
+      "pushdown:\n  scan 0:\n    projection: a\n    predicates: a > 1\n    limit: none",
+    )
+    val limited = Sql.explain("select a from t limit 2", Map[String, TableSource]("t" -> source))
+    limited should include(
+      "pushdown:\n  scan 0:\n    projection: a\n    predicates: none\n    limit: 2",
+    )
+    val ordered =
+      Sql.explain(
+        "select a from t order by a desc limit 1",
+        Map[String, TableSource]("t" -> source),
+      )
+    ordered should include("    predicates: none\n    limit: none")
+    val bare = Dataset.fromSource(source).explain()
+    bare should include(
+      "pushdown:\n  scan 0:\n    projection: none\n    predicates: none\n    limit: none",
+    )
+  }
+
+  private def batched(
+      ids: Vector[Int],
+      batchSize: Int,
+      pulled: AtomicInteger,
+      closed: AtomicInteger,
+      onPredicate: Option[TablePredicate] => Unit,
+  ): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = TableSourceExternal.this.schema
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        scan(projection, limit, None)
+      override def scan(
+          projection: Option[Seq[String]],
+          limit: Option[Long],
+          predicate: Option[TablePredicate],
+      ): ColumnarCursor =
+        val _ = limit
+        onPredicate(predicate)
+        val names = projection.map(_.toVector).getOrElse(schema.map(_.name))
+        val chunks = ids.grouped(batchSize).toVector
+        new ColumnarCursor:
+          private val at = new AtomicInteger(0)
+          private val open = new AtomicBoolean(true)
+          def hasNext: Boolean = open.get() && at.get() < chunks.length
+          def next(): ColumnarBatch =
+            if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
+            val index = at.getAndIncrement()
+            val _ = pulled.incrementAndGet()
+            val chunk = chunks.lift(index).getOrElse(Vector.empty[Int])
+            val columns = names.map {
+              case "a" => Column.int32("a", chunk.toArray)
+              case "b" => Column.utf8("b", chunk.map(value => s"s$value").toArray)
+              case other =>
+                throw new IllegalArgumentException(s"column $other is not in the table")
+            }
+            Column.batch(columns)
+          def close(): Unit =
+            if open.compareAndSet(true, false) then
+              val _ = closed.incrementAndGet()
+
   private def cells(rows: Dataset[Row]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
@@ -199,12 +199,46 @@ private[execution] object RunColumns:
   private[execution] def overNarrow(tree: Tree, query: QueryContext)(
       f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
   ): Option[Long] = tree match
+    case Tree.Scan(scan) =>
+      scan.partitions match
+        case stream: StreamedPartitions =>
+          foldStream(stream, Vector.empty, query)(f)
+        case _ => None
     case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) if fusesAll(scan, steps) =>
-      val parts = inPieces(scan.partitions, query) { (slice, from, until) =>
-        f(slice.fields, slice.batch, steps, from, until)
-      }.flatten
-      Option.when(parts.forall(_.isDefined))(parts.flatten.sum)
+      scan.partitions match
+        case stream: StreamedPartitions =>
+          foldStream(stream, steps, query)(f)
+        case _ =>
+          val parts = inPieces(scan.partitions, query) { (slice, from, until) =>
+            f(slice.fields, slice.batch, steps, from, until)
+          }.flatten
+          Option.when(parts.forall(_.isDefined))(parts.flatten.sum)
     case _ => None
+
+  private def foldStream(
+      stream: StreamedPartitions,
+      steps: Vector[Step],
+      query: QueryContext,
+  )(
+      f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
+  ): Option[Long] =
+    val _ = query
+    val fields = stream.schema
+    val total = new AtomicLong(0L)
+    val failed = new AtomicBoolean(false)
+    val it = stream.iterator
+    while it.hasNext && !failed.get() do
+      val part = it.next()
+      val batch = part.data match
+        case columns: WideColumns => WideBatch.encode(columns)
+        case _ => throw new IllegalStateException("a streamed scan batch must be wide columns")
+      val counted =
+        if steps.isEmpty then Some(batch.length.toLong)
+        else f(fields, batch, steps, 0, batch.length)
+      counted match
+        case Some(value) => val _ = total.addAndGet(value)
+        case None => val _ = failed.set(true)
+    Option.when(!failed.get())(total.get())
 
   /**
    * Decided on an empty batch of the scan's fields, so no partition is encoded or packed here. An
@@ -214,13 +248,16 @@ private[execution] object RunColumns:
     scanFields(scan).exists(fields => NarrowPipeline.fusesAll(fields, emptyOf(fields), steps))
 
   private def scanFields(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
-    scan.partitions.headOption.flatMap(_.data match
-      case table: WideColumns => Some(table.fields)
-      case data =>
-        data.iterator.collectFirst {
-          case slice: WideColumnExchange.ColumnSlice => slice.fields
-          case row: Row => row.fields
-        })
+    scan.partitions match
+      case stream: StreamedPartitions => Some(stream.schema)
+      case _ =>
+        scan.partitions.headOption.flatMap(_.data match
+          case table: WideColumns => Some(table.fields)
+          case data =>
+            data.iterator.collectFirst {
+              case slice: WideColumnExchange.ColumnSlice => slice.fields
+              case row: Row => row.fields
+            })
 
   private def emptyOf(fields: Vector[ColumnField]): ColumnBatch =
     WideBatch.encode(WidePack.columns(Vector.empty, fields))
@@ -245,6 +282,16 @@ private[execution] object RunColumns:
     foldedGroups.set(0)
 
   private[execution] def foldGroup(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      key: Int,
+      measure: Int,
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    if scan.partitions.isInstanceOf[StreamedPartitions] then None
+    else foldGroupStaged(scan, steps, key, measure, query)
+
+  private def foldGroupStaged(
       scan: PhysicalOp.Scan,
       steps: Vector[Step],
       key: Int,
@@ -484,6 +531,18 @@ private[execution] object RunColumns:
       project: Option[Vector[(Int, String)]],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    if scan.partitions.isInstanceOf[StreamedPartitions] then None
+    else foldTopStaged(scan, steps, key, value, count, project, query)
+
+  private def foldTopStaged(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      key: Int,
+      value: Int,
+      count: Int,
+      project: Option[Vector[(Int, String)]],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
     for
       fields <- scanFields(scan)
@@ -551,7 +610,7 @@ private[execution] object RunColumns:
       // Narrow steps over a scan: each scan piece filters and dedupes on the scheduler, as a count
       // does, so only the small per-piece sets meet in the last dedupe.
       case Tree.Distinct(Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))))
-          if fusesAll(scan, steps) =>
+          if !scan.partitions.isInstanceOf[StreamedPartitions] && fusesAll(scan, steps) =>
         val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
           val out = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)._2
           if oneInt32(out) && out.length > 0 then DistinctKernel.ints(Vector(out), 1)
@@ -629,9 +688,12 @@ private[execution] object RunColumns:
       staged: Boolean,
       query: QueryContext,
   ): Option[(Seq[Partition[?]], Vector[Step], Vector[ColumnField])] =
-    def scanned(scan: PhysicalOp.Scan, steps: Vector[Step]) = scanFields(scan).map { fields =>
-      (scan.partitions, steps, NarrowPipeline.run(fields, emptyOf(fields), steps)._1)
-    }
+    def scanned(scan: PhysicalOp.Scan, steps: Vector[Step]) =
+      if scan.partitions.isInstanceOf[StreamedPartitions] then None
+      else
+        scanFields(scan).map { fields =>
+          (scan.partitions, steps, NarrowPipeline.run(fields, emptyOf(fields), steps)._1)
+        }
     tree match
       case Tree.Scan(scan) => scanned(scan, Vector.empty)
       case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) => scanned(scan, steps)

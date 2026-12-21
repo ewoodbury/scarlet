@@ -154,7 +154,20 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     parts.iterator.map(part => part.data.size.toLong).sum
 
   def execute[A](plan: Plan[A]): Seq[A] =
-    executePartitions(plan).flatMap(_.data)
+    runPublic(plan) { query =>
+      val rows = collectBound(plan, query)
+      refuseResult(rows.size.toLong, query)
+      rows
+    }
+
+  private def collectBound[A](plan: Plan[A], query: QueryContext): Seq[A] =
+    TableScanRun.withBound(plan) { bound =>
+      bound match
+        case s: Plan.Source[A] if s.partitions.isInstanceOf[StreamedPartitions] =>
+          collectStream[A](s.partitions.asInstanceOf[StreamedPartitions])
+        case _ =>
+          collectParts(executePartitionsBound(bound, query))
+    }
 
   def executePartitions[A](plan: Plan[A]): Seq[Partition[A]] =
     runPublic(plan) { query =>
@@ -163,11 +176,33 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       parts
     }
 
+  /** Reads every row of a streaming bare source into the result, releasing batches as it goes. */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def collectStream[A](stream: StreamedPartitions): Seq[A] =
+    stream.iterator.flatMap(_.data.iterator).map(row => row.asInstanceOf[A]).toVector
+
+  private def collectParts[A](parts: Seq[Partition[A]]): Seq[A] =
+    parts.iterator.flatMap(_.data.iterator).toVector
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def drainStream[A](stream: StreamedPartitions): Seq[Partition[A]] =
+    stream.iterator.map(part => part.asInstanceOf[Partition[A]]).toVector
+
   private[execution] def executePartitions[A](
       plan: Plan[A],
       query: QueryContext,
+  ): Seq[Partition[A]] =
+    TableScanRun.withBound(plan) { bound =>
+      val parts = executePartitionsBound(bound, query)
+      parts match
+        case stream: StreamedPartitions => drainStream[A](stream)
+        case other => other
+    }
+
+  private[execution] def executePartitionsBound[A](
+      bound: Plan[A],
+      query: QueryContext,
   ): Seq[Partition[A]] = {
-    val bound = TableScanRun.bind(plan)
     bound match {
       case s: Plan.Source[A] =>
         // A bare source needs no tasks; its partitions are the result
@@ -349,7 +384,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       Seq(Partition(first.toSeq))
 
   def count[A](plan: Plan[A]): Long =
-    runPublic(plan)(query => count(plan, query))
+    runPublic(plan)(query => TableScanRun.withBound(plan)(bound => countBound(bound, query)))
 
   def explain(plan: Plan[?]): String =
     QueryExplain.of(plan, QueryContext.compatibility)
@@ -357,14 +392,14 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   def collectMeasured[A](plan: Plan[A]): Measured[Seq[A]] =
     runMeasured(plan)(query =>
       val started = System.nanoTime()
-      val rows = executePartitions(plan, query).flatMap(_.data)
+      val rows = collectBound(plan, query)
       (rows, System.nanoTime() - started, Some(rows.size.toLong)),
     )
 
   def countMeasured[A](plan: Plan[A]): Measured[Long] =
     runMeasured(plan)(query =>
       val started = System.nanoTime()
-      val total = count(plan, query)
+      val total = TableScanRun.withBound(plan)(bound => countBound(bound, query))
       (total, System.nanoTime() - started, None),
     )
 
@@ -448,8 +483,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   ): Seq[Partition[A]] =
     PhysicalPlanner.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]
 
-  private def count[A](plan: Plan[A], query: QueryContext): Long =
-    val bound = TableScanRun.bind(plan)
+  private def countBound[A](bound: Plan[A], query: QueryContext): Long =
     bound match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw ScarletFailure.unsupported("Rel is not executed")
@@ -474,7 +508,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
             noteRuntimeFallback(query, bound)
-            count(JoinedSum.rowPlan(bound), query)
+            countBound(JoinedSum.rowPlan(bound), query)
           }
       case Plan.RelOp(rel, sources) =>
         PhysicalPlanner.rowCount(rel, sources, query)
@@ -494,7 +528,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    */
   private def countAfterMiss[A](plan: Plan[A], query: QueryContext): Long =
     widthChild(plan) match
-      case Some(child) => count(child, query)
+      case Some(child) => countBound(child, query)
       case None =>
         RowBoundary
           .afterMiss(plan, query)
@@ -737,7 +771,13 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     Option(error.getMessage).exists(text => text.contains("executed by"))
 
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
-    val bound = TableScanRun.bind(plan)
+    TableScanRun.withBound(plan) { bound =>
+      rowPartitionsBound(bound, query) match
+        case stream: StreamedPartitions => drainStream[A](stream)
+        case parts => parts
+    }
+
+  private def rowPartitionsBound[A](bound: Plan[A], query: QueryContext): Seq[Partition[A]] =
     bound match {
       case source: Plan.Source[A] => source.partitions
       case bound if JoinedSum.matches(bound) =>
@@ -765,19 +805,20 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     if (n <= 0) Seq.empty
     else
       runPublic(plan) { query =>
-        val bound = TableScanRun.bind(plan, Some(n))
-        val rows = Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
-          case Some(result) => result
-          case None =>
-            noteRuntimeFallback(query, bound)
-            // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
-            // the root opaque, and the row scheduler then publishes no child batch.
-            if JoinedSum.matches(bound) then
-              joinedSumRows[A](bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-            else
-              RowBoundary.afterMiss(bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-        refuseResult(rows.size.toLong, query)
-        rows
+        TableScanRun.withBound(plan, Some(n)) { bound =>
+          val rows = Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
+            case Some(result) => result
+            case None =>
+              noteRuntimeFallback(query, bound)
+              // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
+              // the root opaque, and the row scheduler then publishes no child batch.
+              if JoinedSum.matches(bound) then
+                joinedSumRows[A](bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+              else
+                RowBoundary.afterMiss(bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          refuseResult(rows.size.toLong, query)
+          rows
+        }
       }
 
   /**

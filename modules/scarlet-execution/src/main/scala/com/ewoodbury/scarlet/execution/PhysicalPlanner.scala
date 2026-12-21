@@ -500,8 +500,9 @@ private[scarlet] object PhysicalPlanner:
     case PhysicalOp.Scan(_, parts) => emptyParts(parts)
     case _ => false
 
-  private def emptyParts(parts: Seq[Partition[?]]): Boolean =
-    parts.forall(part => !part.data.iterator.hasNext)
+  private def emptyParts(parts: Seq[Partition[?]]): Boolean = parts match
+    case _: StreamedPartitions => false
+    case _ => parts.forall(part => !part.data.iterator.hasNext)
 
   private def rowsOf(parts: Seq[Partition[?]]): Vector[Row] =
     parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector

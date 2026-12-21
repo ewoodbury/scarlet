@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
@@ -209,22 +209,63 @@ private[execution] object Executor:
     run(op, query).getOrElse(refuse(op))
 
   def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[Row]] =
-    Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
+    if n <= 0 then Some(Seq.empty[Row])
+    else
+      val streamed = compiled(op).flatMap { tree =>
+        tree match
+          case Tree.Scan(scan) =>
+            streamOf(scan.partitions).map(stream => (stream, Vector.empty[Piece]))
+          case Tree.Chain(Tree.Scan(scan), pieces) if simpleStreamPieces(pieces) =>
+            streamOf(scan.partitions).map(stream => (stream, pieces))
+          case _ => None
+      }
+      streamed match
+        case Some((stream, pieces)) =>
+          val parts = evalStreamingChain(stream, pieces :+ Piece.Limit(n, 0), query)
+          Some(
+            parts.iterator
+              .flatMap(part =>
+                WideColumnExchange
+                  .slicesOf(part)
+                  .flatMap(slice => rowsOf((slice.fields, slice.batch))),
+              )
+              .toSeq,
+          )
+        case None =>
+          Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
 
   def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
     stagedTables(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
-    compiled(op)
-      .flatMap { tree =>
-        RunColumns
-          .foldIntJoin(tree, None, query)
-          .orElse(RunColumns.countIntDistinct(tree, query))
-          .orElse(RunColumns.countNarrow(tree, query))
-      }
-      .getOrElse {
-        stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
-      }
+    compiled(op) match
+      case Some(tree) if hasStream(tree) =>
+        RunColumns.countNarrow(tree, query).getOrElse {
+          stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
+        }
+      case compiledTree =>
+        compiledTree
+          .flatMap { tree =>
+            RunColumns
+              .foldIntJoin(tree, None, query)
+              .orElse(RunColumns.countIntDistinct(tree, query))
+              .orElse(RunColumns.countNarrow(tree, query))
+          }
+          .getOrElse {
+            stagedTables(op, query).foldLeft(0L)((total, slice) =>
+              total + slice.batch.length.toLong,
+            )
+          }
+
+  private def hasStream(tree: Tree): Boolean = tree match
+    case Tree.Scan(scan) => streamOf(scan.partitions).isDefined
+    case Tree.Chain(input, _) => hasStream(input)
+    case Tree.Join(left, right, _, _, _, _) => hasStream(left) || hasStream(right)
+    case Tree.Union(left, right) => hasStream(left) || hasStream(right)
+    case Tree.Distinct(input) => hasStream(input)
+    case Tree.Intersect(left, right, _) => hasStream(left) || hasStream(right)
+    case Tree.Except(left, right, _) => hasStream(left) || hasStream(right)
+    case Tree.Window(input, _, _, _, _) => hasStream(input)
 
   /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
   def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
@@ -599,8 +640,16 @@ private[execution] object Executor:
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     tree match
-      case Tree.Scan(scan) => narrowSlices(scan.partitions, Vector.empty, query)
+      case Tree.Scan(scan) =>
+        streamOf(scan.partitions) match
+          case Some(stream) => evalStreamingChain(stream, Vector.empty, query)
+          case None => narrowSlices(scan.partitions, Vector.empty, query)
       case Tree.Chain(input, pieces) =>
+        input match
+          case Tree.Scan(scan)
+              if streamOf(scan.partitions).isDefined && simpleStreamPieces(pieces) =>
+            return evalStreamingChain(streamOf(scan.partitions).get, pieces, query)
+          case _ => ()
         // A fold runs the scan's narrow pass and the pieces it names in one pass.
         val folded = (input, pieces) match
           case (
@@ -705,6 +754,92 @@ private[execution] object Executor:
           ColumnWindow.rank(parts, partitions, keys, calls, frame)
         }
 
+  private def streamOf(parts: Seq[Partition[?]]): Option[StreamedPartitions] = parts match
+    case stream: StreamedPartitions => Some(stream)
+    case _ => None
+
+  private def simpleStreamPieces(pieces: Vector[Piece]): Boolean =
+    pieces.forall {
+      case _: Piece.Narrow | _: Piece.Limit => true
+      case _ => false
+    }
+
+  private def sliceOf(part: Partition[?]): WideColumnExchange.ColumnSlice =
+    part.data match
+      case columns: WideColumns =>
+        WideColumnExchange.ColumnSlice(columns.fields, WideBatch.encode(columns))
+      case _ => throw new IllegalStateException("a streamed scan batch must be wide columns")
+
+  private def emptySlice(schema: Vector[ColumnField]): WideColumnExchange.ColumnSlice =
+    WideColumnExchange.ColumnSlice(schema, ColumnSlices.empty(schema))
+
+  private def applyNarrowPieces(
+      slice: WideColumnExchange.ColumnSlice,
+      pieces: Vector[Piece],
+  ): WideColumnExchange.ColumnSlice =
+    pieces.foldLeft(slice) { (current, piece) =>
+      piece match
+        case Piece.Narrow(steps) =>
+          val (fields, batch) =
+            NarrowPipeline.run(current.fields, current.batch, steps, 0, current.batch.length)
+          WideColumnExchange.ColumnSlice(fields, batch)
+        case _ => current
+    }
+
+  private def applySimplePieces(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    pieces.foldLeft(parts) { (current, piece) =>
+      piece match
+        case Piece.Narrow(steps) =>
+          query.memory.withReservation(liveBytes(current)) {
+            narrowSlices(current, steps, query)
+          }
+        case Piece.Limit(count, skip) =>
+          query.memory.withReservation(liveBytes(current)) {
+            Seq(limitSlices(current, count, skip))
+          }
+        case _ => current
+    }
+
+  private def evalStreamingChain(
+      stream: StreamedPartitions,
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val limitAt = pieces.indexWhere(_.isInstanceOf[Piece.Limit])
+    if limitAt < 0 then
+      val parts = stream.iterator
+        .map(part => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
+        .toVector
+      if parts.isEmpty then Seq(Partition(Seq(emptySlice(stream.schema)))) else parts
+    else
+      val limitPiece =
+        pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
+      val (limitCount, limitSkip) = limitPiece match
+        case Piece.Limit(count, skip) => (count, skip)
+        case _ => throw new IllegalStateException("expected a limit piece")
+      val before = pieces.take(limitAt)
+      val after = pieces.drop(limitAt + 1)
+      val cap = limitSkip.toLong + limitCount.toLong
+      val pulled = new AtomicLong(0L)
+      val acc = new java.util.ArrayList[Partition[WideColumnExchange.ColumnSlice]]()
+      val it = stream.iterator
+      while pulled.get() < cap && it.hasNext do
+        val slice = applyNarrowPieces(sliceOf(it.next()), before)
+        val _ = acc.add(Partition(Seq(slice)))
+        val _ = pulled.addAndGet(slice.batch.length.toLong)
+      stream.close()
+      val collected = (0 until acc.size).map(index => acc.get(index)).toVector
+      val bounded = limitSlices(
+        if collected.isEmpty then Seq(Partition(Seq(emptySlice(stream.schema)))) else collected,
+        limitCount,
+        limitSkip,
+      )
+      applySimplePieces(Vector(bounded), after, query)
+
   private def liveBytes(parts: Seq[Partition[?]]): Long =
     parts.iterator
       .flatMap(WideColumnExchange.slicesOf)
@@ -742,6 +877,17 @@ private[execution] object Executor:
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
   private[execution] def inPieces[B](inputs: Seq[Partition[?]], query: QueryContext)(
+      f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
+  ): Seq[Vector[B]] =
+    inputs match
+      case stream: StreamedPartitions =>
+        stream.iterator.map { part =>
+          WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length)).toVector
+        }.toVector
+      case _ =>
+        inPiecesBatch(inputs, query)(f)
+
+  private def inPiecesBatch[B](inputs: Seq[Partition[?]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
     val rows = inputs.iterator

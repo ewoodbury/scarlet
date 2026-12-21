@@ -17,12 +17,30 @@ private[execution] object QueryExplain:
   def of(plan: Plan[?], query: QueryContext): String =
     val decided =
       LoweringTrace.captured(plan)(candidate => PhysicalPlanner.lower(candidate, query))
-    val planPart = ("plan:" +: lines(plan, 0)).mkString("\n")
+    val planPart = ("plan:" +: lines(plan, 0)).mkString("\n") + pushdownLines(plan)
     decided._1 match
       case Some(physical) =>
         planPart + "\npath: columnar\nphysical:\n" + PhysicalOpShape.of(physical)
       case None =>
         planPart + "\npath: row fallback\nreason: " + decided._2
+
+  /** Pushed hints per table scan, omitted when the plan has no table scan. */
+  private def pushdownLines(plan: Plan[?]): String =
+    val scans = TableScanRun.pushdowns(plan)
+    if scans.isEmpty then ""
+    else
+      val rows = scans.flatMap { scan =>
+        val projection = scan.projection.fold("none")(_.mkString(", "))
+        val predicates = scan.predicate.fold("none")(TableScanRun.describePredicate)
+        val limit = scan.limit.fold("none")(_.toString)
+        Vector(
+          s"  scan ${scan.index}:",
+          s"    projection: $projection",
+          s"    predicates: $predicates",
+          s"    limit: $limit",
+        )
+      }
+      "\npushdown:\n" + rows.mkString("\n")
 
   /** One value per line, two spaces per depth. Only products, primitives, and plans recurse. */
   private def lines(value: Any, depth: Int): List[String] =

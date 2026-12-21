@@ -360,7 +360,12 @@ private[scarlet] object StageBuilder:
             inputSources = Seq(SourceInput(source.partitions)),
             isShuffle = false,
             shuffleMeta = None,
-            outputPartitioning = Some(PartitioningInfo.unknown(source.partitions.size)),
+            outputPartitioning = Some(
+              PartitioningInfo.unknown(
+                if source.partitions.isInstanceOf[StreamedPartitions] then 1
+                else source.partitions.size,
+              ),
+            ),
           ),
         )
         (stageId, Some(source))

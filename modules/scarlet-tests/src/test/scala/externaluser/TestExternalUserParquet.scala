@@ -9,6 +9,7 @@ import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * The Parquet surface from a package outside `com.ewoodbury.scarlet`: write a wide collection to a
@@ -81,6 +82,40 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
         val sizes = iterator.toList.map(batch => Dataset.fromColumns(batch, 1).collect().size)
         sizes shouldBe List(4, 4, 2)
       finally iterator.close()
+    }
+  }
+
+  test("a Parquet table source prunes row groups soundly and keeps nulls") {
+    val ids = Vector[Int](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+    val present = ids.map(_ % 4 != 0).toArray
+    withFile { path =>
+      val collection = Dataset.fromColumns(
+        Vector(Column.nullableInt32("id", ids.toArray, present)),
+        1,
+      )
+      ParquetWriter.write(collection, path, rowGroupRows = 4)
+      val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
+      val explained = Sql.explain("select id from t where id > 8", Map("t" -> source))
+      explained should include("predicates: id > 8")
+      Sql.run("select id from t where id > 8", Map("t" -> source)) match
+        case QueryResult.Rows(rows) =>
+          rows.collect().map(_.cells).toList shouldBe List(
+            List(Cell.Int32(9)),
+            List(Cell.Int32(10)),
+            List(Cell.Int32(11)),
+          )
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      Sql.run("select id from t where id >= 5 and id <= 8", Map("t" -> source)) match
+        case QueryResult.Rows(rows) =>
+          rows.collect().map(_.cells).toList shouldBe List(
+            List(Cell.Int32(5)),
+            List(Cell.Int32(6)),
+            List(Cell.Int32(7)),
+          )
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      Sql.run("select id from t where id > 100", Map("t" -> source)) match
+        case QueryResult.Rows(rows) => rows.collect().isEmpty shouldBe true
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
     }
   }
 

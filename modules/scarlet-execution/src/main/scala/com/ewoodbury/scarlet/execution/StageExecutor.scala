@@ -74,7 +74,9 @@ private[scarlet] final class StageExecutor(
     val queryId = query.queryId
     val stageId = stageInfo.id.toInt
     val shuffle = stageInfo.isShuffleStage
-    val inputCount = inputPartitions.size
+    val inputCount =
+      if inputPartitions.isInstanceOf[StreamedPartitions] then 1
+      else inputPartitions.size
     val recordStart = ScarletJfr.stageStartEnabled
     val recordEnd = ScarletJfr.stageEndEnabled
     val operation = if recordStart || recordEnd then stageOperation(stageInfo) else ""

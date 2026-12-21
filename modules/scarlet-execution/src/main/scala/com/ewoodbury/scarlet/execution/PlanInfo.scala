@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.core.StreamedPartitions
 import com.ewoodbury.scarlet.execution.schema.*
 
 import PhysicalPlanner.{batchSize, shuffleWidth}
@@ -70,6 +71,8 @@ private[execution] object PlanInfo:
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case PhysicalOp.Exchange(_) =>
       throw new IllegalStateException("exchange is only a child of aggregate or join")
+    case PhysicalOp.Scan(kind, _: StreamedPartitions) =>
+      narrow(Distribution.Unknown(1), layoutOf(kind))
     case PhysicalOp.Scan(kind, partitions) =>
       narrow(Distribution.Unknown(partitions.length), layoutOf(kind))
     case join =>

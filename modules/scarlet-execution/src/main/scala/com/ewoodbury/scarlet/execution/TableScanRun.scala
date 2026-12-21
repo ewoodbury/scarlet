@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.ArrayList
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -7,12 +10,23 @@ import com.ewoodbury.scarlet.core.*
  *
  * Projection is the columns the relational tree reads, in schema order. Limit is pushed only when
  * a single scan has no filter, sort, aggregate, join, or other row-dropping or reordering operator
- * between it and the limit. The cursor is closed on success, on failure, and when the read stops
- * early. `maxInputRows` counts rows the cursor yields, across every scan in the plan, and fails
- * the read as soon as that count passes the limit. Cancellation and timeout are the query's usual
+ * between it and the limit. A filter that reads scan columns through projections, sorts, and
+ * filters is offered to the source as a predicate hint; the engine still evaluates the full
+ * residual filter. The cursor is read lazily, one batch at a time, and closed on success, on
+ * failure, when the limit is reached, when the read stops early, and when the action ends.
+ * `maxInputRows` counts rows the cursor yields, across every scan in the plan, and fails the read
+ * as soon as that count passes the limit. Cancellation and timeout are the query's usual
  * checkpoints between batches.
  */
 private[execution] object TableScanRun:
+
+  /** One scan's pushed hints, as reported by `explain`. */
+  final case class ScanPushdown(
+      index: Int,
+      projection: Option[Vector[String]],
+      predicate: Option[TablePredicate],
+      limit: Option[Long],
+  )
 
   /**
    * Rows already held in leaf [[Plan.Source]] partitions. A [[Plan.TableScan]] contributes nothing
@@ -33,19 +47,26 @@ private[execution] object TableScanRun:
     case Plan.CoGroupOp(left, right) => inMemoryRows(left) + inMemoryRows(right)
     case Plan.RelOp(_, sources) => sources.iterator.map(inMemoryRows).sum
 
+  /**
+   * Binds `plan` and runs `body` with every scan stream open, closing every cursor when `body`
+   * returns or fails. Close failures are suppressed on a body failure.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  def bind[A](plan: Plan[A], takeRows: Option[Int] = None): Plan[A] =
+  def withBound[A, B](plan: Plan[A], takeRows: Option[Int] = None)(body: Plan[A] => B): B =
     val input = InputRows(inMemoryRows(plan))
-    rewrite(plan, takeRows, input) match
-      case same if same eq plan => plan
-      case rewritten =>
-        // The rewrite replaces a wide scan with a wide column source and leaves every other
-        // element type untouched, so the plan's element type is unchanged.
-        rewritten.asInstanceOf[Plan[A]]
+    input.scoped {
+      val bound: Plan[A] = rewrite(plan, takeRows, input) match
+        case same if same eq plan => plan
+        case rewritten =>
+          // The rewrite replaces a wide scan with a wide column source and leaves every other
+          // element type untouched, so the plan's element type is unchanged.
+          rewritten.asInstanceOf[Plan[A]]
+      body(bound)
+    }
 
   private def rewrite(plan: Plan[?], takeRows: Option[Int], input: InputRows): Plan[?] = plan match
     case scan: Plan.TableScan =>
-      readSource(scan, None, takeRows.map(_.toLong), input)
+      readSource(scan, None, takeRows.map(_.toLong), None, input)
     case op: Plan.RelOp[?] =>
       val sources = rewriteSources(op.rel, op.sources, takeRows, input)
       if samePlans(sources, op.sources) then op
@@ -83,7 +104,7 @@ private[execution] object TableScanRun:
 
   /**
    * `RelOp`'s element type is not a field. A wildcard plan's `copy` is inferred as `Any`, and the
-   * only way back to the original plan type is the cast in [[bind]].
+   * only way back to the original plan type is the cast in [[withBound]].
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def replaceSources(op: Plan.RelOp[?], sources: Vector[Plan[?]]): Plan[?] =
@@ -102,8 +123,10 @@ private[execution] object TableScanRun:
     val names =
       if single then schema.flatMap(fields => projectedNames(rel, fields)) else None
     val limit = if single then pushedLimit(rel, takeRows) else None
+    val predicate =
+      if single then schema.flatMap(fields => pushedPredicate(rel, fields)) else None
     sources.map {
-      case scan: Plan.TableScan => readSource(scan, names, limit, input)
+      case scan: Plan.TableScan => readSource(scan, names, limit, predicate, input)
       case other => rewrite(other, None, input)
     }
 
@@ -111,52 +134,253 @@ private[execution] object TableScanRun:
       scan: Plan.TableScan,
       projection: Option[Vector[String]],
       limit: Option[Long],
+      predicate: Option[TablePredicate],
       input: InputRows,
   ): Plan.Source[Row] =
     val schema = scan.source.schema
     val asked = checkedProjection(schema, projection)
-    val cursor = scan.source.scan(asked, limit)
-    val read: Either[Throwable, Seq[Partition[Row]]] =
-      try
-        CancellationToken.checkCurrent()
-        Right[Throwable, Seq[Partition[Row]]](readBatches(schema, asked, limit, cursor, input))
-      catch case error => Left[Throwable, Seq[Partition[Row]]](error)
-    read match
-      case Right(partitions) =>
-        cursor.close()
-        Plan.Source(partitions, Plan.SourceDescriptor.Columns)
-      case Left(error) =>
-        try cursor.close()
-        catch case closing => error.addSuppressed(closing)
-        throw error
+    CancellationToken.checkCurrent()
+    val cursor = scan.source.scan(asked, limit, predicate)
+    val stream = new ScanPartitions(schema, cursor, asked, limit, input)
+    input.track(stream)
+    Plan.Source(stream, Plan.SourceDescriptor.Columns)
 
-  private def readBatches(
-      schema: Vector[ColumnField],
+  /** The pushed hints for every table scan in `plan`, without scanning anything. */
+  def pushdowns(plan: Plan[?]): Vector[ScanPushdown] = plan match
+    case _: Plan.TableScan => Vector(ScanPushdown(0, None, None, None))
+    case Plan.RelOp(rel, sources) =>
+      val single = scanCount(rel) == 1
+      val schema = sources.collectFirst { case scan: Plan.TableScan => scan.source.schema }
+      val names = if single then schema.flatMap(fields => projectedNames(rel, fields)) else None
+      val limit = if single then pushedLimit(rel, None) else None
+      val predicate =
+        if single then schema.flatMap(fields => pushedPredicate(rel, fields)) else None
+      val scans = sources.collect { case scan: Plan.TableScan => scan }
+      scans.zipWithIndex.map { (_, index) =>
+        if single then ScanPushdown(index, names, predicate, limit)
+        else ScanPushdown(index, None, None, None)
+      }
+    case Plan.MapOp(source, _) => pushdowns(source)
+    case Plan.FilterOp(source, _) => pushdowns(source)
+    case Plan.FlatMapOp(source, _) => pushdowns(source)
+    case Plan.MapPartitionsOp(source, _) => pushdowns(source)
+    case Plan.RepartitionOp(source, _) => pushdowns(source)
+    case Plan.CoalesceOp(source, _) => pushdowns(source)
+    case Plan.SortByOp(source, _, _) => pushdowns(source)
+    case Plan.CoGroupOp(left, right) => pushdowns(left) ++ pushdowns(right)
+    case _ => Vector.empty[ScanPushdown]
+
+  /** A readable predicate for `explain`, using only public column names and cells. */
+  def describePredicate(predicate: TablePredicate): String = predicate match
+    case TablePredicate.Compare(column, op, value) =>
+      s"$column ${describeOp(op)} ${describeCell(value)}"
+    case TablePredicate.IsNull(column) => s"$column IS NULL"
+    case TablePredicate.IsNotNull(column) => s"$column IS NOT NULL"
+    case TablePredicate.And(left, right) =>
+      s"${describePredicate(left)} AND ${describePredicate(right)}"
+    case TablePredicate.Or(left, right) =>
+      s"(${describePredicate(left)} OR ${describePredicate(right)})"
+    case TablePredicate.Not(input) => s"NOT (${describePredicate(input)})"
+
+  private def describeOp(op: TableCompareOp): String = op match
+    case TableCompareOp.Gt => ">"
+    case TableCompareOp.Ge => ">="
+    case TableCompareOp.Lt => "<"
+    case TableCompareOp.Le => "<="
+    case TableCompareOp.Eq => "="
+    case TableCompareOp.Ne => "<>"
+    case TableCompareOp.Like => "LIKE"
+    case TableCompareOp.Unlike => "NOT LIKE"
+
+  private def describeCell(cell: Cell): String = cell match
+    case Cell.Int32(value) => value.toString
+    case Cell.Int64(value) => value.toString
+    case Cell.Float64(value) => value.toString
+    case Cell.Float32(value) => value.toString
+    case Cell.Bool(value) => value.toString
+    case Cell.Utf8(value) => "'" + value.replace("'", "''") + "'"
+    case Cell.Date(days) => s"date($days)"
+    case Cell.Timestamp(micros) => s"timestamp($micros)"
+    case Cell.Time(micros) => s"time($micros)"
+    case Cell.Binary(value) => s"binary(${value.length} bytes)"
+    case Cell.Uuid(msb, lsb) => s"uuid(${java.util.UUID(msb, lsb)})"
+    case Cell.Decimal(_, scale, value) => s"$value scale $scale"
+    case Cell.Null => "NULL"
+
+  private def pushedPredicate(rel: Rel, fields: Vector[ColumnField]): Option[TablePredicate] =
+    rel match
+      case _: Rel.Scan => None
+      case Rel.Filter(input, column, compare) =>
+        val below = pushedPredicate(input, fields)
+        val own =
+          if pathClear(input) then
+            originOf(input, column, fields.size)
+              .flatMap(ordinal => convertPredicate(fields, ordinal, compare))
+          else None
+        (below, own) match
+          case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
+          case (Some(one), None) => Some(one)
+          case (None, Some(one)) => Some(one)
+          case (None, None) => None
+      case Rel.Project(input, _, None) => pushedPredicate(input, fields)
+      case Rel.Limit(input, _, _) => pushedPredicate(input, fields)
+      case Rel.Sort(input, _, None) => pushedPredicate(input, fields)
+      case Rel.Distinct(input) => pushedPredicate(input, fields)
+      case _ => None
+
+  /** True when a filter's input reads the scan's columns without crossing a row barrier. */
+  private def pathClear(rel: Rel): Boolean = rel match
+    case _: Rel.Scan => true
+    case Rel.Filter(input, _, _) => pathClear(input)
+    case Rel.Project(input, _, None) => pathClear(input)
+    case Rel.Sort(input, _, None) => pathClear(input)
+    case Rel.Distinct(input) => pathClear(input)
+    case _ => false
+
+  /** The scan ordinal a column of `rel` reads, or `None` for a computed or barrier column. */
+  private def originOf(rel: Rel, ordinal: Int, width: Int): Option[Int] = rel match
+    case _: Rel.Scan => Option.when(ordinal >= 0 && ordinal < width)(ordinal)
+    case Rel.Filter(input, _, _) => originOf(input, ordinal, width)
+    case Rel.Project(input, spec, None) =>
+      spec.lift(ordinal).flatMap { (expr, _) =>
+        expr match
+          case Expr.Col(source) => originOf(input, source, width)
+          case _ => None
+      }
+    case Rel.Sort(input, _, None) => originOf(input, ordinal, width)
+    case Rel.Limit(input, _, _) => originOf(input, ordinal, width)
+    case Rel.Distinct(input) => originOf(input, ordinal, width)
+    case _ => None
+
+  private def convertPredicate(
+      fields: Vector[ColumnField],
+      ordinal: Int,
+      compare: ColumnCompare,
+  ): Option[TablePredicate] =
+    fields.lift(ordinal).flatMap { field =>
+      if !compare.allows(field.kind) then None
+      else
+        val op = convertOp(compare.op)
+        val literal = compare.literal
+        val absence = literal == ColumnLiteral.Bool(false) && compare.op == CompareOp.Ne &&
+          field.kind != ColumnKind.Bool
+        if absence then None
+        else convertLiteral(literal).map(value => TablePredicate.Compare(field.name, op, value))
+    }
+
+  private def convertOp(op: CompareOp): TableCompareOp = op match
+    case CompareOp.Gt => TableCompareOp.Gt
+    case CompareOp.Ge => TableCompareOp.Ge
+    case CompareOp.Lt => TableCompareOp.Lt
+    case CompareOp.Le => TableCompareOp.Le
+    case CompareOp.Eq => TableCompareOp.Eq
+    case CompareOp.Ne => TableCompareOp.Ne
+    case CompareOp.Like => TableCompareOp.Like
+    case CompareOp.Unlike => TableCompareOp.Unlike
+
+  private def convertLiteral(literal: ColumnLiteral): Option[Cell] = literal match
+    case ColumnLiteral.Int32(value) => Some(Cell.Int32(value))
+    case ColumnLiteral.Int64(value) => Some(Cell.Int64(value))
+    case ColumnLiteral.Float64(value) => Some(Cell.Float64(value))
+    case ColumnLiteral.Float32(value) => Some(Cell.Float32(value))
+    case ColumnLiteral.Bool(value) => Some(Cell.Bool(value))
+    case ColumnLiteral.Utf8(value) => Some(Cell.Utf8(value))
+    case ColumnLiteral.Date(days) => Some(Cell.Date(days))
+    case ColumnLiteral.Timestamp(micros) => Some(Cell.Timestamp(micros))
+    case ColumnLiteral.Time(micros) => Some(Cell.Time(micros))
+    case ColumnLiteral.Binary(value) => Some(Cell.Binary(value))
+    case ColumnLiteral.Uuid(msb, lsb) => Some(Cell.Uuid(msb, lsb))
+    case ColumnLiteral.Decimal(precision, scale, value) =>
+      Some(Cell.Decimal(precision, scale, value))
+    case _ => None
+
+  /**
+   * A lazy, single-pass sequence of batch partitions pulled from one open cursor. Each yielded
+   * partition is a [[WideColumns]] batch aligned to the source schema; the cursor closes as soon
+   * as the limit is met, on exhaustion, on failure, or when [[close]] is called.
+   */
+  private final class ScanPartitions(
+      val schema: Vector[ColumnField],
+      cursor: ColumnarCursor,
       projection: Option[Vector[String]],
       limit: Option[Long],
-      cursor: ColumnarCursor,
       input: InputRows,
-  ): Seq[Partition[Row]] =
-    def loop(rows: Long, acc: Vector[WideColumns]): Vector[WideColumns] =
-      if !cursor.hasNext || limit.exists(rows >= _) then acc
+  ) extends StreamedPartitions:
+    private val closed = new AtomicBoolean(false)
+    private val claimed = new AtomicBoolean(false)
+    private val finished = new AtomicBoolean(false)
+    private val rows = new AtomicLong(0L)
+    private val pending = new AtomicReference[Option[Partition[Row]]](None)
+
+    override def close(): Unit =
+      if closed.compareAndSet(false, true) then cursor.close()
+
+    override def knownSize: Int = -1
+
+    override def length: Int = iterator.toVector.length
+
+    override def apply(index: Int): Partition[Row] = iterator.drop(index).next()
+
+    override def iterator: Iterator[Partition[Row]] =
+      if !claimed.compareAndSet(false, true) then
+        throw new IllegalStateException("a table scan can be read only once")
+      new Iterator[Partition[Row]]:
+        def hasNext: Boolean =
+          pending.get() match
+            case Some(_) => true
+            case None =>
+              pull() match
+                case Some(part) =>
+                  pending.set(Some(part))
+                  true
+                case None => false
+
+        def next(): Partition[Row] =
+          if !hasNext then throw new NoSuchElementException("table scan has no more batches")
+          else
+            pending.getAndSet(None) match
+              case Some(part) => part
+              case None => throw new NoSuchElementException("table scan has no more batches")
+
+    private def pull(): Option[Partition[Row]] =
+      if finished.get() || closed.get() then None
+      else if limit.exists(rows.get() >= _) then
+        close()
+        None
       else
-        CancellationToken.checkCurrent()
-        val aligned = align(schema, projection, cursor.next())
-        input.add(aligned.length.toLong)
-        val room = limit match
-          case Some(cap) =>
-            val left = cap - rows
-            if left <= 0L then 0
-            else if left >= aligned.length.toLong then aligned.length
-            else left.toInt
-          case None => aligned.length
-        if room <= 0 then acc
-        else
-          val kept = if room < aligned.length then aligned.slice(0, room) else aligned
-          loop(rows + kept.length.toLong, acc :+ kept)
-    val columns = loop(0L, Vector.empty)
-    if columns.isEmpty then Seq(Partition(emptyTable(schema)))
-    else columns.map(table => Partition(table))
+        try
+          CancellationToken.checkCurrent()
+          if !cursor.hasNext then
+            val _ = finished.set(true)
+            close()
+            None
+          else
+            val aligned = align(schema, projection, cursor.next())
+            input.add(aligned.length.toLong)
+            val room = limit match
+              case Some(cap) =>
+                val left = cap - rows.get()
+                if left <= 0L then 0
+                else if left >= aligned.length.toLong then aligned.length
+                else left.toInt
+              case None => aligned.length
+            if room <= 0 then
+              val _ = finished.set(true)
+              close()
+              None
+            else
+              val kept =
+                if room < aligned.length then aligned.slice(0, room) else aligned
+              val total = rows.addAndGet(kept.length.toLong)
+              if limit.exists(total >= _) then
+                val _ = finished.set(true)
+                close()
+              Some(Partition(kept))
+        catch
+          case error =>
+            try close()
+            catch case closing => error.addSuppressed(closing)
+            throw error
 
   private def align(
       schema: Vector[ColumnField],
@@ -212,9 +436,6 @@ private[execution] object TableScanRun:
           case ColumnKind.Uuid =>
             Cell.Uuid(batch.uuidMsbs(ordinal)(row), batch.uuidLssbs(ordinal)(row))
     }
-
-  private def emptyTable(schema: Vector[ColumnField]): WideColumns =
-    WideColumns(schema.map(field => WideInput.ofCells(field, Vector.empty)))
 
   private def checkedProjection(
       schema: Vector[ColumnField],
@@ -314,9 +535,50 @@ private[execution] object TableScanRun:
   /** Pulled scan rows plus in-memory leaf rows, checked against `maxInputRows`. */
   private final class InputRows(initial: Long):
     private val read = new java.util.concurrent.atomic.AtomicLong(initial)
+    private val streams = new ArrayList[ScanPartitions]()
 
     def add(batchRows: Long): Unit =
       val observed = read.addAndGet(batchRows)
       QueryOptions.current.maxInputRows.foreach { limit =>
         if observed > limit then throw new RowLimitExceededException(limit, observed, input = true)
+      }
+
+    def track(stream: ScanPartitions): Unit =
+      val _ = streams.add(stream)
+
+    /**
+     * Runs `body`, then closes every scan cursor; a body failure keeps close failures suppressed.
+     */
+    def scoped[A](body: => A): A =
+      try
+        val value = body
+        closeAll()
+        value
+      catch
+        case error =>
+          closeSuppressed(error)
+          throw error
+
+    private def closeAll(): Unit =
+      val failure = new AtomicReference[Option[Throwable]](None)
+      streams.forEach { stream =>
+        try stream.close()
+        catch
+          case error =>
+            val _ = failure.getAndUpdate { current =>
+              current match
+                case Some(existing) =>
+                  existing.addSuppressed(error)
+                  current
+                case None => Some(error)
+            }
+      }
+      failure.get() match
+        case Some(error) => throw error
+        case None => ()
+
+    private def closeSuppressed(error: Throwable): Unit =
+      streams.forEach { stream =>
+        try stream.close()
+        catch case closing => error.addSuppressed(closing)
       }
