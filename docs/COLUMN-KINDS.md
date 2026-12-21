@@ -1,50 +1,54 @@
 # Column kinds, cells, and literals
 
-The kinds a host can store today. Checked on `origin/main` (`13a9d039`). This document adds
-no API. File formats are in [IO-FORMATS.md](IO-FORMATS.md). `DATE`, `TIMESTAMP`, `TIME`,
-`BINARY`, and `UUID` are not kinds yet.
+The kinds a host can store today. Checked on `origin/main` (`5e9de9bc`). This document adds
+no API. File formats are in [IO-FORMATS.md](IO-FORMATS.md). `DATE` and `TIMESTAMP` are kinds
+since 140; `TIME`, `BINARY`, and `UUID` are not kinds yet.
 
 ## Kinds and cells
 
-`ColumnKind` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:18-20`)
-is `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, and `Decimal(precision, scale)`.
-A wide row is an ordered list of named columns. There is no nested row and no array column
-(`:6-8`). Kernels address columns by ordinal.
+`ColumnKind` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideSchema.scala:21-23`)
+is `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`, `Date`, `Timestamp`, and
+`Decimal(precision, scale)`. A wide row is an ordered list of named columns. There is no nested
+row and no array column (`:6-8`). Kernels address columns by ordinal.
 
-`ColumnField(name, kind)` rejects an empty name with `column name must not be empty` (`:22-23`).
-A decimal field calls `DecimalRules.check` (`:24-26`).
+`ColumnField(name, kind)` rejects an empty name with `column name must not be empty` (`:25-29`).
+A decimal field calls `DecimalRules.check` (`:28`).
 
-`Cell` (`:211-219`) is one value: `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`,
-`Decimal(precision, scale, value)`, or `Null`. `Cell.Null` is a clear validity bit, not a
-stored zero (`:210`). A null slot in a column is `0`, `0L`, `0.0`, `0.0f`, `false`, or `""`,
-and a reader must not treat that slot as a value (`WideColumns.scala:11-12`). `WideRow` is
-`fields` plus `cells` (`WideSchema.scala:221`).
+`Cell` (`:268-278`) is one value: `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Float32`,
+`Date(days)`, `Timestamp(micros)`, `Decimal(precision, scale, value)`, or `Null`. `Cell.Null`
+is a clear validity bit, not a stored zero (`:267`). A null slot in a column is `0`, `0L`,
+`0.0`, `0.0f`, `false`, or `""`, and a reader must not treat that slot as a value
+(`WideColumns.scala:10-11`). `WideRow` is `fields` plus `cells` (`WideSchema.scala:280`).
+`Date` stores days since 1970-01-01; `Timestamp` stores microseconds since
+1970-01-01T00:00:00 with no zone (`WideSchema.scala:17-19`).
 
 `WideInput` builds one column. The copying builders clone the arrays (`WideColumns.scala:82-83`):
 
 | Builder | Kind |
 | --- | --- |
-| `ints` / `nullableInts` | `Int32` (`:156-161`) |
-| `longs` / `nullableLongs` | `Int64` (`:181-185`) |
-| `doubles` / `nullableDoubles` | `Float64` (`:188-192`) |
-| `floats` / `nullableFloats` | `Float32` (`:234-238`) |
-| `bools` / `nullableBools` | `Bool` (`:195-199`) |
-| `strings` / `nullableStrings` | `Utf8` (`:202-208`) |
-| `decimals` / `nullableDecimals` | `Decimal` (`:211-232`) |
-| `ofCells` | the field's kind; a cell of another kind is refused (`:92-123`) |
+| `ints` / `nullableInts` | `Int32` (`:168-174`) |
+| `longs` / `nullableLongs` | `Int64` (`:193-198`) |
+| `doubles` / `nullableDoubles` | `Float64` (`:200-205`) |
+| `floats` / `nullableFloats` | `Float32` (`:246-251`) |
+| `bools` / `nullableBools` | `Bool` (`:207-212`) |
+| `strings` / `nullableStrings` | `Utf8` (`:214-221`) |
+| `decimals` / `nullableDecimals` | `Decimal` (`:223-244`) |
+| `dates` / `nullableDates` | `Date`; days since 1970-01-01 (`:253-260`) |
+| `timestamps` / `nullableTimestamps` | `Timestamp`; microseconds since 1970-01-01T00:00:00, no zone (`:262-272`) |
+| `ofCells` | the field's kind; a cell of another kind is refused (`:92-127`) |
 
 A nullable builder requires the presence array to be the same length, or
-`column NAME presence length P does not match N` (`:450-452`). A string value array must not
-contain `null` (`:208`). `WideColumns(inputs)` requires one column, equal lengths, and unique
+`column NAME presence length P does not match N` (`:483-485`). A string value array must not
+contain `null` (`:220`). `WideColumns(inputs)` requires one column, equal lengths, and unique
 names (`:67-79`). `DistCollection.ofColumns` partitions those inputs; the caller's arrays are
-copied and not retained (`DistCollection.scala:633-634`).
+copied and not retained (`DistCollection.scala:635-636`).
 
 ## Decimals
 
 `DecimalRules` is `private[scarlet]` (`DecimalRules.scala:12`). Hosts meet it through
 `ColumnField`, `WideInput.decimals`, and `ColumnLiteral.Decimal`.
 
-Precision is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-28`).
+Precision is 1 through 18 (`MaxPrecision`, `:14`). Scale is 0 through that precision (`:21-29`).
 The stored value is a scaled `Long`: the unscaled integer, multiplied by `10^scale`. It is not
 a `Double` (`:6-8`). `0` fits every precision (`:36-40`). A value with too many digits throws
 `decimal value does not fit precision N` (`:259-260`). A bad precision throws
@@ -52,10 +56,10 @@ a `Double` (`:6-8`). `0` fits every precision (`:36-40`). A value with too many 
 `decimal scale S outside precision P` (`:26-28`).
 
 Add and subtract take the larger scale. Precision is the larger integer width, plus that
-scale, plus one digit. The kind is absent when that precision passes 18 (`:47-56`). Multiply
+scale, plus one digit. The kind is absent when that precision passes 18 (`:47-57`). Multiply
 adds the scales and the precisions, caps precision at 18, and is absent when the scale passes
-18 (`:63-72`). Divide stores precision 18 and a scale from 4 through 8 (the dividend's scale,
-raised to 4 and capped at 8) and rounds half away from zero (`:75-86`, `:125-146`). A zero
+18 (`:63-73`). Divide stores precision 18 and a scale from 4 through 8 (the dividend's scale,
+raised to 4 and capped at 8) and rounds half away from zero (`:75-87`, `:125-147`). A zero
 divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throws
 `decimal precision exceeds 18` (`:209`). Compare aligns the scales by an exact power of ten
 (`:149-152`). `canonical` drops trailing zeros; zero is `(0, 0)` (`:158-161`).
@@ -63,40 +67,50 @@ divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throw
 ## The compare set
 
 `CompareOp` is `Gt`, `Ge`, `Lt`, `Le`, `Eq`, `Ne`, `Like`, `Unlike` (`WideSchema.scala:31-32`).
-`ColumnCompare.allows` is the closed set (`:110-127`). Line numbers in this section and in
-"SQL literals and casts" were checked on `origin/main` `9ecec073`.
+`ColumnCompare.allows` is the closed set (`:116-138`). The `WideSchema` file comment still says
+`Date` and `Timestamp` "sit outside this compare set" (`:17-20`); the code since 141 accepts
+them, and the table below follows the code. Line numbers in this section and in "SQL literals
+and casts" were checked on `origin/main` `5e9de9bc`.
 
 | Column | Literal | Operators |
 | --- | --- | --- |
 | `Int32`, `Int64`, `Float64` | the same kind | `Gt` `Ge` `Lt` `Le` `Eq` `Ne` |
-| `Float32` | `Float32` (`:62`) | those six (`:114`) |
-| `Decimal` | `Decimal` | those six; scales align (`:187-189`) |
-| `Bool` | `Bool` | `Eq` and `Ne` only |
-| `Utf8` | `Utf8` | every operator, including `Like` and `Unlike` |
-| `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Decimal` | a list of that kind | `Eq` only |
-| `Float32` | `Float32s` (`:69`) | `Eq` only (`:122`) |
+| `Float32` | `Float32` (`:62`) | those six (`:120`) |
+| `Decimal` | `Decimal` | those six; scales align (`:198-200`) |
+| `Bool` | `Bool` | `Eq` and `Ne` only (`:121`, `:192-195`) |
+| `Utf8` | `Utf8` | every operator, including `Like` and `Unlike` (`:124`, `:196-197`) |
+| `Int32`, `Int64`, `Float64`, `Bool`, `Utf8`, `Decimal`, `Date`, `Timestamp` | a list of that kind (`:68-76`) | `Eq` only (`:125-136`) |
+| `Float32` | `Float32s` (`:71`) | `Eq` only (`:128`) |
+| `Date` | `Date` (`:66`) | those six (`:132`, `:221-222`); days compare as signed ints |
+| `Timestamp` | `Timestamp` (`:67`) | those six (`:133-134`, `:223-225`); microseconds compare as signed longs |
 
-`Like` and `Unlike` are not numeric (`:227-230`). String order is `String.compareTo`
-(`TextRule.scala:41`). `Like` treats `%` as any sequence and `_` as one UTF-16 code unit, has
-no escape, and is case sensitive (`LikeMatch.scala:6-8`). A null string literal is refused
-with `a string literal must not be null` (`WideSchema.scala:81`, `:84`, `:100`, `:102`).
+`Date` and `Timestamp` also accept `Dates`/`Timestamps` lists for `Eq` (`:135-136`, `:226-229`);
+both ordered comparisons go through `relateSigned` (`:253-261`). `Like` and `Unlike` are not
+numeric (`:247-250`) and are not allowed on `Date` or `Timestamp`.
+String order is `String.compareTo` (`TextRule.scala:41`). `Like` treats `%` as any sequence and
+`_` as one UTF-16 code unit, has no escape, and is case sensitive (`LikeMatch.scala:6-8`). A null
+string literal is refused with `a string literal must not be null` (`WideSchema.scala:87`, `:90`,
+`:106`, `:108`).
 
-A null cell does not pass `keep` (`:142-144`). The exception is inequality with `false` on a
-non-bool column: `allows` is true (`:126`) and `keepsAbsent` is true (`:133-136`), so the null
-is kept and a present value is not. That absence compare stays legal on `Float32`. A `Float32`
-column against an `Int32`, `Float64`, or `Decimal` literal is still not allowed (`:110-127`).
-SQL converts a numeric literal beside a `Float32` column to `Float32` before that check.
+A null cell does not pass `keep` (`:153-155`). The exception is inequality with `false` on a
+non-bool column: `allows` is true (`:137`) and `keepsAbsent` is true (`:144-147`), so the null
+is kept and a present value is not. That absence compare stays legal on `Float32`, `Date`, and
+`Timestamp`. A `Float32` column against an `Int32`, `Float64`, or `Decimal` literal is still not
+allowed (`:116-138`). SQL converts a numeric literal beside a `Float32` column to `Float32`
+before that check.
 
 A NaN on either side does not pass a `Float32` ordered, equality, or inequality compare,
-including `<>` (`relateFloat32`, `:214-225`). A `Float32` `IN` list drops a NaN cell
-(`:196-197`). Column-to-column `Float32` `<>` does the same (`WideExpr.scala:262-272`), and
-`NOT` of a `Float32` compare is the opposite operator (`SqlPred.scala:32-45`), so a NaN still
-does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:177-178`), so a
-`Float64` NaN passes it. Column-to-column `Float64` `<>` does the same.
+including `<>` (`relateFloat32`, `:234-245`). A `Float32` `IN` list drops a NaN cell (`:207-208`).
+Column-to-column `Float32` `<>` does the same
+(`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/WideExpr.scala:267-278`),
+and `NOT` of a `Float32` compare is the opposite operator (`SqlPred.scala:32-45`), so a NaN
+still does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:188-189`), so a
+`Float64` NaN passes it. Column-to-column `Float64` `<>` does the same
+(`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/NarrowKernels.scala:297-300`).
 
 `DistCollection.filterColumn(ordinal, compare)` drops a null in that column, except for the
-absence compare above, which keeps the null. A compare the
-set does not name stays on the row path (`DistCollection.scala:42-44`).
+absence compare above, which keeps the null. A compare the set does not name stays on the row
+path (`DistCollection.scala:42-43`).
 
 ## SQL literals and casts
 
@@ -117,17 +131,17 @@ beside `Float32` stays refused.
 `CAST` names (`SqlCast.scala:50-58`): `int` / `integer` / `int4` / `int32` / `signed` are
 `Int32`; `bigint` / `int8` / `int64` / `long` are `Int64`; `real` / `float4` / `float` are
 `Float32`; `double` / `float8` / `double precision` are `Float64`; unsized `varchar` / `text` /
-`string` / `character varying` are `Utf8`. `decimal(p, s)` uses `DecimalRules.check` (`:60-65`).
-Allowed casts are int or bool or text to text, int to decimal, decimal to `Float64`, int to
-int, and int or float to float (`:68-81`).
+`string` / `character varying` are `Utf8`. `decimal(p, s)` uses `DecimalRules.check` (`:60-66`).
+Allowed casts are int, long, bool, or text to text; int or long to decimal; decimal to `Float64`;
+int or long to int or long; and int, long, float, or double to float or double (`:68-82`).
 
 A compare the set rejects, once a literal exists, throws `OP on KIND is not supported`
 (`SqlConvert.scala:739-742`). A numeric literal beside `Float32` is in that set. Assignment
 139 added it and is merged as `37f6d47a` (#1015). This document describes the set above.
 
-CSV, NDJSON, and Parquet read and write these same seven kinds. Inference never produces
-`Float32` or `Decimal`. Parquet refuses `DATE`, `TIMESTAMP`, and the other leaves named in
-[IO-FORMATS.md](IO-FORMATS.md).
+CSV, NDJSON, and Parquet read and write the seven non-temporal kinds; they refuse `DATE` and
+`TIMESTAMP`. Inference never produces `Float32` or `Decimal`. Parquet also refuses the other
+leaves named in [IO-FORMATS.md](IO-FORMATS.md).
 
 ## Example
 
