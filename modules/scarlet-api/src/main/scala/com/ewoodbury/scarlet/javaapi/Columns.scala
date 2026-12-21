@@ -6,9 +6,7 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * Column names and kinds for a Java host, in ordinal order. Build one with `Columns.builder`.
  * Readers and a [[TableSource]] take a `Columns` value instead of a Scala schema.
  */
-final class Columns private[javaapi] (fields: Vector[ColumnField]):
-
-  Columns.Access.register(this, fields)
+final class Columns private[javaapi] (private val fields: Vector[ColumnField]):
 
   /** The number of columns. */
   def size(): Int = fields.length
@@ -19,19 +17,20 @@ final class Columns private[javaapi] (fields: Vector[ColumnField]):
 /** Builds a [[Columns]] value one column at a time. Names must be unique and non-empty. */
 object Columns:
 
-  /** Internal bridge for javaapi subpackages; keeps the Scala field off the public class. */
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `fields` from this companion would
+   * emit a public accessor, so this reads the private field directly.
+   */
   private[javaapi] object Access:
-    private val values =
-      java.util.Collections.synchronizedMap(
-        new java.util.WeakHashMap[Columns, Vector[ColumnField]](),
-      )
-
-    def register(columns: Columns, fields: Vector[ColumnField]): Unit =
-      val _ = values.put(columns, fields)
+    private val fieldsField: java.lang.reflect.Field =
+      val found = classOf[Columns].getDeclaredField("fields")
+      found.setAccessible(true)
+      found
 
     def fields(columns: Columns): Vector[ColumnField] =
-      Option(values.get(columns))
-        .getOrElse(throw new IllegalStateException("a Columns is missing its schema"))
+      fieldsField.get(columns) match
+        case found: Vector[ColumnField] @unchecked => found
+        case _ => throw new IllegalStateException("a Columns is missing its schema")
 
   /** Starts an empty builder. */
   def builder(): Builder = new Builder(Vector.empty)

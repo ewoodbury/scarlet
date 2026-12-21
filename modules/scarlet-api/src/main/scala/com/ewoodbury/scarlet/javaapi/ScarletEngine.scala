@@ -15,9 +15,8 @@ import com.ewoodbury.scarlet.core.{EngineConfig, Row as CoreRow}
  * action after close fails with `IllegalStateException`. A pool passed to `create` is borrowed:
  * the engine leaves it running when it closes.
  */
-final class ScarletEngine private[javaapi] (engine: Engine) extends java.lang.AutoCloseable:
-
-  ScarletEngine.Access.register(this, engine)
+final class ScarletEngine private[javaapi] (private val engine: Engine)
+    extends java.lang.AutoCloseable:
 
   /**
    * Action: the count of `table`'s rows, run under this engine's conf and runtime. Fails with
@@ -92,19 +91,20 @@ final class ScarletEngine private[javaapi] (engine: Engine) extends java.lang.Au
 
 object ScarletEngine:
 
-  /** Internal bridge for javaapi subpackages; keeps the Scala field off the public class. */
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `engine` from this companion would
+   * emit a public accessor, so this reads the private field directly.
+   */
   private[javaapi] object Access:
-    private val values =
-      java.util.Collections.synchronizedMap(
-        new java.util.WeakHashMap[ScarletEngine, Engine](),
-      )
-
-    def register(handle: ScarletEngine, engine: Engine): Unit =
-      val _ = values.put(handle, engine)
+    private val engineField: java.lang.reflect.Field =
+      val found = classOf[ScarletEngine].getDeclaredField("engine")
+      found.setAccessible(true)
+      found
 
     def engine(handle: ScarletEngine): Engine =
-      Option(values.get(handle))
-        .getOrElse(throw new IllegalStateException("a ScarletEngine is missing its engine"))
+      engineField.get(handle) match
+        case found: Engine => found
+        case _ => throw new IllegalStateException("a ScarletEngine is missing its engine")
 
   /**
    * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its

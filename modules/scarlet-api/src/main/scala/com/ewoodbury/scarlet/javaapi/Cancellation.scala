@@ -8,9 +8,7 @@ import com.ewoodbury.scarlet.core.CancellationToken
  * `java.util.concurrent.CancellationException`. Cancellation is cooperative: a single long user
  * function cannot be preempted. Give the handle to [[QueryOptions.Builder.cancellation]].
  */
-final class Cancellation private[javaapi] (token: CancellationToken):
-
-  Cancellation.Access.register(this, token)
+final class Cancellation private[javaapi] (private val token: CancellationToken):
 
   /** Cancels the query this handle guards; the first call wins. */
   def cancel(): Unit =
@@ -22,19 +20,20 @@ final class Cancellation private[javaapi] (token: CancellationToken):
 
 object Cancellation:
 
-  /** Internal bridge for javaapi subpackages; keeps the Scala field off the public class. */
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `token` from this companion would
+   * emit a public accessor, so this reads the private field directly.
+   */
   private[javaapi] object Access:
-    private val values =
-      java.util.Collections.synchronizedMap(
-        new java.util.WeakHashMap[Cancellation, CancellationToken](),
-      )
-
-    def register(handle: Cancellation, token: CancellationToken): Unit =
-      val _ = values.put(handle, token)
+    private val tokenField: java.lang.reflect.Field =
+      val found = classOf[Cancellation].getDeclaredField("token")
+      found.setAccessible(true)
+      found
 
     def token(handle: Cancellation): CancellationToken =
-      Option(values.get(handle))
-        .getOrElse(throw new IllegalStateException("a Cancellation is missing its token"))
+      tokenField.get(handle) match
+        case found: CancellationToken => found
+        case _ => throw new IllegalStateException("a Cancellation is missing its token")
 
   /** Creates an uncancelled handle for one query. */
   def create(): Cancellation =

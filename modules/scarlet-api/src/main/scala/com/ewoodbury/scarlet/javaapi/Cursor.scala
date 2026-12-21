@@ -28,9 +28,7 @@ final class Cursor private[javaapi] (cursor: ColumnarCursor) extends java.lang.A
  * caller must not modify a returned array — copy it before changing it. Values at a `false`
  * presence bit are placeholders and must be ignored.
  */
-final class Batch private[javaapi] (batch: ColumnarBatch):
-
-  Batch.Access.register(this, batch)
+final class Batch private[javaapi] (private val batch: ColumnarBatch):
 
   /** The number of rows in this batch. */
   def rowCount(): Int =
@@ -60,20 +58,23 @@ final class Batch private[javaapi] (batch: ColumnarBatch):
 
 object Batch:
 
-  /** Internal bridge for javaapi subpackages; keeps the row accessor off the public class. */
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `batch` from this companion would
+   * emit a public accessor, so this reads the private field directly.
+   */
   private[javaapi] object Access:
-    private val values =
-      java.util.Collections.synchronizedMap(
-        new java.util.WeakHashMap[Batch, ColumnarBatch](),
-      )
-
-    def register(handle: Batch, batch: ColumnarBatch): Unit =
-      val _ = values.put(handle, batch)
+    private val batchField: java.lang.reflect.Field =
+      val found = classOf[Batch].getDeclaredField("batch")
+      found.setAccessible(true)
+      found
 
     def row(handle: Batch, index: Int): Row =
-      val batch = Option(values.get(handle))
-        .getOrElse(throw new IllegalStateException("a Batch is missing its data"))
-      rowOf(batch, index)
+      rowOf(batchOf(handle), index)
+
+    private def batchOf(handle: Batch): ColumnarBatch =
+      batchField.get(handle) match
+        case found: ColumnarBatch => found
+        case _ => throw new IllegalStateException("a Batch is missing its data")
 
     def rowOf(batch: ColumnarBatch, index: Int): Row =
       if index < 0 || index >= batch.rowCount then

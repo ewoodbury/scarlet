@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.javaapi
 
+import scala.annotation.unused
+
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, WideInput}
 
@@ -10,11 +12,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, Wi
  * `com.ewoodbury.scarlet.javaapi.sql.Sql`, or any engine action.
  */
 final class Table private[javaapi] (
-    collection: Dataset[Row],
-    fields: Vector[ColumnField],
+    @unused private val collection: Dataset[Row],
+    private val fields: Vector[ColumnField],
 ):
-
-  Table.Access.register(this, collection, fields)
 
   /** The number of columns, in build order. */
   def columnCount(): Int =
@@ -27,29 +27,20 @@ final class Table private[javaapi] (
 /** Builds a [[Table]] from named columns. */
 object Table:
 
-  /** Internal bridge for javaapi subpackages; keeps the Scala fields off the public class. */
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `collection` from this companion
+   * would emit a public accessor, so this reads the private field directly.
+   */
   private[javaapi] object Access:
-    private val values =
-      java.util.Collections.synchronizedMap(
-        new java.util.WeakHashMap[Table, (Dataset[Row], Vector[ColumnField])](),
-      )
-
-    def register(
-        table: Table,
-        collection: Dataset[Row],
-        fields: Vector[ColumnField],
-    ): Unit =
-      val _ = values.put(table, (collection, fields))
+    private val collectionField: java.lang.reflect.Field =
+      val found = classOf[Table].getDeclaredField("collection")
+      found.setAccessible(true)
+      found
 
     def collection(table: Table): Dataset[Row] =
-      Option(values.get(table))
-        .map(_._1)
-        .getOrElse(throw new IllegalStateException("a Table is missing its data"))
-
-    def fields(table: Table): Vector[ColumnField] =
-      Option(values.get(table))
-        .map(_._2)
-        .getOrElse(throw new IllegalStateException("a Table is missing its data"))
+      collectionField.get(table) match
+        case found: Dataset[Row] @unchecked => found
+        case _ => throw new IllegalStateException("a Table is missing its data")
 
   /** Starts an empty builder. */
   def builder(): Builder =
