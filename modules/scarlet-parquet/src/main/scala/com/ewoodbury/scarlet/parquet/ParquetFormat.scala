@@ -85,6 +85,7 @@ private[parquet] object ParquetFormat:
   final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
   final val LogicalInteger: Int = 10
+  final val LogicalUuid: Int = 14
 
   // The TIMESTAMP logical type's unit (the TimeUnit enum inside the logical annotation).
   final val UnitMillis: Int = 0
@@ -164,6 +165,7 @@ private[parquet] final case class LeafSchema(
           (TypeFixed, _, Some(LogicalDecimal)) =>
         decimal(name, physical, typeLength)
       case (TypeFixed, None, None) if typeLength.contains(16) => ColumnKind.Uuid
+      case (TypeFixed, _, Some(LogicalUuid)) if typeLength.contains(16) => ColumnKind.Uuid
       case (TypeFixed, _, _) =>
         throw refusal(s"column '$name' is FIXED_LEN_BYTE_ARRAY without a decimal annotation")
       case (TypeByteArray, None, None) => ColumnKind.Binary
