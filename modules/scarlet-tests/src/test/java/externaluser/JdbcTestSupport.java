@@ -88,56 +88,69 @@ public final class JdbcTestSupport {
             if (method.getDeclaringClass() == Object.class) {
                 return objectMethod(proxy, method, args);
             }
-            if ("close".equals(name)) {
-                closes++;
-                closed = true;
-                return null;
-            }
-            if ("isClosed".equals(name)) {
-                return Boolean.valueOf(closed);
-            }
-            if ("getMetaData".equals(name)) {
-                return metaData();
-            }
-            if ("wasNull".equals(name)) {
-                return Boolean.valueOf(wasNull);
-            }
-            if ("next".equals(name)) {
-                if (closed) {
-                    throw new SQLException("result set is closed");
-                }
-                int call = nextCalls;
-                nextCalls++;
-                if (failAtNext >= 0 && call == failAtNext) {
-                    throw new SQLException("boom");
-                }
-                if (rowIndex >= rows.length) {
-                    return Boolean.FALSE;
-                }
-                rowIndex++;
-                return Boolean.TRUE;
+            switch (name) {
+                case "close":
+                    return closeResult();
+                case "isClosed":
+                    return Boolean.valueOf(closed);
+                case "getMetaData":
+                    return metaData();
+                case "wasNull":
+                    return Boolean.valueOf(wasNull);
+                case "next":
+                    return nextRow();
+                default:
+                    break;
             }
             if (name.startsWith("get") && args != null && args.length >= 1) {
-                int ordinal = ((Integer) args[0]).intValue();
-                if (args.length == 2 && args[1] instanceof Calendar) {
-                    Object value = valueAt(ordinal);
-                    return convert(name, value);
-                }
-                Object value = valueAt(ordinal);
-                if (args.length == 2) {
-                    Class<?> asked = (Class<?>) args[1];
-                    if (value == null) {
-                        return null;
-                    }
-                    if (asked.isInstance(value)) {
-                        return value;
-                    }
-                    throw new SQLFeatureNotSupportedException(
-                            "column " + ordinal + " is not a " + asked.getName());
-                }
-                return convert(name, value);
+                return getValue(name, args);
             }
             throw new UnsupportedOperationException("ResultSet." + name);
+        }
+
+        private Object closeResult() {
+            closes++;
+            closed = true;
+            return null;
+        }
+
+        private Boolean nextRow() throws SQLException {
+            if (closed) {
+                throw new SQLException("result set is closed");
+            }
+            int call = nextCalls;
+            nextCalls++;
+            if (failAtNext >= 0 && call == failAtNext) {
+                throw new SQLException("boom");
+            }
+            if (rowIndex >= rows.length) {
+                return Boolean.FALSE;
+            }
+            rowIndex++;
+            return Boolean.TRUE;
+        }
+
+        private Object getValue(String name, Object[] args) throws SQLException {
+            int ordinal = ((Integer) args[0]).intValue();
+            if (args.length == 2 && args[1] instanceof Calendar) {
+                return convert(name, valueAt(ordinal));
+            }
+            Object value = valueAt(ordinal);
+            if (args.length == 2) {
+                return typedObject(ordinal, value, (Class<?>) args[1]);
+            }
+            return convert(name, value);
+        }
+
+        private Object typedObject(int ordinal, Object value, Class<?> asked) throws SQLException {
+            if (value == null) {
+                return null;
+            }
+            if (asked.isInstance(value)) {
+                return value;
+            }
+            throw new SQLFeatureNotSupportedException(
+                    "column " + ordinal + " is not a " + asked.getName());
         }
 
         private Object handleMeta(Object proxy, Method method, Object[] args) throws Throwable {
