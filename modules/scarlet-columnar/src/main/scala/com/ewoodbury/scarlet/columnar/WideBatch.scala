@@ -45,45 +45,39 @@ private[scarlet] object WideBatch:
       kind: ColumnKind,
       compare: ColumnCompare,
   ): ColumnBatch =
+    def fused: ColumnBatch =
+      val fields = batch.schema.map(logical => ColumnField("c", kindOfType(logical))).toVector
+      NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Filter(ordinal, compare)))._2
     (kind, compare.literal) match
       case (ColumnKind.Int32, _: ColumnLiteral.Int32) |
           (ColumnKind.Int64, _: ColumnLiteral.Int64) |
           (ColumnKind.Float64, _: ColumnLiteral.Float64) |
           (ColumnKind.Bool, _: ColumnLiteral.Bool) =>
-        val fields = batch.schema.map(logical => ColumnField("c", kindOfType(logical))).toVector
-        NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Filter(ordinal, compare)))._2
-      case (ColumnKind.Decimal(_, _), ColumnLiteral.Decimal(precision, scale, constant)) =>
-        WideDecimal.filter(batch, ordinal, compare.op, precision, scale, constant)
+        fused
+      case (ColumnKind.Utf8, _: ColumnLiteral.Utf8)
+          if compare.op == CompareOp.Eq || compare.op == CompareOp.Ne =>
+        fused
+      case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s) => fused
       case (ColumnKind.Utf8, ColumnLiteral.Utf8(constant)) =>
-        compare.op match
-          case CompareOp.Eq | CompareOp.Ne =>
-            ColumnKernel.filterUtf8Compare(batch, ordinal, constant, compare.op == CompareOp.Eq)
-          case _ =>
-            ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
-      case (ColumnKind.Float32, _: ColumnLiteral.Float32) =>
-        WideMembers.filterFloat(batch, ordinal, value => compare.keep(Cell.Float32(value)))
-      case (ColumnKind.Date, _: ColumnLiteral.Date) =>
-        WideMembers.filterDate(batch, ordinal, value => compare.keep(Cell.Date(value)))
-      case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp) =>
-        WideMembers.filterTimestamp(batch, ordinal, value => compare.keep(Cell.Timestamp(value)))
-      case (ColumnKind.Time, _: ColumnLiteral.Time) =>
-        WideMembers.filterTime(batch, ordinal, value => compare.keep(Cell.Time(value)))
-      case (ColumnKind.Binary, ColumnLiteral.Binary(constant)) =>
-        val eq = compare.op == CompareOp.Eq
-        WideMembers.filterBinary(
-          batch,
-          ordinal,
-          value => if (eq) value == constant else value != constant,
-        )
-      case (ColumnKind.Uuid, ColumnLiteral.Uuid(cMsb, cLsb)) =>
-        val eq = compare.op == CompareOp.Eq
-        WideMembers.filterUuid(
-          batch,
-          ordinal,
-          (msb, lsb) =>
-            val same = msb == cMsb && lsb == cLsb
-            if (eq) same else !same,
-        )
+        ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
+      case (ColumnKind.Float32, _: ColumnLiteral.Float32) |
+          (ColumnKind.Float32, _: ColumnLiteral.Float32s) =>
+        fused
+      case (ColumnKind.Date, _: ColumnLiteral.Date) | (ColumnKind.Date, _: ColumnLiteral.Dates) =>
+        fused
+      case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp) |
+          (ColumnKind.Timestamp, _: ColumnLiteral.Timestamps) =>
+        fused
+      case (ColumnKind.Time, _: ColumnLiteral.Time) | (ColumnKind.Time, _: ColumnLiteral.Times) =>
+        fused
+      case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimal) |
+          (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimals) =>
+        fused
+      case (ColumnKind.Binary, _: ColumnLiteral.Binary) |
+          (ColumnKind.Binary, _: ColumnLiteral.Binaries) =>
+        fused
+      case (ColumnKind.Uuid, _: ColumnLiteral.Uuid) | (ColumnKind.Uuid, _: ColumnLiteral.Uuids) =>
+        fused
       case _ if WideMembers.accepts(compare.literal) =>
         WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>
