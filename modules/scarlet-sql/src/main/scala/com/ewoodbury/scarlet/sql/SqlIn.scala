@@ -245,7 +245,7 @@ private[sql] object SqlIn:
       case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
         SqlConvert.unsupported(number)
       case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) && !timeLike(text) =>
-        SqlConvert.unsupported(text)
+        throw ScarletFailure.classified(notKind(text.getValue, kind))
       case _ =>
         SqlExpr.typedLiteral(item, kind) match
           case Some(value) if value.kind == kind => Some(value)
@@ -266,6 +266,20 @@ private[sql] object SqlIn:
   private def timeLike(text: StringValue): Boolean =
     val value = text.getValue
     value != null && DateRule.parseTime(value).isDefined
+
+  private def notKind(value: String, kind: ColumnKind): String =
+    val expected = kind match
+      case ColumnKind.Int32 => "an int"
+      case ColumnKind.Int64 => "a long"
+      case ColumnKind.Float64 => "a double"
+      case ColumnKind.Float32 => "a float32"
+      case ColumnKind.Bool => "a bool"
+      case ColumnKind.Utf8 => "a string"
+      case ColumnKind.Decimal(_, _) => "a decimal"
+      case ColumnKind.Date => "a date"
+      case ColumnKind.Timestamp => "a timestamp"
+      case ColumnKind.Time => "a time"
+    s"$value is not $expected"
 
   private def pack(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral = values match
     case Vector(single) => single

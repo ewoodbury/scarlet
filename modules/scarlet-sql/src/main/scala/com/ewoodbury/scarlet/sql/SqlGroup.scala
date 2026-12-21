@@ -55,7 +55,13 @@ private[sql] object SqlGroup:
     countColumn(fields, keyOrdinals.size)
     val aligned = align(fields, keyOrdinals.size, measures)
     val placedAt = placed(aligned, keyOrdinals.size)
-    val at = placedAt.copy(sumArgs = sumArguments(bounds, placedAt))
+    val keyBindings = slots.collect { case Slot.Key(index, item) =>
+      keyName(item, index, fields) -> index
+    }.toVector
+    val at = placedAt.copy(
+      sumArgs = sumArguments(bounds, placedAt),
+      keys = keyBindings,
+    )
     val pieces = outputPieces(slots, bounds, aligned, at, fields)
     val (averaged, spec) = attachAvgs(grouped, pieces, at)
     val filtered = applyHaving(plain, averaged, boundFrame, at)
@@ -831,15 +837,20 @@ private[sql] object SqlGroup:
     val name = column.getColumnName
     if name == null then None
     else
-      val fields = SqlConvert.schema(post)
-      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-      if found < 0 then None
-      else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
-        at.min.values.exists(ordinal => ordinal == found) ||
-        at.max.values.exists(ordinal => ordinal == found) ||
-        at.present.values.exists(ordinal => ordinal == found)
-      then Some(found)
-      else None
+      val key = at.keys.collectFirst {
+        case (label, ordinal) if label.equalsIgnoreCase(name) => ordinal
+      }
+      key.orElse {
+        val fields = SqlConvert.schema(post)
+        val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+        if found < 0 then None
+        else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
+          at.min.values.exists(ordinal => ordinal == found) ||
+          at.max.values.exists(ordinal => ordinal == found) ||
+          at.present.values.exists(ordinal => ordinal == found)
+        then Some(found)
+        else None
+      }
 
   private def kernelName(bound: Bound): String = bound.kind match
     case SqlConvert.Aggregate.Count => "count"
@@ -892,6 +903,7 @@ private[sql] object SqlGroup:
       max: Map[Int, Int],
       present: Map[Int, Int],
       sumArgs: List[(Expression, Int)] = Nil,
+      keys: Vector[(String, Int)] = Vector.empty,
   )
 
   private enum Piece:

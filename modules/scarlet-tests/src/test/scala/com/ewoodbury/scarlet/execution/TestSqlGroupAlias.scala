@@ -108,6 +108,46 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     same("select 1, count(*) as c from hits group by 1", tables) shouldBe expected
   }
 
+  "HAVING a group key" should "compare the key in its own kind" in {
+    val tables = Map("hits" -> hits())
+    val kept = List(Vector(Cell.Int32(11), Cell.Int64(1L)))
+    same(
+      "select ResolutionWidth, count(*) as c from hits group by ResolutionWidth " +
+        "having ResolutionWidth > 10 order by ResolutionWidth",
+      tables,
+    ) shouldBe kept
+    same(
+      "select ResolutionWidth as d, count(*) as c from hits group by ResolutionWidth " +
+        "having d > 10 order by d",
+      tables,
+    ) shouldBe kept
+    same(
+      "select ResolutionWidth, count(*) as c from hits group by ResolutionWidth " +
+        "having 10 < ResolutionWidth order by ResolutionWidth",
+      tables,
+    ) shouldBe kept
+    same(
+      "select ResolutionWidth, count(*) as c from hits group by ResolutionWidth " +
+        "having ResolutionWidth > 10 and count(*) > 0 order by ResolutionWidth",
+      tables,
+    ) shouldBe kept
+    same(
+      "select UserID, count(*) as c from hits group by UserID having UserID > 7 order by UserID",
+      tables,
+    ) shouldBe List(Vector(Cell.Int64(8L), Cell.Int64(2L)))
+    refused(
+      "select ResolutionWidth, count(*) as c from hits group by ResolutionWidth " +
+        "having missing > 10",
+      "GreaterThan",
+      tables,
+    )
+    refused(
+      "select ResolutionWidth from hits where ResolutionWidth in ('abc')",
+      "abc is not an int",
+      tables,
+    )
+  }
+
   /** Both paths, ordered by the group key so partition order is not the assertion. */
   private def same(
       sql: String,

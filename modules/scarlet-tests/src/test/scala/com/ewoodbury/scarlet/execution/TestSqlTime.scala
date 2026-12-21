@@ -281,6 +281,22 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Time(43_200_000_000L), Cell.Int64(1)),
         Vector(Cell.Time(86_399_999_999L), Cell.Int64(1)),
       )
+    samePaths(
+      "select t, count(*) as c from events group by t having t > '02:00:00' order by t",
+      tables,
+    )._1 shouldBe
+      List(
+        Vector(Cell.Time(43_200_000_000L), Cell.Int64(1)),
+        Vector(Cell.Time(86_399_999_999L), Cell.Int64(1)),
+      )
+  }
+
+  it should "refuse a non-time string member in an IN list" in {
+    refused(
+      "select k from events where t in ('nope') order by k",
+      "nope is not a time",
+      tables,
+    )
   }
 
   "a scalar aggregate" should "count distinct and present time values" in {

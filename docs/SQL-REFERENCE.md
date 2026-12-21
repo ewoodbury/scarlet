@@ -98,7 +98,7 @@ conversion throws a classified `IllegalArgumentException` before any action runs
 | Correlated `sum`/`min`/`max`/`avg` in `WHERE` | supported: one or two outer keys, optional numeric coefficient | `MinMatch.scala:31-67` |
 | A subquery nested inside a subquery | refused | `SqlSubquery.scala:27`, `SqlFrom.scala:467-468`, `MinMatch.scala:143-144` |
 | `GROUP BY` | supported: columns, 1-based select ordinals, one select alias, arithmetic on ints, date or timestamp literals, a searched case, `extract`, `date_trunc`, the host `regexp_replace`, constants | `SqlConvert.scala:120-129`, `:396-510`, `SqlGroupAlias.scala:18-24` |
-| `HAVING` | supported with `GROUP BY`; refused without it | `SqlConvert.scala:123`, `SqlGroup.scala:614-639` |
+| `HAVING` | supported with `GROUP BY`; refused without it | `SqlConvert.scala:123`, `SqlGroup.scala:622-793`, `:836-853` |
 | `count(*)`, `count(col)`, `count(DISTINCT col)`, `sum`, `min`, `max`, `avg` | supported | `SqlConvert.scala:350-375` |
 | `SELECT DISTINCT` | supported | `SqlFinish.scala:34-39` |
 | `DISTINCT ON` | refused | `SqlFinish.scala:55-56` |
@@ -234,9 +234,10 @@ Recognized aggregate functions are `count(*)`, `count(col)`, `count(DISTINCT col
 - **Shapes that stay decimal.** A fractional literal times a sum, or that product divided by
   another sum, stays decimal (`SqlFormula.scala:12-18`); `sum / sum` stays the float ratio
   (`SqlGroup.scala:24-25`, `:101-107`).
-- **HAVING.** `HAVING` filters the group output; AND and OR use the same three-valued compute as
-  `WHERE` (`SqlGroup.scala:614-656`). Without `GROUP BY`, `HAVING` names the node
-  (`SqlConvert.scala:122-123`).
+- **HAVING.** `HAVING` filters the group output; a selected group key compares like an aggregate
+  output column, including date, timestamp, and time keys; AND and OR use the same three-valued
+  compute as `WHERE` (`SqlGroup.scala:622-793`, `:836-853`). Without `GROUP BY`, `HAVING` names the
+  node (`SqlConvert.scala:122-123`).
 
 ## Set operations, CTEs, and derived tables
 
