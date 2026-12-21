@@ -23,9 +23,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, R
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
  * above it, the unscaled long the wide representation stores; precision above 18 is refused for
  * the same reason. Dates ride INT32 day counts annotated DATE and timestamps INT64 micros
- * annotated TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns bare
- * FIXED_LEN_BYTE_ARRAY(16) values without annotations (the first eight big-endian bytes are the
- * msb and the last eight the lsb). Time columns are refused by name in this stage.
+ * annotated TIMESTAMP_MICROS. Binary columns write bare BYTE_ARRAY values and UUID columns write
+ * FIXED_LEN_BYTE_ARRAY(16) values annotated with the logical UUID type (the first eight big-endian
+ * bytes are the msb and the last eight the lsb). Time columns are refused by name in this stage.
  */
 object ParquetWriter:
 
@@ -288,9 +288,11 @@ object ParquetWriter:
           case ColumnKind.Timestamp =>
             element.intField(6, ParquetFormat.ConvertedTimestampMicros.toLong)
           case ColumnKind.Uuid =>
-            // A uuid leaf is bare FIXED(16) with no annotation: the first eight bytes are the
-            // most-significant long, the last eight the least-significant, both big-endian.
+            // A uuid leaf is FIXED(16) annotated with the logical UUID type: the first eight
+            // bytes are the most-significant long, the last eight the least-significant, both
+            // big-endian.
             element.intField(2, 16)
+            element.unionField(10, ParquetFormat.LogicalUuid)(_ => ())
           case _ => ()
       }
     }

@@ -15,8 +15,9 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 /**
  * DuckDB Parquet interoperability for BINARY and UUID in both directions and all three codecs:
  * DuckDB writes bare BYTE_ARRAY BLOB columns and FIXED_LEN_BYTE_ARRAY(16) UUID columns with a UUID
- * logical annotation; Scarlet reads those, and DuckDB reads Scarlet's bare BYTE_ARRAY and
- * unannotated FIXED_LEN_BYTE_ARRAY(16) columns.
+ * logical annotation; Scarlet reads both annotated and unannotated FIXED(16) UUID columns. Scarlet
+ * writes bare BYTE_ARRAY BLOB columns and FIXED(16) columns annotated with the logical UUID type,
+ * so DuckDB reads them natively as BLOB and UUID.
  */
 class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -103,7 +104,7 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
         ParquetWriter.write(table, path, rowGroupRows = 2, compression = compression)
         chunkCodecs(path).foreach(found => found shouldBe codec)
         val rows = queryRows(
-          s"""SELECT id, hex(b) AS b, hex(CAST(u AS BLOB)) AS u, typeof(u) AS u_type
+          s"""SELECT id, hex(b) AS b, CAST(u AS VARCHAR) AS u, typeof(u) AS u_type
              |FROM read_parquet('${path.toString}')
              |ORDER BY id""".stripMargin,
         )
@@ -111,12 +112,17 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
           Vector(
             Some("1"),
             Some("010203"),
-            Some("123E4567E89B12D3A456426614174000"),
-            Some("BLOB"),
+            Some("123e4567-e89b-12d3-a456-426614174000"),
+            Some("UUID"),
           ),
-          Vector(Some("2"), Some("FF007F80"), None, Some("BLOB")),
-          Vector(Some("3"), None, Some("00000000000000000000000000000001"), Some("BLOB")),
-          Vector(Some("4"), Some(""), Some("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"), Some("BLOB")),
+          Vector(Some("2"), Some("FF007F80"), None, Some("UUID")),
+          Vector(Some("3"), None, Some("00000000-0000-0000-0000-000000000001"), Some("UUID")),
+          Vector(
+            Some("4"),
+            Some(""),
+            Some("ffffffff-ffff-ffff-ffff-ffffffffffff"),
+            Some("UUID"),
+          ),
         )
       }
     }

@@ -261,6 +261,34 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
     }
   }
 
+  "a mismatched uncompressed page" should "refuse truncated and oversized payloads by row group and column" in {
+    val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
+    val singleTable = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val validRows = Vector(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+    )
+    withTempDir { dir =>
+      val validPath = dir.resolve("uncompressed-valid.parquet")
+      ParquetWriter.write(singleTable, validPath)
+      chunkCodecs(validPath).foreach(found => found shouldBe ParquetFormat.Uncompressed)
+      sameRows(cellsOf(ParquetReader.read(validPath, singleSchema)), validRows)
+      Vector(("truncated", 16, 8), ("oversized", 4, 12)).foreach { (name, claimed, actual) =>
+        val payload = Array.fill[Byte](actual)(0x01.toByte)
+        val path = dir.resolve(s"uncompressed-$name.parquet")
+        val _ = Files.write(path, mismatchedUncompressedFile(claimed, payload))
+        val failure = intercept[IllegalArgumentException] {
+          val _ = cellsOf(ParquetReader.read(path, singleSchema))
+        }
+        failure.getMessage should include("row group 0")
+        failure.getMessage should include("column 'id'")
+        failure.getMessage should include("uncompressed page payload")
+        failure.getMessage should include(s"header expects $claimed")
+      }
+    }
+  }
+
   "a corrupt or truncated compressed page" should "name the row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
     val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
@@ -354,6 +382,19 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
       val header = ParquetMeta.parsePageHeader(ThriftReader(window))
       (chunk.dataPageOffset.toInt + header.headerBytes, header.compressedSize)
     finally file.close()
+
+  private def mismatchedUncompressedFile(claimed: Int, payload: Array[Byte]): Array[Byte] =
+    val header = pageHeader(3, claimed, payload.length)
+    val footer =
+      truncatedFooter(ParquetCompression.Uncompressed, header.length, claimed, payload.length)
+    val out = ByteArrayOutputStream()
+    out.write(Array[Byte]('P', 'A', 'R', '1'))
+    out.write(header)
+    out.write(payload)
+    out.write(footer)
+    out.write(littleEndianLength(footer.length))
+    out.write(Array[Byte]('P', 'A', 'R', '1'))
+    out.toByteArray
 
   private def truncatedCompressedFile(compression: ParquetCompression): Array[Byte] =
     val fullPayload = Array.fill[Byte](24)(0x7f.toByte)
