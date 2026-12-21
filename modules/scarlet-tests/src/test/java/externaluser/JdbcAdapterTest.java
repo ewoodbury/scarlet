@@ -38,7 +38,7 @@ public final class JdbcAdapterTest {
     public static void fullTypeRoundTripAndNulls() {
         UUID uuid = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
         UUID otherUuid = UUID.fromString("ffeeddcc-bbaa-9988-7766-554433221100");
-        Instant instant = Instant.parse("2024-02-29T12:34:56.123456Z");
+        LocalDateTime local = LocalDateTime.of(2024, 2, 29, 12, 34, 56, 123_456_000);
         LocalDate day = LocalDate.of(2024, 2, 29);
         LocalTime clock = LocalTime.of(12, 34, 56);
         OffsetDateTime zoned =
@@ -82,7 +82,7 @@ public final class JdbcAdapterTest {
                 new BigDecimal("123.45"),
                 day,
                 clock,
-                java.sql.Timestamp.from(instant),
+                java.sql.Timestamp.valueOf(local),
                 zoned,
                 new byte[] {1, 2, 3},
                 uuid,
@@ -114,7 +114,7 @@ public final class JdbcAdapterTest {
             checkEquals(new BigDecimal("123.45"), first.decimal(13), "decimal");
             checkEquals(day, first.localDate(14), "date");
             checkEquals(clock, first.localTime(15), "time");
-            checkEquals(instant, first.instant(16), "timestamp");
+            checkEquals(local.toInstant(ZoneOffset.UTC), first.instant(16), "timestamp");
             checkEquals(zoned.toInstant(), first.instant(17), "timestamp with timezone");
             check(java.util.Arrays.equals(new byte[] {1, 2, 3}, first.bytes(18)), "binary");
             checkEquals(uuid, first.uuid(19), "uuid by type name");
@@ -272,33 +272,41 @@ public final class JdbcAdapterTest {
         try {
             Instant instant = Instant.parse("2024-06-01T12:00:00Z");
             LocalDateTime civil = LocalDateTime.of(2024, 6, 1, 12, 0, 0);
+            OffsetDateTime zoned =
+                    OffsetDateTime.of(2024, 6, 1, 12, 0, 0, 0, ZoneOffset.ofHours(2));
             LocalDate day = LocalDate.of(2024, 6, 1);
             LocalTime time = LocalTime.of(12, 34, 56);
             Stub stub = new Stub(
                     columns(
-                            new Column("tsInstant", Types.TIMESTAMP, "TIMESTAMP"),
                             new Column("tsCivil", Types.TIMESTAMP, "TIMESTAMP"),
-                            new Column("dayUtc", Types.DATE, "DATE"),
+                            new Column("tsLocal", Types.TIMESTAMP, "TIMESTAMP"),
+                            new Column("tszInstant", Types.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP_WITH_TIMEZONE"),
+                            new Column("tszOffset", Types.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP_WITH_TIMEZONE"),
+                            new Column("dayValueOf", Types.DATE, "DATE"),
                             new Column("dayLocal", Types.DATE, "DATE"),
-                            new Column("timeUtc", Types.TIME, "TIME"),
+                            new Column("timeValueOf", Types.TIME, "TIME"),
                             new Column("timeLocal", Types.TIME, "TIME")),
                     rows(new Object[] {
-                        java.sql.Timestamp.from(instant),
+                        java.sql.Timestamp.valueOf(civil),
                         civil,
-                        new java.sql.Date(day.toEpochDay() * 86_400_000L),
+                        java.sql.Timestamp.from(instant),
+                        zoned,
+                        java.sql.Date.valueOf(day),
                         day,
-                        new java.sql.Time(time.toNanoOfDay() / 1_000_000L),
+                        java.sql.Time.valueOf(time),
                         time
                     }));
             ScarletEngine engine = ScarletEngine.create();
             try {
                 Row row = engine.collect(Table.from(Jdbc.source(stub.resultSet())))[0];
-                checkEquals(instant, row.instant(0), "instant timestamp");
-                checkEquals(civil.toInstant(ZoneOffset.UTC), row.instant(1), "civil timestamp");
-                checkEquals(day, row.localDate(2), "utc millis date");
-                checkEquals(day, row.localDate(3), "local date");
-                checkEquals(time, row.localTime(4), "utc millis time");
-                checkEquals(time, row.localTime(5), "local time");
+                checkEquals(civil.toInstant(ZoneOffset.UTC), row.instant(0), "civil valueOf timestamp");
+                checkEquals(civil.toInstant(ZoneOffset.UTC), row.instant(1), "civil local timestamp");
+                checkEquals(instant, row.instant(2), "utc instant timestamp");
+                checkEquals(zoned.toInstant(), row.instant(3), "offset timestamp");
+                checkEquals(day, row.localDate(4), "valueOf date");
+                checkEquals(day, row.localDate(5), "local date");
+                checkEquals(time, row.localTime(6), "valueOf time");
+                checkEquals(time, row.localTime(7), "local time");
                 checkEquals(1, stub.closes, "closed once");
             } finally {
                 engine.close();

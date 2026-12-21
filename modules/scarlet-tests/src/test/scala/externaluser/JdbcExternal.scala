@@ -50,7 +50,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
   test("every supported JDBC type round-trips and SQL null is an absent cell") {
     val uuid = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff")
     val otherUuid = UUID.fromString("ffeeddcc-bbaa-9988-7766-554433221100")
-    val instant = Instant.parse("2024-02-29T12:34:56.123456Z")
+    val local = LocalDateTime.of(2024, 2, 29, 12, 34, 56, 123_456_000)
     val zoned = OffsetDateTime.of(2024, 2, 29, 12, 34, 56, 123_456_000, ZoneOffset.ofHours(2))
     val columns = Array(
       column("flag", Types.BOOLEAN, "BOOLEAN"),
@@ -92,7 +92,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
       new BigDecimal("123.45"),
       LocalDate.of(2024, 2, 29),
       LocalTime.of(12, 34, 56),
-      java.sql.Timestamp.from(instant),
+      java.sql.Timestamp.valueOf(local),
       zoned,
       Array[Byte](1, 2, 3),
       uuid,
@@ -145,7 +145,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
       Cell.Decimal(10, 2, 12345L),
       Cell.Date(LocalDate.of(2024, 2, 29).toEpochDay.toInt),
       Cell.Time(LocalTime.of(12, 34, 56).toNanoOfDay / 1000L),
-      Cell.Timestamp(micros(instant)),
+      Cell.Timestamp(micros(local.toInstant(ZoneOffset.UTC))),
       Cell.Timestamp(micros(zoned.toInstant)),
       Cell.Binary(BinaryBytes(Array[Byte](1, 2, 3))),
       Cell.Uuid(uuid.getMostSignificantBits, uuid.getLeastSignificantBits),
@@ -209,26 +209,29 @@ class JdbcExternal extends AnyFunSuite with Matchers:
     try
       val instant = Instant.parse("2024-06-01T12:00:00Z")
       val civil = LocalDateTime.of(2024, 6, 1, 12, 0, 0)
+      val zoned = OffsetDateTime.of(2024, 6, 1, 12, 0, 0, 0, ZoneOffset.ofHours(2))
       val day = LocalDate.of(2024, 6, 1)
       val time = LocalTime.of(12, 34, 56)
       val source = stub(
         Array(
-          column("tsInstant", Types.TIMESTAMP, "TIMESTAMP"),
           column("tsCivil", Types.TIMESTAMP, "TIMESTAMP"),
-          column("dayUtc", Types.DATE, "DATE"),
+          column("tsLocal", Types.TIMESTAMP, "TIMESTAMP"),
+          column("tszInstant", Types.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP_WITH_TIMEZONE"),
+          column("tszOffset", Types.TIMESTAMP_WITH_TIMEZONE, "TIMESTAMP_WITH_TIMEZONE"),
           column("dayValueOf", Types.DATE, "DATE"),
           column("dayLocal", Types.DATE, "DATE"),
-          column("timeUtc", Types.TIME, "TIME"),
+          column("timeValueOf", Types.TIME, "TIME"),
           column("timeLocal", Types.TIME, "TIME"),
         ),
         Array(
           Array[AnyRef](
-            java.sql.Timestamp.from(instant),
+            java.sql.Timestamp.valueOf(civil),
             civil,
-            new java.sql.Date(day.toEpochDay * 86_400_000L),
+            java.sql.Timestamp.from(instant),
+            zoned,
             java.sql.Date.valueOf(day),
             day,
-            new java.sql.Time(time.toNanoOfDay / 1_000_000L),
+            java.sql.Time.valueOf(time),
             time,
           ),
         ),
@@ -237,9 +240,10 @@ class JdbcExternal extends AnyFunSuite with Matchers:
         Dataset.fromSource(Jdbc.source(source.resultSet(), chunkRows = 2)).collect().toVector
       val first = rows.headOption.getOrElse(fail("expected a row"))
       first.cells shouldBe Vector(
-        Cell.Timestamp(micros(instant)),
         Cell.Timestamp(micros(civil.toInstant(ZoneOffset.UTC))),
-        Cell.Date(day.toEpochDay.toInt),
+        Cell.Timestamp(micros(civil.toInstant(ZoneOffset.UTC))),
+        Cell.Timestamp(micros(instant)),
+        Cell.Timestamp(micros(zoned.toInstant)),
         Cell.Date(day.toEpochDay.toInt),
         Cell.Date(day.toEpochDay.toInt),
         Cell.Time(time.toNanoOfDay / 1000L),

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io
 
 import java.sql.{ResultSet, ResultSetMetaData, SQLException, Types}
 import java.time.*
-import java.util.{Calendar, Locale, TimeZone, UUID}
+import java.util.UUID
 
 import com.ewoodbury.scarlet.core.*
 
@@ -22,10 +22,12 @@ import com.ewoodbury.scarlet.core.*
  * Time; TIMESTAMP and TIMESTAMP_WITH_TIMEZONE -> Timestamp (UTC microseconds); BINARY/VARBINARY/
  * LONGVARBINARY -> Binary; and OTHER -> Uuid when `getObject` yields a `java.util.UUID` (or the
  * column type name is UUID, including canonical text). DATE and TIME prefer the JDBC 4.2
- * `LocalDate`/`LocalTime` object views and otherwise interpret `java.sql.Date`/`Time` in UTC;
- * TIMESTAMP prefers `LocalDateTime` and otherwise converts a `java.sql.Timestamp` through its
- * instant, so no temporal value shifts by the JVM default timezone. SQL NULL is an absent cell.
- * Unmapped SQL types, including decimals outside precision 1..18, are refused with
+ * `LocalDate`/`LocalTime` object views and otherwise use `Date.toLocalDate`/`Time.toLocalTime`
+ * (civil wall-clock); `TIMESTAMP` prefers `LocalDateTime` and otherwise uses
+ * `Timestamp.toLocalDateTime` (civil wall-clock); `TIMESTAMP_WITH_TIMEZONE` prefers
+ * `OffsetDateTime`/`Instant` and otherwise uses `Timestamp.toInstant` (UTC instant), so no value
+ * shifts by the JVM default timezone. SQL NULL is an absent cell. Unmapped SQL types, including
+ * decimals outside precision 1..18, are refused with
  * [[com.ewoodbury.scarlet.core.ScarletFailure.unsupported]] naming the column and SQL type.
  */
 object Jdbc:
@@ -190,11 +192,7 @@ private[io] object JdbcReaders:
               case Some(Some(value)) => builder.add(checkedDay(value.toEpochDay, column))
               case Some(None) => builder.addAbsent()
               case None =>
-                val value =
-                  try rs.getDate(column.ordinal, utcCalendar())
-                  catch
-                    case _: SQLException | _: UnsupportedOperationException =>
-                      rs.getDate(column.ordinal)
+                val value = rs.getDate(column.ordinal)
                 if rs.wasNull then builder.addAbsent()
                 else
                   Option(value) match
@@ -210,15 +208,11 @@ private[io] object JdbcReaders:
               case Some(Some(value)) => builder.add(value.toNanoOfDay / 1000L)
               case Some(None) => builder.addAbsent()
               case None =>
-                val value =
-                  try rs.getTime(column.ordinal, utcCalendar())
-                  catch
-                    case _: SQLException | _: UnsupportedOperationException =>
-                      rs.getTime(column.ordinal)
+                val value = rs.getTime(column.ordinal)
                 if rs.wasNull then builder.addAbsent()
                 else
                   Option(value) match
-                    case Some(time) => builder.add(timeMicros(time))
+                    case Some(time) => builder.add(time.toLocalTime.toNanoOfDay / 1000L)
                     case None => builder.addAbsent(),
         )
       case ColumnKind.Timestamp =>
@@ -227,10 +221,20 @@ private[io] object JdbcReaders:
           (
             builder,
             rs =>
-              read(rs, column.ordinal)(rs.getObject)(
-                value => builder.add(timestampWithZoneMicros(value, column)),
-                builder.addAbsent(),
-              ),
+              tryObject(rs, column.ordinal, classOf[OffsetDateTime]) match
+                case Some(Some(value)) => builder.add(micros(value.toInstant, column))
+                case Some(None) => builder.addAbsent()
+                case None =>
+                  tryObject(rs, column.ordinal, classOf[Instant]) match
+                    case Some(Some(value)) => builder.add(micros(value, column))
+                    case Some(None) => builder.addAbsent()
+                    case None =>
+                      val value = rs.getTimestamp(column.ordinal)
+                      if rs.wasNull then builder.addAbsent()
+                      else
+                        Option(value) match
+                          case Some(timestamp) => builder.add(micros(timestamp.toInstant, column))
+                          case None => builder.addAbsent(),
           )
         else
           (
@@ -240,15 +244,12 @@ private[io] object JdbcReaders:
                 case Some(Some(value)) => builder.add(localDateTimeMicros(value, column))
                 case Some(None) => builder.addAbsent()
                 case None =>
-                  val value =
-                    try rs.getTimestamp(column.ordinal, utcCalendar())
-                    catch
-                      case _: SQLException | _: UnsupportedOperationException =>
-                        rs.getTimestamp(column.ordinal)
+                  val value = rs.getTimestamp(column.ordinal)
                   if rs.wasNull then builder.addAbsent()
                   else
                     Option(value) match
-                      case Some(timestamp) => builder.add(timestampMicros(timestamp, column))
+                      case Some(timestamp) =>
+                        builder.add(localDateTimeMicros(timestamp.toLocalDateTime, column))
                       case None => builder.addAbsent(),
           )
       case ColumnKind.Binary =>
@@ -320,52 +321,16 @@ private[io] object JdbcReaders:
       Some(if rs.wasNull then None else Option(value))
     catch case _: SQLException | _: UnsupportedOperationException => None
 
-  private def utcCalendar(): Calendar =
-    Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.ROOT)
-
   private def checkedDay(day: Long, column: JdbcColumn): Int =
     if day < Int.MinValue.toLong || day > Int.MaxValue.toLong then
       throw ScarletFailure.user(s"column ${column.field.name}: date is outside Scarlet's range")
     day.toInt
 
-  /**
-   * A UTC-epoch-millis `java.sql.Date` has an exact day multiple; a driver-normalized local date
-   * uses the JVM calendar and is recovered by `toLocalDate`.
-   */
   private def dateDays(value: java.sql.Date, column: JdbcColumn): Int =
-    val millis = value.getTime
-    val day =
-      if millis % 86_400_000L == 0L then Math.floorDiv(millis, 86_400_000L)
-      else value.toLocalDate.toEpochDay
-    checkedDay(day, column)
-
-  private def timeMicros(value: java.sql.Time): Long =
-    val calendar = utcCalendar()
-    calendar.setTimeInMillis(value.getTime)
-    val hours = calendar.get(Calendar.HOUR_OF_DAY).toLong
-    val minutes = calendar.get(Calendar.MINUTE).toLong
-    val seconds = calendar.get(Calendar.SECOND).toLong
-    val millis = calendar.get(Calendar.MILLISECOND).toLong
-    (((hours * 60L + minutes) * 60L + seconds) * 1000L + millis) * 1000L
-
-  private def timestampMicros(value: java.sql.Timestamp, column: JdbcColumn): Long =
-    micros(value.toInstant, column)
+    checkedDay(value.toLocalDate.toEpochDay, column)
 
   private def localDateTimeMicros(value: LocalDateTime, column: JdbcColumn): Long =
     micros(value.toInstant(ZoneOffset.UTC), column)
-
-  private def timestampWithZoneMicros(value: Object, column: JdbcColumn): Long =
-    value match
-      case moment: OffsetDateTime => micros(moment.toInstant, column)
-      case moment: ZonedDateTime => micros(moment.toInstant, column)
-      case moment: Instant => micros(moment, column)
-      case moment: java.sql.Timestamp => micros(moment.toInstant, column)
-      case moment: LocalDateTime => micros(moment.toInstant(ZoneOffset.UTC), column)
-      case other =>
-        throw ScarletFailure.unsupported(
-          s"column ${column.field.name} has SQL type ${column.label} but value " +
-            s"${other.getClass.getName} is not a zoned timestamp",
-        )
 
   private def micros(instant: Instant, column: JdbcColumn): Long =
     try
