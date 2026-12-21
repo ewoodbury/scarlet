@@ -63,14 +63,15 @@ A JDK type, so a host catches it by name. `CancellationToken.cancel()` fires it 
 `query cancelled` (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/CancellationToken.scala:27-28`).
 Checkpoints throw the fired failure: `QueryContext.run` checks the token before the body and once
 more after it, so a cancelled query produces no result
-(`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/QueryContext.scala:298`,
-`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/QueryContext.scala:312`),
+(`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/QueryContext.scala:315`,
+`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/QueryContext.scala:329`),
 and every morsel dispatch checkpoint does the same
 (`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/MorselScheduler.scala:156`,
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/MorselScheduler.scala:170`,
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/MorselScheduler.scala:265`,
 through `CancellationToken.checkCurrent` / `throwIfCancelled`,
-`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/CancellationToken.scala:50-54`).
+`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/CancellationToken.scala:50-54`,
+`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/CancellationToken.scala:65-67`).
 A token cancelled before the action starts fails the action before any work runs.
 
 ### `java.util.concurrent.TimeoutException`
@@ -148,7 +149,7 @@ Covered above: `private` inside `CancellationToken`
   `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollectionSource.scala:112`).
 - `limitColumns` refuses a negative count or skip — `limit must not be negative`,
   `offset must not be negative`
-  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollection.scala:193-194`).
+  (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollection.scala:195-196`).
 - Group plans refuse duplicate or equal keys and measures — `group keys must be different columns`,
   `a second sum needs another column`, `a second string min needs another column`
   (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/GroupPlan.scala:17`,
@@ -163,16 +164,15 @@ Covered above: `private` inside `CancellationToken`
   `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:68-72`).
 - Public batch accessors refuse an out-of-range ordinal or a wrong-kind column — `column N outside
   width M`, `column N is KIND, expected X`
-  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:89`,
-  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:93`,
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:109`,
   `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:114`).
 
 ### SQL — `IllegalArgumentException`
 
 - An empty statement is refused — `sql must not be empty`
-  (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:20`,
-  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:34`,
-  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:45`).
+  (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:35`,
+  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:65`,
+  `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/Sql.scala:94`).
 - The statement set is closed: a `PlainSelect` or a `SetOperationList` converts, anything else
   throws `<SimpleName> is not supported`, naming the parser node
   (`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlConvert.scala:82-86`,
@@ -208,8 +208,8 @@ Covered above: `private` inside `CancellationToken`
   `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:28`).
 - A `ColumnarCursor` throws `NoSuchElementException` with `columnar cursor is closed` or
   `columnar cursor is exhausted`
-  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarCursor.scala:28`,
-  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarCursor.scala:32`).
+  (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarCursor.scala:34`,
+  `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarCursor.scala:38`).
 
 ### scarlet-io (CSV and NDJSON)
 
@@ -223,7 +223,7 @@ Covered above: `private` inside `CancellationToken`
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:132`).
 - A malformed value is refused with `'$value' is not true or false`
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:82`) or
-  `not a number` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:121`).
+  `not a number` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:147`).
 - Header and schema problems — `the header record is empty`, `the file has no header record to
   infer from`, and the inference refusals
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:149-164`); option
@@ -236,41 +236,49 @@ Covered above: `private` inside `CancellationToken`
 - Schemas and projections — `a schema needs at least one column`, `schema column names must be
   unique`, `a projection needs a column`, `projection names must be unique`,
   `projection column 'X' is not in the schema`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/ColumnBuilders.scala:181-193`,
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/ColumnBuilders.scala:221-229`,
   `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonSchema.scala:31`).
 - NDJSON parse errors name the line — `line N: <message>`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:267`, wrapped at
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:142-143`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:287`, wrapped at
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:148` and
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:165`).
 - Writers refuse a `NaN` or infinite double/float — `row R, column C: a double value of X has no
-  CSV form` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:85-96`)
-  and the same for JSON (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:63-74`).
+  CSV form` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:101-111`)
+  and the same for JSON (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:81-91`).
 - An `IOException` from the underlying stream propagates; a batch iterator closes itself when a
   parse fails, so a failed read never leaks the stream
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:52-58`).
 
 ### scarlet-parquet
 
+- DATE and TIMESTAMP are mapped, not refused: an INT32 DATE leaf becomes the `Date` kind and an
+  INT64 TIMESTAMP in MILLIS or MICROS becomes the `Timestamp` kind
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:114-121`);
+  a MILLIS value whose x1000 leaves the micros range is refused —
+  `column 'X' is a TIMESTAMP of N millis, whose x1000 leaves the micros range`
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ColumnBuffers.scala:78-80`).
 - Refused types are refused by name, each an `IllegalArgumentException`
-  (via `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:170-171`):
-  `column 'X' is a DATE, which this reader does not map`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:107`),
-  the same for TIMESTAMP (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:110`),
+  (via `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:197-198`):
+  `column 'X' is a TIMESTAMP(NANOS), which this reader does not map`
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:122-123`),
+  `column 'X' is a TIMESTAMP without a readable unit, which this reader does not map`
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:124-127`),
   `column 'X' is FIXED_LEN_BYTE_ARRAY without a decimal annotation`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:130`),
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:146-147`),
   `column 'X' is BYTE_ARRAY without a UTF8 annotation`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:132`),
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:148-149`),
   and `column 'X' is the deprecated INT96 type`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:134`).
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:150-151`).
 - Structural and truncated-file errors name the location — `the file ends inside a page header`,
   `the page header exceeds the read window`, `the file ends inside a page`, `v2 data pages are not
-  supported` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:112`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:115`,
+  supported` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:117`,
   `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:120`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:128`),
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:125`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:133`),
   and the page, dictionary, and length refusals of the same reader
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:134`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:191`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:204`).
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:139`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:196`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:210`).
 - The writer validates its options and collection — `rowGroupRows N must be positive`,
   `the collection's rows disagree on their schema`, `the collection has no schema`
   (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:34`,
