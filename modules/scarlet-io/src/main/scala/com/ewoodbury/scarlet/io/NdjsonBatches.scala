@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.WideInput
  * further reads.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-final class NdjsonBatches private[io] (
+private[io] final class NdjsonBatches private[io] (
     reader: BufferedReader,
     parser: NdjsonParser,
     plan: NdjsonSchema.Plan,

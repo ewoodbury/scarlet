@@ -4,7 +4,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, Row, TableSource}
 
 /**
@@ -90,7 +90,7 @@ object CsvReader:
       delimiter: Char = ',',
       hasHeader: Boolean = true,
       projection: Option[Vector[String]] = None,
-  ): CsvBatches =
+  ): Iterator[Vector[Column]] & AutoCloseable =
     batches(Files.newInputStream(path), schema, chunkRows, delimiter, hasHeader, projection)
 
   /**
@@ -103,8 +103,18 @@ object CsvReader:
       delimiter: Char,
       hasHeader: Boolean,
       projection: Option[Vector[String]],
-  ): CsvBatches =
-    batchesWithBuffer(in, schema, chunkRows, delimiter, hasHeader, projection, DefaultBufferBytes)
+  ): Iterator[Vector[Column]] & AutoCloseable =
+    Column.batches(
+      batchesWithBuffer(
+        in,
+        schema,
+        chunkRows,
+        delimiter,
+        hasHeader,
+        projection,
+        DefaultBufferBytes,
+      ),
+    )
 
   private[io] def batchesWithBuffer(
       in: InputStream,
@@ -241,7 +251,15 @@ object CsvReader:
       open,
       (in, projection, limit) =>
         BatchCursor.fromInputs(
-          batches(in, schema, chunkRows, delimiter, hasHeader, projection),
+          batchesWithBuffer(
+            in,
+            schema,
+            chunkRows,
+            delimiter,
+            hasHeader,
+            projection,
+            DefaultBufferBytes,
+          ),
           limit,
         ),
     )

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.runtime.api
 
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, ShuffleId}
 
-object ShuffleService:
+private[scarlet] object ShuffleService:
   /**
    * Data layout for shuffle outputs keyed by `PartitionId`.
    */
@@ -11,7 +11,7 @@ object ShuffleService:
 /**
  * Service responsible for partitioning, storing, and retrieving shuffle data.
  */
-trait ShuffleService:
+private[scarlet] trait ShuffleService:
   import ShuffleService.ShuffleData
 
   /**

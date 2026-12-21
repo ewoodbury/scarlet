@@ -3,18 +3,18 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, Row, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** DATE and TIMESTAMP SQL from a package outside `com.ewoodbury.scarlet`. */
 class TemporalSqlExternal extends AnyFunSuite with Matchers:
 
   test("a date column matches a literal, a between, and an in list") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3, 4)),
-        WideInput.nullableDates("d", Array(0, 5, -2, 0), Array(true, true, true, false)),
+        Column.int32("id", Array(1, 2, 3, 4)),
+        Column.nullableDate("d", Array(0, 5, -2, 0), Array(true, true, true, false)),
       ),
       2,
     )
@@ -34,11 +34,11 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a timestamp column matches a fractional literal and casts to text") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.timestamps("ts", Array(2L, 1_500_000L, -500_000L)),
-        WideInput.strings("s", Array("1970-01-02", "1969-12-31", "2020-01-02")),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.timestamp("ts", Array(2L, 1_500_000L, -500_000L)),
+        Column.utf8("s", Array("1970-01-02", "1969-12-31", "2020-01-02")),
       ),
       1,
     )
@@ -58,15 +58,15 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a temporal column orders, groups, and joins") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.dates("d", Array(5, 4, 5)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.date("d", Array(5, 4, 5)),
       ),
       1,
     )
-    val keys = Dataset.ofColumns(
-      Vector(WideInput.dates("k", Array(5, 4))),
+    val keys = Dataset.fromColumns(
+      Vector(Column.date("k", Array(5, 4))),
       1,
     )
     val tables = Map("t" -> rows, "keys" -> keys)
@@ -87,15 +87,15 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
   }
 
   test("a time column matches a literal, a between, casts, and formats") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3, 4)),
-        WideInput.nullableTimes(
+        Column.int32("id", Array(1, 2, 3, 4)),
+        Column.nullableTime(
           "t",
           Array(0L, 3_723_000_000L, 86_399_999_999L, 0L),
           Array(true, true, true, false),
         ),
-        WideInput.strings("s", Array("01:02:03", "23:59:59.999999", "00:00:00.5", "12:00:00")),
+        Column.utf8("s", Array("01:02:03", "23:59:59.999999", "00:00:00.5", "12:00:00")),
       ),
       1,
     )

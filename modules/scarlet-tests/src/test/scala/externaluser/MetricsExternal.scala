@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -29,10 +29,10 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   )
 
   private def sales: Dataset[Row] =
-    Dataset.ofColumns(
+    Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
       ),
       2,
     )
@@ -195,10 +195,10 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
         spillDirectory = spillDir.toString,
       ),
     )
-    val grouped = Dataset.ofColumns(
+    val grouped = Dataset.fromColumns(
       Vector(
-        WideInput.ints("k", Array(1, 1, 2, 2)),
-        WideInput.ints("v", Array(10, 20, 30, 40)),
+        Column.int32("k", Array(1, 1, 2, 2)),
+        Column.int32("v", Array(10, 20, 30, 40)),
       ),
       2,
     )

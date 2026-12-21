@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.WideInput
  * further reads.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-final class CsvBatches private[io] (
+private[io] final class CsvBatches private[io] (
     scanner: CsvScanner,
     builders: Array[ColumnBuilder],
     chunkRows: Int,

@@ -10,12 +10,12 @@ package com.ewoodbury.scarlet.core
  * runs it without boxing. It is a barrier: `Optimize` never merges, duplicates, drops, or moves a
  * row operator across it, so the closure runs once per input row, like the typed row path.
  */
-enum Expr:
+private[scarlet] enum Expr:
   case Col(at: Int)
   case Call(op: ColumnExpr, args: Vector[Expr])
   case Opaque(fn: AnyRef, inputs: Vector[Expr], kind: ColumnKind, witness: String)
 
-object Expr:
+private[scarlet] object Expr:
 
   /** `expr` over input columns as a one-level tree. */
   def of(expr: ColumnExpr): Expr =

@@ -9,7 +9,7 @@ package com.ewoodbury.scarlet.core
  * [[Rel.Except]]. A ranking window or running-aggregate window is [[Rel.Window]]. Common table
  * expressions are bound as named tables and are not nodes.
  */
-enum Rel:
+private[scarlet] enum Rel:
   case Scan(schema: Schema, rows: Option[Long] = None)
 
   /**

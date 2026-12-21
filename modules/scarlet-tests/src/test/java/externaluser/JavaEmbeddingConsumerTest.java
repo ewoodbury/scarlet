@@ -5,14 +5,15 @@ import com.ewoodbury.scarlet.core.ScarletException;
 import com.ewoodbury.scarlet.core.ScarletResourceException;
 import com.ewoodbury.scarlet.core.ScarletUnsupportedException;
 import com.ewoodbury.scarlet.core.ScarletUserException;
-import com.ewoodbury.scarlet.javaapi.JavaBatch;
+import com.ewoodbury.scarlet.javaapi.Batch;
 import com.ewoodbury.scarlet.javaapi.Cancellation;
-import com.ewoodbury.scarlet.javaapi.JavaColumn;
+import com.ewoodbury.scarlet.javaapi.ColumnView;
 import com.ewoodbury.scarlet.javaapi.Cursor;
 import com.ewoodbury.scarlet.javaapi.ScarletEngine;
 import com.ewoodbury.scarlet.javaapi.QueryOptions;
 import com.ewoodbury.scarlet.javaapi.Row;
 import com.ewoodbury.scarlet.javaapi.Table;
+import com.ewoodbury.scarlet.javaapi.sql.Engine;
 import com.ewoodbury.scarlet.javaapi.sql.QueryResult;
 import com.ewoodbury.scarlet.javaapi.sql.Sql;
 
@@ -71,15 +72,15 @@ public final class JavaEmbeddingConsumerTest {
             try {
                 int seen = 0;
                 while (cursor.hasNext()) {
-                    JavaBatch batch = cursor.next();
-                    JavaColumn id = batch.column("id");
+                    Batch batch = cursor.next();
+                    ColumnView id = batch.column("id");
                     checkEquals("Int32", id.kind(), "id kind");
                     boolean[] idPresent = id.present();
                     check(idPresent[0] && idPresent[1] && !idPresent[2], "id presence bits");
-                    JavaColumn note = batch.column("note");
+                    ColumnView note = batch.column("note");
                     boolean[] notePresent = note.present();
                     check(notePresent[0] && !notePresent[1] && notePresent[2], "note presence bits");
-                    JavaColumn amount = batch.column("amount");
+                    ColumnView amount = batch.column("amount");
                     checkEquals("Decimal(10, 2)", amount.kind(), "decimal kind");
                     long[] unscaled = amount.longValues();
                     checkEquals(12345L, unscaled[0], "first unscaled decimal through the cursor");
@@ -143,13 +144,13 @@ public final class JavaEmbeddingConsumerTest {
             try {
                 int seen = 0;
                 while (cursor.hasNext()) {
-                    JavaBatch batch = cursor.next();
-                    JavaColumn ratio = batch.column("ratio");
+                    Batch batch = cursor.next();
+                    ColumnView ratio = batch.column("ratio");
                     checkEquals("Float32", ratio.kind(), "float32 kind");
                     float[] ratios = ratio.floatValues();
                     check(ratios[0] == 0.1f && ratios[1] == 16777217f && ratios[2] == -2.5f,
                             "float32 values through the cursor");
-                    JavaColumn price = batch.column("price");
+                    ColumnView price = batch.column("price");
                     checkEquals("Decimal(10, 2)", price.kind(), "decimal kind");
                     checkEquals(500000L, price.longValues()[2], "decimal through the cursor");
                     seen += batch.rowCount();
@@ -183,8 +184,8 @@ public final class JavaEmbeddingConsumerTest {
             try {
                 int seen = 0;
                 while (castCursor.hasNext()) {
-                    JavaBatch batch = castCursor.next();
-                    JavaColumn day = batch.column("d");
+                    Batch batch = castCursor.next();
+                    ColumnView day = batch.column("d");
                     checkEquals("Date", day.kind(), "cast column kind is Date");
                     seen += batch.rowCount();
                 }
@@ -469,6 +470,33 @@ public final class JavaEmbeddingConsumerTest {
             checkEquals(150L, again.scalarValue(), "the same sum after every reuse");
         } finally {
             engine.close();
+        }
+    }
+
+    /**
+     * `Engine.sql` and `Engine.explain` are the Java SQL entry. The engine closes with the
+     * try-with-resources, and the grouped total matches `Sql.run`.
+     */
+    public static void engineSqlAndExplain() {
+        Table orders = Table.builder()
+                .utf8("customer", new String[] {"ada", "ada", "grace"})
+                .int64("amount", new long[] {40L, 15L, 20L})
+                .build(1);
+        Map<String, Table> tables = new HashMap<>();
+        tables.put("orders", orders);
+        try (Engine engine = Engine.create()) {
+            QueryResult grouped = engine.sql(
+                    "select customer, sum(amount) as total from orders group by customer order by customer",
+                    tables);
+            check(!grouped.isScalar(), "group result is rows");
+            Row[] rows = grouped.rows();
+            checkEquals(2, rows.length, "group count");
+            checkEquals("ada", rows[0].values()[0], "first customer");
+            checkEquals(Long.valueOf(55L), rows[0].values()[1], "ada total");
+            checkEquals("grace", rows[1].values()[0], "second customer");
+            checkEquals(Long.valueOf(20L), rows[1].values()[1], "grace total");
+            String plan = engine.explain("select customer from orders", tables);
+            check(!plan.isEmpty(), "explain returns the plan description");
         }
     }
 

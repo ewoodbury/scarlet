@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.api
 
+import scala.compiletime.{erasedValue, summonInline}
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -111,12 +113,42 @@ private[scarlet] trait DatasetActions[A]:
     withRetainedOptions(DatasetService.get.countMeasured(this.plan))
 
   /**
-   * Action: Sums an `Int` collection as a `Long`, a `Long` collection as a `Long`, or a `Double`
-   * collection as a `Double`. Empty input returns zero. An `Int` sum does not wrap. A `Long` sum
-   * wraps. A columnar plan adds the finished column and does not build a `Seq`.
+   * Sums an `Int` collection as a `Long`. Empty input returns zero. The total does not wrap. A
+   * `Long` sum wraps, a `Double` sum is a `Double`, and a `Float` sum is a `Float`. A columnar
+   * plan adds the finished column and does not build a `Seq`.
    */
-  def sum[R](using result: Dataset.SumOf[A, R]): R =
-    withRetainedOptions(result(this.plan))
+  // Transparent so a concrete element type reduces the result (Int and Long both return Long).
+  transparent inline def sum: (A match
+    case Int => Long
+    case Long => Long
+    case Double => Double
+    case Float => Float
+  ) =
+    inline erasedValue[A] match
+      case _: Int => sumOfInt(using summonInline[A =:= Int])
+      case _: Long => sumOfLong(using summonInline[A =:= Long])
+      case _: Double => sumOfDouble(using summonInline[A =:= Double])
+      case _: Float => sumOfFloat(using summonInline[A =:= Float])
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def sumOfInt(using ev: A =:= Int): Long =
+    val _ = ev
+    withRetainedOptions(summon[Dataset.SumOf[Int, Long]](plan.asInstanceOf[Plan[Int]]))
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def sumOfLong(using ev: A =:= Long): Long =
+    val _ = ev
+    withRetainedOptions(summon[Dataset.SumOf[Long, Long]](plan.asInstanceOf[Plan[Long]]))
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def sumOfDouble(using ev: A =:= Double): Double =
+    val _ = ev
+    withRetainedOptions(summon[Dataset.SumOf[Double, Double]](plan.asInstanceOf[Plan[Double]]))
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def sumOfFloat(using ev: A =:= Float): Float =
+    val _ = ev
+    withRetainedOptions(summon[Dataset.SumOf[Float, Float]](plan.asInstanceOf[Plan[Float]]))
 
   /**
    * Action: Sums `(Int, Int)` values by key as a `Long` and folds those group sums into one

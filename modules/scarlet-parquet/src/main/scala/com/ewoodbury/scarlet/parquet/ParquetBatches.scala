@@ -4,14 +4,14 @@ import com.ewoodbury.scarlet.core.{ColumnField, WideInput}
 
 /**
  * The chunked Parquet read: an iterator of column batches, one per row group, in file order. Each
- * batch holds the row group's projected columns as [[com.ewoodbury.scarlet.core.WideInput]]s; the
- * iterator decodes group by group, so it holds one group plus the file handle, never the whole
- * file. It closes the file at the end of the file and on [[close]], and a decode failure closes it
- * too, so a failed batch read never leaks the handle. At the end of the file [[hasNext]] keeps
- * reporting false; after an explicit [[close]] it refuses further reads.
+ * batch holds the row group's projected columns; the iterator decodes group by group, so it holds
+ * one group plus the file handle, never the whole file. It closes the file at the end of the file
+ * and on [[close]], and a decode failure closes it too, so a failed batch read never leaks the
+ * handle. At the end of the file [[hasNext]] keeps reporting false; after an explicit [[close]] it
+ * refuses further reads.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-final class ParquetBatches private[parquet] (
+private[parquet] final class ParquetBatches private[parquet] (
     reader: ParquetFileReader,
     schema: Vector[ColumnField],
     indices: Vector[Int],

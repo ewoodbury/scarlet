@@ -87,7 +87,7 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
         try
           val batches = iterator.toList
           batches.isEmpty shouldBe false
-          batches.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))) shouldBe expected
+          batches.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1))) shouldBe expected
         finally iterator.close()
       }
     }

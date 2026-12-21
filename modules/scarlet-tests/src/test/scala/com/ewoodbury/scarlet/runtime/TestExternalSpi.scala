@@ -1,4 +1,4 @@
-package externaluser
+package com.ewoodbury.scarlet.runtime
 
 import java.util.concurrent.atomic.AtomicReference
 
@@ -10,11 +10,10 @@ import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}
 
 /**
- * SPI implementations written outside `com.ewoodbury.scarlet`. Implementing the kept SPI traits
- * `ShuffleService` and `BroadcastService` names `ShuffleId`, `PartitionId`, and `BroadcastId` in
- * method signatures and uses their companions to build and read ids, so those types must stay
- * public. The `releaseJob` contract names `JobScope`. The services track each dataset's partitions
- * and owning job rather than its records, so no casts are needed.
+ * SPI implementations that used to live in `externaluser`. They moved into
+ * `com.ewoodbury.scarlet.runtime` so `ShuffleService`, `BroadcastService`, and `Partitioner` can
+ * be `private[scarlet]`. The assertions are unchanged. The services track each dataset's
+ * partitions and owning job rather than its records, so no casts are needed.
  */
 private final class ExternalPartitioner extends Partitioner:
   def partition(key: Any, numPartitions: Int): Int =

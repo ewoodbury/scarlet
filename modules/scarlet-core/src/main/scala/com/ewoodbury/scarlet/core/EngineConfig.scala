@@ -40,9 +40,9 @@ final case class EngineConfig(
     /** When true, `Int` and `(Int, Int)` plans run on the columnar kernels. */
     columnarExecution: Boolean = true,
     /**
-     * When true, the bound [[Rel]] is simplified before the wide plan is rebuilt. On by default.
-     * SQL always rebuilds that plan from [[Rel]]. The rewrite pushes a filter under a project and
-     * drops an unused inner project column.
+     * When true, the bound relation is simplified before the wide plan is rebuilt. On by default.
+     * SQL always rebuilds that plan from the relation. The rewrite pushes a filter under a project
+     * and drops an unused inner project column.
      */
     optimize: Boolean = true,
     /** Rows per morsel on the columnar path. */

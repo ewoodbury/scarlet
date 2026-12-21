@@ -3,18 +3,18 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, Row, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Float32 literal compares from a package outside `com.ewoodbury.scarlet`. */
 class Float32SqlExternal extends AnyFunSuite with Matchers:
 
   test("a float32 column matches a literal, a between, and an in list") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3, 4)),
-        WideInput.floats("f", Array(0.1f, 1.5f, 2.5f, 4.0f)),
+        Column.int32("id", Array(1, 2, 3, 4)),
+        Column.float32("f", Array(0.1f, 1.5f, 2.5f, 4.0f)),
       ),
       2,
     )

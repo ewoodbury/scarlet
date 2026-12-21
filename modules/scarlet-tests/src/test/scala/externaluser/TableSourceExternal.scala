@@ -11,7 +11,7 @@ import com.example.MemoryTable
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
@@ -35,10 +35,10 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   test("an external source collects the same rows as an eager table") {
     val lazyRows = Dataset.fromSource(new MemoryTable(pairs)).collect().toVector
     val eager = Dataset
-      .ofColumns(
+      .fromColumns(
         Vector(
-          WideInput.ints("a", pairs.map(_._1).toArray),
-          WideInput.strings("b", pairs.map(_._2).toArray),
+          Column.int32("a", pairs.map(_._1).toArray),
+          Column.utf8("b", pairs.map(_._2).toArray),
         ),
         1,
       )
@@ -59,8 +59,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
 
   test("a mixed SQL map accepts a source beside a collection") {
     val source = new MemoryTable(pairs)
-    val other = Dataset.ofColumns(
-      Vector(WideInput.ints("a", Array(9)), WideInput.strings("b", Array("nine"))),
+    val other = Dataset.fromColumns(
+      Vector(Column.int32("a", Array(9)), Column.utf8("b", Array("nine"))),
       1,
     )
     val rows = rowsOf(
@@ -89,14 +89,14 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
         val names = projection.map(_.toVector).getOrElse(wide.map(_.name))
         val kept = pairs
         val inputs = names.map {
-          case "a" => WideInput.ints("a", kept.map(_._1).toArray)
-          case "b" => WideInput.strings("b", kept.map(_._2).toArray)
-          case "c" => WideInput.ints("c", kept.map(pair => pair._1 * 10).toArray)
+          case "a" => Column.int32("a", kept.map(_._1).toArray)
+          case "b" => Column.utf8("b", kept.map(_._2).toArray)
+          case "c" => Column.int32("c", kept.map(pair => pair._1 * 10).toArray)
           case other =>
             throw new IllegalArgumentException(s"column $other is not in the table")
         }
         val _ = limit
-        ColumnarCursor.of(Vector(ColumnarBatch.ofInputs(inputs)))
+        ColumnarCursor.of(Vector(Column.batch(inputs)))
     val rows = rowsOf(Sql.run("select b from t where a > 1", Map("t" -> source)))
     cells(rows) shouldBe Vector(
       Vector(Cell.Utf8("two")),
@@ -267,10 +267,10 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
             if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
             val _ = served.set(true)
             if failOnBatch then throw new IllegalArgumentException("scan failed")
-            ColumnarBatch.ofInputs(
+            Column.batch(
               Vector(
-                WideInput.ints("a", pairs.map(_._1).toArray),
-                WideInput.strings("b", pairs.map(_._2).toArray),
+                Column.int32("a", pairs.map(_._1).toArray),
+                Column.utf8("b", pairs.map(_._2).toArray),
               ),
             )
           def close(): Unit =
@@ -298,8 +298,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
             while !token.isCancelled && System.nanoTime() < deadline do
               LockSupport.parkNanos(1_000_000L)
             if !token.isCancelled then fail("the query timeout did not fire")
-            ColumnarBatch.ofInputs(
-              Vector(WideInput.ints("a", Array(1)), WideInput.strings("b", Array("x"))),
+            Column.batch(
+              Vector(Column.int32("a", Array(1)), Column.utf8("b", Array("x"))),
             )
           def close(): Unit =
             if open.compareAndSet(true, false) then
@@ -314,10 +314,10 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     def next(): ColumnarBatch =
       if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
       val _ = served.set(true)
-      ColumnarBatch.ofInputs(
+      Column.batch(
         Vector(
-          WideInput.ints("a", rows.map(_._1).toArray),
-          WideInput.strings("b", rows.map(_._2).toArray),
+          Column.int32("a", rows.map(_._1).toArray),
+          Column.utf8("b", rows.map(_._2).toArray),
         ),
       )
     def close(): Unit =

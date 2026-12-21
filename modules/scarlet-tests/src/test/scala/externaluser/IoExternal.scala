@@ -6,8 +6,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
 
@@ -50,10 +50,10 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
   }
 
   test("the writers round-trip values and nulls through a file") {
-    val original = Dataset.ofColumns(
+    val original = Dataset.fromColumns(
       Vector(
-        WideInput.nullableInts("id", Array(1, 2), Array(true, false)),
-        WideInput.nullableStrings("name", Array("ada", "bob, \"x\""), Array(true, true)),
+        Column.nullableInt32("id", Array(1, 2), Array(true, false)),
+        Column.nullableUtf8("name", Array("ada", "bob, \"x\""), Array(true, true)),
       ),
       1,
     )
@@ -99,10 +99,10 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
       ColumnField("day", ColumnKind.Date),
       ColumnField("moment", ColumnKind.Timestamp),
     )
-    val original = Dataset.ofColumns(
+    val original = Dataset.fromColumns(
       Vector(
-        WideInput.nullableDates("day", Array(19789, 0), Array(true, false)),
-        WideInput.nullableTimestamps(
+        Column.nullableDate("day", Array(19789, 0), Array(true, false)),
+        Column.nullableTimestamp(
           "moment",
           Array(1709807400_000000L, -500_000L),
           Array(true, true),
@@ -141,10 +141,10 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
     ) { path =>
       NdjsonReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe expected
     }
-    val original = Dataset.ofColumns(
+    val original = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.nullableTimes(
+        Column.int32("id", Array(1, 2, 3)),
+        Column.nullableTime(
           "clock",
           Array(3_723_500_000L, 0L, 0L),
           Array(true, false, true),

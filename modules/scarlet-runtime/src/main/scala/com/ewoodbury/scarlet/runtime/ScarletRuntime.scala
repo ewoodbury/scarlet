@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.runtime.local.*
     "org.wartremover.warts.Equals",
   ),
 )
-object ScarletRuntime:
+private[scarlet] object ScarletRuntime:
   private val processScheduler: TaskScheduler =
     new LocalTaskScheduler(EngineConfig.get.threadPoolSize)
 

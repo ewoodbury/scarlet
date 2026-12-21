@@ -5,8 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
@@ -63,10 +62,10 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
 
   private def salesTables: Map[String, Dataset[com.ewoodbury.scarlet.core.Row]] =
     Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> Dataset.fromColumns(
         Vector(
-          WideInput.ints("id", Array(1, 2, 3)),
-          WideInput.ints("amount", Array(10, 20, 30)),
+          Column.int32("id", Array(1, 2, 3)),
+          Column.int32("amount", Array(10, 20, 30)),
         ),
         2,
       ),

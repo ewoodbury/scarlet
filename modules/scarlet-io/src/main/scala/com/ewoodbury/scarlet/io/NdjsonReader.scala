@@ -4,7 +4,7 @@ import java.io.{BufferedReader, InputStream, InputStreamReader}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, WideInput}
 
 /**
@@ -73,13 +73,21 @@ object NdjsonReader:
       schema: Vector[ColumnField],
       chunkRows: Int = 4096,
       projection: Option[Vector[String]] = None,
-  ): NdjsonBatches =
+  ): Iterator[Vector[Column]] & AutoCloseable =
     batches(Files.newInputStream(path), schema, chunkRows, projection)
 
   /**
    * Opens `in` for chunked reads; the iterator closes it at the end of the stream or on `close`.
    */
   def batches(
+      in: InputStream,
+      schema: Vector[ColumnField],
+      chunkRows: Int,
+      projection: Option[Vector[String]],
+  ): Iterator[Vector[Column]] & AutoCloseable =
+    Column.batches(openBatches(in, schema, chunkRows, projection))
+
+  private[io] def openBatches(
       in: InputStream,
       schema: Vector[ColumnField],
       chunkRows: Int,
@@ -130,7 +138,7 @@ object NdjsonReader:
       schema,
       open,
       (in, projection, limit) =>
-        BatchCursor.fromInputs(batches(in, schema, chunkRows, projection), limit),
+        BatchCursor.fromInputs(openBatches(in, schema, chunkRows, projection), limit),
     )
 
   /** Closes a stream whose read failed before a scanner or reader took ownership of it. */

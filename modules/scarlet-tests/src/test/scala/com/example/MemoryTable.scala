@@ -1,6 +1,7 @@
 package com.example
 
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.api.Column
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ColumnarCursor, TableSource}
 
 /** An in-memory table implemented outside `com.ewoodbury.scarlet`. */
 final class MemoryTable(val pairs: Vector[(Int, String)]) extends TableSource:
@@ -15,10 +16,10 @@ final class MemoryTable(val pairs: Vector[(Int, String)]) extends TableSource:
     val kept = limit match
       case Some(rows) if rows < pairs.length.toLong => pairs.take(rows.toInt)
       case _ => pairs
-    val inputs = names.map {
-      case "a" => WideInput.ints("a", kept.map(_._1).toArray)
-      case "b" => WideInput.strings("b", kept.map(_._2).toArray)
+    val columns = names.map {
+      case "a" => Column.int32("a", kept.map(_._1).toArray)
+      case "b" => Column.utf8("b", kept.map(_._2).toArray)
       case other =>
         throw new IllegalArgumentException(s"column $other is not in the table")
     }
-    ColumnarCursor.of(Vector(ColumnarBatch.ofInputs(inputs)))
+    ColumnarCursor.of(Vector(Column.batch(columns)))

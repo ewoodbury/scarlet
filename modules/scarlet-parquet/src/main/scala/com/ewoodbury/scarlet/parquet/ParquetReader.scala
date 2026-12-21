@@ -3,13 +3,12 @@ package com.ewoodbury.scarlet.parquet
 import java.io.RandomAccessFile
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 
 /**
  * The Parquet file reader. `read` materializes the whole file into a `Dataset[Row]`; `batches`
- * yields one column batch per row group through an [[ParquetBatches]] iterator, so memory stays
- * bounded by the largest row group.
+ * yields one column batch per row group, so memory stays bounded by the largest row group.
  *
  * The reader maps a file's flat schema onto the declared
  * [[com.ewoodbury.scarlet.core.ColumnField]] schema positionally: column count, names, and kinds
@@ -83,13 +82,20 @@ object ParquetReader:
         limit.foreach { rows =>
           require(rows >= 0L, s"limit $rows must not be negative")
         }
-        BatchCursor.fromInputs(batches(path, fields, names), limit)
+        BatchCursor.fromInputs(openBatches(path, fields, names), limit)
 
-  /** Opens `path` for chunked reads; one [[ParquetBatches]] per row group, in file order. */
+  /** Opens `path` for chunked reads; one column batch per row group, in file order. */
   def batches(
       path: Path,
       schema: Vector[ColumnField],
       projection: Option[Vector[String]] = None,
+  ): Iterator[Vector[Column]] & AutoCloseable =
+    Column.batches(openBatches(path, schema, projection))
+
+  private[parquet] def openBatches(
+      path: Path,
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
   ): ParquetBatches =
     val file = open(path)
     try

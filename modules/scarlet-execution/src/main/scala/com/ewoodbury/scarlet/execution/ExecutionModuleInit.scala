@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.columnar.MorselScheduler
  * register so the compatibility pool is not the Inline fallback, and installs the factory that
  * builds a [[com.ewoodbury.scarlet.api.ScarletEngine]]'s owned runtime.
  */
-object ExecutionModuleInit {
+private[scarlet] object ExecutionModuleInit {
 
   /**
    * Ensures the execution module is initialized. Idempotent: a later call does not replace a
