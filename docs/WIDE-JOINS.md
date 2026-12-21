@@ -3,7 +3,7 @@
 The wide-row joins of `DistCollection[WideRow]`: the six forms, how the auto strategy picks
 broadcast or hash, which keys and null keys are accepted, the output schema, order, partitions,
 and spill, and one compiled and run example. Every claim cites the code on `origin/main`
-(`aed93133`); this document adds no API. Citations without a module prefix are relative to
+(`ae475c65`); this document adds no API. Citations without a module prefix are relative to
 `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/`; `WideJoin.scala` and
 `WideExchange.scala` are in
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/`; `ColumnJoin.scala`,
@@ -56,65 +56,70 @@ the same multiset as their hash counterparts (`:26-33`, `:50-57`).
   `ScarletConf.scala:21-26`) is enforced on the typed pair broadcast path, which throws
   `IllegalStateException` over the budget (`RunJoin.scala:141`, `:203`, `:305`, `:661`, `:690`,
   `:774`, `:791`). The wide-column path does not read it: `WideJoin.broadcast` takes no conf and
-  `ColumnJoin.broadcastJoin` gathers whatever the build holds (`WideJoin.scala:59-66`;
+  `ColumnJoin.broadcastJoin` gathers whatever the build holds (`WideJoin.scala:57-64`;
   `ColumnJoin.scala:68-98`).
 
 ## Keys
 
-- **Accepted kinds.** int with int, long with long, decimal with decimal. The kernel checks at
+- **Accepted kinds.** int with int, long with long, decimal with decimal, date with date, and
+  timestamp with timestamp. A Date key hashes as its day count and a Timestamp key as its
+  microseconds, with the same bucket rules as int and long keys; Date does not join Int32, and Timestamp
+  does not join Int64. The kernel checks at
   run time: a mismatch or unsupported kind throws
-  `IllegalArgumentException("wide join key must be int, long, or decimal, found $kind and $other")`
-  (`WideJoin.scala:420-440`), and a single unsupported kind at match time throws the same message
-  with one kind (`:194-197`). The planner-level check accepts int/int, long/long, and decimal/decimal
-  including mixed scales (`WideLowering.scala:80-92`, `:108-117`). The API scaladoc says "one int
+  `IllegalArgumentException("wide join key must be int, long, decimal, date, or timestamp, found $kind and $other")`
+  (`WideJoin.scala:416-438`), and a single unsupported kind at match time throws the same message
+  with one kind (`:190-193`). The planner-level check accepts int/int, long/long, decimal/decimal
+  including mixed scales, date with date, and timestamp with timestamp (`WideLowering.scala:80-92`,
+  `:108-117`). The API scaladoc says "one int
   or long column" (`DistCollectionJoins.scala:12`, `:36`); the kernel also accepts decimal keys
-  (`WideJoin.scala:6`, `:192-193`, `:436`).
+  (`WideJoin.scala:6`, `:188-189`, `:432`).
 - **Ordinals.** Each key ordinal must be inside its side's schema, else
   `"left key N is outside the row"` / `"right key N is outside the row"`
-  (`WideJoin.scala:426-430`).
-- **Other kinds.** Date, Timestamp, string, float, and bool columns are not join keys at this
-  base (`WideLowering.scala:108-113`); they are fine as payload columns, and the left-outer
-  absence fill covers every column kind including Date and Timestamp (`WideJoin.scala:354-374`).
+  (`WideJoin.scala:422-426`).
+- **Other kinds.** String, float, and bool columns are not join keys
+  (`WideLowering.scala:108-117`); they are fine as payload columns, and the left-outer
+  absence fill covers every column kind including Date and Timestamp (`WideJoin.scala:350-370`).
 
 ## Null keys and payloads
 
 - A null key is not inserted and not probed: it is dropped on both sides and never matches, for
-  every strategy (`WideJoin.scala:8-10`; the hash split skips null keys, `:281-285`; the
+  every strategy (`WideJoin.scala:8-10`; the hash split skips null keys, `:277-281`; the
   scaladocs state it, `DistCollectionJoins.scala:13`, `:37`).
 - On a left outer join a null left key drops the row entirely: the preserve pass keeps only
-  present-key rows with no build hit (`WideJoin.scala:338-343`).
+  present-key rows with no build hit (`WideJoin.scala:334-339`).
 - A null payload stays: payload columns are copied by row index, null and all
-  (`WideJoin.scala:8-10`, `:226-230`).
+  (`WideJoin.scala:8-10`, `:222-226`).
 
 ## Output schema
 
 - **Column order.** Every left column, then every right column except the right key
-  (`outputFields`, `WideJoin.scala:138-144`, `:17`). The right key column is dropped; the left
+  (`outputFields`, `WideJoin.scala:134-140`, `:17`). The right key column is dropped; the left
   key survives at its ordinal. After the planner's side swap, the restoring `WideProject` puts
   the columns back in the original order with the original names (`ColumnLower.scala:48-67`,
   `:96-113`).
-- **Names.** The schema is a positional `Vector[ColumnField]` (`WideSchema.scala:249`); a right
+- **Names.** The schema is a positional `Vector[ColumnField]` (`WideSchema.scala:280`); a right
   payload column that shares a name with a left column keeps both — names may repeat.
 - **Multiplicity.** One output row per match pair: a left row with three build matches emits
-  three rows (`matchRows`, `WideJoin.scala:198-231`). A join whose concatenated result would
-  exceed `Int.MaxValue` rows fails (`:393`).
+  three rows (`matchRows`, `WideJoin.scala:194-227`). A join whose concatenated result would
+  exceed `Int.MaxValue` rows fails (`:389`).
 - **Unmatched left rows (left outer).** Each present-key left row with no build hit is kept once;
-  its right non-key columns are invalid — null (`preserve`, `WideJoin.scala:326-352`; the
-  per-kind absence fill, `:354-374`). As the scaladoc puts it, "A missing partner is invalid. A
-  stored zero stays present." (`:18`, `:81-83`): a matched row's zero value keeps its validity,
+  its right non-key columns are invalid — null (`preserve`, `WideJoin.scala:322-348`; the
+  per-kind absence fill, `:350-370`). As the scaladoc puts it, "A missing partner is invalid. A
+  stored zero stays present." (`:18`, `:79-81`): a matched row's zero value keeps its validity,
   and only the absence fill writes nulls.
 
 ## Order, partitions, and spill
 
 - **Hash.** Both sides are split into `max(defaultShufflePartitions, 1)` buckets
   (`ColumnJoin.scala:40`; `ScarletConf.scala:11`) by `floorMod(hash, width)` — the int value
-  itself, `Long.hashCode` for long, `DecimalRules.hash` for decimal (`WideJoin.scala:306-321`).
+  itself, `Long.hashCode` for long, `DecimalRules.hash` for decimal, the day count for date, and
+  `Long.hashCode` of the microseconds for timestamp (`WideJoin.scala:302-317`).
   Each bucket joins with itself and emits one output batch per bucket, including an empty bucket
-  (an empty batch still carries the output schema, `:381-403`); results stay in bucket order
-  (`:12-13`, `:23-26`, `:43-56`). There is no global order guarantee; within a bucket rows keep
-  input order (`split`, `:267-304`).
+  (an empty batch still carries the output schema, `:377-399`); results stay in bucket order
+  (`:12-13`, `:23-26`, `:41-54`). There is no global order guarantee; within a bucket rows keep
+  input order (`split`, `:263-300`).
 - **Broadcast.** The right side is hashed once, every left batch probes it, and the result is one
-  batch gathered to one partition (`WideJoin.scala:16`, `:59-78`; `ColumnJoin.scala:9-11`,
+  batch gathered to one partition (`WideJoin.scala:16`, `:57-76`; `ColumnJoin.scala:9-11`,
   `:68-98`).
 - Neither path writes through the job-scoped shuffle: on a single node the batches are already
   local (`ColumnJoin.scala:7-12`).
