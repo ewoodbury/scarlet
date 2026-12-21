@@ -23,10 +23,13 @@ private[scarlet] object WideRel:
 
   /** Sum of stored partition sizes. Unknown when any partition does not know its size. */
   private def knownRows(source: Plan.Source[Row]): Option[Long] =
-    source.partitions.foldLeft(Option(0L)) { (total, part) =>
-      val size = part.data.knownSize
-      if size < 0 then None else total.map(_ + size.toLong)
-    }
+    source.partitions match
+      case _: StreamedPartitions => None
+      case _ =>
+        source.partitions.foldLeft(Option(0L)) { (total, part) =>
+          val size = part.data.knownSize
+          if size < 0 then None else total.map(_ + size.toLong)
+        }
 
   def map(plan: Plan[Row])(wrap: Rel => Rel): Plan[Row] =
     val (rel, sources) = of(plan)

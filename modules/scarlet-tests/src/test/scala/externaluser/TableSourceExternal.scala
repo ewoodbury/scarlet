@@ -326,6 +326,53 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
             if open.compareAndSet(true, false) then
               val _ = closed.incrementAndGet()
 
+  test("joins and subqueries read TableSource scans without draining the stream") {
+    val left = new MemoryTable(pairs)
+    val rightPairs = Vector((2, "two"), (4, "four"), (5, "five"))
+    val right = new MemoryTable(rightPairs)
+    val tables = Map[String, TableSource]("t" -> left, "u" -> right)
+    def eager(rows: Vector[(Int, String)]): Dataset[Row] =
+      Dataset.fromColumns(
+        Vector(
+          Column.int32("a", rows.map(_._1).toArray),
+          Column.utf8("b", rows.map(_._2).toArray),
+        ),
+        1,
+      )
+    val eagerTables = Map("t" -> eager(pairs), "u" -> eager(rightPairs))
+    def rowsOfSql(sql: String): Set[Vector[Cell]] =
+      rowsOf(Sql.run(sql, tables)).collect().map(_.cells).toSet
+    def rowsOfEager(sql: String): Set[Vector[Cell]] =
+      Sql.run(sql, eagerTables) match
+        case QueryResult.Rows(rows) => rows.collect().map(_.cells).toSet
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    val queries = Vector(
+      "select t.a, u.b from t join u on t.a = u.a",
+      "select t.a, u.b from t left join u on t.a = u.a",
+      "select a from t where a in (select a from u)",
+      "select a from t where exists (select 1 from u where u.a = t.a)",
+    )
+    queries.foreach { sql =>
+      withClue(s"$sql: ") {
+        rowsOfSql(sql) shouldBe rowsOfEager(sql)
+      }
+    }
+  }
+
+  test("empty TableSource scans keep their schema for group by and order by") {
+    val empty = new TableSource:
+      val schema: Vector[ColumnField] = TableSourceExternal.this.schema
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = (projection, limit)
+        ColumnarCursor.of(Vector.empty)
+    rowsOf(Sql.run("select b, count(*) from t group by b", Map[String, TableSource]("t" -> empty)))
+      .collect()
+      .isEmpty shouldBe true
+    rowsOf(Sql.run("select a from t order by a", Map[String, TableSource]("t" -> empty)))
+      .collect()
+      .isEmpty shouldBe true
+  }
+
   private def cells(rows: Dataset[Row]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 

@@ -865,10 +865,18 @@ private[execution] object Executor:
       steps: Vector[Step],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    inPieces(inputs, query) { (slice, from, until) =>
+    val parts = inPieces(inputs, query) { (slice, from, until) =>
       val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
       WideColumnExchange.ColumnSlice(fields, batch)
     }.map(Partition(_))
+    if parts.nonEmpty then parts
+    else
+      inputs match
+        case stream: StreamedPartitions =>
+          val (fields, batch) =
+            NarrowPipeline.run(stream.schema, ColumnSlices.empty(stream.schema), steps, 0, 0)
+          Vector(Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))))
+        case _ => parts
 
   /**
    * Applies `f` to row ranges of every input slice as tasks on the one scheduler. A scan table

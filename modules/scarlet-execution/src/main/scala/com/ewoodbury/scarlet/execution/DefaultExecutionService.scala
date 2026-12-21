@@ -119,6 +119,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
    * partition iterates it, as the spill estimates do.
    */
   private def sourceRows(plan: Plan[?]): Long = plan match
+    case s: Plan.Source[?] if s.partitions.isInstanceOf[StreamedPartitions] => 0L
     case s: Plan.Source[?] => s.partitions.iterator.map(_.data.size.toLong).sum
     case Plan.TableScan(source) => source.estimatedRows.getOrElse(0L)
     case Plan.MapPartitionsOp(source, _) => sourceRows(source)

@@ -119,6 +119,24 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
     }
   }
 
+  test("a Parquet source whose predicate prunes every group keeps an empty schema") {
+    withFile { path =>
+      val collection = Dataset.fromColumns(
+        Vector(Column.int32("id", (1 to 8).toArray)),
+        1,
+      )
+      ParquetWriter.write(collection, path, rowGroupRows = 4)
+      val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
+      def rowsOfSql(sql: String): List[com.ewoodbury.scarlet.core.Row] =
+        Sql.run(sql, Map("t" -> source)) match
+          case QueryResult.Rows(rows) => rows.collect().toList
+          case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      rowsOfSql("select id from t where id > 100").isEmpty shouldBe true
+      rowsOfSql("select id, count(*) from t where id > 100 group by id").isEmpty shouldBe true
+      rowsOfSql("select id from t where id > 100 order by id").isEmpty shouldBe true
+    }
+  }
+
   private def withFile(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-external-parquet")
     val file = dir.resolve("data.parquet")
