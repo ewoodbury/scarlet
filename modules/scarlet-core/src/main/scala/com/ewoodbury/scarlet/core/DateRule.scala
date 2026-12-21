@@ -6,6 +6,11 @@ package com.ewoodbury.scarlet.core
  * A date is days since 1970-01-01. A timestamp is seconds since 1970-01-01T00:00:00. There is no
  * time zone. Division of a negative timestamp floors, so the second before the epoch is the
  * previous day.
+ *
+ * The text forms are the I/O ones: a date is `YYYY-MM-DD`, and a timestamp is
+ * `YYYY-MM-DD[T ]HH:MM:SS` with an optional one-to-six-digit fraction on the microsecond reads. A
+ * write always uses `T`, writes the fraction only when it is non-zero as exactly six digits, and
+ * has no text for a year outside 0001..9999.
  */
 private[scarlet] object DateRule:
 
@@ -34,6 +39,21 @@ private[scarlet] object DateRule:
           day.toLong * SecondsPerDay + hour.toLong * 3600L + minute.toLong * 60L + second.toLong
         }
       case None => None
+
+  /**
+   * Microseconds since 1970-01-01T00:00:00 of a `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]` text. The
+   * fraction is optional and one to six digits; a date with no clock is midnight. A fraction
+   * always counts forward from the start of its second, so a negative second floors to the
+   * previous day. None for any other shape.
+   */
+  def parseMicros(text: String): Option[Long] =
+    val dot = text.indexOf('.')
+    if dot < 0 then parseEpoch(text).map(_ * MicrosPerSecond)
+    else
+      for
+        seconds <- parseEpoch(text.substring(0, dot))
+        fraction <- fractionMicros(text.substring(dot + 1))
+      yield seconds * MicrosPerSecond + fraction
 
   /** Calendar year of a day count. A negative day is a date before 1970. */
   def yearOfDay(day: Int): Int =
@@ -148,6 +168,61 @@ private[scarlet] object DateRule:
       case (_, _, dateDay) if dateDay != 1 => None
       case (year, 12, _) => Some(daysFromCivil(year + 1, 1, 1))
       case (year, month, _) => Some(daysFromCivil(year, month + 1, 1))
+
+  /**
+   * The `YYYY-MM-DD` text of a day count. None when the year is outside 0001..9999, which has no
+   * text form.
+   */
+  def dayText(days: Int): Option[String] =
+    val year = yearOfDay(days)
+    if !writableYear(year) then None
+    else
+      Some(
+        s"${padded(year, 4)}-${padded(monthOfDay(days), 2)}-${padded(dayOfMonth(days), 2)}",
+      )
+
+  /**
+   * The `YYYY-MM-DDTHH:MM:SS[.ffffff]` text of a microsecond count. The fraction appears only when
+   * it is non-zero, as exactly six digits. A negative count floors. None when the year is outside
+   * 0001..9999.
+   */
+  def microsText(micros: Long): Option[String] =
+    val seconds = floorDiv(micros, MicrosPerSecond)
+    val year = yearOfEpoch(seconds)
+    if !writableYear(year) then None
+    else
+      val fraction = floorMod(micros, MicrosPerSecond)
+      val date =
+        s"${padded(year, 4)}-${padded(monthOfEpoch(seconds), 2)}-${padded(dayOfEpoch(seconds), 2)}"
+      val minute = (floorMod(seconds, 3600L) / 60L).toInt
+      val clock =
+        s"${padded(hourOfEpoch(seconds), 2)}:${padded(minute, 2)}:${padded(secondOfEpoch(seconds), 2)}"
+      if fraction == 0L then Some(date + "T" + clock)
+      else Some(s"${date}T${clock}.${padded(fraction.toInt, 6)}")
+
+  /** The day count of a microsecond count, flooring toward the day before the epoch. */
+  def floorDay(micros: Long): Int =
+    floorDiv(micros, MicrosPerDay).toInt
+
+  private val MicrosPerSecond = 1_000_000L
+
+  private val MicrosPerDay = 86_400_000_000L
+
+  private val FractionPowers = Array(1L, 10L, 100L, 1000L, 10000L, 100000L, 1000000L)
+
+  private def fractionMicros(digits: String): Option[Long] =
+    if digits.isEmpty || digits.length > 6 || !digits.forall(isDigit) then None
+    else
+      val significant = digits.foldLeft(0L)((acc, digit) => acc * 10L + (digit - '0'))
+      Some(significant * FractionPowers(6 - digits.length))
+
+  private def writableYear(year: Int): Boolean = year >= 1 && year <= 9999
+
+  private def padded(value: Int, width: Int): String =
+    val text = value.toString
+    if text.length >= width then text else "0" * (width - text.length) + text
+
+  private def isDigit(character: Char): Boolean = character >= '0' && character <= '9'
 
   private val DateLength = 10
 

@@ -259,7 +259,7 @@ private[sql] object SqlIn:
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
-    value != null && (value.length == 10 || DateRule.parseEpoch(value).isDefined)
+    value != null && (value.length == 10 || DateRule.parseMicros(value).isDefined)
 
   private def pack(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral = values match
     case Vector(single) => single
@@ -275,8 +275,8 @@ private[sql] object SqlIn:
       case ColumnKind.Utf8 => ColumnLiteral.Utf8s(values.map(textOf))
       case ColumnKind.Decimal(precision, scale) =>
         ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
-      case ColumnKind.Date | ColumnKind.Timestamp =>
-        throw ScarletFailure.classified(s"$kind is not supported")
+      case ColumnKind.Date => ColumnLiteral.Dates(values.map(dateOf))
+      case ColumnKind.Timestamp => ColumnLiteral.Timestamps(values.map(timestampOf))
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value
@@ -305,3 +305,11 @@ private[sql] object SqlIn:
   private def decimalOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Decimal(_, _, value) => value
     case other => throw ScarletFailure.classified(s"$other is not a decimal")
+
+  private def dateOf(literal: ColumnLiteral): Int = literal match
+    case ColumnLiteral.Date(value) => value
+    case other => throw ScarletFailure.classified(s"$other is not a date")
+
+  private def timestampOf(literal: ColumnLiteral): Long = literal match
+    case ColumnLiteral.Timestamp(value) => value
+    case other => throw ScarletFailure.classified(s"$other is not a timestamp")

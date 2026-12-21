@@ -224,7 +224,9 @@ private object SqlFrom:
     val rightField = rightFields.lift(rightKey).getOrElse(SqlConvert.unsupported(equation))
     val rightKind = rightField.kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw ScarletFailure.classified("a join key must be an int, a long, or a decimal")
+      throw ScarletFailure.classified(
+        "a join key must be an int, a long, a decimal, a date, or a timestamp",
+      )
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
     val joined =
@@ -414,7 +416,9 @@ private object SqlFrom:
     joins != null && !joins.isEmpty
 
   private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) => true
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
+        ColumnKind.Timestamp =>
+      true
     case _ => false
 
   /**
@@ -455,7 +459,10 @@ private object SqlFrom:
       case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
       case _ => throw ScarletFailure.classified("exists needs one outer column")
     if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
-    then throw ScarletFailure.classified("a join key must be an int, a long, or a decimal")
+    then
+      throw ScarletFailure.classified(
+        "a join key must be an int, a long, a decimal, a date, or a timestamp",
+      )
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then
         throw ScarletFailure.classified("a nested subquery is not supported")

@@ -170,7 +170,10 @@ private[sql] object SqlSubquery:
   ): Unit =
     if !SqlFrom.joinKey(SqlConvert.kindAt(frame, outerColumn)) ||
       !SqlFrom.joinKey(SqlConvert.kindAt(inner, selected))
-    then throw ScarletFailure.classified("a join key must be an int, a long, or a decimal")
+    then
+      throw ScarletFailure.classified(
+        "a join key must be an int, a long, a decimal, a date, or a timestamp",
+      )
 
   private def plainMembership(
       plain: PlainSelect,

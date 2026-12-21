@@ -17,7 +17,9 @@ import com.ewoodbury.scarlet.core.*
  * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
  * average of no present value is null. A decimal sum keeps the source scale, is null when no value
  * was present, and refuses a 19th digit. A decimal min or max keeps the source precision and
- * scale, is null when no value was present, and is not a classic bundle either. HAVING filters
+ * scale, is null when no value was present, and is not a classic bundle either. A date or a
+ * timestamp key, and a min, max, or present count of one, also leave the classic bundle: the
+ * kernels group, order, and count days and microseconds, but they do not sum them. HAVING filters
  * that output. OR keeps a group when either side is true, including when the other side is null. A
  * fractional literal times a sum, or dividing that product by another sum, stays decimal.
  * `sum / sum` stays the float ratio.
@@ -186,19 +188,21 @@ private[sql] object SqlGroup:
   private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
         ()
       case other => throw ScarletFailure.classified(s"$which of $other is not supported")
 
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => ()
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+          ColumnKind.Date | ColumnKind.Timestamp =>
+        ()
       case other => throw ScarletFailure.classified(s"distinct of $other is not supported")
 
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
         ()
       case other => throw ScarletFailure.classified(s"count of $other is not supported")
 
@@ -212,7 +216,9 @@ private[sql] object SqlGroup:
     (keys.size == 1 || keys.size == 2) && forward(bounds.map(kernelName)) &&
       shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds) &&
       !bounds.exists(bound => decimalSource(frame, bound)) &&
-      !keys.exists(ordinal => decimalKind(frame, ordinal))
+      !bounds.exists(bound => temporalSource(frame, bound)) &&
+      !keys.exists(ordinal => decimalKind(frame, ordinal)) &&
+      !keys.exists(ordinal => temporalKind(frame, ordinal))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
     bound.source.exists { ordinal =>
@@ -221,9 +227,22 @@ private[sql] object SqlGroup:
         case _ => false
     }
 
+  /** A temporal sum has no kernel, so a temporal key or source leaves the classic bundle. */
+  private def temporalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
+    bound.source.exists { ordinal =>
+      SqlConvert.kindAt(frame, ordinal) match
+        case ColumnKind.Date | ColumnKind.Timestamp => true
+        case _ => false
+    }
+
   private def decimalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
     SqlConvert.kindAt(frame, ordinal) match
       case ColumnKind.Decimal(_, _) => true
+      case _ => false
+
+  private def temporalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Date | ColumnKind.Timestamp => true
       case _ => false
 
   private def forward(names: List[String]): Boolean =

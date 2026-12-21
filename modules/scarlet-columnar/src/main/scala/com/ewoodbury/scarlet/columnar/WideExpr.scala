@@ -13,10 +13,13 @@ import com.ewoodbury.scarlet.core.*
  * beside a float becomes a double. A decimal divide stores 18 digits at a scale from 4 through 8
  * and rounds half away from zero. `length` of a string is that string's UTF-16 length. `substring`
  * uses those same units, and a start past the end is empty. A string compare uses
- * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
- * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
- * Java conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a
- * bool that is never null: true when the input is null, false when it is present.
+ * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A date compare orders days, a
+ * timestamp compare orders microseconds, and a null on either side leaves the result null. A cast
+ * to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a timestamp
+ * toward its day, flooring before the epoch. A searched case reads the chosen arm: a null
+ * condition yields null, and the unchosen arm is not read. Casts are the same Java conversions the
+ * row path uses. A literal fills every row and is never null. `IS NULL` is a bool that is never
+ * null: true when the input is null, false when it is present.
  */
 private[scarlet] object WideExpr:
 
@@ -244,6 +247,10 @@ private[scarlet] object WideExpr:
     (leftColumn, rightColumn) match
       case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
         return WideText.compare(leftText, rightText, op, length)
+      case (leftDates: DateColumn, rightDates: DateColumn) =>
+        return compareDays(op, leftDates, rightDates, length)
+      case (leftStamps: TimestampColumn, rightStamps: TimestampColumn) =>
+        return compareMicros(op, leftStamps, rightStamps, length)
       case _ => ()
     val kind = ColumnExpr.wider(kindOf(leftColumn), kindOf(rightColumn))
     if (!kind.contains(ColumnKind.Float32)) then
@@ -259,6 +266,52 @@ private[scarlet] object WideExpr:
       if (lp(row) && rp(row)) then
         present(row) = true
         if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(present), length)
+
+  /**
+   * A date compares with a date and a timestamp with a timestamp, in storage units. A null on
+   * either side leaves the result null. A pattern compare is refused, as it is for every kind.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def compareDays(
+      op: CompareOp,
+      left: DateColumn,
+      right: DateColumn,
+      length: Int,
+  ): Column =
+    val out = new Array[Byte](length)
+    val present = new Array[Boolean](length)
+    val lp = presence(left, length)
+    val rp = presence(right, length)
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        if CompareOp.signed(op, java.lang.Integer.compare(left.values(row), right.values(row)))
+        then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(present), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def compareMicros(
+      op: CompareOp,
+      left: TimestampColumn,
+      right: TimestampColumn,
+      length: Int,
+  ): Column =
+    val out = new Array[Byte](length)
+    val present = new Array[Boolean](length)
+    val lp = presence(left, length)
+    val rp = presence(right, length)
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        if CompareOp.signed(op, java.lang.Long.compare(left.values(row), right.values(row)))
+        then out(row) = 1.toByte
       row += 1
     }
     BoolColumn.of(out, Validity.packed(present), length)
@@ -295,14 +348,104 @@ private[scarlet] object WideExpr:
         DictUtf8Column.fromNullable(
           (0 until length).map(row => if live(row) then Some(castText(column, row)) else None),
         )
+      case ColumnKind.Date => dateTarget(column, length)
+      case ColumnKind.Timestamp => timestampTarget(column, length)
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
+
+  /**
+   * A DATE target reads a DATE column's days and a TIMESTAMP column's microseconds, flooring
+   * toward the day before the epoch, and parses a string column as `YYYY-MM-DD`. A null slot stays
+   * null. A string that is not a date names the text.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def dateTarget(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Int](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = dayOf(column, row)
+      row += 1
+    }
+    DateColumn.of(out, Validity.packed(live), length)
+
+  private def dayOf(column: Column, row: Int): Int = column match
+    case values: DateColumn => values.values(row)
+    case values: TimestampColumn => DateRule.floorDay(values.values(row))
+    case texts: DictUtf8Column =>
+      val text = texts.dictionary(texts.codes(row))
+      DateRule
+        .parseDay(text)
+        .getOrElse(
+          throw new IllegalArgumentException(s"$text is not a DATE, expected YYYY-MM-DD"),
+        )
+    case other => throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to date")
+
+  /**
+   * A TIMESTAMP target reads a DATE column as midnight microseconds and parses a string column as
+   * `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`. A null slot stays null. A string that is not a timestamp
+   * names the text, and a day whose midnight would overflow microseconds names the day.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def timestampTarget(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Long](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = microsOf(column, row)
+      row += 1
+    }
+    TimestampColumn.of(out, Validity.packed(live), length)
+
+  private def microsOf(column: Column, row: Int): Long = column match
+    case values: TimestampColumn => values.values(row)
+    case values: DateColumn =>
+      val days = values.values(row).toLong
+      if days < MinSafeDays || days > MaxSafeDays then
+        throw new IllegalArgumentException(s"the day $days is outside the TIMESTAMP range")
+      days * MicrosPerDay
+    case texts: DictUtf8Column =>
+      val text = texts.dictionary(texts.codes(row))
+      DateRule
+        .parseMicros(text)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"$text is not a TIMESTAMP, expected YYYY-MM-DDTHH:MM:SS[.ffffff]",
+          ),
+        )
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to timestamp")
+
+  private val MicrosPerDay = 86_400_000_000L
+
+  // Long range divided by MicrosPerDay, kept one day inside so the product never overflows.
+  private val MinSafeDays = -106751990L
+
+  private val MaxSafeDays = 106751990L
 
   private def castText(column: Column, row: Int): String = column match
     case values: Int32Column => values.values(row).toString
     case values: Int64Column => values.values(row).toString
     case values: BoolColumn => (values.values(row) != 0).toString
     case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case values: DateColumn =>
+      val days = values.values(row)
+      DateRule
+        .dayText(days)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"$days has no DATE text, its year is outside 0001..9999",
+          ),
+        )
+    case values: TimestampColumn =>
+      val micros = values.values(row)
+      DateRule
+        .microsText(micros)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"$micros has no TIMESTAMP text, its year is outside 0001..9999",
+          ),
+        )
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to varchar")
 
   private def asDecimal(column: Column, length: Int): Column = column match
