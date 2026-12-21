@@ -22,6 +22,22 @@ extension (engine: ScarletEngine)
   ): QueryResult =
     Sql.run(engine, statement, tables, options)
 
+  /** Like [[sql]], binding each `?` from `params`. */
+  def sql(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): QueryResult =
+    Sql.run(engine, statement, tables, params)
+
   /** The stable description of `statement`. Executes nothing. */
   def explain(statement: String, tables: Map[String, Dataset[Row]]): String =
     Sql.explain(engine, statement, tables)
+
+  /** Like [[explain]], with `params` bound. The description shows the bound values. */
+  def explain(
+      statement: String,
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): String =
+    Sql.explain(engine, statement, tables, params)

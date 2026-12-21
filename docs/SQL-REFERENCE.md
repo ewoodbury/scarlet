@@ -27,6 +27,24 @@ The six materialized-table entry points live in `Sql.scala`
 | `Sql.explain(statement, tables)` | The stable plan description; runs no action (`Sql.scala:92-95`) | `Sql.scala:92` |
 | `Sql.explain(engine, statement, tables)` | Same, planned under the engine's conf (`Sql.scala:98-103`) | `Sql.scala:98` |
 
+## Parameters
+
+`Sql.run` and `Sql.explain` accept a `Seq[SqlParam]` (`SqlParam.scala`). Each `?` is a JSQLParser
+placeholder, and `?1` is that fixed index. The list length must equal the number of placeholders,
+and those indexes must be `1` through that length once each. A mismatch is a user error,
+`parameter count must be N, found M`.
+
+A bound value is data. It is not parsed as SQL. Beside a column it converts to that column's
+kind the same way a literal does: null, int, long, float32, float64, bool, string, decimal, date,
+timestamp, time, binary, and uuid. Equality with a null parameter keeps no row. A null parameter
+with no column to take a kind from is a user error. `Sql.explain` binds the same list, so the
+plan shows those values.
+
+Java hosts pass a `java.util.List` to `com.ewoodbury.scarlet.javaapi.sql.Sql.run` and `explain`
+(`javaapi/sql/Sql.scala`). The list accepts null, boxed numbers, booleans, strings, `byte[]`,
+`java.util.UUID`, `java.time.LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, and an integral
+`java.math.BigDecimal`.
+
 Every entry first requires a non-empty statement: `if statement.isEmpty then throw
 ScarletFailure.user("requirement failed: sql must not be empty")` (`Sql.scala:34-35`, `:64-65`,
 `:93-94`; the `TableSource` and `SqlTable` overloads delegate to these).

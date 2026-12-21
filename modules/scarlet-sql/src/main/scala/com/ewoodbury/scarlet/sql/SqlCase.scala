@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo
-import net.sf.jsqlparser.expression.{CaseExpression, Expression, NullValue, StringValue}
+import net.sf.jsqlparser.expression.{
+  CaseExpression,
+  Expression,
+  JdbcParameter,
+  NullValue,
+  StringValue,
+}
 
 import com.ewoodbury.scarlet.core.*
 
@@ -79,6 +85,7 @@ private[sql] object SqlCase:
   private def arm(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Option[Int]) =
     SqlConvert.unwrap(expr) match
       case _: NullValue => (frame, None)
+      case param: JdbcParameter if SqlParams.isNull(param) => (frame, None)
       case value: StringValue => stringArm(value, frame)
       case other =>
         val (next, ordinal) = SqlExpr.side(other, frame)
