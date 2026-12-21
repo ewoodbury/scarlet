@@ -3,7 +3,7 @@
 The wide-row joins of `DistCollection[WideRow]`: the six forms, how the auto strategy picks
 broadcast or hash, which keys and null keys are accepted, the output schema, order, partitions,
 and spill, and one compiled and run example. Every claim cites the code on `origin/main`
-(`ae475c65`); this document adds no API. Citations without a module prefix are relative to
+(`d1c9a47b`); this document adds no API. Citations without a module prefix are relative to
 `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/`; `WideJoin.scala` and
 `WideExchange.scala` are in
 `modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/`; `ColumnJoin.scala`,
@@ -123,14 +123,14 @@ the same multiset as their hash counterparts (`:26-33`, `:50-57`).
   `:68-98`).
 - Neither path writes through the job-scoped shuffle: on a single node the batches are already
   local (`ColumnJoin.scala:7-12`).
-- **Spill.** Hash buckets pass through `WideExchange.hold` (`WideExchange.scala:76-82`).
+- **Spill.** Hash buckets pass through `WideExchange.hold` (`WideExchange.scala:75-81`).
   `spillEnabled` is false by default (`ScarletConf.scala:73`), so nothing is written. With it on,
-  a bucket whose retained-byte estimate — int keys, or 8-byte long keys (`WideExchange.scala:375`)
-  — is over `spillBudgetBytes` (default 64 MiB, `ScarletConf.scala:106`), or whose rows exceed
-  `Int.MaxValue`, is written to the spill store and read back
-  (`WideExchange.scala:95-106`); float, bool, and float32 payload columns stay in memory
-  (`WideJoin.scala:14-16`; `spillable`, `WideExchange.scala:128`). Broadcast reads neither flag.
-  The estimator and refusal rules are `docs/SPILL-AND-NULLS.md`.
+  a bucket whose retained-byte estimate — `retainedBytes` (`WideExchange.scala:35-38`) — is over
+  `spillBudgetBytes` (default 64 MiB, `ScarletConf.scala:106`), or whose rows exceed `Int.MaxValue`,
+  is written to the spill store and read back (`WideExchange.scala:94-102`). Every column kind —
+  int, long, float, float32, bool, dictionary strings, decimal, date, and timestamp — is written
+  with its validity words, then its values (`WideExchange.scala:11-16`). Broadcast reads neither
+  flag. The estimator and refusal rules are `docs/SPILL-AND-NULLS.md`.
 - The whole wide path is columnar: `PhysicalPlanner.lower` returns `None` when
   `columnarExecution` is false (`PhysicalPlanner.scala:796-802`).
 

@@ -1,6 +1,6 @@
 # Column kinds, cells, and literals
 
-The kinds a host can store today. Checked on `origin/main` (`e84ab7a9`). This document adds
+The kinds a host can store today. Checked on `origin/main` (`4e60ba3d`). This document adds
 no API. File formats are in [IO-FORMATS.md](IO-FORMATS.md). `DATE` and `TIMESTAMP` are kinds
 since 140; `TIME`, `BINARY`, and `UUID` are not kinds yet.
 
@@ -70,7 +70,7 @@ divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throw
 `ColumnCompare.allows` is the closed set (`:116-138`). The `WideSchema` file comment still says
 `Date` and `Timestamp` "sit outside this compare set" (`:17-20`); the code since 141 accepts
 them, and the table below follows the code. Line numbers in this section and in "SQL literals
-and casts" were checked on `origin/main` `e84ab7a9`.
+and casts" were checked on `origin/main` `4e60ba3d`.
 
 | Column | Literal | Operators |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ before that check.
 A NaN on either side does not pass a `Float32` ordered, equality, or inequality compare,
 including `<>` (`relateFloat32`, `:234-245`). A `Float32` `IN` list drops a NaN cell (`:207-208`).
 Column-to-column `Float32` `<>` does the same
-(`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/WideExpr.scala:267-278`),
+(`modules/scarlet-columnar/src/main/scala/com/ewoodbury/scarlet/columnar/WideExpr.scala:319-321`),
 and `NOT` of a `Float32` compare is the opposite operator (`SqlPred.scala:32-45`), so a NaN
 still does not pass. A `Float64` literal `<>` stays raw IEEE (`WideSchema.scala:188-189`), so a
 `Float64` NaN passes it. Column-to-column `Float64` `<>` does the same
@@ -124,19 +124,31 @@ gains the decimal's scale (`:257-258`); a fraction beside `Float64` is `ColumnLi
 (`:239`); a fraction beside `Decimal` stays a scaled decimal (`:241`); a fraction, an integer,
 or a signed number beside `Float32` is `ColumnLiteral.Float32` of `toFloat` (`:240`,
 `literalFor` `:256`, `signedFraction` `:287-290`). `BETWEEN` and `IN` use that literal
-(`SqlBetween.scala:271`, `SqlIn.scala:250-252`). So `f = 0.1` matches a stored `0.1f`, and
+(`SqlBetween.scala:285`, `SqlIn.scala:250-252`). So `f = 0.1` matches a stored `0.1f`, and
 `f = 16777217` matches the stored `16777217.0f`, which is `16777216.0f`. A non-numeric literal
-beside `Float32` stays refused.
+beside `Float32` stays refused. `typedLiteral` sends a string that is not beside a `Utf8`
+column, and any other node, to `SqlDate.literal` (`SqlExpr.scala:243-247`), so a date-shaped
+string beside a `Date` or `Timestamp` column becomes `ColumnLiteral.Date` or
+`ColumnLiteral.Timestamp` (`SqlDate.scala:64-85`); SQL-REFERENCE.md covers the temporal
+compare rules.
 
-`CAST` names (`SqlCast.scala:50-58`): `int` / `integer` / `int4` / `int32` / `signed` are
+`CAST` names (`SqlCast.scala:55-61`): `int` / `integer` / `int4` / `int32` / `signed` are
 `Int32`; `bigint` / `int8` / `int64` / `long` are `Int64`; `real` / `float4` / `float` are
 `Float32`; `double` / `float8` / `double precision` are `Float64`; unsized `varchar` / `text` /
-`string` / `character varying` are `Utf8`. `decimal(p, s)` uses `DecimalRules.check` (`:60-66`).
-Allowed casts are int, long, bool, or text to text; int or long to decimal; decimal to `Float64`;
-int or long to int or long; and int, long, float, or double to float or double (`:68-82`).
+`string` / `character varying` are `Utf8`; `date` is `Date`; `timestamp` / `timestamp without
+time zone` are `Timestamp`. `decimal(p, s)` uses `DecimalRules.check` (`:66-72`). Allowed casts
+are int, long, bool, or text to text; int or long to decimal; decimal to `Float64`; int or long
+to int or long; int, long, float, or double to float or double; text to DATE or TIMESTAMP,
+parsing `YYYY-MM-DD` and `YYYY-MM-DD[T ]HH:MM:SS[.ffffff]`; DATE to TIMESTAMP at midnight;
+TIMESTAMP to DATE, truncated toward its day and flooring before the epoch; DATE or TIMESTAMP to
+itself; and DATE or TIMESTAMP to unsized varchar, formatted, a year outside 0001..9999 having
+no text (`:74-94`). A number beside a temporal kind is refused in both directions (`:20`). A
+bare `CAST('...' AS DATE)` or `CAST('...' AS TIMESTAMP)` on a string literal folds as a constant
+before the cast is bound (`:33`): `Int32` days, `Int64` seconds for a whole-second timestamp,
+and `Timestamp` microseconds for a fraction (`SqlDate.constant` `SqlDate.scala:41-48`).
 
 A compare the set rejects, once a literal exists, throws `OP on KIND is not supported`
-(`SqlConvert.scala:739-742`). A numeric literal beside `Float32` is in that set. Assignment
+(`SqlConvert.scala:748-751`). A numeric literal beside `Float32` is in that set. Assignment
 139 added it and is merged as `37f6d47a` (#1015). This document describes the set above.
 
 CSV, NDJSON, and Parquet read and write `DATE` and `TIMESTAMP` as well as the seven

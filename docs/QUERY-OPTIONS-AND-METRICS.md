@@ -1,7 +1,7 @@
 # Query options, metrics, and listener reference
 
 How a JVM host bounds one query, reads per-run metrics, and observes query events through the
-public listener SPI. Every claim cites the code on `origin/main` (`fb36602e`); docs only, this
+public listener SPI. Every claim cites the code on `origin/main` (`d1c9a47b`); docs only, this
 document adds no API. Citations without a module prefix are relative to
 `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/` (`QueryOptions.scala`,
 `CancellationToken.scala`, `QueryWatchdog.scala`, `ExecutionMetrics.scala`, `Measured.scala`,
@@ -26,8 +26,8 @@ other queries (`QueryOptions.scala:10-13`).
 | Field | Type | Default | Validation | Effect | Source |
 | --- | --- | --- | --- | --- | --- |
 | `memoryLimitBytes` | `Option[Long]` | `None` | must be `> 0` | Bounds the query's accounted working set in `MemoryAccount` (group, sort, and live column-batch reservations), not the heap; a reservation over it throws `MemoryLimitExceededException` | `QueryOptions.scala:30-31`, `:47-50`; `QueryContext.scala:131-141`; `MemoryAccount.scala:18-21`, `:47-62` |
-| `spillMaxFiles` | `Option[Int]` | `None` | must be `> 0` | Per-query exclusive cap on files one spill store may publish; replaces the process cap for stores opened while the options are bound on the calling thread; `None` uses the process conf | `QueryOptions.scala:32-35`, `:51`; `SpillStore.scala:337-348` |
-| `spillMaxBytes` | `Option[Long]` | `None` | must be `> 0` | Per-query exclusive cap on bytes one spill store may publish; same replacement rule | `QueryOptions.scala:36-39`, `:52`; `SpillStore.scala:337-348` |
+| `spillMaxFiles` | `Option[Int]` | `None` | must be `> 0` | Per-query exclusive cap on files one spill store may publish; replaces the process cap for stores opened while the options are bound on the calling thread; `None` uses the process conf | `QueryOptions.scala:32-35`, `:51`; `SpillStore.scala:339-350` |
+| `spillMaxBytes` | `Option[Long]` | `None` | must be `> 0` | Per-query exclusive cap on bytes one spill store may publish; same replacement rule | `QueryOptions.scala:36-39`, `:52`; `SpillStore.scala:339-350` |
 | `timeout` | `Option[FiniteDuration]` | `None` | `toNanos > 0` | Schedules the query's cancellation token to fire with `TimeoutException`; a timeout-only query gets an internal token; the query fails at its next checkpoint | `QueryOptions.scala:40-41`, `:53-56`; `QueryContext.scala:98-115`, `:201-210`; `QueryWatchdog.scala:27-35` |
 | `cancellation` | `Option[CancellationToken]` | `None` | none | A token another thread can cancel; the query fails at its next checkpoint with `CancellationException` | `QueryOptions.scala:42-45`; `CancellationToken.scala:22-56` |
 
