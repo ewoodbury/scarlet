@@ -12,10 +12,11 @@ import com.ewoodbury.scarlet.core.EngineConfig
  * [[StringJoinInput.Selected]] side uses [[HashExchange.partitionAllSelectedUtf8]] and is not
  * sliced: the exchange scatters `rows(0 until count)`, and the build table and the probe read
  * those rows. The batch overload wraps both sides as dense. The two sides keep independent
- * dictionaries, so the table is not keyed by dictionary code. Each distinct build string is
- * assigned an id once. A probe row looks that string up once. Duplicate build keys emit the full
- * cartesian product. Within a probe row the build chain is newest-first. That walk is a kernel
- * detail, not a public contract.
+ * dictionaries, so the table is not keyed by a batch-local code. Each distinct build string is
+ * assigned an id once, and that batch's dictionary is mapped to those ids once. The probe
+ * dictionary is mapped once to the same ids, or to `-1` when the string was never built, and the
+ * probe row reads that array. Duplicate build keys emit the full cartesian product. Within a probe
+ * row the build chain is newest-first. That walk is a kernel detail, not a public contract.
  *
  * A null key is dropped by the exchange before the table, and a clear key bit is not inserted and
  * not probed. `""` is a present key. A clear value bit is copied. A clear validity bit is a null
@@ -183,12 +184,12 @@ private[scarlet] object StringHashJoin:
       val probeValueValues = probeValues.values
       val probeValueWords = probeValues.validity.words
       val probeCodes = probeKeys.codes
-      val probeDictionary = probeKeys.dictionary
+      val probeId = DictCode.map(probeKeys, Int.MinValue)(lookup)
       val probeKeyWords = probeKeys.validity.words
       var row = 0
       while (row < probeRows) {
         if (Validity.isSet(probeKeyWords, row)) then
-          val id = lookup(probeDictionary(probeCodes(row)))
+          val id = probeId(probeCodes(row))
           if (id >= 0) then
             var buildRow = head(id)
             while (buildRow != -1) {
@@ -225,13 +226,13 @@ private[scarlet] object StringHashJoin:
         )
 
     private def insert(): Unit =
+      val codeId = DictCode.map(buildKeys, Int.MinValue)(idOf)
       val codes = buildKeys.codes
-      val dictionary = buildKeys.dictionary
       val keyWords = buildKeys.validity.words
       var row = 0
       while (row < rows) {
         if (Validity.isSet(keyWords, row)) then
-          val id = idOf(dictionary(codes(row)))
+          val id = codeId(codes(row))
           next(row) = head(id)
           head(id) = row
         row += 1

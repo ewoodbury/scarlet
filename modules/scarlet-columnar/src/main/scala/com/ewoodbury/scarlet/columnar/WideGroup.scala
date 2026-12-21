@@ -370,18 +370,65 @@ private[scarlet] object WideGroup:
             row += 1
           }
         case Family.Strings =>
-          val column = WideGroupText.textColumn(batch, ordinal)
-          val words = column.validity.words
-          var row = 0
-          while (row < batch.length) {
-            val slot = slotAt(row)
-            if (slot >= 0) then
-              counts(slot) += 1L
-              if (Validity.isSet(words, row)) then
-                noteText(slot, column.dictionary(column.codes(row)))
-                if (keepPresent) then presents(slot) += 1L
-            row += 1
-          }
+          noteTexts(batch, ordinal)(slotAt)
+
+    /**
+     * Ranks the measure dictionary once. The first pass inserts every key so a later grow cannot
+     * move a slot whose winning code was already stored. Each touched group is noted once; that
+     * still merges with the min and max kept from earlier batches. Counts stay per row.
+     */
+    private inline def noteTexts(batch: ColumnBatch, ordinal: Int)(
+        inline slotAt: Int => Int,
+    ): Unit =
+      val column = WideGroupText.textColumn(batch, ordinal)
+      val words = column.validity.words
+      val codes = column.codes
+      val dictionary = column.dictionary
+      val rank = DictCode.rank(dictionary)
+      val rows = batch.length
+      var row = 0
+      while (row < rows) {
+        val _ = slotAt(row)
+        row += 1
+      }
+      val width = math.max(16, Integer.highestOneBit(math.max(rows, 1) * 2) << 1)
+      val mask = width - 1
+      val seenSlot = new Array[Int](width)
+      val minCode = new Array[Int](width)
+      val maxCode = new Array[Int](width)
+      row = 0
+      while (row < rows) {
+        val slot = slotAt(row)
+        if (slot >= 0) then
+          counts(slot) += 1L
+          if (Validity.isSet(words, row)) then
+            val code = codes(row)
+            var at = (slot * 0x9e3779b1L).toInt & mask
+            var guard = 0
+            while (guard < width && seenSlot(at) != 0 && seenSlot(at) != slot + 1) {
+              at = (at + 1) & mask
+              guard += 1
+            }
+            if (guard == width) then
+              throw new IllegalStateException("string aggregate table is full")
+            if (seenSlot(at) == 0) then
+              seenSlot(at) = slot + 1
+              minCode(at) = code
+              maxCode(at) = code
+            else
+              if (rank(code) < rank(minCode(at))) then minCode(at) = code
+              if (rank(code) > rank(maxCode(at))) then maxCode(at) = code
+            if (keepPresent) then presents(slot) += 1L
+        row += 1
+      }
+      var at = 0
+      while (at < width) {
+        if (seenSlot(at) != 0) then
+          val slot = seenSlot(at) - 1
+          noteText(slot, dictionary(minCode(at)))
+          if (maxCode(at) != minCode(at)) then noteText(slot, dictionary(maxCode(at)))
+        at += 1
+      }
 
     def count(slot: Int): Unit = counts(slot) += 1L
 
@@ -611,10 +658,11 @@ private[scarlet] object WideGroup:
     out
 
   /**
-   * One key lookup per row for every measure side of a string-keyed table, where a lookup hashes
-   * and compares strings. With more than one side, the slots of a batch are found once; a grow of
-   * the key table during that pass remaps the slots already found. Int and long tables look up per
-   * side, which measured faster (direct slots and cheap hashes).
+   * One key lookup per row for every measure side. A string key resolves its dictionary to slots
+   * before this feed, so that row function is an array read. With more than one side, the slots of
+   * a batch are found once; a grow of the key table during that pass remaps the slots already
+   * found. Int and long tables look up per side, which measured faster (direct slots and cheap
+   * hashes).
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] final class RowSlots(sides: Vector[Measures]):
