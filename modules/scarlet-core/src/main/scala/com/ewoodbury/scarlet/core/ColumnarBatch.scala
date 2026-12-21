@@ -13,7 +13,8 @@ package com.ewoodbury.scarlet.core
  * `ColumnField.kind` is `ColumnKind.Decimal(precision, scale)`. A date column returns days since
  * 1970-01-01 from [[dates]]. A timestamp column returns microseconds since 1970-01-01T00:00:00
  * from [[timestamps]] and carries no zone. A time column returns microseconds since midnight from
- * [[times]].
+ * [[times]]. A binary column returns immutable [[BinaryBytes]] values from [[binaries]]. A uuid
+ * column returns the two long halves from [[uuidMsbs]] and [[uuidLssbs]].
  */
 final class ColumnarBatch private[scarlet] (
     private[scarlet] val buffers: Vector[WideColumn],
@@ -98,6 +99,30 @@ final class ColumnarBatch private[scarlet] (
     case other => mismatch(ordinal, other, "Time")
 
   /**
+   * Read-only view of a `Binary` column. The caller must not modify the returned array, and the
+   * values are immutable.
+   */
+  def binaries(ordinal: Int): Array[BinaryBytes] = column(ordinal) match
+    case found: WideBinary => found.values
+    case other => mismatch(ordinal, other, "Binary")
+
+  /**
+   * Read-only view of the most significant longs of a `Uuid` column. The caller must not modify
+   * the returned array.
+   */
+  def uuidMsbs(ordinal: Int): Array[Long] = column(ordinal) match
+    case found: WideUuid => found.msbs
+    case other => mismatch(ordinal, other, "Uuid")
+
+  /**
+   * Read-only view of the least significant longs of a `Uuid` column. The caller must not modify
+   * the returned array.
+   */
+  def uuidLssbs(ordinal: Int): Array[Long] = column(ordinal) match
+    case found: WideUuid => found.lssbs
+    case other => mismatch(ordinal, other, "Uuid")
+
+  /**
    * Read-only presence bitmap of any column; `true` means present and `false` means null. The
    * caller must not modify the returned array.
    */
@@ -111,6 +136,8 @@ final class ColumnarBatch private[scarlet] (
     case found: WideDate => found.present
     case found: WideTimestamp => found.present
     case found: WideTime => found.present
+    case found: WideBinary => found.present
+    case found: WideUuid => found.present
 
   private def column(ordinal: Int): WideColumn =
     buffers

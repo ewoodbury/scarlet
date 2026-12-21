@@ -370,6 +370,10 @@ private[scarlet] object WideJoin:
         TimestampColumn.of(new Array[Long](length), missing, length)
       case _: TimeColumn =>
         TimeColumn.of(new Array[Long](length), missing, length)
+      case _: BinaryColumn =>
+        BinaryColumn.of(Array.fill(length + 1)(0), Array.emptyByteArray, missing, length)
+      case _: UuidColumn =>
+        UuidColumn.of(new Array[Long](length), new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
     val columns =
@@ -416,6 +420,10 @@ private[scarlet] object WideJoin:
       TimestampColumn.of(Array.emptyLongArray, Validity.allValid(0), 0)
     case ColumnKind.Time =>
       TimeColumn.of(Array.emptyLongArray, Validity.allValid(0), 0)
+    case ColumnKind.Binary =>
+      BinaryColumn.of(Array(0), Array.emptyByteArray, Validity.allValid(0), 0)
+    case ColumnKind.Uuid =>
+      UuidColumn.of(Array.emptyLongArray, Array.emptyLongArray, Validity.allValid(0), 0)
 
   private def keyKind(
       leftFields: Vector[ColumnField],

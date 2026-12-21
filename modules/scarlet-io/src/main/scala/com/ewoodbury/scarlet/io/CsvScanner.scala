@@ -38,6 +38,7 @@ private[io] final class CsvScanner(
 
   private var field = new Array[Byte](256)
   private var fieldLen = 0
+  private var fieldQuoted = false
 
   /** Records completed so far. The record being parsed is `line + 1`. */
   private var line = 0
@@ -57,25 +58,29 @@ private[io] final class CsvScanner(
   def readRecordStrings(): Option[Vector[String]] =
     val collected = scala.collection.mutable.ArrayBuffer.empty[String]
     val found =
-      parseRecord(length => collected += new String(field, 0, length, StandardCharsets.UTF_8))
+      parseRecord((length, _) => collected += new String(field, 0, length, StandardCharsets.UTF_8))
     if found then Some(collected.toVector) else None
 
   /** The typed record path: one converter per field, in order, with the schema width checked. */
-  private def emitField(length: Int): Unit =
+  private def emitField(length: Int, quoted: Boolean): Unit =
     if fieldIndex >= converters.length then
       throw new IllegalArgumentException(
         s"line $currentLine: record has more than ${converters.length} fields",
       )
-    converters(fieldIndex).convert(field, length, currentLine)
+    converters(fieldIndex).convert(field, length, currentLine, quoted)
     fieldIndex += 1
 
   def close(): Unit = in.close()
 
   private def currentLine: Int = line + 1
 
-  /** One record per call; the sink sees each field's length, valid against the field buffer. */
-  private def parseRecord(sink: Int => Unit): Boolean =
+  /**
+   * One record per call; the sink sees each field's length, valid against the field buffer, and
+   * whether the field was written quoted.
+   */
+  private def parseRecord(sink: (Int, Boolean) => Unit): Boolean =
     fieldLen = 0
+    fieldQuoted = false
     var quoted = false
     var afterQuote = false
     var fieldPending = false
@@ -134,6 +139,7 @@ private[io] final class CsvScanner(
           )
         else if b == '"' && fieldLen == 0 && !fieldPending then
           quoted = true
+          fieldQuoted = true
           fieldPending = true
           anyContent = true
         else
@@ -143,9 +149,10 @@ private[io] final class CsvScanner(
     true
 
   /** One field ends: hand its span to the sink and reset the buffer for the next. */
-  private def endField(sink: Int => Unit): Unit =
-    sink(fieldLen)
+  private def endField(sink: (Int, Boolean) => Unit): Unit =
+    sink(fieldLen, fieldQuoted)
     fieldLen = 0
+    fieldQuoted = false
 
   private def nextByte(): Int =
     if pos < end then

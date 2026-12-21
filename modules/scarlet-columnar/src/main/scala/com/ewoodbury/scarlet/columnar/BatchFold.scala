@@ -72,7 +72,7 @@ private[scarlet] object BatchFold:
     case _: ColumnLiteral.Int32s | _: ColumnLiteral.Int64s | _: ColumnLiteral.Float64s |
         _: ColumnLiteral.Float32s | _: ColumnLiteral.Bools | _: ColumnLiteral.Utf8s |
         _: ColumnLiteral.Dates | _: ColumnLiteral.Timestamps | _: ColumnLiteral.Times |
-        _: ColumnLiteral.Decimals =>
+        _: ColumnLiteral.Binaries | _: ColumnLiteral.Uuids | _: ColumnLiteral.Decimals =>
       None
     case other => Some(other)
 
@@ -100,9 +100,14 @@ private[scarlet] object BatchFold:
       case ColumnLiteral.Date(days) => DateColumn.of(Array(days), valid, 1)
       case ColumnLiteral.Timestamp(micros) => TimestampColumn.of(Array(micros), valid, 1)
       case ColumnLiteral.Time(micros) => TimeColumn.of(Array(micros), valid, 1)
+      case ColumnLiteral.Binary(value) =>
+        val bytes = value.toArray
+        BinaryColumn.of(Array(0, bytes.length), bytes, valid, 1)
+      case ColumnLiteral.Uuid(msb, lsb) => UuidColumn.of(Array(msb), Array(lsb), valid, 1)
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
           ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) |
           ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
@@ -118,4 +123,6 @@ private[scarlet] object BatchFold:
     case Cell.Date(value) => Some(ColumnLiteral.Date(value))
     case Cell.Timestamp(value) => Some(ColumnLiteral.Timestamp(value))
     case Cell.Time(value) => Some(ColumnLiteral.Time(value))
+    case Cell.Binary(value) => Some(ColumnLiteral.Binary(value))
+    case Cell.Uuid(msb, lsb) => Some(ColumnLiteral.Uuid(msb, lsb))
     case Cell.Null => None

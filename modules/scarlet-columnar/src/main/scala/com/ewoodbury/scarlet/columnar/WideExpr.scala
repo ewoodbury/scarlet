@@ -14,12 +14,13 @@ import com.ewoodbury.scarlet.core.*
  * and rounds half away from zero. `length` of a string is that string's UTF-16 length. `substring`
  * uses those same units, and a start past the end is empty. A string compare uses
  * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A date compare orders days, a
- * timestamp compare orders microseconds, and a null on either side leaves the result null. A cast
- * to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a timestamp
- * toward its day, flooring before the epoch. A searched case reads the chosen arm: a null
- * condition yields null, and the unchosen arm is not read. Casts are the same Java conversions the
- * row path uses. A literal fills every row and is never null. `IS NULL` is a bool that is never
- * null: true when the input is null, false when it is present.
+ * timestamp compare orders microseconds, and a null on either side leaves the result null. A
+ * binary or uuid compare is equality or inequality only and refuses an ordered operator by name. A
+ * cast to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a
+ * timestamp toward its day, flooring before the epoch. A searched case reads the chosen arm: a
+ * null condition yields null, and the unchosen arm is not read. Casts are the same Java
+ * conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a bool
+ * that is never null: true when the input is null, false when it is present.
  */
 private[scarlet] object WideExpr:
 
@@ -199,6 +200,8 @@ private[scarlet] object WideExpr:
   private def refuseZero(): Nothing =
     throw new IllegalArgumentException("divide by zero")
 
+  // The constant binary fill walks the rows by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def literal(value: ColumnLiteral, length: Int): Column =
     val present = Validity.allValid(length)
     value match
@@ -224,9 +227,28 @@ private[scarlet] object WideExpr:
         TimestampColumn.of(Array.tabulate(length)(_ => micros), present, length)
       case ColumnLiteral.Time(micros) =>
         TimeColumn.of(Array.tabulate(length)(_ => micros), present, length)
+      case ColumnLiteral.Binary(value) =>
+        val bytes = value.toArray
+        val size = bytes.length
+        val offsets = Array.tabulate(length + 1)(row => row * size)
+        val flat = new Array[Byte](length * size)
+        var row = 0
+        while (row < length) {
+          System.arraycopy(bytes, 0, flat, row * size, size)
+          row += 1
+        }
+        BinaryColumn.of(offsets, flat, present, length)
+      case ColumnLiteral.Uuid(msb, lsb) =>
+        UuidColumn.of(
+          Array.tabulate(length)(_ => msb),
+          Array.tabulate(length)(_ => lsb),
+          present,
+          length,
+        )
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
           ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+          ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) |
           ColumnLiteral.Decimals(_, _, _) =>
         throw new IllegalArgumentException("a list is not a computed column")
 
@@ -256,6 +278,10 @@ private[scarlet] object WideExpr:
         return compareMicros(op, leftStamps, rightStamps, length)
       case (leftTimes: TimeColumn, rightTimes: TimeColumn) =>
         return compareTime(op, leftTimes, rightTimes, length)
+      case (leftBinary: BinaryColumn, rightBinary: BinaryColumn) =>
+        return compareBinary(op, leftBinary, rightBinary, length)
+      case (leftUuid: UuidColumn, rightUuid: UuidColumn) =>
+        return compareUuid(op, leftUuid, rightUuid, length)
       case _ => ()
     val kind = ColumnExpr.wider(kindOf(leftColumn), kindOf(rightColumn))
     if (!kind.contains(ColumnKind.Float32)) then
@@ -343,6 +369,63 @@ private[scarlet] object WideExpr:
     }
     BoolColumn.of(out, Validity.packed(present), length)
 
+  // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def compareBinary(
+      op: CompareOp,
+      left: BinaryColumn,
+      right: BinaryColumn,
+      length: Int,
+  ): Column =
+    if op != CompareOp.Eq && op != CompareOp.Ne then
+      throw ScarletFailure.classified(s"$op on Binary is not supported")
+    val out = new Array[Byte](length)
+    val present = new Array[Boolean](length)
+    val lp = presence(left, length)
+    val rp = presence(right, length)
+    val equality = op == CompareOp.Eq
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        val same = java.util.Arrays.equals(
+          left.bytes,
+          left.offsets(row),
+          left.offsets(row + 1),
+          right.bytes,
+          right.offsets(row),
+          right.offsets(row + 1),
+        )
+        if (if equality then same else !same) then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(present), length)
+
+  // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def compareUuid(
+      op: CompareOp,
+      left: UuidColumn,
+      right: UuidColumn,
+      length: Int,
+  ): Column =
+    if op != CompareOp.Eq && op != CompareOp.Ne then
+      throw ScarletFailure.classified(s"$op on Uuid is not supported")
+    val out = new Array[Byte](length)
+    val present = new Array[Boolean](length)
+    val lp = presence(left, length)
+    val rp = presence(right, length)
+    val equality = op == CompareOp.Eq
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        val same = left.msbs(row) == right.msbs(row) && left.lssbs(row) == right.lssbs(row)
+        if (if equality then same else !same) then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.packed(present), length)
+
   /** A NaN on either side does not pass, including inequality. */
   private def relate(op: CompareOp, left: Float, right: Float): Boolean =
     if (java.lang.Float.isNaN(left) || java.lang.Float.isNaN(right)) then false
@@ -378,6 +461,16 @@ private[scarlet] object WideExpr:
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
+      case ColumnKind.Binary =>
+        column match
+          case values: BinaryColumn => values
+          case other =>
+            throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to binary")
+      case ColumnKind.Uuid =>
+        column match
+          case values: UuidColumn => values
+          case other =>
+            throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to uuid")
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
 
@@ -621,4 +714,6 @@ private[scarlet] object WideExpr:
     case LogicalType.Date => ColumnKind.Date
     case LogicalType.Timestamp => ColumnKind.Timestamp
     case LogicalType.Time => ColumnKind.Time
+    case LogicalType.Binary => ColumnKind.Binary
+    case LogicalType.Uuid => ColumnKind.Uuid
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)

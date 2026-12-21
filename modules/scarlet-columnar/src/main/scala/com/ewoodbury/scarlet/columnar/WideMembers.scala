@@ -3,10 +3,12 @@ package com.ewoodbury.scarlet.columnar
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Equality against a list of literals, and a Float32 column against one Float32 literal.
+ * Equality against a list of literals, and one literal against a Float32, date, timestamp, time,
+ * binary, or uuid column.
  *
  * A null column value does not pass. A value passes when one literal equals it. An empty list
- * keeps nothing. A NaN does not pass a Float32 compare.
+ * keeps nothing. A NaN does not pass a Float32 compare. A binary compares by content, and a uuid
+ * by its two longs.
  */
 private[scarlet] object WideMembers:
 
@@ -14,12 +16,12 @@ private[scarlet] object WideMembers:
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
         ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
         ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
-        ColumnLiteral.Decimals(_, _, _) =>
+        ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) | ColumnLiteral.Decimals(_, _, _) =>
       true
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
         ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-        ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
       false
 
   def filter(batch: ColumnBatch, ordinal: Int, literal: ColumnLiteral): ColumnBatch =
@@ -45,10 +47,15 @@ private[scarlet] object WideMembers:
         filterTimestamp(batch, ordinal, value => values.contains(value))
       case ColumnLiteral.Times(values) =>
         filterTime(batch, ordinal, value => values.contains(value))
+      case ColumnLiteral.Binaries(values) =>
+        filterBinary(batch, ordinal, value => values.contains(value))
+      case ColumnLiteral.Uuids(msbs, lssbs) =>
+        val pairs = msbs.zip(lssbs)
+        filterUuid(batch, ordinal, (msb, lsb) => pairs.contains((msb, lsb)))
       case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
           ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-          ColumnLiteral.Decimal(_, _, _) =>
+          ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a filter")
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */
@@ -107,6 +114,59 @@ private[scarlet] object WideMembers:
       (values, count) =>
         TimeColumn.of(values, Validity.prefixValid(column.length, count), count)
     }
+
+  /**
+   * Keeps rows whose binary passes `predicate`. A null does not, and is not passed in. Each
+   * present row's bytes are copied once, and the predicate owns the copy.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def filterBinary(
+      batch: ColumnBatch,
+      ordinal: Int,
+      predicate: BinaryBytes => Boolean,
+  ): ColumnBatch =
+    val column = binaryOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val length = column.length
+    val words = column.validity.words
+    val selection = new Array[Int](length)
+    var count = 0
+    var row = 0
+    while (row < length) {
+      if (Validity.isSet(words, row)) then
+        val value = BinaryBytes.ofStored(column.value(row))
+        if (predicate(value)) then
+          selection(count) = row
+          count += 1
+      row += 1
+    }
+    val filtered = BinaryColumn.gather(column, selection, count, length)
+    replace(batch, ordinal, filtered, selection, count, length)
+
+  /**
+   * Keeps rows whose uuid passes `predicate`. A null does not, and is not passed in. The predicate
+   * receives the two longs of the row.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def filterUuid(
+      batch: ColumnBatch,
+      ordinal: Int,
+      predicate: (Long, Long) => Boolean,
+  ): ColumnBatch =
+    val column = uuidOf(ColumnKernel.columnAt(batch, ordinal), ordinal)
+    val length = column.length
+    val words = column.validity.words
+    val selection = new Array[Int](length)
+    var count = 0
+    var row = 0
+    while (row < length) {
+      if (Validity.isSet(words, row)) then
+        if (predicate(column.msbs(row), column.lssbs(row))) then
+          selection(count) = row
+          count += 1
+      row += 1
+    }
+    val filtered = UuidColumn.gather(column, selection, count, length)
+    replace(batch, ordinal, filtered, selection, count, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def keepInts(
@@ -195,6 +255,20 @@ private[scarlet] object WideMembers:
     case other =>
       throw new IllegalArgumentException(
         s"column $ordinal is ${other.logicalType}, expected Time",
+      )
+
+  private def binaryOf(column: Column, ordinal: Int): BinaryColumn = column match
+    case values: BinaryColumn => values
+    case other =>
+      throw new IllegalArgumentException(
+        s"column $ordinal is ${other.logicalType}, expected Binary",
+      )
+
+  private def uuidOf(column: Column, ordinal: Int): UuidColumn = column match
+    case values: UuidColumn => values
+    case other =>
+      throw new IllegalArgumentException(
+        s"column $ordinal is ${other.logicalType}, expected Uuid",
       )
 
   private def float32(column: Column, ordinal: Int): Float32Column = column match

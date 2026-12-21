@@ -287,7 +287,7 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
         val file = store.write(batches)
         val raw = Files.readAllBytes(file.location)
         val header = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-        SpillLayout.Version shouldBe 5
+        SpillLayout.Version shouldBe 6
         SpillLayout.Utf8Tag shouldBe 3
         header.position(8)
         header.getInt shouldBe SpillLayout.Version
@@ -503,8 +503,10 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
       val batch = new ColumnBatch(Vector(LogicalType.Time), Vector(times), 2)
       val store = SpillStore.open(dir)
       try
-        SpillLayout.Version shouldBe 5
+        SpillLayout.Version shouldBe 6
         SpillLayout.TimeTag shouldBe 11
+        SpillLayout.BinaryTag shouldBe 12
+        SpillLayout.UuidTag shouldBe 13
         val read = store.write(Vector(batch)).read()
         read should have length 1
         val columns = Check.first(read).columns
@@ -531,6 +533,93 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
           val _ = file.read()
         }
         refused.getMessage should include("unknown spill column tag")
+      finally store.close()
+    }
+  }
+
+  test("round-trips Binary and Uuid columns, including nulls and empty bytes") {
+    withDir { dir =>
+      val present = Validity.pack(4, row => row != 2)
+      val binary =
+        BinaryColumn.of(Array(0, 2, 2, 2, 5), Array[Byte](1, 2, 3, 4, 5), present, 4)
+      val uuid = UuidColumn.of(
+        Array(1L, 2L, 0L, -1L),
+        Array(3L, 4L, 0L, Long.MinValue),
+        present,
+        4,
+      )
+      val batch = new ColumnBatch(
+        Vector(LogicalType.Binary, LogicalType.Uuid),
+        Vector(binary, uuid),
+        4,
+      )
+      val store = SpillStore.open(dir)
+      try
+        SpillLayout.Version shouldBe 6
+        SpillLayout.BinaryTag shouldBe 12
+        SpillLayout.UuidTag shouldBe 13
+        SpillLayout.logicalType(SpillLayout.BinaryTag, 6) shouldBe LogicalType.Binary
+        SpillLayout.logicalType(SpillLayout.UuidTag, 6) shouldBe LogicalType.Uuid
+        SpillLayout.accepts(5) shouldBe true
+        val read = store.write(Vector(batch)).read()
+        read should have length 1
+        val columns = Check.first(read).columns
+        columns.length shouldBe 2
+        Check.at(columns, 0) match
+          case column: BinaryColumn =>
+            column.length shouldBe 4
+            column.isValid(0) shouldBe true
+            column.value(0).toSeq shouldBe Seq[Byte](1, 2)
+            column.isValid(1) shouldBe true
+            column.value(1).toSeq shouldBe Seq.empty[Byte]
+            column.isValid(2) shouldBe false
+            column.value(3).toSeq shouldBe Seq[Byte](3, 4, 5)
+          case other => fail(s"expected Binary, got ${other.logicalType}")
+        Check.at(columns, 1) match
+          case column: UuidColumn =>
+            column.msbs.toSeq shouldBe Seq(1L, 2L, 0L, -1L)
+            column.lssbs.toSeq shouldBe Seq(3L, 4L, 0L, Long.MinValue)
+            column.isValid(0) shouldBe true
+            column.isValid(2) shouldBe false
+          case other => fail(s"expected Uuid, got ${other.logicalType}")
+      finally store.close()
+    }
+  }
+
+  test("a version-5 file refuses binary and uuid tags") {
+    withDir { dir =>
+      val present = Validity.allValid(1)
+      val batch = new ColumnBatch(
+        Vector(LogicalType.Binary, LogicalType.Uuid),
+        Vector(
+          BinaryColumn.of(Array(0, 1), Array[Byte](7), present, 1),
+          UuidColumn.of(Array(1L), Array(2L), present, 1),
+        ),
+        1,
+      )
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(batch))
+        patchVersion(file.location, 5)
+        val refused = intercept[IllegalArgumentException] {
+          val _ = file.read()
+        }
+        refused.getMessage should include("unknown spill column tag")
+      finally store.close()
+    }
+  }
+
+  test("a version-5 int file still reads") {
+    withDir { dir =>
+      val store = SpillStore.open(dir)
+      try
+        val file = store.write(Vector(intBatch(Seq(1, 2))))
+        patchVersion(file.location, 5)
+        val read = file.read()
+        read should have length 1
+        Check.at(Check.first(read).columns, 0) match
+          case column: Int32Column => column.values.toSeq shouldBe Seq(1, 2)
+          case other => fail(s"expected Int32, got ${other.logicalType}")
       finally store.close()
     }
   }

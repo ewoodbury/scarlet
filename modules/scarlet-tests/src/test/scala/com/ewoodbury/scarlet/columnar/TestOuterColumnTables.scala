@@ -264,7 +264,7 @@ class TestOuterColumnTables extends AnyFlatSpec with Matchers:
         longInt64(Check.first(plainRead)).absence.shouldBeEmpty
       }
     }
-    SpillLayout.Version shouldBe 5
+    SpillLayout.Version shouldBe 6
   }
 
   it should "write a zero absence bitmap for a plain batch in a tag 4 file" in {

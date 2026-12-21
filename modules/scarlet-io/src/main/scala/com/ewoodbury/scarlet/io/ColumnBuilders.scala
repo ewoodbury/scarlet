@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io
 
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.{ColumnField, WideInput}
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, WideInput}
 
 /**
  * One growable output column. The parser appends a value per record while it reads; `input`
@@ -120,6 +120,52 @@ private[io] final class TimeBuilder(
     present += true
   def input: WideInput =
     WideInput.nullableTimes(field.name, values.toArray, present.toArray)
+
+// A text scanner appends one value per field until the batch closes.
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[io] final class BinaryBuilder(
+    val field: ColumnField,
+) extends ColumnBuilder:
+  private val values = ArrayBuffer.empty[BinaryBytes]
+  private val present = ArrayBuffer.empty[Boolean]
+
+  def rows: Int = present.size
+  def reset(): Unit =
+    values.clear()
+    present.clear()
+  def addAbsent(): Unit =
+    values += BinaryBytes.empty
+    present += false
+  def add(value: BinaryBytes): Unit =
+    values += value
+    present += true
+  def input: WideInput =
+    WideInput.nullableBinaries(field.name, values.toArray, present.toArray)
+
+// A text scanner appends one value per field until the batch closes.
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[io] final class UuidBuilder(
+    val field: ColumnField,
+) extends ColumnBuilder:
+  private val msbs = ArrayBuffer.empty[Long]
+  private val lssbs = ArrayBuffer.empty[Long]
+  private val present = ArrayBuffer.empty[Boolean]
+
+  def rows: Int = present.size
+  def reset(): Unit =
+    msbs.clear()
+    lssbs.clear()
+    present.clear()
+  def addAbsent(): Unit =
+    msbs += 0L
+    lssbs += 0L
+    present += false
+  def add(msb: Long, lsb: Long): Unit =
+    msbs += msb
+    lssbs += lsb
+    present += true
+  def input: WideInput =
+    WideInput.nullableUuids(field.name, msbs.toArray, lssbs.toArray, present.toArray)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[io] final class Float64Builder(

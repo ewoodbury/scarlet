@@ -105,6 +105,8 @@ private[execution] object PlanParity:
     case Cell.Date(days) => mix(7L, days.toLong)
     case Cell.Timestamp(micros) => mix(8L, micros)
     case Cell.Time(micros) => mix(9L, micros)
+    case Cell.Binary(value) => mix(10L, java.util.Arrays.hashCode(value.toArray).toLong)
+    case Cell.Uuid(msb, lsb) => mix(11L, msb) * 31L + mix(12L, lsb)
 
   private def mix(left: Long, right: Long): Long = left * 31L + right
 
