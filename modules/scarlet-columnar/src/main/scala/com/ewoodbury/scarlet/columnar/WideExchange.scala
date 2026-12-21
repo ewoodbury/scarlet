@@ -70,8 +70,7 @@ private[scarlet] object WideExchange:
     }
 
   /**
-   * Spills partitions [[WideJoin]] already built. Spill off returns `parts` unchanged. A partition
-   * whose columns the store cannot write stays in memory.
+   * Spills partitions [[WideJoin]] already built. Spill off returns `parts` unchanged.
    */
   private[scarlet] def hold(
       parts: Array[Seq[ColumnBatch]],

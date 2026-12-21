@@ -400,22 +400,8 @@ private[scarlet] object SpillStore:
     val schema = batches.headOption match
       case Some(batch) => batch.schema.toVector
       case None => throw new IllegalArgumentException("spill needs at least one batch")
-    batches.foreach { batch =>
-      require(batch.schema == schema, "spill batches must share a schema")
-      batch.columns.foreach(supported)
-    }
+    batches.foreach(batch => require(batch.schema == schema, "spill batches must share a schema"))
     schema
-
-  private[columnar] def supported(column: Column): Unit = column match
-    case _: Int32Column => ()
-    case _: Int64Column => ()
-    case _: DictUtf8Column => ()
-    case _: Float64Column => ()
-    case _: Float32Column => ()
-    case _: BoolColumn => ()
-    case _: DecimalColumn => ()
-    case _: DateColumn => ()
-    case _: TimestampColumn => ()
 
   private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
     val trimmed = if (name.endsWith(".tmp")) then name.dropRight(4) else name
@@ -977,7 +963,6 @@ private[columnar] object SpillCodec:
 
     def write(batch: ColumnBatch): Unit =
       require(batch.schema == schema, "spill batches must share a schema")
-      batch.columns.foreach(SpillStore.supported)
       val crc = new CRC32
       val offset = channel.position()
       val written = writeBatch(channel, crc, batch, tags)
