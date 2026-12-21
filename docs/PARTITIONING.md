@@ -2,7 +2,7 @@
 
 How a JVM host changes or observes partitions with `repartition`, `coalesce`, `partitionBy`, and
 `mapPartitions`, and what the engine guarantees about partition counts, row order, shuffles,
-defaults, and threads. Every claim cites `origin/main` (`aed93133`); docs only, this document adds
+defaults, and threads. Every claim cites `origin/main` (`ae475c65`); docs only, this document adds
 no API. Citations without a module prefix are relative to
 `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/` (`DistCollection.scala`,
 `DistCollectionActions.scala`, `DistCollectionSource.scala`, `DistCollectionColumnar.scala`),
@@ -31,7 +31,7 @@ runs its function once per partition (`RowBoundary.scala:146-156`). `collect()` 
 in partition order and preserves within-partition order (`DAGScheduler.scala:30-31`;
 `DistCollectionActions.scala:24-29`; `TaskScheduler.scala:9-21`).
 
-All source factories split their input into exactly `numPartitions` contiguous ranges; the first `length % numPartitions` ranges receive one extra element, and empty input produces exactly `numPartitions` empty partitions (`DistCollectionSource.scala:101-120`; `DistCollection.scala:548-562`, :627-634). Every factory requires a positive count (`DistCollectionSource.scala:12`, :112).
+All source factories split their input into exactly `numPartitions` contiguous ranges; the first `length % numPartitions` ranges receive one extra element, and empty input produces exactly `numPartitions` empty partitions (`DistCollectionSource.scala:101-120`; `DistCollection.scala:550-564`, :629-636). Every factory requires a positive count (`DistCollectionSource.scala:12`, :112).
 
 ## Operations
 
@@ -42,7 +42,7 @@ All source factories split their input into exactly `numPartitions` contiguous r
 | `coalesce(n)` | Any `A` | Exactly `n` | Always a shuffle in this implementation | `Unknown(n)` (`StageBuilder.scala:678-705`; `StageBuilderParts.scala:189-191`, :248-249) |
 | `partitionBy(n)` | Only `(K, V)` pairs (`A =:= (K, V)`) | Exactly `n` | Shuffle unless upstream is already hash-partitioned at width `n` | `Hash(n, Seq(0))` (`PartitioningInfo.scala:183-188`; `StageBuilderParts.scala:183-186`, :239-240) |
 
-The calls are lazy plan nodes (`DistCollection.scala:246-252`, :302-321; `Plan.scala:34-74`).
+The calls are lazy plan nodes (`DistCollection.scala:248-254`, :304-323; `Plan.scala:34-74`).
 Widths must be positive and at most `1_000_000`; invalid widths are rejected by stage-graph
 validation (`PartitioningInfo.scala:68-91`, :169; `StageGraphValidation.scala:83-94`;
 `StageBuilderParts.scala:258-267`). `count()` on `repartition`, `coalesce`, or `partitionBy` returns
@@ -51,7 +51,7 @@ count (`DefaultExecutionService.scala:458-477`).
 
 ### `repartition`
 
-`repartition(n)` builds `Plan.RepartitionOp` (`DistCollection.scala:302-307`; `Plan.scala:37-48`).
+`repartition(n)` builds `Plan.RepartitionOp` (`DistCollection.scala:304-309`; `Plan.scala:37-48`).
 `StageBuilder` bypasses the shuffle only when upstream partitioning exists and
 `matchesNonHashWidth(n)` is true: the width matches and the distribution is not `Hash`
 (`Operation.scala:239-241`; `PartitioningInfo.scala:33-40`). The bypass appends an identity
@@ -74,7 +74,7 @@ not original order (`StageExecutor.scala:49-59`). For wide rows the element hash
 
 ### `coalesce`
 
-`coalesce(n)` builds `Plan.CoalesceOp` (`DistCollection.scala:309-314`; `Plan.scala:50-62`). It is
+`coalesce(n)` builds `Plan.CoalesceOp` (`DistCollection.scala:311-316`; `Plan.scala:50-62`). It is
 currently implemented through the same shuffle as `repartition`: `Operation.canBypassShuffle`
 returns false for coalesce (`Operation.scala:243-245`), `StageBuilder` always creates
 `CoalesceWideOp(n)` (`StageBuilder.scala:678-705`), and the writer and unwrap are the same
@@ -90,8 +90,8 @@ same shuffle path runs for any positive target up to the stage cap (`StageBuilde
 ### `partitionBy`
 
 `partitionBy[K, V](n)` requires `(K, V)` evidence and builds `Plan.PartitionByOp` over the pair
-plan (`DistCollection.scala:316-321`; `Plan.scala:64-74`). It uses the runtime's configured
-partitioner (`DistCollection.scala:317-318`); the local default is `HashPartitioner`, which hashes
+plan (`DistCollection.scala:318-323`; `Plan.scala:64-74`). It uses the runtime's configured
+partitioner (`DistCollection.scala:319-320`); the local default is `HashPartitioner`, which hashes
 the key only, uses `floorMod` for negative hashes, and routes a null key to partition `0`
 (`HashPartitioner.scala:5-16`; `LocalShuffleService.scala:32-47`). The shuffle write is key-hashed
 into `n` partitions (`ShuffleHandler.scala:77-86`; `ExecutionPlanner.scala:31-33`, :218-221), and
@@ -109,7 +109,7 @@ within one key's bucket keep input order (`StageExecutor.scala:49-59`; `LocalShu
 
 ### `mapPartitions`
 
-`mapPartitions(f)` is a lazy narrow `Plan.MapPartitionsOp` (`DistCollection.scala:246-252`;
+`mapPartitions(f)` is a lazy narrow `Plan.MapPartitionsOp` (`DistCollection.scala:248-254`;
 `Plan.scala:34-35`). It never shuffles and keeps the partition count: one output partition is
 produced for every input partition, even when `f` yields zero or several rows (`Stage.scala:52-60`;
 `StageBuilder.scala:385`; `RowBoundary.scala:146-156`). `f` receives an iterator over one
@@ -130,12 +130,12 @@ three shuffle calls, `count()` runs `f` because `f` can change row count
 ## Wide rows vs typed and pair collections
 
 `repartition`, `coalesce`, and `mapPartitions` accept any element type `A`; `partitionBy` accepts
-only pairs (`DistCollection.scala:302-321`). A `WideRow` is a final case class of fields and cells
-(`WideSchema.scala:249`). Wide columns are built from `WideInput` and `DistCollection.ofColumns`
+only pairs (`DistCollection.scala:304-323`). A `WideRow` is a final case class of fields and cells
+(`WideSchema.scala:280`). Wide columns are built from `WideInput` and `DistCollection.ofColumns`
 slices the same schema across partitions, including empty slices (`WideColumns.scala:35-46`, :65-79;
-`DistCollection.scala:627-634`; `DistCollectionSource.scala:80-86`). On `origin/main`, `ColumnKind`
+`DistCollection.scala:629-636`; `DistCollectionSource.scala:80-86`). On `origin/main`, `ColumnKind`
 and `Cell` include `Date` and `Timestamp` (days since 1970-01-01 and microseconds without a zone),
-and `WideInput` has `dates`/`timestamps` and nullable builders (`WideSchema.scala:21-23`, :236-247;
+and `WideInput` has `dates`/`timestamps` and nullable builders (`WideSchema.scala:21-23`, :267-278;
 `WideColumns.scala:253-272`). These four row operations do not inspect column kinds: they hash or
 pass the whole `WideRow` value, so date and timestamp columns move with the row like any other
 column.
