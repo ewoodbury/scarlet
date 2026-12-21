@@ -212,11 +212,14 @@ lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
 // Optional Parquet I/O (assignment 110): deliberately NOT a dependency of core, api, sql,
 // execution, or the umbrella `scarlet` artifact, so the default dependency set stays free of
 // Parquet weight. The reader and writer are in-house (Thrift compact protocol over the JDK
-// streams), so this module adds zero third-party dependencies of its own.
+// streams); the only third-party dependency is the pure-Java aircompressor Snappy/Zstd codec
+// library (no JNI or native libraries).
 lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
   .settings(
     name := "scarlet-parquet",
     commonSettings,
+    // Pure-Java Snappy and Zstd page codecs; no JNI or native libraries.
+    libraryDependencies += "io.airlift" % "aircompressor" % "2.0.3",
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
       "Automatic-Module-Name" -> "com.ewoodbury.scarlet.parquet"
     ),
