@@ -4,8 +4,17 @@ A reference for JVM hosts embedding Scarlet: every exception a public Scarlet ca
 today, what a host can catch it as, and when it is raised. Everything here is grounded in the
 current `main` tree; file and line citations name the code that defines or raises each type.
 
-Assignment 122 may design a public `ScarletException` hierarchy later. This document describes
-current behavior only and proposes no hierarchy change.
+A throw site names the trait. `ScarletFailure.user` builds a `ScarletUserFailure`
+(`ScarletUserException`, still an `IllegalArgumentException`) for bad input, SQL syntax, and
+schema mismatch
+(`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ScarletException.scala:87`).
+`ScarletFailure.unsupported` builds a `ScarletUnsupportedFailure`
+(`ScarletUnsupportedException`, still an `IllegalArgumentException`) for an unsupported
+statement, function, or plan shape (`ScarletException.scala:95`). The message text is not
+inspected. A message that does not contain `not supported` is unsupported when the throw site
+says so — `a recursive with must be union all`
+(`modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/sql/SqlRecursive.scala:32`). A message
+that contains that phrase is unsupported only because the throw site called `unsupported`.
 
 ## Retry behavior
 
@@ -162,6 +171,10 @@ Covered above: `private` inside `CancellationToken`
   (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:50-55`,
   `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:62`,
   `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:68-72`).
+  A packed row that is shorter than its schema, and a scan whose batch columns or kinds disagree
+  with the schema, throw the same messages as a `ScarletUserFailure`
+  (`modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/WidePack.scala:26`,
+  `modules/scarlet-execution/src/main/scala/com/ewoodbury/scarlet/execution/TableScanRun.scala:141`).
 - Public batch accessors refuse an out-of-range ordinal or a wrong-kind column — `column N outside
   width M`, `column N is KIND, expected X`
   (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/ColumnarBatch.scala:109`,
@@ -289,7 +302,8 @@ Covered above: `private` inside `CancellationToken`
 | Situation | What a public call throws | Catch |
 | --- | --- | --- |
 | Bad argument (conf, options, factory, plan, projection) | `IllegalArgumentException` from a `require` | `IllegalArgumentException` |
-| Bad or unsupported SQL | `IllegalArgumentException` (`sql must not be empty`, `X is not supported`) | `IllegalArgumentException` |
+| Bad SQL (syntax, a missing column or table, a schema mismatch) | `ScarletUserFailure`, an `IllegalArgumentException` and a `ScarletUserException` | `IllegalArgumentException` or `ScarletUserException` |
+| Unsupported SQL or plan shape | `ScarletUnsupportedFailure`, an `IllegalArgumentException` and a `ScarletUnsupportedException`. The throw site chooses this; the message need not contain `not supported` | `IllegalArgumentException` or `ScarletUnsupportedException` |
 | Memory limit | `MemoryLimitExceededException` (an `IllegalArgumentException`) | `MemoryLimitExceededException` |
 | Cancellation | `java.util.concurrent.CancellationException` | `CancellationException` |
 | Timeout | private `QueryTimeoutException` (a `TimeoutException`) | `java.util.concurrent.TimeoutException` |

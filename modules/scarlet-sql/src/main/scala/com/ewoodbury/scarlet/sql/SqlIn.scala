@@ -154,7 +154,7 @@ private[sql] object SqlIn:
           val (next, bit) = component(current, key, expr)
           next.bind(ColumnExpr.And(acc, bit))
         }
-      case _ => throw ScarletFailure.classified("empty pair list")
+      case _ => throw ScarletFailure.user("empty pair list")
 
   private def component(
       frame: SqlConvert.Frame,
@@ -247,7 +247,7 @@ private[sql] object SqlIn:
       case text: StringValue
           if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
             !timeLike(text) =>
-        throw ScarletFailure.classified(s"${text.getValue} is not ${kindPhrase(kind)}")
+        throw ScarletFailure.user(s"${text.getValue} is not ${kindPhrase(kind)}")
       case _ =>
         SqlExpr.typedLiteral(item, kind) match
           case Some(value) if value.kind == kind => Some(value)
@@ -307,48 +307,48 @@ private[sql] object SqlIn:
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not an int")
+    case other => throw ScarletFailure.user(s"$other is not an int")
 
   private def int64Of(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Int64(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a long")
+    case other => throw ScarletFailure.user(s"$other is not a long")
 
   private def doubleOf(literal: ColumnLiteral): Double = literal match
     case ColumnLiteral.Float64(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a double")
+    case other => throw ScarletFailure.user(s"$other is not a double")
 
   private def float32Of(literal: ColumnLiteral): Float = literal match
     case ColumnLiteral.Float32(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a float32")
+    case other => throw ScarletFailure.user(s"$other is not a float32")
 
   private def boolOf(literal: ColumnLiteral): Boolean = literal match
     case ColumnLiteral.Bool(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a bool")
+    case other => throw ScarletFailure.user(s"$other is not a bool")
 
   private def textOf(literal: ColumnLiteral): String = literal match
     case ColumnLiteral.Utf8(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a string")
+    case other => throw ScarletFailure.user(s"$other is not a string")
 
   private def decimalOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Decimal(_, _, value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a decimal")
+    case other => throw ScarletFailure.user(s"$other is not a decimal")
 
   private def dateOf(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Date(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a date")
+    case other => throw ScarletFailure.user(s"$other is not a date")
 
   private def timestampOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Timestamp(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a timestamp")
+    case other => throw ScarletFailure.user(s"$other is not a timestamp")
 
   private def timeOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Time(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a time")
+    case other => throw ScarletFailure.user(s"$other is not a time")
 
   private def binaryOf(literal: ColumnLiteral): BinaryBytes = literal match
     case ColumnLiteral.Binary(value) => value
-    case other => throw ScarletFailure.classified(s"$other is not a binary")
+    case other => throw ScarletFailure.user(s"$other is not a binary")
 
   private def uuidOf(literal: ColumnLiteral): (Long, Long) = literal match
     case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb)
-    case other => throw ScarletFailure.classified(s"$other is not a uuid")
+    case other => throw ScarletFailure.user(s"$other is not a uuid")

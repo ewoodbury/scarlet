@@ -210,7 +210,7 @@ private[sql] object SqlBetween:
       case Some(ordinal) =>
         val column = SqlConvert.kindAt(frame, ordinal)
         if column == ColumnKind.Binary || column == ColumnKind.Uuid then
-          throw ScarletFailure.classified(s"between on $column is not supported")
+          throw ScarletFailure.unsupported(s"between on $column is not supported")
         (kindOf(lowExpr, column), kindOf(highExpr, column)) match
           case (Some(lowKind), Some(highKind))
               if lowKind == highKind && accepted(lowKind, column) =>

@@ -33,7 +33,7 @@ private[sql] object SqlLateral:
         SqlConvert.kindAt(outer, outerKey),
         SqlConvert.kindAt(inner, innerKey),
       )
-    then throw ScarletFailure.classified("correlation needs the same int, long, or decimal")
+    then throw ScarletFailure.user("correlation needs the same int, long, or decimal")
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val (rows, keyAt, keyName, selectedKey) = project(filtered, plain, innerKey, outer, inner)
     val name = aliasOf(lateral)
@@ -99,4 +99,4 @@ private[sql] object SqlLateral:
       ._2
 
   private def refuse(): Nothing =
-    throw ScarletFailure.classified(SqlFrom.correlationRefused)
+    throw ScarletFailure.unsupported(SqlFrom.correlationRefused)

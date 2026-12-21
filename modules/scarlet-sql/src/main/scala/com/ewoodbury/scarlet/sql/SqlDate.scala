@@ -31,7 +31,7 @@ private[sql] object SqlDate:
   private[sql] def literal(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     read(expr) match
       case Found.Absent => None
-      case Found.Bad(message) => throw ScarletFailure.classified(message)
+      case bad: Found.Bad => refusal(bad)
       case Found.Day(day) => forKind(day, kind)
       case Found.Stamp(micros) => forStamp(micros, kind)
       case Found.Time(micros) => forTime(micros, kind)
@@ -43,7 +43,7 @@ private[sql] object SqlDate:
   private[sql] def constant(expr: Expression): Option[ColumnLiteral] =
     read(expr) match
       case Found.Absent => None
-      case Found.Bad(message) => throw ScarletFailure.classified(message)
+      case bad: Found.Bad => refusal(bad)
       case Found.Day(day) => Some(ColumnLiteral.Int32(day))
       case Found.Stamp(micros) =>
         if micros % MicrosPerSecond == 0L then Some(ColumnLiteral.Int64(micros / MicrosPerSecond))
@@ -62,14 +62,14 @@ private[sql] object SqlDate:
     read(expr) match
       case Found.Day(_) | Found.Stamp(_) | Found.Time(_) => true
       case Found.Absent => false
-      case Found.Bad(message) => throw ScarletFailure.classified(message)
+      case bad: Found.Bad => refusal(bad)
 
   /** True when `expr` folds to a time. A malformed temporal throws. */
   private[sql] def bindsTime(expr: Expression): Boolean =
     read(expr) match
       case Found.Time(_) => true
       case Found.Day(_) | Found.Stamp(_) | Found.Absent => false
-      case Found.Bad(message) => throw ScarletFailure.classified(message)
+      case bad: Found.Bad => refusal(bad)
 
   private def forKind(day: Int, kind: ColumnKind): Option[ColumnLiteral] =
     kind match
@@ -139,24 +139,26 @@ private[sql] object SqlDate:
         case None =>
           DateRule.parseTime(text) match
             case Some(micros) => Found.Time(micros)
-            case None if text.indexOf('-') >= 0 => Found.Bad(s"$text is not a date")
-            case None if text.indexOf(':') >= 0 => Found.Bad(s"$text is not a time")
+            case None if text.indexOf('-') >= 0 =>
+              Found.Bad(s"$text is not a date", unsupported = false)
+            case None if text.indexOf(':') >= 0 =>
+              Found.Bad(s"$text is not a time", unsupported = false)
             case None => Found.Absent
 
   private def dayText(text: String): Found =
     DateRule.parseDay(text) match
       case Some(day) => Found.Day(day)
-      case None => Found.Bad(s"$text is not a date")
+      case None => Found.Bad(s"$text is not a date", unsupported = false)
 
   private def stampText(text: String): Found =
     DateRule.parseMicros(text) match
       case Some(micros) => Found.Stamp(micros)
-      case None => Found.Bad(s"$text is not a date")
+      case None => Found.Bad(s"$text is not a date", unsupported = false)
 
   private def timeText(text: String): Found =
     DateRule.parseTime(text) match
       case Some(micros) => Found.Time(micros)
-      case None => Found.Bad(s"$text is not a time")
+      case None => Found.Bad(s"$text is not a time", unsupported = false)
 
   private def shift(left: Expression, right: Expression, subtract: Boolean): Found =
     if left == null || right == null then Found.Absent
@@ -165,7 +167,8 @@ private[sql] object SqlDate:
         case interval: IntervalExpression =>
           read(left) match
             case Found.Day(day) => applyInterval(day, interval, subtract)
-            case Found.Stamp(_) | Found.Time(_) => Found.Bad("that interval is not supported")
+            case Found.Stamp(_) | Found.Time(_) =>
+              Found.Bad("that interval is not supported", unsupported = true)
             case other => other
         case _ =>
           read(left) match
@@ -175,10 +178,11 @@ private[sql] object SqlDate:
   private def applyInterval(day: Int, interval: IntervalExpression, subtract: Boolean): Found =
     val parameter = interval.getParameter
     val kind = interval.getIntervalType
-    if parameter == null || kind == null then Found.Bad("that interval is not supported")
+    if parameter == null || kind == null then
+      Found.Bad("that interval is not supported", unsupported = true)
     else
       countOf(parameter) match
-        case None => Found.Bad("that interval is not supported")
+        case None => Found.Bad("that interval is not supported", unsupported = true)
         case Some(count) => step(day, count, kind, subtract)
 
   private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
@@ -186,7 +190,7 @@ private[sql] object SqlDate:
       case "day" if subtract => Found.Day(DateRule.minusDays(day, count))
       case "month" if !subtract => plusMonths(day, count)
       case "year" if !subtract => plusMonths(day, count * 12)
-      case _ => Found.Bad("that interval is not supported")
+      case _ => Found.Bad("that interval is not supported", unsupported = true)
 
   /** `count` calls of [[DateRule.plusMonth]]. None unless every step starts on the 1st. */
   private def plusMonths(day: Int, count: Int): Found =
@@ -195,7 +199,7 @@ private[sql] object SqlDate:
     }
     stepped match
       case Some(next) => Found.Day(next)
-      case None => Found.Bad("a month interval needs the first of the month")
+      case None => Found.Bad("a month interval needs the first of the month", unsupported = false)
 
   private def countOf(parameter: String): Option[Int] =
     val text = unquoted(parameter)
@@ -211,9 +215,13 @@ private[sql] object SqlDate:
     then parameter.substring(1, parameter.length - 1)
     else parameter
 
+  private def refusal(bad: Found.Bad): Nothing =
+    if bad.unsupported then throw ScarletFailure.unsupported(bad.message)
+    else throw ScarletFailure.user(bad.message)
+
   private enum Found:
     case Day(day: Int)
     case Stamp(micros: Long)
     case Time(micros: Long)
     case Absent
-    case Bad(message: String)
+    case Bad(message: String, unsupported: Boolean)

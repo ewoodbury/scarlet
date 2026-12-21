@@ -29,20 +29,20 @@ private[sql] object SqlRecursive:
       Option(set.getOperations).map(_.asScala.toVector).getOrElse(Vector.empty[SetOperation])
     val (seedSelect, stepSelect, op) = (selects, ops) match
       case (Vector(seed, step), Vector(onlyOp)) => (seed, step, onlyOp)
-      case _ => throw ScarletFailure.classified("a recursive with must be union all")
+      case _ => throw ScarletFailure.unsupported("a recursive with must be union all")
     op match
       case union: UnionOp if union.isAll && !union.isDistinct => ()
       case _: UnionOp =>
-        throw ScarletFailure.classified("a recursive with must be union all")
+        throw ScarletFailure.unsupported("a recursive with must be union all")
       case _ => SqlConvert.unsupported(set)
     if references(seedSelect, name) != 0 then
-      throw ScarletFailure.classified("a recursive seed must not reference its name")
+      throw ScarletFailure.user("a recursive seed must not reference its name")
     references(stepSelect, name) match
       case 1 => ()
       case 0 =>
-        throw ScarletFailure.classified("a recursive term must reference the name")
+        throw ScarletFailure.user("a recursive term must reference the name")
       case _ =>
-        throw ScarletFailure.classified("a recursive term must reference the name once")
+        throw ScarletFailure.user("a recursive term must reference the name once")
     val produced = read(seedSelect, tables)
     val seed = align(produced, namesOf(item, produced))
     val names = SqlConvert.fieldsOf(seed).map(_.name)
@@ -71,7 +71,7 @@ private[sql] object SqlRecursive:
         select.getSelect match
           case set: SetOperationList => set
           case _ =>
-            throw ScarletFailure.classified("a recursive with must be union all")
+            throw ScarletFailure.unsupported("a recursive with must be union all")
 
   private def read(
       select: Select,
@@ -91,7 +91,7 @@ private[sql] object SqlRecursive:
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SelectItem[?]])
     val fields = SqlConvert.fieldsOf(seed)
     if listed.isEmpty then fields.map(_.name)
-    else if listed.size != fields.size then throw ScarletFailure.classified("CTE columns disagree")
+    else if listed.size != fields.size then throw ScarletFailure.user("CTE columns disagree")
     else listed.map(entry => aliasName(entry, item))
 
   private def aliasName(
@@ -112,7 +112,7 @@ private[sql] object SqlRecursive:
       names: Vector[String],
   ): Dataset[Row] =
     val fields = SqlConvert.fieldsOf(rows)
-    if fields.size != names.size then throw ScarletFailure.classified("CTE columns disagree")
+    if fields.size != names.size then throw ScarletFailure.user("CTE columns disagree")
     else if fields.zip(names).forall((field, name) => field.name.equalsIgnoreCase(name)) then rows
     else rows.projectColumns(names.zipWithIndex.map((name, ordinal) => (ordinal, name)))
 

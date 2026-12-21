@@ -78,24 +78,25 @@ final class ScarletCancellationException(message: String)
     extends CancellationException(message)
     with ScarletCancelledException
 
-/** Builds the classified failures. Messages are the caller's text, unchanged. */
+/**
+ * Builds a user failure or an unsupported failure. The caller names the trait. The message is the
+ * caller's text, unchanged, and is not inspected.
+ */
 private[scarlet] object ScarletFailure:
 
-  /** A user failure when `message` does not say the request is unsupported. */
-  def classified(message: String): IllegalArgumentException =
-    if refused(message) then new ScarletUnsupportedFailure(message)
-    else new ScarletUserFailure(message)
+  def user(message: String): ScarletUserFailure = new ScarletUserFailure(message)
 
-  /** Like [[classified]], keeping `cause` (a parse failure's parser exception). */
-  def classified(message: String, cause: Throwable): IllegalArgumentException =
-    val failure = classified(message)
+  /** A user failure that keeps `cause`, such as a parser exception. */
+  def user(message: String, cause: Throwable): ScarletUserFailure =
+    val failure = new ScarletUserFailure(message)
     val _ = failure.initCause(cause)
     failure
-
-  def user(message: String): ScarletUserFailure = new ScarletUserFailure(message)
 
   def unsupported(message: String): ScarletUnsupportedFailure =
     new ScarletUnsupportedFailure(message)
 
-  private def refused(message: String): Boolean =
-    Option(message).exists(text => text.contains("not supported"))
+  /** An unsupported failure that keeps `cause`, such as a parser exception. */
+  def unsupported(message: String, cause: Throwable): ScarletUnsupportedFailure =
+    val failure = new ScarletUnsupportedFailure(message)
+    val _ = failure.initCause(cause)
+    failure

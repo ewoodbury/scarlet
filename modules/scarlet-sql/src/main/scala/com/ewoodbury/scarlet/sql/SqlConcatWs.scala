@@ -35,9 +35,9 @@ private[sql] object SqlConcatWs:
                   SqlConvert.kindAt(next, at) match
                     case ColumnKind.Utf8 => (next, parts :+ at)
                     case other =>
-                      throw ScarletFailure.classified(s"concat_ws of $other is not supported")
+                      throw ScarletFailure.unsupported(s"concat_ws of $other is not supported")
                 }
               done.bind(ColumnExpr.ConcatWs(sepAt, ords))
             case other =>
-              throw ScarletFailure.classified(s"concat_ws of $other is not supported")
+              throw ScarletFailure.unsupported(s"concat_ws of $other is not supported")
       case _ => SqlConvert.unsupported(function)

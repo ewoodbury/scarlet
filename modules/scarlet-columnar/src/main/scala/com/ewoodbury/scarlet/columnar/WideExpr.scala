@@ -365,7 +365,7 @@ private[scarlet] object WideExpr:
       length: Int,
   ): Column =
     if op != CompareOp.Eq && op != CompareOp.Ne then
-      throw ScarletFailure.classified(s"$op on Binary is not supported")
+      throw ScarletFailure.unsupported(s"$op on Binary is not supported")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
     val lp = presence(left, length)
@@ -397,7 +397,7 @@ private[scarlet] object WideExpr:
       length: Int,
   ): Column =
     if op != CompareOp.Eq && op != CompareOp.Ne then
-      throw ScarletFailure.classified(s"$op on Uuid is not supported")
+      throw ScarletFailure.unsupported(s"$op on Uuid is not supported")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
     val lp = presence(left, length)
