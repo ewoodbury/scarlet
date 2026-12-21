@@ -27,7 +27,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
     an[IllegalArgumentException] should be thrownBy QueryOptions(maxInputRows = Some(0L))
     an[IllegalArgumentException] should be thrownBy QueryOptions(maxResultRows = Some(-1L))
     an[IllegalArgumentException] should be thrownBy JavaOptions.builder().maxInputRows(0L).build()
-    val rows = Dataset(Seq(1, 2, 3), 2)
+    val rows = Dataset.from(Seq(1, 2, 3))
     rows.collect(QueryOptions()).toSeq shouldBe rows.collect().toSeq
     rows.count(QueryOptions(maxResultRows = Some(1L))) shouldBe 3L
     rows
@@ -36,7 +36,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
   }
 
   test("maxInputRows and maxResultRows name the limit they trip") {
-    val rows = Dataset(Seq(1, 2, 3), 2)
+    val rows = Dataset.from(Seq(1, 2, 3))
     val input = intercept[RowLimitExceededException] {
       rows.collect(QueryOptions(maxInputRows = Some(2L)))
     }
@@ -65,7 +65,6 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3)),
         Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
     Sql.run(
       "select id from sales",
@@ -151,13 +150,12 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
         threadPoolSize = 8,
       ),
     )
-    val rows = Dataset(Seq(1, 2, 3, 4), 2)
+    val rows = Dataset.from(Seq(1, 2, 3, 4))
     val memorySales = Dataset.fromColumns(
       Vector(
         Column.int32("k", Array(1, 1, 2, 2, 3, 3)),
         Column.int32("v", Array(10, 20, 30, 40, 50, 60)),
       ),
-      2,
     )
     val memoryGrouped = Sql.run(
       "select k, sum(v) as total from sales group by k",
@@ -170,7 +168,6 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
         Column.int32("k", Array(1, 1, 2, 2)),
         Column.int32("v", Array(10, 20, 30, 40)),
       ),
-      2,
     )
     val spillGrouped = Sql.run(
       "select k, sum(v) as s from t group by k",
@@ -180,7 +177,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
       case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
     val entered = new CountDownLatch(1)
     val release = new CountDownLatch(1)
-    val slow = Dataset(Seq(1, 2, 3, 4), 2).map { (value: Int) =>
+    val slow = Dataset.from(Seq(1, 2, 3, 4)).map { (value: Int) =>
       val _ = entered.countDown()
       val _ = release.await(30L, TimeUnit.SECONDS)
       value

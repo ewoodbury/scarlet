@@ -16,7 +16,6 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3, 4)),
         Column.nullableDate("d", Array(0, 5, -2, 0), Array(true, true, true, false)),
       ),
-      2,
     )
     val tables = Map("t" -> rows)
     cells("select id from t where d = '1970-01-06' order by id", tables) shouldBe List(
@@ -40,7 +39,6 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
         Column.timestamp("ts", Array(2L, 1_500_000L, -500_000L)),
         Column.utf8("s", Array("1970-01-02", "1969-12-31", "2020-01-02")),
       ),
-      1,
     )
     val tables = Map("t" -> rows)
     cells("select id from t where ts = '1970-01-01T00:00:01.500000' order by id", tables) shouldBe
@@ -63,11 +61,9 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3)),
         Column.date("d", Array(5, 4, 5)),
       ),
-      1,
     )
     val keys = Dataset.fromColumns(
       Vector(Column.date("k", Array(5, 4))),
-      1,
     )
     val tables = Map("t" -> rows, "keys" -> keys)
     cells("select id from t order by d, id", tables) shouldBe List(
@@ -97,7 +93,6 @@ class TemporalSqlExternal extends AnyFunSuite with Matchers:
         ),
         Column.utf8("s", Array("01:02:03", "23:59:59.999999", "00:00:00.5", "12:00:00")),
       ),
-      1,
     )
     val tables = Map("clocks" -> rows)
     cells("select id from clocks where t = '01:02:03' order by id", tables) shouldBe List(

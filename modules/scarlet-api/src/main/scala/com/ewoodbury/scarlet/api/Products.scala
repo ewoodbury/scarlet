@@ -64,11 +64,13 @@ private[scarlet] object Products:
           case _ => ColumnCodec.unsupported("an unsupported type")
         }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def build[A <: Product](
       names: Vector[String],
       codecs: Vector[ColumnCodec],
       values: Iterable[A],
   ): Dataset[Row] =
+    if values == null then throw ScarletFailure.user("the case class rows are null")
     if names.isEmpty then RecordValues.needsField("a case class")
     ColumnCodec.dataset(names, codecs, extracted(values, names.length))._2
 

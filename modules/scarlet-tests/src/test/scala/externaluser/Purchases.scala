@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestExternalUser extends AnyFunSuite with Matchers:
 
   test("the README Purchases example compiles and runs outside the scarlet packages") {
-    val orders = Dataset(
+    val orders = Dataset.from(
       Seq(
         "ada" -> 40,
         "ada" -> 15,
@@ -22,7 +22,6 @@ class TestExternalUser extends AnyFunSuite with Matchers:
         "grace" -> 80,
         "linus" -> 5,
       ),
-      numPartitions = 2,
     )
 
     val totals = orders
@@ -42,7 +41,6 @@ class TestExternalUser extends AnyFunSuite with Matchers:
         Column.utf8("customer", Array("ada", "grace", "ada")),
         Column.int64("amount", Array(40L, 20L, 15L)),
       ),
-      2,
     )
     Sql.run(
       "select customer, sum(amount) as spent from sales group by customer order by customer",

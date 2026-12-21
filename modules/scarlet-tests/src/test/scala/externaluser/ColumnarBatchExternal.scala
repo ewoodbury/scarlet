@@ -42,29 +42,28 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
           Array(true, false, true, true),
         ),
       ),
-      2,
     )
 
   test("copying builders feed collectColumns and match collect row for row") {
     val rows = table
     val expected = rows.collect().toVector
     val batches = rows.collectColumns()
-    batches.length shouldBe 2
+    batches.length shouldBe 1
     batches.map(_.length).sum shouldBe 4
     batches.map(_.fields).distinct should have size 1
     rowsOf(batches) shouldBe expected
     val first = batches.headOption.getOrElse(fail("expected a batch"))
     first.fields.map(_.name) shouldBe
       Vector("id", "amount", "score", "ratio", "active", "name", "price")
-    first.ints(0).toVector shouldBe Vector(1, 2)
-    first.longs(1).toVector shouldBe Vector(10L, 0L)
-    first.presence(1).toVector shouldBe Vector(true, false)
-    first.doubles(2).toVector shouldBe Vector(1.5, 2.5)
-    first.floats(3).toVector shouldBe Vector(0.5f, 1.5f)
-    first.bools(4).toVector shouldBe Vector(true, false)
-    first.strings(5).toVector shouldBe Vector("ada", "")
-    first.presence(5).toVector shouldBe Vector(true, false)
-    first.longs(6).toVector shouldBe Vector(125L, 0L)
+    first.ints(0).toVector shouldBe Vector(1, 2, 3, 4)
+    first.longs(1).toVector shouldBe Vector(10L, 0L, 30L, 40L)
+    first.presence(1).toVector shouldBe Vector(true, false, true, true)
+    first.doubles(2).toVector shouldBe Vector(1.5, 2.5, 3.5, 4.5)
+    first.floats(3).toVector shouldBe Vector(0.5f, 1.5f, 2.5f, 3.5f)
+    first.bools(4).toVector shouldBe Vector(true, false, true, false)
+    first.strings(5).toVector shouldBe Vector("ada", "", "cy", "dee")
+    first.presence(5).toVector shouldBe Vector(true, false, true, true)
+    first.longs(6).toVector shouldBe Vector(125L, 0L, 250L, 400L)
     first.fields.lift(6).map(_.kind) shouldBe Some(ColumnKind.Decimal(6, 2))
     first.rowCount shouldBe first.length
     first.columnCount shouldBe 7
@@ -81,7 +80,6 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
           Array(true, true, false),
         ),
       ),
-      1,
     )
     val batches = rows.collectColumns()
     rowsOf(batches) shouldBe rows.collect().toVector
@@ -152,7 +150,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     token.cancel()
     an[CancellationException] should be thrownBy
       table.collectColumns(QueryOptions(cancellation = Some(token)))
-    table.collectColumns(QueryOptions()).length shouldBe 2
+    table.collectColumns(QueryOptions()).length shouldBe 1
     val sqlRows = Sql.run(
       "select id from sales",
       Map("sales" -> table),
@@ -169,14 +167,14 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     token.cancel()
     an[CancellationException] should be thrownBy
       table.openColumns(QueryOptions(cancellation = Some(token)))
-    table.openColumns(QueryOptions()).toVector.length shouldBe 2
+    table.openColumns(QueryOptions()).toVector.length shouldBe 1
   }
 
   test("copying builders isolate caller arrays") {
     val ids = Array(1, 2, 3)
     val copied = Column.int32("id", ids)
     ids(0) = 99
-    val rows = Dataset.fromColumns(Vector(copied), 1).collect().map(_.cells).toVector
+    val rows = Dataset.fromColumns(Vector(copied)).collect().map(_.cells).toVector
     rows shouldBe Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),

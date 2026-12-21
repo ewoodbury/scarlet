@@ -31,7 +31,6 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
           Column.nullableInt32("id", Array(1, 2, 3), Array(true, false, true)),
           Column.nullableUtf8("name", Array("ada", "bob", "ca\"ry"), Array(true, true, false)),
         ),
-        1,
       )
       ParquetWriter.write(collection, path)
       ParquetReader.read(path, schema).collect().map(_.cells).toList shouldBe List(
@@ -57,7 +56,6 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
             Array(true, true, false),
           ),
         ),
-        1,
       )
       ParquetWriter.write(collection, path)
       ParquetReader.read(path, temporalSchema).collect().map(_.cells).toList shouldBe List(
@@ -71,14 +69,14 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
   test("ParquetReader.batches streams one row group at a time") {
     withFile { path =>
       val ids = (1 to 10).toArray
-      val collection = Dataset.fromColumns(Vector(Column.int32("id", ids)), 1)
+      val collection = Dataset.fromColumns(Vector(Column.int32("id", ids)))
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val iterator = ParquetReader.batches(
         path,
         Vector(ColumnField("id", ColumnKind.Int32)),
       )
       try
-        val sizes = iterator.toList.map(batch => Dataset.fromColumns(batch, 1).collect().size)
+        val sizes = iterator.toList.map(batch => Dataset.fromColumns(batch).collect().size)
         sizes shouldBe List(4, 4, 2)
       finally iterator.close()
     }

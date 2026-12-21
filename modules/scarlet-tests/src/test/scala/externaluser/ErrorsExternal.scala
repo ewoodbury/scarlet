@@ -28,7 +28,6 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3)),
         Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
 
   test("an empty statement is a user error and an IllegalArgumentException") {
@@ -99,13 +98,13 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
     val token = CancellationToken()
     token.cancel()
     val thrown = intercept[CancellationException] {
-      Dataset(Seq(1, 2, 3), 2).collect(QueryOptions(cancellation = Some(token)))
+      Dataset.from(Seq(1, 2, 3)).collect(QueryOptions(cancellation = Some(token)))
     }
     thrown shouldBe a[ScarletCancelledException]
     thrown shouldBe a[ScarletCancellationException]
     thrown.getMessage shouldBe "query cancelled"
     an[CancellationException] should be thrownBy
-      Dataset(Seq(1), 1).collect(QueryOptions(cancellation = Some(token)))
+      Dataset.from(Seq(1)).collect(QueryOptions(cancellation = Some(token)))
   }
 
   test("a query timeout is cancellation and a TimeoutException") {

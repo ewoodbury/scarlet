@@ -34,12 +34,11 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3)),
         Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
 
   /** A plan whose flatMap decode declines on the null pair, so the plan runs on rows. */
   private def fallbackPlan: Dataset[(Int, Int)] =
-    Dataset(Seq(Option((1, 2)), None), 2).flatMap {
+    Dataset.from(Seq(Option((1, 2)), None)).flatMap {
       case Some((key, value)) => Seq((key, value))
       case None => Seq.empty[(Int, Int)]
     }
@@ -122,7 +121,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   }
 
   test("a planner-declined map reports no fallback") {
-    val measured = Dataset(Seq(1, 2, 3), 2).map(_.toString).collectMeasured()
+    val measured = Dataset.from(Seq(1, 2, 3)).map(_.toString).collectMeasured()
     measured.result.toList shouldBe List("1", "2", "3")
     measured.metrics.fallbackCount shouldBe 0
     measured.metrics.columnarPath shouldBe false
@@ -171,7 +170,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def assertRuntimeRefusal(): Unit =
     val rows = Seq[Any](1, "a", 3)
-    val filtered = Dataset(rows, 1).filter((_: Any) => true)
+    val filtered = Dataset.from(rows).filter((_: Any) => true)
     val listener = new RecordingListener
     QueryMetricsListeners.register(listener)
     try
@@ -200,7 +199,6 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
         Column.int32("k", Array(1, 1, 2, 2)),
         Column.int32("v", Array(10, 20, 30, 40)),
       ),
-      2,
     )
     val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
       case QueryResult.Rows(rows) => rows

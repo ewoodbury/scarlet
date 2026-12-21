@@ -18,7 +18,7 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
 
   test("explain describes a typed plan and runs no user function") {
     val ran = AtomicInteger(0)
-    val orders = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
+    val orders = Dataset.from(Seq(1, 2, 3, 4)).map { value =>
       val _ = ran.incrementAndGet()
       value + 1
     }
@@ -41,7 +41,7 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
   }
 
   test("a measured collect returns the same rows as a plain collect, with metrics") {
-    val orders = Dataset(Seq(1, 2, 3, 4, 5), 2).map(_ * 2)
+    val orders = Dataset.from(Seq(1, 2, 3, 4, 5)).map(_ * 2)
     val measured = orders.collectMeasured()
     measured.result.toSeq shouldBe orders.collect().toSeq
     measured.metrics.outputRows shouldBe Some(5L)
@@ -52,7 +52,7 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
   }
 
   test("a measured count matches the plain count and reports no output rows") {
-    val orders = Dataset(Seq(1, 2, 3, 4, 5), 2)
+    val orders = Dataset.from(Seq(1, 2, 3, 4, 5))
     val measured = orders.countMeasured()
     measured.result shouldBe orders.count()
     measured.metrics.outputRows.isEmpty shouldBe true
@@ -67,6 +67,5 @@ class TestExternalUserIntrospection extends AnyFunSuite with Matchers:
           Column.int32("id", Array(1, 2, 3)),
           Column.int32("amount", Array(10, 20, 30)),
         ),
-        2,
       ),
     )

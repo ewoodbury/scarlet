@@ -105,6 +105,10 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
     nullElement()
   }
 
+  test("Dataset.fromRecords refuses a null collection") {
+    nullCollection()
+  }
+
   test("QueryResult.as applies options retained by the SQL run") {
     val token = CancellationToken()
     token.cancel()
@@ -152,6 +156,13 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
     }
     assert(nanos.getMessage.contains("does not fit a timestamp"))
   }
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
+  private def nullCollection(): Unit =
+    val caught = intercept[ScarletUserFailure] {
+      Dataset.fromRecords(null.asInstanceOf[Iterable[BridgeSamples.Named]])
+    }
+    assert(caught.getMessage.contains("rows are null"))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def nullElement(): Unit =
