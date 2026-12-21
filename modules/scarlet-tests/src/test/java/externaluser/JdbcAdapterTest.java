@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.javaapi.sql.Sql;
 
 import java.math.BigDecimal;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -18,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.UUID;
 
 import externaluser.JdbcTestSupport.Column;
@@ -36,7 +38,9 @@ public final class JdbcAdapterTest {
     public static void fullTypeRoundTripAndNulls() {
         UUID uuid = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
         UUID otherUuid = UUID.fromString("ffeeddcc-bbaa-9988-7766-554433221100");
-        LocalDateTime local = LocalDateTime.of(2024, 2, 29, 12, 34, 56, 123_456_000);
+        Instant instant = Instant.parse("2024-02-29T12:34:56.123456Z");
+        LocalDate day = LocalDate.of(2024, 2, 29);
+        LocalTime clock = LocalTime.of(12, 34, 56);
         OffsetDateTime zoned =
                 OffsetDateTime.of(2024, 2, 29, 12, 34, 56, 123_456_000, ZoneOffset.ofHours(2));
         Column[] columns = columns(
@@ -76,9 +80,9 @@ public final class JdbcAdapterTest {
                 "nv",
                 "N",
                 new BigDecimal("123.45"),
-                java.sql.Date.valueOf(LocalDate.of(2024, 2, 29)),
-                java.sql.Time.valueOf(LocalTime.of(12, 34, 56)),
-                java.sql.Timestamp.valueOf(local),
+                day,
+                clock,
+                java.sql.Timestamp.from(instant),
                 zoned,
                 new byte[] {1, 2, 3},
                 uuid,
@@ -108,9 +112,9 @@ public final class JdbcAdapterTest {
             checkEquals("nv", boxed[11], "nvarchar");
             checkEquals("N", boxed[12], "nchar");
             checkEquals(new BigDecimal("123.45"), first.decimal(13), "decimal");
-            checkEquals(LocalDate.of(2024, 2, 29), first.localDate(14), "date");
-            checkEquals(LocalTime.of(12, 34, 56), first.localTime(15), "time");
-            checkEquals(local.toInstant(ZoneOffset.UTC), first.instant(16), "timestamp");
+            checkEquals(day, first.localDate(14), "date");
+            checkEquals(clock, first.localTime(15), "time");
+            checkEquals(instant, first.instant(16), "timestamp");
             checkEquals(zoned.toInstant(), first.instant(17), "timestamp with timezone");
             check(java.util.Arrays.equals(new byte[] {1, 2, 3}, first.bytes(18)), "binary");
             checkEquals(uuid, first.uuid(19), "uuid by type name");
@@ -259,6 +263,49 @@ public final class JdbcAdapterTest {
         }
         check(refused, "BLOB refused naming column and SQL type");
         checkEquals(1, stub.closes, "schema refusal closed the result set");
+    }
+
+    /** Temporal values do not shift when the JVM default timezone is not UTC. */
+    public static void timezoneIndependentTemporal() {
+        TimeZone previous = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"));
+        try {
+            Instant instant = Instant.parse("2024-06-01T12:00:00Z");
+            LocalDateTime civil = LocalDateTime.of(2024, 6, 1, 12, 0, 0);
+            LocalDate day = LocalDate.of(2024, 6, 1);
+            LocalTime time = LocalTime.of(12, 34, 56);
+            Stub stub = new Stub(
+                    columns(
+                            new Column("tsInstant", Types.TIMESTAMP, "TIMESTAMP"),
+                            new Column("tsCivil", Types.TIMESTAMP, "TIMESTAMP"),
+                            new Column("dayUtc", Types.DATE, "DATE"),
+                            new Column("dayLocal", Types.DATE, "DATE"),
+                            new Column("timeUtc", Types.TIME, "TIME"),
+                            new Column("timeLocal", Types.TIME, "TIME")),
+                    rows(new Object[] {
+                        java.sql.Timestamp.from(instant),
+                        civil,
+                        new java.sql.Date(day.toEpochDay() * 86_400_000L),
+                        day,
+                        new java.sql.Time(time.toNanoOfDay() / 1_000_000L),
+                        time
+                    }));
+            ScarletEngine engine = ScarletEngine.create();
+            try {
+                Row row = engine.collect(Table.from(Jdbc.source(stub.resultSet())))[0];
+                checkEquals(instant, row.instant(0), "instant timestamp");
+                checkEquals(civil.toInstant(ZoneOffset.UTC), row.instant(1), "civil timestamp");
+                checkEquals(day, row.localDate(2), "utc millis date");
+                checkEquals(day, row.localDate(3), "local date");
+                checkEquals(time, row.localTime(4), "utc millis time");
+                checkEquals(time, row.localTime(5), "local time");
+                checkEquals(1, stub.closes, "closed once");
+            } finally {
+                engine.close();
+            }
+        } finally {
+            TimeZone.setDefault(previous);
+        }
     }
 
     private static boolean mentions(Throwable error, String text) {

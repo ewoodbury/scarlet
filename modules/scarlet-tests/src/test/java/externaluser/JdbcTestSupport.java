@@ -8,9 +8,11 @@ import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.Arrays;
+import java.util.Calendar;
 
 /**
  * A dependency-free in-memory {@link ResultSet} stub for the JDBC adapter tests. Only the methods
@@ -117,6 +119,10 @@ public final class JdbcTestSupport {
             }
             if (name.startsWith("get") && args != null && args.length >= 1) {
                 int ordinal = ((Integer) args[0]).intValue();
+                if (args.length == 2 && args[1] instanceof Calendar) {
+                    Object value = valueAt(ordinal);
+                    return convert(name, value);
+                }
                 Object value = valueAt(ordinal);
                 if (args.length == 2) {
                     Class<?> asked = (Class<?>) args[1];
@@ -126,7 +132,8 @@ public final class JdbcTestSupport {
                     if (asked.isInstance(value)) {
                         return value;
                     }
-                    throw new SQLException("column " + ordinal + " is not a " + asked.getName());
+                    throw new SQLFeatureNotSupportedException(
+                            "column " + ordinal + " is not a " + asked.getName());
                 }
                 return convert(name, value);
             }
