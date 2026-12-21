@@ -315,7 +315,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     PhysicalPlanner.lower(joined.plan) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _, _)) =>
         val parts = tripleBatches(joined.plan)
-        parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+        parts.length shouldBe EngineConfig.get.defaultPartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
         }

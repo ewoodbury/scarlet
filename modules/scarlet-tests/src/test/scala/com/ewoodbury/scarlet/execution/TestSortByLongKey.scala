@@ -80,7 +80,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
 
     collect(sorted) shouldBe Seq.empty[(Long, Long)]
     rowCollect(sorted) shouldBe Seq.empty[(Long, Long)]
-    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultPartitions
     parts.foreach { batch =>
       batch.length shouldBe 0
       batch.schema shouldBe Vector(LogicalType.Int64, LogicalType.Int64)
@@ -88,7 +88,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "split ranks so partition sizes differ by at most one" in {
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 8))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 8))
     val source = Dataset.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
     val parts = sortedParts(source.sortByLongKey.plan)
 
@@ -107,7 +107,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     info.distribution shouldBe Distribution.Range(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))

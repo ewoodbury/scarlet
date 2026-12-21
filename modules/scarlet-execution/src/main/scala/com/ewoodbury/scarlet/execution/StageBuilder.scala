@@ -713,7 +713,7 @@ private[scarlet] object StageBuilder:
         val (leftStageId, _) = buildStagesFromPlan(ctx, cogroupOp.left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, cogroupOp.right, builderMap, dependencies)
 
-        val numPartitions = ctx.query.conf.defaultShufflePartitions
+        val numPartitions = ctx.query.conf.defaultPartitions
         val shuffleId = createShuffleStageUnified(
           ctx,
           Seq(leftStageId, rightStageId),
@@ -835,7 +835,7 @@ private[scarlet] object StageBuilder:
   ): (StageId, Option[Plan[?]]) =
     val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
     val src = builderMap(sourceStageId)
-    val partitions = ctx.query.conf.defaultShufflePartitions
+    val partitions = ctx.query.conf.defaultPartitions
     if Operation.canBypassShuffle(plan, src.outputPartitioning, ctx.query.conf) then
       val resultId = appendOperation(ctx, sourceStageId, local, builderMap, dependencies)
       (resultId, Some(plan))

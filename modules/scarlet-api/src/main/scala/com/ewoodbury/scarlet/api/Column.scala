@@ -96,7 +96,7 @@ object Column:
     new Column(WideInput.nullableUuids(name, msbs, lsbs, present))
 
   /** A column of `cells` of `field`'s kind. A null cell is absent; any other kind refuses. */
-  def ofCells(field: ColumnField, cells: Vector[Cell]): Column =
+  private[scarlet] def ofCells(field: ColumnField, cells: Vector[Cell]): Column =
     new Column(WideInput.ofCells(field, cells))
 
   /**

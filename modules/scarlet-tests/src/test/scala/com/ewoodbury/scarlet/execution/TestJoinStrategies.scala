@@ -62,7 +62,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
     // Set predictable configuration for testing
     EngineConfig.set(
       EngineConfig(
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         broadcastJoinThreshold = 100L,
         enableSortMergeJoin = true,
       ),

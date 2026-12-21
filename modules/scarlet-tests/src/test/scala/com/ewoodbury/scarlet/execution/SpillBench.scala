@@ -670,7 +670,7 @@ object SpillBench:
         threadPoolSize = threads,
         columnarExecution = columnar,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = shufflePartitions,
+        defaultPartitions = shufflePartitions,
         spillEnabled = spills(mode),
         spillBudgetBytes = budgetBytesOf(mode),
         spillFanIn = fanIn,

@@ -7,8 +7,8 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
  */
 @SuppressWarnings(Array("org.wartremover.warts.DefaultArguments"))
 final case class EngineConfig(
-    /** Number of partitions to use for shuffle outputs when not otherwise specified. */
-    defaultShufflePartitions: Int = 4,
+    /** Number of partitions to use for outputs when not otherwise specified. */
+    defaultPartitions: Int = 4,
     /** Size of the thread pool backing the local TaskScheduler. */
     threadPoolSize: Int = 4,
     /** Approximate samples per logical partition to estimate sort key distribution. */
@@ -140,8 +140,8 @@ final case class EngineConfig(
 
   require(spillFanIn >= 2, s"spillFanIn must be >= 2, got $spillFanIn")
   require(
-    defaultShufflePartitions > 0,
-    s"defaultShufflePartitions must be > 0, got $defaultShufflePartitions",
+    defaultPartitions > 0,
+    s"defaultPartitions must be > 0, got $defaultPartitions",
   )
   require(threadPoolSize > 0, s"threadPoolSize must be > 0, got $threadPoolSize")
   require(

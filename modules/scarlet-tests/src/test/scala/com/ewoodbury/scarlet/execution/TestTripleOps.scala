@@ -453,7 +453,7 @@ class TestTripleOps
         columnarExecution = true,
         columnarBatchSize = batchSize,
         threadPoolSize = threads,
-        defaultShufflePartitions = partitions,
+        defaultPartitions = partitions,
       ),
     )
 

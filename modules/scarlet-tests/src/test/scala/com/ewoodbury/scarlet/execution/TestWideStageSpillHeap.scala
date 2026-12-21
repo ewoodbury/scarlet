@@ -76,7 +76,7 @@ class TestWideStageSpillHeap
         columnarExecution = false,
         columnarBatchSize = 1024,
         threadPoolSize = 2,
-        defaultShufflePartitions = shufflePartitions,
+        defaultPartitions = shufflePartitions,
         spillEnabled = enabled,
         spillBudgetBytes = budget,
         spillDirectory = dir.toString,

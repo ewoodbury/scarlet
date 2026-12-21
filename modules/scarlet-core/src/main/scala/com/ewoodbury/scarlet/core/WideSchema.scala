@@ -30,10 +30,10 @@ final case class ColumnField(name: String, kind: ColumnKind):
     case ColumnKind.Decimal(precision, scale) => DecimalRules.check(precision, scale)
     case _ => ()
 
-enum CompareOp:
+private[scarlet] enum CompareOp:
   case Gt, Ge, Lt, Le, Eq, Ne, Like, Unlike
 
-object CompareOp:
+private[scarlet] object CompareOp:
 
   /** True when `order` is a numeric comparison. A pattern has no order. */
   def signed(op: CompareOp, order: Int): Boolean = op match
@@ -57,7 +57,7 @@ object CompareOp:
     case Like => LikeMatch.matches(value, constant)
     case Unlike => !LikeMatch.matches(value, constant)
 
-enum ColumnLiteral:
+private[scarlet] enum ColumnLiteral:
   case Int32(value: Int)
   case Int64(value: Long)
   case Float64(value: Double)
@@ -119,7 +119,7 @@ enum ColumnLiteral:
       throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
     ColumnKind.Decimal(precision, scale)
 
-final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
+private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
   literal match
     case ColumnLiteral.Utf8(value) =>
       require(value != null, "a string literal must not be null")

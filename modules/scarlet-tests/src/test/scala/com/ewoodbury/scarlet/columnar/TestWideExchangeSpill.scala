@@ -298,7 +298,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         spillEnabled = false,
         spillBudgetBytes = 1L,
         spillDirectory = dir.toString,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
       ),
     )
     WideExchange.resetForTest()
@@ -311,7 +311,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         right.fields,
         0,
         0,
-        math.max(off.defaultShufflePartitions, 1),
+        math.max(off.defaultPartitions, 1),
         off,
       )
       WideExchange.filesWrittenForTest shouldBe 0L
@@ -323,7 +323,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         right.fields,
         0,
         0,
-        math.max(off.defaultShufflePartitions, 1),
+        math.max(off.defaultPartitions, 1),
         off.copy(spillEnabled = true),
       )
       WideExchange.filesWrittenForTest should be > 0L
@@ -354,7 +354,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         right.fields,
         0,
         0,
-        math.max(EngineConfig.get.defaultShufflePartitions, 1),
+        math.max(EngineConfig.get.defaultPartitions, 1),
         EngineConfig.get,
       )
       val written = WideExchange.filesWrittenForTest
@@ -434,7 +434,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
         spillEnabled = enabled,
         spillBudgetBytes = budget,
         spillDirectory = dir.toString,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
       ),
     )
     WideExchange.resetForTest()

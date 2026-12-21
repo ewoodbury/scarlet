@@ -26,7 +26,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         columnarExecution = true,
         columnarBatchSize = 1,
         threadPoolSize = 2,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
         spillEnabled = false,
       ),
     )

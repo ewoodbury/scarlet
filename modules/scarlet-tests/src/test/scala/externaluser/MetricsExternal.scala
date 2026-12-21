@@ -24,7 +24,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     columnarExecution = true,
     columnarBatchSize = 64,
     threadPoolSize = 2,
-    defaultShufflePartitions = 2,
+    defaultPartitions = 2,
     spillEnabled = false,
   )
 
@@ -189,7 +189,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(
       base.copy(
         columnarBatchSize = 4,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
         spillEnabled = true,
         spillBudgetBytes = 1L,
         spillDirectory = spillDir.toString,

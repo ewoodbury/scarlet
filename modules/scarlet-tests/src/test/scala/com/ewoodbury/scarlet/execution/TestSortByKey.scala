@@ -41,7 +41,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
     info.distribution shouldBe Distribution.Range(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
@@ -83,7 +83,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
     info.distribution shouldBe Distribution.Range(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
@@ -202,7 +202,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val op = sortOps match
       case Vector(one) => one
       case other => fail(s"expected one sort stage, got ${other.length}")
-    val shufflePartitions = EngineConfig.get.defaultShufflePartitions
+    val shufflePartitions = EngineConfig.get.defaultPartitions
     op.meta.numPartitions shouldBe shufflePartitions
     op.meta.ordering shouldBe ordering
     graph.stages(graph.finalStageId).outputPartitioning shouldBe Some(

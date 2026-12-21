@@ -23,7 +23,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         columnarExecution = true,
         columnarBatchSize = 32,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = false,
       ),
     )

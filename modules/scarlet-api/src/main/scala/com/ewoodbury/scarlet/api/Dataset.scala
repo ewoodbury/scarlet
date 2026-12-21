@@ -255,7 +255,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Applies a function to each partition as an iterator-in/iterator-out
    * transformation. Returns a new Dataset representing the result. Does not trigger computation.
    */
-  def mapPartitions[B](f: Iterator[A] => Iterator[B]): Dataset[B] =
+  private[scarlet] def mapPartitions[B](f: Iterator[A] => Iterator[B]): Dataset[B] =
     Dataset(Plan.MapPartitionsOp(this.plan, f))
 
   /**
@@ -310,21 +310,23 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Rebalances data across exactly `numPartitions` partitions (shuffle-based).
    * Returns a new Dataset. Does not trigger computation.
    */
-  def repartition(numPartitions: Int): Dataset[A] =
+  private[scarlet] def repartition(numPartitions: Int): Dataset[A] =
     Dataset(Plan.RepartitionOp(this.plan, numPartitions))
 
   /**
    * Transformation: Coalesces data into `numPartitions` partitions. Currently implemented via a
    * shuffle for simplicity. Returns a new Dataset. Does not trigger computation.
    */
-  def coalesce(numPartitions: Int): Dataset[A] =
+  private[scarlet] def coalesce(numPartitions: Int): Dataset[A] =
     Dataset(Plan.CoalesceOp(this.plan, numPartitions))
 
   /**
    * Transformation: Explicitly partitions a key-value dataset by key using the runtime's
    * configured partitioner into `numPartitions` partitions.
    */
-  def partitionBy[K, V](numPartitions: Int)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+  private[scarlet] def partitionBy[K, V](numPartitions: Int)(using
+      ev: A =:= (K, V),
+  ): Dataset[(K, V)] =
     Dataset(Plan.PartitionByOp(DatasetErasure.kvPlan(plan), numPartitions))
 
   // --- Key-Value Transformations ---
@@ -333,21 +335,21 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Extracts the keys from the elements in the collection. Returns a new Dataset
    * representing the keys. Does not trigger computation.
    */
-  def keys[K, V](using ev: A =:= (K, V)): Dataset[K] =
+  private[scarlet] def keys[K, V](using ev: A =:= (K, V)): Dataset[K] =
     Dataset(TypedKeyValue.keys(DatasetErasure.kvPlan(plan)))
 
   /**
    * Transformation: Extracts the values from the elements in the collection. Returns a new Dataset
    * representing the values. Does not trigger computation.
    */
-  def values[K, V](using ev: A =:= (K, V)): Dataset[V] =
+  private[scarlet] def values[K, V](using ev: A =:= (K, V)): Dataset[V] =
     Dataset(TypedKeyValue.values(DatasetErasure.kvPlan(plan)))
 
   /**
    * Transformation: Applies a function to the values of the elements in the collection. Returns a
    * new Dataset representing the result of the map. Does not trigger computation.
    */
-  def mapValues[K, V, B](f: V => B)(using ev: A =:= (K, V)): Dataset[(K, B)] =
+  private[scarlet] def mapValues[K, V, B](f: V => B)(using ev: A =:= (K, V)): Dataset[(K, B)] =
     Dataset(TypedKeyValue.mapValues(DatasetErasure.kvPlan(plan), f))
 
   /**
@@ -364,14 +366,16 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Filters the elements of the collection by the keys. Returns a new Dataset
    * representing the filtered result. Does not trigger computation.
    */
-  def filterKeys[K, V](p: K => Boolean)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+  private[scarlet] def filterKeys[K, V](p: K => Boolean)(using ev: A =:= (K, V)): Dataset[(K, V)] =
     Dataset(TypedKeyValue.filterSlot(DatasetErasure.kvPlan(plan), ColumnPick.Key, p))
 
   /**
    * Transformation: Filters the elements of the collection by the values. Returns a new Dataset
    * representing the filtered result. Does not trigger computation.
    */
-  def filterValues[K, V](p: V => Boolean)(using ev: A =:= (K, V)): Dataset[(K, V)] =
+  private[scarlet] def filterValues[K, V](
+      p: V => Boolean,
+  )(using ev: A =:= (K, V)): Dataset[(K, V)] =
     Dataset(
       TypedKeyValue.filterSlot(DatasetErasure.kvPlan(plan), ColumnPick.Value, p),
     )
@@ -418,7 +422,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Applies a function to the values of the elements in the collection. Returns a
    * new Dataset representing the result of the flatMap. Does not trigger computation.
    */
-  def flatMapValues[K, V, B](f: V => IterableOnce[B])(using
+  private[scarlet] def flatMapValues[K, V, B](f: V => IterableOnce[B])(using
       ev: A =:= (K, V),
   ): Dataset[(K, B)] =
     Dataset(Plan.FlatMapValuesOp(DatasetErasure.kvPlan(plan), f))
@@ -430,7 +434,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * does not form a group. Returns a new Dataset representing the grouped data. Does not trigger
    * computation.
    */
-  def groupByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Iterable[V])] =
+  private[scarlet] def groupByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Iterable[V])] =
     Dataset(TypedAggregate.group(DatasetErasure.kvPlan(plan)))
 
   /**
@@ -439,7 +443,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * pair per distinct key. The count is an `Int` and wraps on overflow, the same two's-complement
    * wrap `HashReduce` uses. Does not trigger computation.
    */
-  def countByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Int)] =
+  private[scarlet] def countByKey[K, V](using ev: A =:= (K, V)): Dataset[(K, Int)] =
     Dataset(TypedAggregate.count(DatasetErasure.kvPlan(plan)))
 
   /**
@@ -523,7 +527,9 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * partition before the shuffle and again after; applying `op` in a different grouping must not
    * change the result. A null key is dropped and is not reduced.
    */
-  def reduceByKey[K, V](using ev: A =:= (K, V))(op: (V, V) => V): Dataset[(K, V)] =
+  def reduceByKey[K, V](using
+      ev: A =:= (K, V),
+  )(op: (V, V) => V): Dataset[(K, V)] =
     Dataset(TypedAggregate.reduce(DatasetErasure.kvPlan(plan), op))
 
 end Dataset

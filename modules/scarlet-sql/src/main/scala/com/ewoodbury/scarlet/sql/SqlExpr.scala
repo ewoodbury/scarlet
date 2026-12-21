@@ -32,6 +32,7 @@ private object SqlExpr:
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
+      case parameter: JdbcParameter => SqlParams.project(parameter, frame)
       case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
       case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
@@ -240,6 +241,13 @@ private object SqlExpr:
           case ColumnKind.Float32 => Some(ColumnLiteral.Float32(value.getValue.toFloat))
           case ColumnKind.Decimal(_, _) => Some(fractional(value, negative = false))
           case _ => None
+      case parameter: JdbcParameter =>
+        val bound = SqlParams.get(parameter)
+        if bound == SqlParam.Null then None
+        else
+          SqlParams.toLiteral(bound, kind) match
+            case Some(literal) => Some(literal)
+            case None => throw ScarletFailure.user(s"parameter is not a $kind")
       case value: StringValue =>
         kind match
           case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(value.getValue))

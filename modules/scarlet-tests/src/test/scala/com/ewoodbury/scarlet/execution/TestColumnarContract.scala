@@ -407,19 +407,19 @@ class TestColumnarContract
       AcceptedCase(
         "keys of int groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(pairSource)),
-        narrowInfo(EngineConfig.get.defaultShufflePartitions, layout),
+        narrowInfo(EngineConfig.get.defaultPartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       acceptedLong(
         "keys of long groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(longPairSource)),
-        narrowInfo(EngineConfig.get.defaultShufflePartitions, layout),
+        narrowInfo(EngineConfig.get.defaultPartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
         "keys of string groupByKey",
         TypedKeyValue.keys(TypedAggregate.group(stringKeySource)),
-        narrowInfo(EngineConfig.get.defaultShufflePartitions, stringLayout),
+        narrowInfo(EngineConfig.get.defaultPartitions, stringLayout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
@@ -766,7 +766,7 @@ class TestColumnarContract
         "distinct ints",
         TypedDistinct.plan[Int](intSource),
         PartitioningInfo(
-          Distribution.Hash(EngineConfig.get.defaultShufflePartitions, List(0)),
+          Distribution.Hash(EngineConfig.get.defaultPartitions, List(0)),
           OrderingTag.Unsorted,
           layout,
         ),

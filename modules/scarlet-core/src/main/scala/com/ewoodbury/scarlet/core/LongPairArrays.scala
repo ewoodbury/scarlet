@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  * published column copies them, so the partition stays readable for a later action. A folded
  * `reduceByKey` may read the arrays for that call and still writes its own output.
  */
-final class LongPairArrays private (
+private[scarlet] final class LongPairArrays private (
     private[scarlet] val keys: Array[Long],
     private[scarlet] val values: Array[Long],
 ) extends Iterable[(Long, Long)]:
@@ -18,7 +18,7 @@ final class LongPairArrays private (
   override def iterator: Iterator[(Long, Long)] =
     Iterator.tabulate(keys.length)(row => (keys(row), values(row)))
 
-object LongPairArrays:
+private[scarlet] object LongPairArrays:
 
   /**
    * Wording for a key/value length mismatch. [[requireSameLength]] is the check.

@@ -176,7 +176,7 @@ class TestShuffleWriteReason extends AnyFlatSpec with Matchers {
     // A plan where both a partitionBy and a sortBy stage consume the same upstream (via union of
     // separate branches); each branch builds its own upstream stage, but the reason function must
     // still be order-independent if a stage ever feeds both.
-    EngineConfig.set(EngineConfig(defaultShufflePartitions = 4))
+    EngineConfig.set(EngineConfig(defaultPartitions = 4))
     try {
       val source: Plan[Int] = Plan.Source(Seq(Partition(Seq(1, 2, 3))))
       val kv = Plan.MapOp(source, (x: Int) => (x % 3, x))

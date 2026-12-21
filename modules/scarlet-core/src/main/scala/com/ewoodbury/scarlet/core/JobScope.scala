@@ -11,7 +11,7 @@ package com.ewoodbury.scarlet.core
     "org.wartremover.warts.Equals",
   ),
 )
-object JobScope:
+private[scarlet] object JobScope:
   private val currentJob: ThreadLocal[java.lang.Long] = new ThreadLocal[java.lang.Long]()
 
   def current: Option[Long] =

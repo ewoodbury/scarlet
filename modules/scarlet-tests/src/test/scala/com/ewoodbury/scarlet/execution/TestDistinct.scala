@@ -168,12 +168,12 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       DistinctWideOp(
         SimpleWideOpMeta(
           kind = WideOpKind.Distinct,
-          numPartitions = EngineConfig.get.defaultShufflePartitions,
+          numPartitions = EngineConfig.get.defaultPartitions,
         ),
       ),
     )
     shuffle.outputPartitioning.map(_.distribution) shouldBe Some(
-      Distribution.Unknown(EngineConfig.get.defaultShufflePartitions),
+      Distribution.Unknown(EngineConfig.get.defaultPartitions),
     )
 
     val pairs = Dataset.ofIntPairs(Array(1, 2, 1, 2), Array(10, 20, 10, 20), 2)

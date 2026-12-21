@@ -5,7 +5,7 @@ package com.ewoodbury.scarlet.core
  *
  * None of these is a wide SQL sort. The kind is unset for a sort over columns.
  */
-enum SortKind:
+private[scarlet] enum SortKind:
 
   case IntKey
   case IntValueDesc

@@ -7,9 +7,9 @@ package com.ewoodbury.scarlet.core
  * empty. The other four are typed pair joins. The row scheduler reads the place and the two
  * sources. An outer row join still ignores the hint.
  */
-enum JoinPlace:
+private[scarlet] enum JoinPlace:
   case Wide, Inner, Left, Right, Full
 
 /** Strategy hint on a typed pair join. A wide join leaves this empty. */
-enum JoinHint:
+private[scarlet] enum JoinHint:
   case ShuffleHash, SortMerge, Broadcast

@@ -35,7 +35,7 @@ class TestStringDistinct
         columnarExecution = true,
         columnarBatchSize = 2,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -210,7 +210,7 @@ class TestStringDistinct
   private def withWidth(width: Int)(body: => Unit): Unit =
     val saved = EngineConfig.get
     try
-      EngineConfig.set(saved.copy(defaultShufflePartitions = width))
+      EngineConfig.set(saved.copy(defaultPartitions = width))
       ScarletRuntime.get.shuffle.clear()
       body
     finally

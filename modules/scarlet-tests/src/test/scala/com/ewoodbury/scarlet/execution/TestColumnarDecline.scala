@@ -33,7 +33,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 1,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
         spillEnabled = false,
       ),
     )

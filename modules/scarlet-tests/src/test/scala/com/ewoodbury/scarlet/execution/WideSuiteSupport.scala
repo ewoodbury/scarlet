@@ -29,7 +29,7 @@ trait WideSuiteSupport extends ConfLifecycle with Matchers:
         columnarExecution = true,
         columnarBatchSize = wideBatchSize,
         threadPoolSize = 2,
-        defaultShufflePartitions = widePartitions,
+        defaultPartitions = widePartitions,
         spillEnabled = false,
       ),
     )

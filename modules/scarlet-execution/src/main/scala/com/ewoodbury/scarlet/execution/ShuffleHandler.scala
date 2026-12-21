@@ -28,7 +28,7 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
       stageInfo: StageBuilder.StageInfo,
       results: Seq[Partition[?]],
   ): ShuffleId =
-    handleKeyedOutput(stageInfo, results, query.conf.defaultShufflePartitions)
+    handleKeyedOutput(stageInfo, results, query.conf.defaultPartitions)
 
   /**
    * Writes key-value results to the shuffle service, hash-partitioned by key into `numPartitions`
@@ -193,7 +193,7 @@ private[scarlet] final class ShuffleHandler(query: QueryContext):
     val maxSample = query.conf.sortMaxSample
     if (keys.isEmpty) Seq.empty
     else {
-      val step = math.max(1, keys.size / math.max(1, query.conf.defaultShufflePartitions))
+      val step = math.max(1, keys.size / math.max(1, query.conf.defaultPartitions))
       val raw = keys.grouped(step).flatMap(_.take(perPart)).toSeq
       if (raw.size <= maxSample) raw else raw.take(maxSample)
     }

@@ -391,7 +391,9 @@ class TestSelection extends AnyFlatSpec with Matchers:
 
     firstCalls.get() shouldBe 69
     secondCalls.get() shouldBe 35
-    NullableCodec.decodeNullableIntPairs(selected) shouldBe NullableCodec.decodeNullableIntPairs(kernel)
+    NullableCodec.decodeNullableIntPairs(selected) shouldBe NullableCodec.decodeNullableIntPairs(
+      kernel,
+    )
     val decoded = NullableCodec.decodeNullableIntPairs(selected)
     decoded should contain((Some(64), None))
     decoded should contain((Some(66), None))

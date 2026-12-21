@@ -41,7 +41,7 @@ class TestLongReduceScale
         columnarExecution = true,
         columnarBatchSize = batchSize,
         threadPoolSize = 4,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
         spillBudgetBytes = 64L * 1024L * 1024L,
       ),
@@ -152,7 +152,7 @@ class TestLongReduceScale
     val values = Array.fill(rows)(1L)
     val steps = List(Selection.Step.Int64(0, keepAll), Selection.Step.Int64(1, keepValue))
     EngineConfig.set(
-      EngineConfig.get.copy(defaultShufflePartitions = parts, spillBudgetBytes = 1L << 30),
+      EngineConfig.get.copy(defaultPartitions = parts, spillBudgetBytes = 1L << 30),
     )
     ScarletRuntime.get.shuffle.clear()
     DirectLongReduce.resetPeakForTest()
@@ -269,7 +269,7 @@ class TestLongReduceScale
       values: Array[Long],
       parts: Int,
   ): List[(Long, Long)] =
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     Dataset
       .ofLongPairs(keys, values, parts)
@@ -280,7 +280,7 @@ class TestLongReduceScale
       .toList
 
   private def reduceAll(keys: Array[Long], values: Array[Long], parts: Int): List[(Long, Long)] =
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     Dataset
       .ofLongPairs(keys, values, parts)

@@ -25,7 +25,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = false,
       ),
     )
@@ -55,7 +55,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   it should "fold locally when the pairs are already hashed" in {
     val saved = EngineConfig.get
     try
-      EngineConfig.set(saved.copy(columnarExecution = false, defaultShufflePartitions = 2))
+      EngineConfig.set(saved.copy(columnarExecution = false, defaultPartitions = 2))
       ScarletRuntime.get.shuffle.clear()
       val hashed = pairs().partitionBy(2)
       hashed.minByKey.collect().toMap shouldBe Map(1 -> 3, 2 -> -4, 3 -> 0)

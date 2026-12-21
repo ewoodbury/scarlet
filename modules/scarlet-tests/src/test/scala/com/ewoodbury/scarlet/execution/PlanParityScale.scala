@@ -25,7 +25,7 @@ object PlanParityScale:
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = ShufflePartitions,
+        defaultPartitions = ShufflePartitions,
         spillEnabled = false,
       ),
     )

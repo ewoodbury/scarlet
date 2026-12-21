@@ -30,7 +30,7 @@ class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = PlanParityChecksums.ShufflePartitions,
+        defaultPartitions = PlanParityChecksums.ShufflePartitions,
         spillEnabled = false,
       ),
     )

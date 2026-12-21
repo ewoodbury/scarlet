@@ -33,7 +33,7 @@ class TestCrossEnginePlans
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 4,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
       ),
     )

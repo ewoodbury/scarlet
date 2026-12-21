@@ -566,7 +566,7 @@ trait ColumnarContractFixture extends Matchers:
   protected def rangeSortedInfo(layout: Layout): PartitioningInfo =
     PartitioningInfo(
       Distribution
-        .Range(EngineConfig.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
+        .Range(EngineConfig.get.defaultPartitions, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true)),
       layout,
     )
@@ -574,7 +574,7 @@ trait ColumnarContractFixture extends Matchers:
   protected def hashedInfo(layout: Layout): PartitioningInfo =
     PartitioningInfo(
       Distribution
-        .Hash(EngineConfig.get.defaultShufflePartitions, PartitioningInfo.RowKeyOrdinals),
+        .Hash(EngineConfig.get.defaultPartitions, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Unsorted,
       layout,
     )

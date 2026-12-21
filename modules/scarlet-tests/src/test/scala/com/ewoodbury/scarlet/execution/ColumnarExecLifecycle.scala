@@ -27,7 +27,7 @@ trait ColumnarExecLifecycle extends ConfLifecycle:
         columnarExecution = true,
         columnarBatchSize = testBatchSize,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = testSpillEnabled,
       ),
     )

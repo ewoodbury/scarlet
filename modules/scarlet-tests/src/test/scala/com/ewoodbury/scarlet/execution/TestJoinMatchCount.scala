@@ -28,7 +28,7 @@ class TestJoinMatchCount
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         threadPoolSize = 2,
         spillEnabled = false,
       ),

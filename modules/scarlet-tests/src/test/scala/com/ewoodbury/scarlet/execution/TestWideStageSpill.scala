@@ -189,7 +189,7 @@ class TestWideStageSpill
         columnarExecution = false,
         columnarBatchSize = batchSize,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = enabled,
         spillBudgetBytes = budget,
         spillDirectory = dir.toString,

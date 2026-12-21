@@ -124,7 +124,7 @@ class TestStringKeySort
   }
 
   it should "keep one sorted partition when the shuffle width is one" in {
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 1))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 1))
     val parts = sortedParts(mixed.sortByStringKey.plan)
 
     parts.map(_.length) shouldBe Vector(inputRows.length)
@@ -136,7 +136,7 @@ class TestStringKeySort
   }
 
   it should "balance a prime partition count" in {
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 5))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 5))
     val source = Dataset(
       Plan.Source(Seq(Partition(primeRows.take(6)), Partition(primeRows.drop(6)))),
     )
@@ -278,7 +278,7 @@ class TestStringKeySort
         keys shouldBe empty
       case other => fail(s"expected a typed string sort, got $other")
     info.distribution shouldBe Distribution.Range(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))

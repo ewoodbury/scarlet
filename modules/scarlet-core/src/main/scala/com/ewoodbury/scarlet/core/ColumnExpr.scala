@@ -47,7 +47,7 @@ package com.ewoodbury.scarlet.core
  * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
  * when the input is null, false when it is present.
  */
-enum ColumnExpr:
+private[scarlet] enum ColumnExpr:
   case Add(left: Int, right: Int)
   case Sub(left: Int, right: Int)
   case Mul(left: Int, right: Int)
@@ -102,7 +102,7 @@ enum ColumnExpr:
    */
   case IsTrue(input: Int)
 
-object ColumnExpr:
+private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
   def mapOperands(expr: ColumnExpr, at: Int => Int): ColumnExpr = expr match

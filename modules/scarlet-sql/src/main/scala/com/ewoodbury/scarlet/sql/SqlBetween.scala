@@ -104,6 +104,7 @@ private[sql] object SqlBetween:
   private def literalNull(expr: Expression): Boolean =
     expr != null && (SqlConvert.unwrap(expr) match
       case _: NullValue => true
+      case param: JdbcParameter if SqlParams.isNull(param) => true
       case _ => false)
 
   /**
@@ -298,6 +299,7 @@ private[sql] object SqlBetween:
         val inner = signed.getExpression
         if inner == null then None
         else signedNumber(signed.getSign, inner, column)
+      case param: JdbcParameter => parameterKind(param, column)
       case value: StringValue => stringKind(value, column)
       case cast: CastExpression if cast.isTime => Some(Kind.Time)
       case cast: CastExpression if cast.isDate || cast.isTimeStamp => Some(Kind.Date)
@@ -311,6 +313,14 @@ private[sql] object SqlBetween:
       case ('-', _: LongValue, _) => Some(Kind.Number)
       case ('+' | '-', _: LongValue, ColumnKind.Float32) => Some(Kind.Number)
       case ('+' | '-', _: DoubleValue, ColumnKind.Float32) => Some(Kind.Number)
+      case _ => None
+
+  private def parameterKind(param: JdbcParameter, column: ColumnKind): Option[Kind] =
+    SqlParams.betweenKind(SqlParams.get(param), column) match
+      case Some("number") => Some(Kind.Number)
+      case Some("text") => Some(Kind.Text)
+      case Some("date") => Some(Kind.Date)
+      case Some("time") => Some(Kind.Time)
       case _ => None
 
   private def stringKind(value: StringValue, column: ColumnKind): Option[Kind] =

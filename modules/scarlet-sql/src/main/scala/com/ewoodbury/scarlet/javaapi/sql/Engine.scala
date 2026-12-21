@@ -23,6 +23,14 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   def sql(sql: String, tables: java.util.Map[String, Table]): QueryResult =
     Sql.run(engine, sql, tables)
 
+  /** Like [[sql]], binding each `?` from `params`. */
+  def sql(
+      sql: String,
+      tables: java.util.Map[String, Table],
+      params: java.util.List[?],
+  ): QueryResult =
+    Sql.run(engine, sql, tables, params)
+
   /** Like [[sql]] with per-query `options`. */
   def sql(
       sql: String,
@@ -34,6 +42,14 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
   /** The stable description of what `sql` will run. Executes nothing. */
   def explain(sql: String, tables: java.util.Map[String, Table]): String =
     Sql.explain(engine, sql, tables)
+
+  /** Like [[explain]], with `params` bound. The description shows the bound values. */
+  def explain(
+      sql: String,
+      tables: java.util.Map[String, Table],
+      params: java.util.List[?],
+  ): String =
+    Sql.explain(engine, sql, tables, params)
 
   /** Shuts this engine down. Idempotent. */
   override def close(): Unit =

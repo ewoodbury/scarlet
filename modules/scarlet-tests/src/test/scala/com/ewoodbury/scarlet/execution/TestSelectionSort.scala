@@ -181,7 +181,7 @@ class TestSelectionSort extends SelectionSortSupport:
     shape(sorted) shouldBe stackShape
     collect(sorted) shouldBe empty
     collect(sorted) shouldBe row(sorted.collect().toSeq)
-    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultPartitions
     parts.foreach { batch =>
       batch.length shouldBe 0
       batch.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int32)
@@ -198,7 +198,7 @@ class TestSelectionSort extends SelectionSortSupport:
 
     shape(sorted) shouldBe stackShape
     collect(sorted) shouldBe empty
-    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.length shouldBe 0)
   }
 

@@ -11,7 +11,8 @@ import scala.reflect.ClassTag
  * the value slot is zero, false, or `""`, and readers must not treat it as a value. Project drops,
  * reorders, or renames columns and does not compute. It shares the column buffers.
  */
-final class WideColumns private (private val buffers: Vector[WideColumn]) extends Iterable[Row]:
+private[scarlet] final class WideColumns private (private val buffers: Vector[WideColumn])
+    extends Iterable[Row]:
   val fields: Vector[ColumnField] = buffers.map(_.field)
   val length: Int = buffers.headOption.map(_.length).getOrElse(0)
 
@@ -61,7 +62,7 @@ final class WideColumns private (private val buffers: Vector[WideColumn]) extend
         throw new IllegalArgumentException(s"column $ordinal outside width ${buffers.size}"),
       )
 
-object WideColumns:
+private[scarlet] object WideColumns:
 
   private[scarlet] def apply(inputs: Vector[WideInput]): WideColumns =
     require(inputs.nonEmpty, "a wide row needs at least one column")

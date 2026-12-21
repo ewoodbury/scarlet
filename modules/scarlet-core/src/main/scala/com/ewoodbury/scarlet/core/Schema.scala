@@ -8,11 +8,11 @@ package com.ewoodbury.scarlet.core
  * has the same name and the same [[ColumnKind]], including decimal precision and scale. Agreement
  * is not a coercion. A caller that declines on disagreement uses [[Schema.same]].
  */
-final case class Schema(fields: Vector[ColumnField]):
+private[scarlet] final case class Schema(fields: Vector[ColumnField]):
 
   def width: Int = fields.size
 
-object Schema:
+private[scarlet] object Schema:
 
   val empty: Schema = Schema(Vector.empty)
 

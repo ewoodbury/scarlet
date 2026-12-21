@@ -26,7 +26,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 3,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         threadPoolSize = 2,
         spillEnabled = false,
       ),
@@ -92,7 +92,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = 8192,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         threadPoolSize = 4,
         spillEnabled = false,
       ),

@@ -40,7 +40,7 @@ class TestCountKeyScale
         columnarExecution = true,
         columnarBatchSize = batchSize,
         threadPoolSize = 4,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
         spillBudgetBytes = budget,
       ),
@@ -236,7 +236,7 @@ class TestCountKeyScale
     }
 
   private def countAll(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
     Dataset
@@ -248,7 +248,7 @@ class TestCountKeyScale
       .toList
 
   private def countAction(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = parts))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
     Dataset
