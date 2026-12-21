@@ -441,9 +441,8 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     }
   }
 
-  // Known divergence: Scarlet drops a null outer key on NOT EXISTS (lid 5 below), while standard
-  // SQL and DuckDB keep it. The pinned case records current behavior; the filtered case checks the
-  // oracle where the null-key row is excluded.
+  // Standard SQL keeps a null outer key on NOT EXISTS: the correlated equality is unknown, so
+  // the subquery is empty and NOT EXISTS is true. DuckDB agrees for the oracle kinds.
   "correlated exists and not exists" should "match each key kind and keep unmatched rows once" in {
     fixtures.foreach { f =>
       checked(
@@ -457,8 +456,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
         "select l.lid from l where not exists (select 1 from r where r.k = l.k) " +
           "order by l.lid",
         f.tables,
-        List(Vector(Cell.Int32(3)), Vector(Cell.Int32(4))),
-        oracle = false,
+        List(Vector(Cell.Int32(3)), Vector(Cell.Int32(4)), Vector(Cell.Int32(5))),
       )
       checked(
         f,
