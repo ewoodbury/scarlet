@@ -24,9 +24,10 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
    * Row actions on a result use this engine.
    */
   def prepare(sql: String): PreparedQuery =
+    val bound = ScarletEngine.Access.engine(engine)
     new PreparedQuery(
-      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(engine.engine, sql),
-      Some(engine.engine),
+      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(bound, sql),
+      Some(bound),
     )
 
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
