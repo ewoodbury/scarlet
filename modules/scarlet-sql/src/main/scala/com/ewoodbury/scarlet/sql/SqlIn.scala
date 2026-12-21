@@ -66,15 +66,9 @@ private[sql] object SqlIn:
       compared.bind(ColumnExpr.Or(acc, flag))
     }
     if hadNull then
-      val (withUnknown, unknown) = unknownBool(folded)
+      val (withUnknown, unknown) = SqlParams.unknownBool(folded)
       withUnknown.bind(ColumnExpr.Or(acc, unknown))
     else (folded, acc)
-
-  /** A constant unknown bool: a false case condition with no else arm. */
-  private def unknownBool(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    val (withTrue, yes) = withFalse.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-    withTrue.bind(ColumnExpr.Case(no, Some(yes), None))
 
   private[sql] def predicate(in: InExpression, frame: SqlConvert.Frame): SqlConvert.Frame =
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
@@ -121,7 +115,7 @@ private[sql] object SqlIn:
   ): SqlConvert.Frame =
     val pairs = list.asScala.toVector.map(item => pairOf(item, keys.size))
     val poisoned = pairs.exists(pair => pair.exists(literalNull))
-    if isNot && poisoned then nothing(frame)
+    if isNot && poisoned then SqlParams.nothing(frame)
     else
       val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
       val (built, flag) = pairs.foldLeft((seeded, seed)) { case ((current, acc), pair) =>
@@ -161,19 +155,13 @@ private[sql] object SqlIn:
       key: Int,
       expr: Expression,
   ): (SqlConvert.Frame, Int) =
-    if literalNull(expr) then unknownBool(frame)
+    if literalNull(expr) then SqlParams.unknownBool(frame)
     else
       val (placed, ordinal) = SqlExpr.side(expr, frame)
       placed.bind(ColumnExpr.Compare(CompareOp.Eq, key, ordinal))
 
   private def literalNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: net.sf.jsqlparser.expression.NullValue => true
-      case _ => false
-
-  private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
-    val (built, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    SqlString.isNull(expr) || SqlParams.isNull(expr)
 
   private def onePredicate(
       in: InExpression,
@@ -289,67 +277,42 @@ private[sql] object SqlIn:
     case many => membership(many, kind)
 
   private def membership(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral =
+    def cast[A](expected: String)(read: PartialFunction[ColumnLiteral, A]): Vector[A] =
+      values.map(literal =>
+        read.applyOrElse(
+          literal,
+          (other: ColumnLiteral) => throw ScarletFailure.user(s"$other is not $expected"),
+        ),
+      )
     kind match
-      case ColumnKind.Int32 => ColumnLiteral.Int32s(values.map(int32Of))
-      case ColumnKind.Int64 => ColumnLiteral.Int64s(values.map(int64Of))
-      case ColumnKind.Float64 => ColumnLiteral.Float64s(values.map(doubleOf))
-      case ColumnKind.Float32 => ColumnLiteral.Float32s(values.map(float32Of))
-      case ColumnKind.Bool => ColumnLiteral.Bools(values.map(boolOf))
-      case ColumnKind.Utf8 => ColumnLiteral.Utf8s(values.map(textOf))
+      case ColumnKind.Int32 =>
+        ColumnLiteral.Int32s(cast("an int") { case ColumnLiteral.Int32(value) => value })
+      case ColumnKind.Int64 =>
+        ColumnLiteral.Int64s(cast("a long") { case ColumnLiteral.Int64(value) => value })
+      case ColumnKind.Float64 =>
+        ColumnLiteral.Float64s(cast("a double") { case ColumnLiteral.Float64(value) => value })
+      case ColumnKind.Float32 =>
+        ColumnLiteral.Float32s(cast("a float32") { case ColumnLiteral.Float32(value) => value })
+      case ColumnKind.Bool =>
+        ColumnLiteral.Bools(cast("a bool") { case ColumnLiteral.Bool(value) => value })
+      case ColumnKind.Utf8 =>
+        ColumnLiteral.Utf8s(cast("a string") { case ColumnLiteral.Utf8(value) => value })
       case ColumnKind.Decimal(precision, scale) =>
-        ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
-      case ColumnKind.Date => ColumnLiteral.Dates(values.map(dateOf))
-      case ColumnKind.Timestamp => ColumnLiteral.Timestamps(values.map(timestampOf))
-      case ColumnKind.Time => ColumnLiteral.Times(values.map(timeOf))
-      case ColumnKind.Binary => ColumnLiteral.Binaries(values.map(binaryOf))
+        ColumnLiteral.Decimals(
+          precision,
+          scale,
+          cast("a decimal") { case ColumnLiteral.Decimal(_, _, value) => value },
+        )
+      case ColumnKind.Date =>
+        ColumnLiteral.Dates(cast("a date") { case ColumnLiteral.Date(value) => value })
+      case ColumnKind.Timestamp =>
+        ColumnLiteral.Timestamps(cast("a timestamp") { case ColumnLiteral.Timestamp(value) =>
+          value
+        })
+      case ColumnKind.Time =>
+        ColumnLiteral.Times(cast("a time") { case ColumnLiteral.Time(value) => value })
+      case ColumnKind.Binary =>
+        ColumnLiteral.Binaries(cast("a binary") { case ColumnLiteral.Binary(value) => value })
       case ColumnKind.Uuid =>
-        val pairs = values.map(uuidOf)
+        val pairs = cast("a uuid") { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
         ColumnLiteral.Uuids(pairs.map(_._1), pairs.map(_._2))
-
-  private def int32Of(literal: ColumnLiteral): Int = literal match
-    case ColumnLiteral.Int32(value) => value
-    case other => throw ScarletFailure.user(s"$other is not an int")
-
-  private def int64Of(literal: ColumnLiteral): Long = literal match
-    case ColumnLiteral.Int64(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a long")
-
-  private def doubleOf(literal: ColumnLiteral): Double = literal match
-    case ColumnLiteral.Float64(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a double")
-
-  private def float32Of(literal: ColumnLiteral): Float = literal match
-    case ColumnLiteral.Float32(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a float32")
-
-  private def boolOf(literal: ColumnLiteral): Boolean = literal match
-    case ColumnLiteral.Bool(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a bool")
-
-  private def textOf(literal: ColumnLiteral): String = literal match
-    case ColumnLiteral.Utf8(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a string")
-
-  private def decimalOf(literal: ColumnLiteral): Long = literal match
-    case ColumnLiteral.Decimal(_, _, value) => value
-    case other => throw ScarletFailure.user(s"$other is not a decimal")
-
-  private def dateOf(literal: ColumnLiteral): Int = literal match
-    case ColumnLiteral.Date(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a date")
-
-  private def timestampOf(literal: ColumnLiteral): Long = literal match
-    case ColumnLiteral.Timestamp(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a timestamp")
-
-  private def timeOf(literal: ColumnLiteral): Long = literal match
-    case ColumnLiteral.Time(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a time")
-
-  private def binaryOf(literal: ColumnLiteral): BinaryBytes = literal match
-    case ColumnLiteral.Binary(value) => value
-    case other => throw ScarletFailure.user(s"$other is not a binary")
-
-  private def uuidOf(literal: ColumnLiteral): (Long, Long) = literal match
-    case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb)
-    case other => throw ScarletFailure.user(s"$other is not a uuid")

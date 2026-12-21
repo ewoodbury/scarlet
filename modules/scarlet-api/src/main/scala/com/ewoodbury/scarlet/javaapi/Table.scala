@@ -186,7 +186,7 @@ object Table:
       build(1)
 
     /** Builds the table over `numPartitions` partitions. Requires at least one column. */
-    def build(numPartitions: Int): Table =
+    private[scarlet] def build(numPartitions: Int): Table =
       require(inputs.nonEmpty, "a table needs at least one column")
       new Table(Dataset.ofColumns(inputs, numPartitions), fields)
 

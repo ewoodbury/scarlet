@@ -37,12 +37,14 @@ private[sql] object SqlParams:
   private val scoped = new ThreadLocal[IndexedSeq[SqlParam]]
 
   /** Binds `params` for `body` and restores the previous list afterwards. */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def using[A](params: Seq[SqlParam])(body: => A): A =
-    val previous = scoped.get
+    val previous = Option(scoped.get)
     scoped.set(params.toIndexedSeq)
     try body
-    finally if previous == null then scoped.remove() else scoped.set(previous)
+    finally
+      previous match
+        case Some(value) => scoped.set(value)
+        case None => scoped.remove()
 
   /**
    * Refuses a count or index mismatch, then runs `body` with `params` bound. The statement is
@@ -65,9 +67,10 @@ private[sql] object SqlParams:
       throw ScarletFailure.user("a sql parameter index is repeated")
     using(params)(body)
 
-  /** True when `expr` is a placeholder or a signed placeholder bound to [[SqlParam.Null]]. */
+  /** True when `expr` is a placeholder, a signed placeholder, or a null literal. */
   def isNull(expr: net.sf.jsqlparser.expression.Expression): Boolean =
     SqlConvert.unwrap(expr) match
+      case _: net.sf.jsqlparser.expression.NullValue => true
       case param: JdbcParameter => get(param) == SqlParam.Null
       case signed: SignedExpression if signed.getSign == '-' || signed.getSign == '+' =>
         SqlConvert.unwrap(signed.getExpression) match
@@ -76,13 +79,13 @@ private[sql] object SqlParams:
       case _ => false
 
   /** The value bound at this placeholder's index. */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def get(parameter: JdbcParameter): SqlParam =
-    val bound = scoped.get
-    if bound == null then throw ScarletFailure.user("a sql parameter is not bound")
-    val index = parameter.getIndex
-    if index == null then throw ScarletFailure.user("a sql parameter needs an index")
-    val at = index.intValue
+    val bound = Option(scoped.get).getOrElse {
+      throw ScarletFailure.user("a sql parameter is not bound")
+    }
+    val at = Option(parameter.getIndex)
+      .map(_.intValue)
+      .getOrElse(throw ScarletFailure.user("a sql parameter needs an index"))
     if at < 1 || at > bound.length then
       throw ScarletFailure.user(s"parameter index $at is outside 1 to ${bound.length}")
     bound.lift(at - 1) match
@@ -94,7 +97,6 @@ private[sql] object SqlParams:
    * `param` as a literal of `kind`, or none when it is null. A value that cannot take `kind`
    * throws. An integer uses [[SqlExpr.literalFor]]. A string uses the literal binder.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def toLiteral(param: SqlParam, kind: ColumnKind): Option[ColumnLiteral] = param match
     case SqlParam.Null => None
     case SqlParam.Int(value) => Some(SqlExpr.literalFor(value, kind))
@@ -104,10 +106,12 @@ private[sql] object SqlParams:
         case ColumnKind.Bool => Some(ColumnLiteral.Bool(value))
         case other => throw ScarletFailure.user(s"a bool parameter is not a $other")
     case SqlParam.Text(text) =>
-      if text == null then throw ScarletFailure.user("a string parameter must not be null")
-      SqlExpr.typedLiteral(new StringValue(text), kind) match
-        case Some(literal) => Some(literal)
-        case None => throw ScarletFailure.user(s"parameter is not a $kind")
+      Option(text) match
+        case None => throw ScarletFailure.user("a string parameter must not be null")
+        case Some(found) =>
+          SqlExpr.typedLiteral(new StringValue(found), kind) match
+            case Some(literal) => Some(literal)
+            case None => throw ScarletFailure.user(s"parameter is not a $kind")
     case SqlParam.Bytes(value) =>
       kind match
         case ColumnKind.Binary => Some(ColumnLiteral.Binary(value))
@@ -117,23 +121,11 @@ private[sql] object SqlParams:
         case ColumnKind.Uuid => Some(ColumnLiteral.Uuid(msb, lsb))
         case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(UuidRule.format(msb, lsb)))
         case other => throw ScarletFailure.user(s"a uuid parameter is not a $other")
-    case SqlParam.Date(days) =>
-      val text =
-        DateRule.dayText(days).getOrElse(throw ScarletFailure.user(s"$days is not a date"))
-      asText(text, kind)
-    case SqlParam.Timestamp(micros) =>
-      val text =
-        DateRule
-          .microsText(micros)
-          .getOrElse(throw ScarletFailure.user(s"$micros is not a timestamp"))
-      asText(text, kind)
-    case SqlParam.Time(micros) =>
-      val text =
-        DateRule.timeText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a time"))
-      asText(text, kind)
+    case SqlParam.Date(days) => asText(dayText(days), kind)
+    case SqlParam.Timestamp(micros) => asText(timestampText(micros), kind)
+    case SqlParam.Time(micros) => asText(timeText(micros), kind)
 
   /** A placeholder with no peer column, as its own kind. A null has no kind to take. */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def project(parameter: JdbcParameter, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     get(parameter) match
       case SqlParam.Null => throw ScarletFailure.user("a null parameter needs a column")
@@ -142,28 +134,13 @@ private[sql] object SqlParams:
         frame.bind(ColumnExpr.Lit(fractionalLiteral(value)))
       case SqlParam.Bool(value) => frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(value)))
       case SqlParam.Text(text) =>
-        if text == null then throw ScarletFailure.user("a string parameter must not be null")
-        frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+        Option(text) match
+          case None => throw ScarletFailure.user("a string parameter must not be null")
+          case Some(found) => frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(found)))
       case SqlParam.Bytes(value) => frame.bind(ColumnExpr.Lit(ColumnLiteral.Binary(value)))
-      case SqlParam.Date(days) =>
-        val text =
-          DateRule.dayText(days).getOrElse(throw ScarletFailure.user(s"$days is not a date"))
-        SqlDate
-          .bindLiteral(new StringValue(text), frame)
-          .getOrElse(SqlConvert.unsupported(parameter))
-      case SqlParam.Timestamp(micros) =>
-        val text = DateRule
-          .microsText(micros)
-          .getOrElse(throw ScarletFailure.user(s"$micros is not a timestamp"))
-        SqlDate
-          .bindLiteral(new StringValue(text), frame)
-          .getOrElse(SqlConvert.unsupported(parameter))
-      case SqlParam.Time(micros) =>
-        val text =
-          DateRule.timeText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a time"))
-        SqlDate
-          .bindLiteral(new StringValue(text), frame)
-          .getOrElse(SqlConvert.unsupported(parameter))
+      case SqlParam.Date(days) => bindTemporal(dayText(days), frame, parameter)
+      case SqlParam.Timestamp(micros) => bindTemporal(timestampText(micros), frame, parameter)
+      case SqlParam.Time(micros) => bindTemporal(timeText(micros), frame, parameter)
       case SqlParam.Uuid(msb, lsb) => frame.bind(ColumnExpr.Lit(ColumnLiteral.Uuid(msb, lsb)))
 
   /**
@@ -232,23 +209,24 @@ private[sql] object SqlParams:
    * so a later compare with it is unknown.
    */
   def nullColumn(kind: ColumnKind, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val sample = kind match
-      case ColumnKind.Int32 => ColumnLiteral.Int32(0)
-      case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
-      case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)
-      case ColumnKind.Float32 => ColumnLiteral.Float32(0.0f)
-      case ColumnKind.Bool => ColumnLiteral.Bool(false)
-      case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
-      case ColumnKind.Decimal(precision, scale) => ColumnLiteral.Decimal(precision, scale, 0L)
-      case ColumnKind.Date => ColumnLiteral.Date(0)
-      case ColumnKind.Timestamp => ColumnLiteral.Timestamp(0L)
-      case ColumnKind.Time => ColumnLiteral.Time(0L)
-      case ColumnKind.Binary => ColumnLiteral.Binary(BinaryBytes.empty)
-      case ColumnKind.Uuid => ColumnLiteral.Uuid(0L, 0L)
-    val (withSample, sampleAt) = frame.bind(ColumnExpr.Lit(sample))
+    val (withSample, sampleAt) = frame.bind(ColumnExpr.Lit(sampleLiteral(kind)))
     val (withFalse, flag) = withSample.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
     val (decided, yes) = withFalse.bind(ColumnExpr.IsTrue(flag))
     decided.bind(ColumnExpr.Case(yes, Some(sampleAt), None))
+
+  def sampleLiteral(kind: ColumnKind): ColumnLiteral = kind match
+    case ColumnKind.Int32 => ColumnLiteral.Int32(0)
+    case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
+    case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)
+    case ColumnKind.Float32 => ColumnLiteral.Float32(0.0f)
+    case ColumnKind.Bool => ColumnLiteral.Bool(false)
+    case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
+    case ColumnKind.Decimal(precision, scale) => ColumnLiteral.Decimal(precision, scale, 0L)
+    case ColumnKind.Date => ColumnLiteral.Date(0)
+    case ColumnKind.Timestamp => ColumnLiteral.Timestamp(0L)
+    case ColumnKind.Time => ColumnLiteral.Time(0L)
+    case ColumnKind.Binary => ColumnLiteral.Binary(BinaryBytes.empty)
+    case ColumnKind.Uuid => ColumnLiteral.Uuid(0L, 0L)
 
   /**
    * An unknown bool. A false condition selects the missing else, so the value is null rather than
@@ -258,6 +236,11 @@ private[sql] object SqlParams:
     val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
     val (withTrue, yes) = withFalse.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
     withTrue.bind(ColumnExpr.Case(no, Some(yes), None))
+
+  /** A filter that keeps no row: a false literal compared with true. */
+  def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
+    val (built, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /** [[Kind]] of a non-null parameter that converts to `column`, for a BETWEEN bound. */
   def betweenKind(param: SqlParam, column: ColumnKind): Option[String] =
@@ -279,6 +262,24 @@ private[sql] object SqlParams:
     SqlExpr.typedLiteral(new StringValue(text), kind) match
       case Some(literal) => Some(literal)
       case None => throw ScarletFailure.user(s"parameter is not a $kind")
+
+  private def bindTemporal(
+      text: String,
+      frame: SqlConvert.Frame,
+      parameter: JdbcParameter,
+  ): (SqlConvert.Frame, Int) =
+    SqlDate
+      .bindLiteral(new StringValue(text), frame)
+      .getOrElse(SqlConvert.unsupported(parameter))
+
+  private def dayText(days: Int): String =
+    DateRule.dayText(days).getOrElse(throw ScarletFailure.user(s"$days is not a date"))
+
+  private def timestampText(micros: Long): String =
+    DateRule.microsText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a timestamp"))
+
+  private def timeText(micros: Long): String =
+    DateRule.timeText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a time"))
 
   private def fraction(value: Double, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Float64 => ColumnLiteral.Float64(value)
@@ -335,10 +336,9 @@ private[sql] object SqlParams:
     val fixed = new java.util.ArrayList[java.lang.Boolean]()
     val buffer = new java.lang.StringBuilder
     val expressions = new ExpressionDeParser():
-      @SuppressWarnings(Array("org.wartremover.warts.Null"))
       override def visit[S](parameter: JdbcParameter, context: S): java.lang.StringBuilder =
-        val index = parameter.getIndex
-        if index == null then throw ScarletFailure.user("a sql parameter needs an index")
+        val index = Option(parameter.getIndex)
+          .getOrElse(throw ScarletFailure.user("a sql parameter needs an index"))
         val _ = found.add(index)
         val _ = fixed.add(java.lang.Boolean.valueOf(parameter.isUseFixedIndex))
         super.visit(parameter, context)

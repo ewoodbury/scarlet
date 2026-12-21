@@ -207,7 +207,10 @@ private object SqlConvert:
     (excepted == null || excepted.isEmpty) && (replaced == null || replaced.isEmpty)
 
   private def starSpec(frame: Frame): Vector[(Int, String)] =
-    schema(frame).zipWithIndex.map { (field, ordinal) => (ordinal, field.name) }
+    identitySpec(schema(frame))
+
+  private[sql] def identitySpec(fields: Vector[ColumnField]): Vector[(Int, String)] =
+    fields.zipWithIndex.map((field, ordinal) => (ordinal, field.name))
 
   /** `count(column)` skips nulls. `count(*)` does not reach here. */
   private def columnCount(items: List[SelectItem[?]]): Option[Expression] = items match
@@ -296,8 +299,19 @@ private object SqlConvert:
           if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
         case other => throw ScarletFailure.unsupported(s"$stem of $other is not supported")
 
-  private def temporalKind(kind: ColumnKind): Boolean = kind match
+  private[sql] def temporalKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+    case _ => false
+
+  private[sql] def decimalKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  private[sql] def sortableKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
+        ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+        ColumnKind.Binary | ColumnKind.Uuid =>
+      true
     case _ => false
 
   private def joinPlan(plan: Plan[?]): Boolean = plan match

@@ -41,7 +41,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val large = ScarletEngine(
       base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5),
     )
-    val data = Dataset.ofInts(Array.tabulate(64)(identity), 4)
+    val data = Dataset.ofInts(Array.tabulate(64)(identity))
     val failures = new AtomicReference[Option[Throwable]](None)
     def run(engine: ScarletEngine): Unit =
       (0 until 20).foreach { _ =>
@@ -87,7 +87,6 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
           Column.int32("k", Array(1, 1, 2, 2)),
           Column.int32("v", Array(10, 20, 30, 40)),
         ),
-        2,
       )
       val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
         case QueryResult.Rows(rows) => rows
@@ -109,7 +108,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val fine = ScarletEngine(base.copy(columnarBatchSize = 4))
     val coarse = ScarletEngine(base.copy(columnarBatchSize = 8192))
     try
-      val data = Dataset.ofInts(Array.tabulate(64)(identity), 2).map(_ + 1)
+      val data = Dataset.ofInts(Array.tabulate(64)(identity)).map(_ + 1)
       val fineBatches = fine.collectMeasured(data).metrics.publishedBatches
       val coarseBatches = coarse.collectMeasured(data).metrics.publishedBatches
       fineBatches should be > coarseBatches
@@ -124,9 +123,9 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     first.close()
     first.close()
     first.isClosed shouldBe true
-    an[IllegalStateException] should be thrownBy first.collect(Dataset(Seq(1), 1))
-    second.count(Dataset(Seq(2, 3), 2)) shouldBe 2L
-    Dataset(Seq(4, 5), 2).collect().toSeq.sorted shouldBe Seq(4, 5)
+    an[IllegalStateException] should be thrownBy first.collect(Dataset.from(Seq(1)))
+    second.count(Dataset.from(Seq(2, 3))) shouldBe 2L
+    Dataset.from(Seq(4, 5)).collect().toSeq.sorted shouldBe Seq(4, 5)
     second.close()
   }
 
@@ -134,7 +133,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(base)
     val token = CancellationToken()
     token.cancel()
-    val rows = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2, 3))), 1)
+    val rows = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2, 3))))
     try
       an[CancellationException] should be thrownBy
         engine.collectColumns(rows, QueryOptions(cancellation = Some(token)))
@@ -146,7 +145,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(base.copy(threadPoolSize = 2))
     val started = new CountDownLatch(1)
     val release = new CountDownLatch(1)
-    val data = Dataset(Seq(1, 2, 3, 4), 2).map { n =>
+    val data = Dataset.from(Seq(1, 2, 3, 4)).map { n =>
       started.countDown()
       val _ = release.await(30L, TimeUnit.SECONDS)
       n
@@ -161,7 +160,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       release.countDown()
       future.get(30L, TimeUnit.SECONDS) shouldBe Seq(1, 2, 3, 4)
       val failed = intercept[IllegalStateException] {
-        engine.collect(Dataset(Seq(9), 1))
+        engine.collect(Dataset.from(Seq(9)))
       }
       failed.getMessage should include("this ScarletEngine is closed")
     finally
@@ -173,7 +172,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("a close racing an action never surfaces RejectedExecutionException") {
     (0 until 12).foreach { _ =>
       val engine = ScarletEngine(base.copy(threadPoolSize = 2))
-      val data = Dataset(Seq.tabulate(256)(identity), 4).map(_ + 1)
+      val data = Dataset.from(Seq.tabulate(256)(identity)).map(_ + 1)
       val pool = Executors.newSingleThreadExecutor()
       try
         val future = pool.submit(() => engine.collect(data).size)
@@ -194,13 +193,13 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("close from inside an action returns and the action finishes") {
     val engine = ScarletEngine(base.copy(threadPoolSize = 2))
     try
-      val data = Dataset(Seq(1, 2, 3), 1).map { n =>
+      val data = Dataset.from(Seq(1, 2, 3)).map { n =>
         if n == 2 then engine.close()
         n
       }
       engine.collect(data).toSeq.sorted shouldBe Seq(1, 2, 3)
       engine.isClosed shouldBe true
-      an[IllegalStateException] should be thrownBy engine.count(Dataset(Seq(1), 1))
+      an[IllegalStateException] should be thrownBy engine.count(Dataset.from(Seq(1)))
     finally engine.close()
   }
 
@@ -208,8 +207,8 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val executor = Executors.newFixedThreadPool(2)
     val engine = ScarletEngine(base, executor)
     try
-      engine.count(Dataset(Seq(1, 2, 3, 4), 2)) shouldBe 4L
-      engine.collect(Dataset.ofStrings(Array("a", "b"), 2)).toSeq shouldBe Seq("a", "b")
+      engine.count(Dataset.from(Seq(1, 2, 3, 4))) shouldBe 4L
+      engine.collect(Dataset.ofStrings(Array("a", "b"))).toSeq shouldBe Seq("a", "b")
     finally engine.close()
     executor.isShutdown shouldBe false
     val ping: Runnable = () => ()
@@ -220,14 +219,14 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("engine-built collections run through the engine and through the static facade") {
     val engine = ScarletEngine(base)
     try
-      val ints = engine.ofInts(Array(3, 1, 2), 2)
+      val ints = engine.ofInts(Array(3, 1, 2))
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
       ints.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
-      val pairs = engine.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+      val pairs = engine.ofIntPairs(Array(1, 2), Array(10, 20))
       engine.count(pairs) shouldBe 2L
-      val strings = engine.ofStrings(Array("a", "b"), 2)
+      val strings = engine.ofStrings(Array("a", "b"))
       engine.collect(strings).toSeq shouldBe Seq("a", "b")
-      val wide = engine.fromColumns(Vector(Column.int32("n", Array(1, 2))), 1)
+      val wide = engine.fromColumns(Vector(Column.int32("n", Array(1, 2))))
       engine.count(wide) shouldBe 2L
       engine.countMeasured(ints).result shouldBe 3L
     finally engine.close()
@@ -241,7 +240,6 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
           Column.int32("id", Array(1, 2, 3)),
           Column.int32("amount", Array(10, 20, 30)),
         ),
-        2,
       ),
     )
     try

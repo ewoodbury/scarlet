@@ -41,7 +41,7 @@ private[sql] object SqlScalar:
       op: CompareOp,
       found: Found,
   ): SqlConvert.Frame = found match
-    case Found.Unknown => nothing(frame)
+    case Found.Unknown => SqlParams.nothing(frame)
     case Found.Kept(literal) =>
       val compare = ColumnCompare(op, literal)
       if compare.allows(SqlConvert.kindAt(frame, ordinal)) then frame.filter(ordinal, compare)
@@ -90,10 +90,10 @@ private[sql] object SqlScalar:
   ): (SqlConvert.Frame, Int) =
     val kind = onlyKind(rows)
     rows.collect().toList match
-      case Nil => nullColumn(frame, kind)
+      case Nil => SqlParams.nullColumn(kind, frame)
       case List(row) =>
         row.cells match
-          case Vector(Cell.Null) => nullColumn(frame, kind)
+          case Vector(Cell.Null) => SqlParams.nullColumn(kind, frame)
           case _ => frame.bind(ColumnExpr.Lit(native(row)))
       case _ => tooMany()
 
@@ -102,33 +102,13 @@ private[sql] object SqlScalar:
       case Some(Vector(field)) => field.kind
       case _ => throw ScarletFailure.user("a scalar subquery must be one column")
 
-  private def nullColumn(frame: SqlConvert.Frame, kind: ColumnKind): (SqlConvert.Frame, Int) =
-    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    val (withSample, sample) = withFalse.bind(ColumnExpr.Lit(sampleOf(kind)))
-    withSample.bind(ColumnExpr.Case(no, Some(sample), None))
-
-  private def sampleOf(kind: ColumnKind): ColumnLiteral = kind match
-    case ColumnKind.Int32 => ColumnLiteral.Int32(0)
-    case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
-    case ColumnKind.Float32 => ColumnLiteral.Float64(0.0)
-    case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)
-    case ColumnKind.Bool => ColumnLiteral.Bool(false)
-    case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
-    case ColumnKind.Decimal(precision, scale) =>
-      ColumnLiteral.Decimal(precision, scale, 0L)
-    case ColumnKind.Date => ColumnLiteral.Date(0)
-    case ColumnKind.Timestamp => ColumnLiteral.Timestamp(0L)
-    case ColumnKind.Time => ColumnLiteral.Time(0L)
-    case ColumnKind.Binary => ColumnLiteral.Binary(BinaryBytes.empty)
-    case ColumnKind.Uuid => ColumnLiteral.Uuid(0L, 0L)
-
   private def native(row: Row): ColumnLiteral = row.cells match
     case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
     case Vector(Cell.Int64(value)) => ColumnLiteral.Int64(value)
     case Vector(Cell.Decimal(precision, scale, value)) =>
       ColumnLiteral.Decimal(precision, scale, value)
     case Vector(Cell.Float64(value)) => ColumnLiteral.Float64(value)
-    case Vector(Cell.Float32(value)) => ColumnLiteral.Float64(value.toDouble)
+    case Vector(Cell.Float32(value)) => ColumnLiteral.Float32(value)
     case Vector(Cell.Bool(value)) => ColumnLiteral.Bool(value)
     case Vector(Cell.Utf8(value)) => ColumnLiteral.Utf8(value)
     case Vector(Cell.Date(value)) => ColumnLiteral.Date(value)
@@ -146,7 +126,7 @@ private[sql] object SqlScalar:
     case Vector(Cell.Decimal(precision, scale, value)) =>
       Found.Kept(ColumnLiteral.Decimal(precision, scale, value))
     case Vector(Cell.Float64(value)) => Found.Kept(ColumnLiteral.Float64(value))
-    case Vector(Cell.Float32(value)) => Found.Kept(ColumnLiteral.Float64(value.toDouble))
+    case Vector(Cell.Float32(value)) => Found.Kept(ColumnLiteral.Float32(value))
     case Vector(Cell.Bool(value)) => Found.Kept(ColumnLiteral.Bool(value))
     case Vector(Cell.Utf8(value)) => Found.Kept(ColumnLiteral.Utf8(value))
     case Vector(Cell.Date(value)) => Found.Kept(ColumnLiteral.Date(value))
@@ -157,10 +137,6 @@ private[sql] object SqlScalar:
     case Vector(Cell.Int32(value)) => Found.Kept(SqlExpr.literalFor(value.toLong, kind))
     case Vector(Cell.Int64(value)) => Found.Kept(SqlExpr.literalFor(value, kind))
     case _ => throw ScarletFailure.user("a scalar subquery must be one column")
-
-  private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
-    val (bound, ordinal) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    bound.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /**
    * A derived from cannot see the outer row. Any other from is correlated when it names a column

@@ -51,7 +51,8 @@ private[sql] object SqlPosition:
       needle: Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if SqlString.isNull(source) || SqlString.isNull(needle) then nullInt(frame)
+    if SqlString.isNull(source) || SqlString.isNull(needle) then
+      SqlParams.nullColumn(ColumnKind.Int32, frame)
     else
       val name = function.getName
       val (placed, ordinal) = SqlString.sideText(source, frame)
@@ -63,11 +64,6 @@ private[sql] object SqlPosition:
           throw ScarletFailure.unsupported(s"$name of $other is not supported")
         case (_, other) =>
           throw ScarletFailure.unsupported(s"$name of $other is not supported")
-
-  private def nullInt(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val (flagFrame, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-    val (zeroFrame, zero) = flagFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int32(0)))
-    zeroFrame.bind(ColumnExpr.Case(flag, None, Some(zero)))
 
   private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
     named.asScala.toList.collect { case expression: Expression => expression }

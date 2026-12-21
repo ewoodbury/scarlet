@@ -55,7 +55,6 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
         Column.nullableInt32("id", Array(1, 2), Array(true, false)),
         Column.nullableUtf8("name", Array("ada", "bob, \"x\""), Array(true, true)),
       ),
-      1,
     )
     withFile("") { path =>
       CsvWriter.write(original, path)
@@ -108,7 +107,6 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
           Array(true, true),
         ),
       ),
-      1,
     )
     withFile("") { path =>
       CsvWriter.write(original, path)
@@ -150,7 +148,6 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
           Array(true, false, true),
         ),
       ),
-      1,
     )
     withFile("") { path =>
       CsvWriter.write(original, path)

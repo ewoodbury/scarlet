@@ -589,7 +589,7 @@ object Dataset:
   def from[A](data: Iterable[A]): Dataset[A] =
     apply(data, 1)
 
-  def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
+  private[scarlet] def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
     DatasetSource.fromIterable(data, numPartitions)
 
   /**
@@ -601,7 +601,7 @@ object Dataset:
   def ofInts(values: Array[Int]): Dataset[Int] =
     ofInts(values, 1)
 
-  def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
+  private[scarlet] def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
     DatasetSource.ofInts(values, numPartitions)
 
   /**
@@ -613,7 +613,7 @@ object Dataset:
   def ofLongs(values: Array[Long]): Dataset[Long] =
     ofLongs(values, 1)
 
-  def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
+  private[scarlet] def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
     DatasetSource.ofLongs(values, numPartitions)
 
   /**
@@ -625,7 +625,7 @@ object Dataset:
   def ofBools(values: Array[Boolean]): Dataset[Boolean] =
     ofBools(values, 1)
 
-  def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
+  private[scarlet] def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
     DatasetSource.ofBools(values, numPartitions)
 
   /**
@@ -637,7 +637,7 @@ object Dataset:
   def ofStrings(values: Array[String]): Dataset[String] =
     ofStrings(values, 1)
 
-  def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
+  private[scarlet] def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
     DatasetSource.ofStrings(values, numPartitions)
 
   /**
@@ -649,7 +649,7 @@ object Dataset:
   def ofDoubles(values: Array[Double]): Dataset[Double] =
     ofDoubles(values, 1)
 
-  def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
+  private[scarlet] def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
     DatasetSource.ofDoubles(values, numPartitions)
 
   /**
@@ -661,7 +661,7 @@ object Dataset:
   def ofFloats(values: Array[Float]): Dataset[Float] =
     ofFloats(values, 1)
 
-  def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
+  private[scarlet] def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
     DatasetSource.ofFloats(values, numPartitions)
 
   /**
@@ -673,7 +673,7 @@ object Dataset:
   def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
     ofIntPairs(keys, values, 1)
 
-  def ofIntPairs(
+  private[scarlet] def ofIntPairs(
       keys: Array[Int],
       values: Array[Int],
       numPartitions: Int,
@@ -682,9 +682,9 @@ object Dataset:
 
   /**
    * A table of case-class values. Columns are the fields of `A`, in declaration order, including
-   * when `values` is empty. `Option` fields are nullable. A null element is refused. A null
-   * anywhere else, or a field type this bridge does not map, is refused and the message names the
-   * field.
+   * when `values` is empty. `Option` fields are nullable. A null collection is refused. A null
+   * element is refused. A null anywhere else, or a field type this bridge does not map, is refused
+   * and the message names the field.
    */
   inline def fromRecords[A <: Product](
       values: Iterable[A],
@@ -692,11 +692,14 @@ object Dataset:
     Products.fromRecords(values)
 
   /**
-   * A table built from copying [[Column]] factories. `numPartitions` defaults to one. Each
-   * partition is a slice of the same schema, including an empty slice. The caller's arrays are
-   * copied and are not retained.
+   * A table built from copying [[Column]] factories, in one partition. Each partition is a slice
+   * of the same schema, including an empty slice. The caller's arrays are copied and are not
+   * retained.
    */
-  def fromColumns(columns: Vector[Column], numPartitions: Int = 1): Dataset[Row] =
+  def fromColumns(columns: Vector[Column]): Dataset[Row] =
+    fromColumns(columns, 1)
+
+  private[scarlet] def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
     ofColumns(columns.map(_.input), numPartitions)
 
   /** Like [[fromColumns]] with one partition. In-package code may pass [[WideInput]] directly. */
@@ -723,7 +726,7 @@ object Dataset:
   def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
     ofLongPairs(keys, values, 1)
 
-  def ofLongPairs(
+  private[scarlet] def ofLongPairs(
       keys: Array[Long],
       values: Array[Long],
       numPartitions: Int,

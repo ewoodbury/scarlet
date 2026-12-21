@@ -16,7 +16,6 @@ class Float32SqlExternal extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3, 4)),
         Column.float32("f", Array(0.1f, 1.5f, 2.5f, 4.0f)),
       ),
-      2,
     )
     val tables = Map("t" -> rows)
     cells("select id from t where f = 0.1 order by id", tables) shouldBe List(

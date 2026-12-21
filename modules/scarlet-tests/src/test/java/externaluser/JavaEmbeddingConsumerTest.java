@@ -51,7 +51,7 @@ public final class JavaEmbeddingConsumerTest {
                         new boolean[] {true, false, true})
                 .nullableDecimal("amount", 10, 2, new long[] {12345L, 67L, 89L},
                         new boolean[] {true, false, true})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
@@ -114,7 +114,7 @@ public final class JavaEmbeddingConsumerTest {
         Table values = Table.builder()
                 .float32("ratio", new float[] {0.1f, 16777217f, -2.5f})
                 .decimal("price", 10, 2, new long[] {123456L, -7L, 500000L})
-                .build(1);
+                .build();
         Table dates = Table.builder()
                 .nullableUtf8("day",
                         new String[] {"1970-01-02", "1969-12-30", "2020-01-02", ""},
@@ -123,7 +123,7 @@ public final class JavaEmbeddingConsumerTest {
                         new String[] {"1970-01-02 05:06:07", "1969-12-31T23:59:59.5",
                                 "2020-06-07T08:09:10", ""},
                         new boolean[] {true, true, true, false})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("values", values);
         tables.put("dates", dates);
@@ -207,7 +207,7 @@ public final class JavaEmbeddingConsumerTest {
         Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
-                .build(2);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
@@ -281,7 +281,7 @@ public final class JavaEmbeddingConsumerTest {
     public static void cancellationAndTimeout() {
         Table orders = Table.builder()
                 .int64("amount", new long[] {10L, 20L, 30L})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
@@ -309,7 +309,7 @@ public final class JavaEmbeddingConsumerTest {
             for (int i = 0; i < bigRows; i++) {
                 big[i] = i % 97;
             }
-            Table bigTable = Table.builder().int32("n", big).build(2);
+            Table bigTable = Table.builder().int32("n", big).build();
             Map<String, Table> bigTables = new HashMap<>();
             bigTables.put("big", bigTable);
             Cancellation timeoutHandle = Cancellation.create();
@@ -346,7 +346,7 @@ public final class JavaEmbeddingConsumerTest {
     public static void closeAndLifecycle() {
         Table table = Table.builder()
                 .int32("id", new int[] {1, 2, 3})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
 
@@ -423,7 +423,7 @@ public final class JavaEmbeddingConsumerTest {
         Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
@@ -481,7 +481,7 @@ public final class JavaEmbeddingConsumerTest {
         Table orders = Table.builder()
                 .utf8("customer", new String[] {"ada", "ada", "grace"})
                 .int64("amount", new long[] {40L, 15L, 20L})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
         try (Engine engine = Engine.create()) {

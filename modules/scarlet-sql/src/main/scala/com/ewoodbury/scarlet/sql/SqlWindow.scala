@@ -285,16 +285,7 @@ private[sql] object SqlWindow:
       else WindowBound.Following(count)
 
   private def offsetCount(expr: Expression, analytic: AnalyticExpression): Int =
-    val value = SqlConvert.unwrap(expr) match
-      case number: LongValue => number.getValue
-      case signed: SignedExpression =>
-        SqlConvert.unwrap(signed.getExpression) match
-          case number: LongValue if signed.getSign == '-' => -number.getValue
-          case number: LongValue if signed.getSign == '+' => number.getValue
-          case _ => SqlConvert.unsupported(analytic)
-      case _ => SqlConvert.unsupported(analytic)
-    if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
-    value.toInt
+    literalLong(expr, analytic)
 
   private def refuseOffsetDefault(analytic: AnalyticExpression, fn: WindowFn): Unit =
     fn match
@@ -346,18 +337,19 @@ private[sql] object SqlWindow:
     (next, fn)
 
   private def offsetOf(expr: Expression, analytic: AnalyticExpression): Int =
-    if expr == null then 1
-    else
-      val value = SqlConvert.unwrap(expr) match
-        case number: LongValue => number.getValue
-        case signed: SignedExpression =>
-          SqlConvert.unwrap(signed.getExpression) match
-            case number: LongValue if signed.getSign == '-' => -number.getValue
-            case number: LongValue if signed.getSign == '+' => number.getValue
-            case _ => SqlConvert.unsupported(analytic)
-        case _ => SqlConvert.unsupported(analytic)
-      if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
-      value.toInt
+    if expr == null then 1 else literalLong(expr, analytic)
+
+  private def literalLong(expr: Expression, analytic: AnalyticExpression): Int =
+    val value = SqlConvert.unwrap(expr) match
+      case number: LongValue => number.getValue
+      case signed: SignedExpression =>
+        SqlConvert.unwrap(signed.getExpression) match
+          case number: LongValue if signed.getSign == '-' => -number.getValue
+          case number: LongValue if signed.getSign == '+' => number.getValue
+          case _ => SqlConvert.unsupported(analytic)
+      case _ => SqlConvert.unsupported(analytic)
+    if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
+    value.toInt
 
   private def defaultOf(
       expr: Expression,

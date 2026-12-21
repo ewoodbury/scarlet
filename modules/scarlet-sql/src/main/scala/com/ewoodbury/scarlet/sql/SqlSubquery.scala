@@ -59,7 +59,7 @@ private[sql] object SqlSubquery:
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
     if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.user(oneKey)
-    if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then nothing(frame)
+    if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then SqlParams.nothing(frame)
     else if isNot then antiPairs(frame, produced, keys)
     else semiPairs(frame, produced, keys)
 
@@ -99,9 +99,7 @@ private[sql] object SqlSubquery:
     rows.groupColumns(0, 1, 0).projectColumns(Vector((0, "k0"), (1, "k1")))
 
   private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
-    SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
-      (ordinal, field.name)
-    }
+    SqlConvert.identitySpec(SqlConvert.schema(frame))
 
   /**
    * Left join, then the rows whose partner count is missing. Projects back to the outer schema.
@@ -118,10 +116,7 @@ private[sql] object SqlSubquery:
     val joined = frame.rows.leftJoinColumns(keys, outerKey, 0)
     val marked =
       joined.filterColumn(width, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
-    val spec = SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
-      (ordinal, field.name)
-    }
-    val base = marked.projectColumns(spec)
+    val base = marked.projectColumns(outerSpec(frame))
     val kept =
       if keepNullOuter then base.union(nullOuterRows(frame, outerKey))
       else base
@@ -184,11 +179,7 @@ private[sql] object SqlSubquery:
   ): Unit =
     val outerKind = SqlConvert.kindAt(frame, outerColumn)
     val innerKind = SqlConvert.kindAt(inner, selected)
-    if !SqlFrom.joinKey(outerKind) || !SqlFrom.joinKey(innerKind) then
-      throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
-          s"a binary, or a uuid, found $outerKind and $innerKind",
-      )
+    SqlFrom.requireJoinKey(outerKind, innerKind)
 
   private def plainMembership(
       plain: PlainSelect,
@@ -323,7 +314,7 @@ private[sql] object SqlSubquery:
       isNot: Boolean,
       having: Option[Having],
   ): SqlConvert.Frame =
-    if isNot && hasNull(filtered.rows, key) then nothing(frame)
+    if isNot && hasNull(filtered.rows, key) then SqlParams.nothing(frame)
     else
       val measure = having match
         case Some(spec) => spec.measure
@@ -344,10 +335,6 @@ private[sql] object SqlSubquery:
   private def hasNull(rows: Dataset[Row], ordinal: Int): Boolean =
     val absent = ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false))
     rows.filterColumn(ordinal, absent).count() > 0
-
-  private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
-    val (bound, ordinal) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    bound.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   private def applyHaving(
       rows: Dataset[Row],

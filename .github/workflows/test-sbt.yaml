@@ -186,7 +186,7 @@ jobs:
           object UmbrellaSmoke:
 
             def main(args: Array[String]): Unit =
-              val orders = Dataset(
+              val orders = Dataset.from(
                 Seq(
                   "ada" -> 40,
                   "ada" -> 15,
@@ -194,7 +194,6 @@ jobs:
                   "grace" -> 80,
                   "linus" -> 5,
                 ),
-                numPartitions = 2,
               )
 
               val totals = orders
@@ -212,7 +211,6 @@ jobs:
                   Column.int32("customer", Array(1, 1, 2, 2, 3)),
                   Column.int64("amount", Array(40L, 15L, 20L, 80L, 5L)),
                 ),
-                numPartitions = 2,
               )
 
               Sql
