@@ -5,15 +5,17 @@ import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
 /**
  * Global sort and limit of wide batches.
  *
- * Sort concatenates batches in order, then orders one or more int, long, double, decimal, or
- * string columns. A later key may descend. A null orders after every present value, in both
- * directions, and stays null. It does not order as zero or as empty. A single key whose every
- * value is a present int uses the stable radix. A null, or a long that does not fit in an int,
- * stays on the comparison sort. The last key keeps the input index, and a descending key does not
- * reverse that index. The result is one batch. String dictionaries are rebuilt, because codes
- * belong to one batch. String order is [[com.ewoodbury.scarlet.core.TextRule.compare]], not
- * dictionary code order. An ascending sort of int pairs on column 0 with every key present is the
- * typed sortByIntKey kernel instead (see [[intPairs]]).
+ * Sort concatenates batches in order, then orders one or more int, long, double, decimal, string,
+ * binary, or uuid columns. A later key may descend. A null orders after every present value, in
+ * both directions, and stays null. It does not order as zero or as empty. Binary orders as
+ * unsigned bytes, shorter prefix first. Uuid orders the most significant long as unsigned, then
+ * the least significant long as unsigned, the order DuckDB uses. A single key whose every value is
+ * a present int uses the stable radix. A null, or a long that does not fit in an int, stays on the
+ * comparison sort. The last key keeps the input index, and a descending key does not reverse that
+ * index. The result is one batch. String dictionaries are rebuilt, because codes belong to one
+ * batch. String order is [[com.ewoodbury.scarlet.core.TextRule.compare]], not dictionary code
+ * order. An ascending sort of int pairs on column 0 with every key present is the typed
+ * sortByIntKey kernel instead (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideOrder:
@@ -449,6 +451,10 @@ private[scarlet] object WideOrder:
     case SortKey.Real(values, present, descending) => orderOfDouble(values, present, descending)
     case SortKey.Decimal(values, scale, present, descending) =>
       orderOfDecimal(values, scale, present, descending)
+    case SortKey.Binary(offsets, bytes, present, descending) =>
+      orderOfBinary(offsets, bytes, present, descending)
+    case SortKey.Uuid(msbs, lssbs, present, descending) =>
+      orderOfUuid(msbs, lssbs, present, descending)
 
   private def orderOfKeys(keys: Array[SortKey]): Array[Int] =
     if keys.length == 1 then orderOfKey(keys(0))
@@ -521,6 +527,12 @@ private[scarlet] object WideOrder:
       case LogicalType.Decimal(_, _) =>
         val (values, scale, present) = decimalsOf(batches, ordinal, total)
         SortKey.Decimal(values, scale, present, descending)
+      case LogicalType.Binary =>
+        val (offsets, bytes, present) = binariesOf(batches, ordinal, total)
+        SortKey.Binary(offsets, bytes, present, descending)
+      case LogicalType.Uuid =>
+        val (msbs, lssbs, present) = uuidsOf(batches, ordinal, total)
+        SortKey.Uuid(msbs, lssbs, present, descending)
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
@@ -581,6 +593,79 @@ private[scarlet] object WideOrder:
       batch += 1
     (keys, scale, present)
 
+  private def binariesOf(
+      batches: IndexedSeq[ColumnBatch],
+      ordinal: Int,
+      total: Int,
+  ): (Array[Int], Array[Byte], Array[Boolean]) =
+    val offsets = new Array[Int](total + 1)
+    val present = new Array[Boolean](total)
+    var at = 0
+    var size = 0
+    var batch = 0
+    while batch < batches.size do
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val length = atBatch(batches, batch).length
+      column match
+        case binaries: BinaryColumn =>
+          var row = 0
+          while row < length do
+            if binaries.isValid(row) then
+              present(at) = true
+              size += binaries.offsets(row + 1) - binaries.offsets(row)
+            offsets(at + 1) = size
+            at += 1
+            row += 1
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+      batch += 1
+    val bytes = new Array[Byte](size)
+    at = 0
+    batch = 0
+    while batch < batches.size do
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val length = atBatch(batches, batch).length
+      column match
+        case binaries: BinaryColumn =>
+          var row = 0
+          while row < length do
+            if present(at) then
+              val chunk = offsets(at + 1) - offsets(at)
+              System.arraycopy(binaries.bytes, binaries.offsets(row), bytes, offsets(at), chunk)
+            at += 1
+            row += 1
+        case _ => ()
+      batch += 1
+    (offsets, bytes, present)
+
+  private def uuidsOf(
+      batches: IndexedSeq[ColumnBatch],
+      ordinal: Int,
+      total: Int,
+  ): (Array[Long], Array[Long], Array[Boolean]) =
+    val msbs = new Array[Long](total)
+    val lssbs = new Array[Long](total)
+    val present = new Array[Boolean](total)
+    var batch = 0
+    var at = 0
+    while batch < batches.size do
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val length = atBatch(batches, batch).length
+      column match
+        case uuids: UuidColumn =>
+          var row = 0
+          while row < length do
+            if uuids.isValid(row) then
+              msbs(at) = uuids.msbs(row)
+              lssbs(at) = uuids.lssbs(row)
+              present(at) = true
+            at += 1
+            row += 1
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+      batch += 1
+    (msbs, lssbs, present)
+
   /** A missing key sorts after a present key. Descending flips only the present values. */
   private def placed(
       leftPresent: Boolean,
@@ -621,18 +706,41 @@ private[scarlet] object WideOrder:
         DecimalRules.compare(values(left), scale, values(right), scale),
         descending,
       )
+    case SortKey.Binary(offsets, bytes, present, descending) =>
+      placed(
+        present(left),
+        present(right),
+        BinaryKey.compareBinary(
+          bytes,
+          offsets(left),
+          offsets(left + 1),
+          bytes,
+          offsets(right),
+          offsets(right + 1),
+        ),
+        descending,
+      )
+    case SortKey.Uuid(msbs, lssbs, present, descending) =>
+      placed(
+        present(left),
+        present(right),
+        BinaryKey.compareUuid(msbs(left), lssbs(left), msbs(right), lssbs(right)),
+        descending,
+      )
 
   private def keyLength(key: SortKey): Int = key match
     case SortKey.Number(values, _, _) => values.length
     case SortKey.Text(values, _, _) => values.length
     case SortKey.Real(values, _, _) => values.length
     case SortKey.Decimal(values, _, _, _) => values.length
+    case SortKey.Binary(_, _, present, _) => present.length
+    case SortKey.Uuid(_, _, present, _) => present.length
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
-          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp |
-          LogicalType.Time =>
+          LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp | LogicalType.Time |
+          LogicalType.Binary | LogicalType.Uuid =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
@@ -644,6 +752,18 @@ private[scarlet] object WideOrder:
     case Decimal(
         values: Array[Long],
         scale: Int,
+        present: Array[Boolean],
+        descending: Boolean,
+    )
+    case Binary(
+        offsets: Array[Int],
+        bytes: Array[Byte],
+        present: Array[Boolean],
+        descending: Boolean,
+    )
+    case Uuid(
+        msbs: Array[Long],
+        lssbs: Array[Long],
         present: Array[Boolean],
         descending: Boolean,
     )
@@ -680,6 +800,51 @@ private[scarlet] object WideOrder:
             present(left),
             present(right),
             DecimalRules.compare(keys(left), scale, keys(right), scale),
+            descending,
+          )
+          if cmp != 0 then cmp < 0 else left < right,
+    )
+
+  private def orderOfBinary(
+      offsets: Array[Int],
+      bytes: Array[Byte],
+      present: Array[Boolean],
+      descending: Boolean,
+  ): Array[Int] =
+    sortIndices(
+      present.length,
+      new IndexOrder:
+        def before(left: Int, right: Int): Boolean =
+          val cmp = placed(
+            present(left),
+            present(right),
+            BinaryKey.compareBinary(
+              bytes,
+              offsets(left),
+              offsets(left + 1),
+              bytes,
+              offsets(right),
+              offsets(right + 1),
+            ),
+            descending,
+          )
+          if cmp != 0 then cmp < 0 else left < right,
+    )
+
+  private def orderOfUuid(
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+      descending: Boolean,
+  ): Array[Int] =
+    sortIndices(
+      present.length,
+      new IndexOrder:
+        def before(left: Int, right: Int): Boolean =
+          val cmp = placed(
+            present(left),
+            present(right),
+            BinaryKey.compareUuid(msbs(left), lssbs(left), msbs(right), lssbs(right)),
             descending,
           )
           if cmp != 0 then cmp < 0 else left < right,

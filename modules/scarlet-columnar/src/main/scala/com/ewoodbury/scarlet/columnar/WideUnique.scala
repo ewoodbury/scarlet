@@ -323,15 +323,6 @@ private[scarlet] object WideUnique:
     val column = columnAt(batch, ordinal)
     if !column.isValid(row) then 0 else hashTyped(column, row)
 
-  /** `Arrays.hashCode` over `[from, until)`. JDK 17 has no range overload. */
-  private def hashBytes(bytes: Array[Byte], from: Int, until: Int): Int =
-    var hash = 1
-    var index = from
-    while index < until do
-      hash = 31 * hash + bytes(index)
-      index += 1
-    hash
-
   private def hashTyped(column: Column, row: Int): Int = column match
     case ints: Int32Column => ints.values(row)
     case dates: DateColumn => dates.values(row)
@@ -347,9 +338,9 @@ private[scarlet] object WideUnique:
     case decimals: DecimalColumn =>
       31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
     case binary: BinaryColumn =>
-      hashBytes(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
+      BinaryKey.hashBinary(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
     case uuid: UuidColumn =>
-      31 * java.lang.Long.hashCode(uuid.msbs(row)) + java.lang.Long.hashCode(uuid.lssbs(row))
+      BinaryKey.hashUuid(uuid.msbs(row), uuid.lssbs(row))
 
   private def sameCell(
       left: ColumnBatch,

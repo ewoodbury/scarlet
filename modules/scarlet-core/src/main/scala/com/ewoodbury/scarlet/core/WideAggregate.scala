@@ -3,15 +3,16 @@ package com.ewoodbury.scarlet.core
 /**
  * Output schema of a group over one wide-row column.
  *
- * A key is an int, a long, a string, a date, a timestamp, or a time. A numeric measure emits
- * count, sum, min, and max. Count is a long. Sum is a long for an int or long measure, and a
- * double for a float or double measure. Min and max keep the measure's kind. A string, date,
- * timestamp, or time measure emits count, min, and max, and has no sum. A date is days, a
- * timestamp is microseconds, and a time is microseconds since midnight; none is summed. Those
- * strings compare with JVM `compareTo`. `textMin` appends the min of one other string column after
- * max. A bool measure is not in this set. A null key is dropped. A null measure is counted and is
- * not a sum, min, or max. A binary or uuid measure emits count only. `distinct` appends one long
- * column when that source column is an int, a long, a string, a date, a timestamp, or a time.
+ * A key is an int, a long, a string, a date, a timestamp, a time, a binary, or a uuid. A numeric
+ * measure emits count, sum, min, and max. Count is a long. Sum is a long for an int or long
+ * measure, and a double for a float or double measure. Min and max keep the measure's kind. A
+ * string, date, timestamp, or time measure emits count, min, and max, and has no sum. A date is
+ * days, a timestamp is microseconds, and a time is microseconds since midnight; none is summed.
+ * Those strings compare with JVM `compareTo`. `textMin` appends the min of one other string column
+ * after max. A bool measure is not in this set. A null key is dropped for other key kinds; a
+ * binary or uuid key keeps one null group. A null measure is counted and is not a sum, min, or
+ * max. A binary or uuid measure emits count only. `distinct` appends one long column when that
+ * source column is an int, a long, a string, a date, a timestamp, a time, a binary, or a uuid.
  */
 private[scarlet] object WideAggregate:
 
@@ -68,11 +69,9 @@ private[scarlet] object WideAggregate:
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-        ColumnKind.Timestamp | ColumnKind.Time =>
+        ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Binary |
-        ColumnKind.Uuid =>
-      false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
     case ColumnKind.Decimal(_, _) => false
 
   private def secondField(
@@ -89,11 +88,9 @@ private[scarlet] object WideAggregate:
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-        ColumnKind.Timestamp | ColumnKind.Time =>
+        ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Binary |
-        ColumnKind.Uuid =>
-      false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
     case ColumnKind.Decimal(_, _) => false
 
   private def body(

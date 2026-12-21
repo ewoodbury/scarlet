@@ -136,5 +136,7 @@ private[api] object GroupPlan:
     }
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      true
     case _ => false

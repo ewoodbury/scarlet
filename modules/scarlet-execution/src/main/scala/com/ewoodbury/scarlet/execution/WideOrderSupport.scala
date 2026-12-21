@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.columnar.BinaryKey
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -66,6 +67,8 @@ private[execution] object WideOrderSupport:
     case ColumnKind.Utf8 => orderedText(rows, ordinal, descending)
     case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending)
     case ColumnKind.Decimal(_, _) => orderedDecimal(rows, ordinal, descending)
+    case ColumnKind.Binary => orderedBinary(rows, ordinal, descending)
+    case ColumnKind.Uuid => orderedUuid(rows, ordinal, descending)
     case other => throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
   private def ordered(
@@ -113,6 +116,41 @@ private[execution] object WideOrderSupport:
     val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
       .sortBy((row, index) => (absent(row, ordinal), textKey(row, ordinal), index))(using ordering)
+      .map((row, _) => row)
+
+  private def orderedBinary(
+      rows: Vector[Row],
+      ordinal: Int,
+      descending: Boolean,
+  ): Vector[Row] =
+    rows.zipWithIndex
+      .sortWith { case ((left, leftAt), (right, rightAt)) =>
+        val rank = absentRank(left, right, ordinal)
+        if rank != 0 then rank < 0
+        else
+          val compared =
+            BinaryKey.compareBytes(binaryKey(left, ordinal), binaryKey(right, ordinal))
+          val directed = if descending then -compared else compared
+          if directed != 0 then directed < 0 else leftAt < rightAt
+      }
+      .map((row, _) => row)
+
+  private def orderedUuid(
+      rows: Vector[Row],
+      ordinal: Int,
+      descending: Boolean,
+  ): Vector[Row] =
+    rows.zipWithIndex
+      .sortWith { case ((left, leftAt), (right, rightAt)) =>
+        val rank = absentRank(left, right, ordinal)
+        if rank != 0 then rank < 0
+        else
+          val (leftMsb, leftLsb) = uuidKey(left, ordinal)
+          val (rightMsb, rightLsb) = uuidKey(right, ordinal)
+          val compared = BinaryKey.compareUuid(leftMsb, leftLsb, rightMsb, rightLsb)
+          val directed = if descending then -compared else compared
+          if directed != 0 then directed < 0 else leftAt < rightAt
+      }
       .map((row, _) => row)
 
   private def orderedPair(
@@ -191,6 +229,12 @@ private[execution] object WideOrderSupport:
           val leftKey = decimalKey(left, ordinal)
           val rightKey = decimalKey(right, ordinal)
           DecimalRules.compare(leftKey._1, leftKey._2, rightKey._1, rightKey._2)
+        case ColumnKind.Binary =>
+          BinaryKey.compareBytes(binaryKey(left, ordinal), binaryKey(right, ordinal))
+        case ColumnKind.Uuid =>
+          val (leftMsb, leftLsb) = uuidKey(left, ordinal)
+          val (rightMsb, rightLsb) = uuidKey(right, ordinal)
+          BinaryKey.compareUuid(leftMsb, leftLsb, rightMsb, rightLsb)
         case other =>
           throw new IllegalArgumentException(s"sort column $ordinal is $other")
       if descending then -compared else compared
@@ -249,6 +293,22 @@ private[execution] object WideOrderSupport:
   private def doubleKey(row: Row, ordinal: Int): Double = row.cells.lift(ordinal) match
     case Some(Cell.Float64(value)) => value
     case Some(Cell.Null) => 0.0
+    case Some(other) =>
+      throw new IllegalArgumentException(s"sort cell is $other")
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+
+  private def binaryKey(row: Row, ordinal: Int): BinaryBytes = row.cells.lift(ordinal) match
+    case Some(Cell.Binary(value)) => value
+    case Some(Cell.Null) => BinaryBytes.empty
+    case Some(other) =>
+      throw new IllegalArgumentException(s"sort cell is $other")
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+
+  private def uuidKey(row: Row, ordinal: Int): (Long, Long) = row.cells.lift(ordinal) match
+    case Some(Cell.Uuid(msb, lsb)) => (msb, lsb)
+    case Some(Cell.Null) => (0L, 0L)
     case Some(other) =>
       throw new IllegalArgumentException(s"sort cell is $other")
     case None =>

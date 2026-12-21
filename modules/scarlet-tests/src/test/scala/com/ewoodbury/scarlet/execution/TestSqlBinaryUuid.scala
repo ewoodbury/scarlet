@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * SQL over BINARY and UUID: a canonical uuid string literal beside a uuid column folds to
  * [[ColumnLiteral.Uuid]] at bind time, equality and IN filter on it, CAST is the identity for
- * binary/bytea and uuid only, count of a column counts non-null values, and ordering, sort, group
- * keys, join keys, and the other aggregates refuse by name.
+ * binary/bytea and uuid only, count of a column counts non-null values, and binary and uuid work
+ * as sort, group, distinct, and join keys. Ordered compares, `sum`, `min`, and `max` still refuse
+ * by name.
  */
 class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -208,50 +209,61 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  "other aggregates, sort, group keys, and join keys" should "refuse by name" in {
+  "other aggregates, sort, group keys, and join keys" should "refuse sum, min, and max and run the rest" in {
     refused("select sum(b) as s from events", "sum of Binary is not supported", tables)
     refused("select sum(u) as s from events", "sum of Uuid is not supported", tables)
     refused("select min(b) as m from events", "min of Binary is not supported", tables)
     refused("select max(u) as m from events", "max of Uuid is not supported", tables)
-    refused(
-      "select count(distinct b) as c from events",
-      "distinct of Binary is not supported",
+    scalarValue("select count(distinct b) as c from events", tables) shouldBe 3L
+    scalarValue("select count(distinct u) as c from events", tables) shouldBe 3L
+    val bytesA = BinaryBytes(Array[Byte](1, 2, 3))
+    val bytesB = BinaryBytes(Array[Byte](-1, 0))
+    val emptyBytes = BinaryBytes.empty
+    val u1 = UuidRule.parse(uuid1)
+    val u2 = UuidRule.parse(uuid2)
+    val u3 = UuidRule.parse(uuid3)
+    samePaths(
+      "select b, count(*) as c from events group by b order by b",
       tables,
+    )._1 shouldBe List(
+      Vector(Cell.Binary(emptyBytes), Cell.Int64(1L)),
+      Vector(Cell.Binary(bytesA), Cell.Int64(1L)),
+      Vector(Cell.Binary(bytesB), Cell.Int64(1L)),
+      Vector(Cell.Null, Cell.Int64(1L)),
     )
-    refused(
-      "select count(distinct u) as c from events",
-      "distinct of Uuid is not supported",
+    samePaths(
+      "select u, count(*) as c from events group by u order by u",
       tables,
+    )._1 shouldBe List(
+      Vector(Cell.Uuid(u1._1, u1._2), Cell.Int64(1L)),
+      Vector(Cell.Uuid(u2._1, u2._2), Cell.Int64(1L)),
+      Vector(Cell.Uuid(u3._1, u3._2), Cell.Int64(1L)),
+      Vector(Cell.Null, Cell.Int64(1L)),
     )
-    refused(
-      "select b, count(*) as c from events group by b",
-      "group key Binary is not supported",
-      tables,
+    samePaths("select k from events order by b", tables)._1 shouldBe List(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(4)),
+      Vector(Cell.Int32(3)),
     )
-    refused(
-      "select u, count(*) as c from events group by u",
-      "group key Uuid is not supported",
-      tables,
+    samePaths("select k from events order by u", tables)._1 shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
     )
-    refused(
-      "select k from events order by b",
-      "sort by Binary is not supported",
+    samePaths(
+      "select a.k as x, p.kk as y from events a join pairs p on a.u = p.uu order by x",
       tables,
+    )._1 shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(20)),
+      Vector(Cell.Int32(2), Cell.Int32(10)),
     )
-    refused(
-      "select k from events order by u",
-      "sort by Uuid is not supported",
+    samePaths(
+      "select a.k as x, p.kk as y from events a join pairs p on a.b = p.bb order by x",
       tables,
-    )
-    refused(
-      "select a.k as x, p.kk as y from events a join pairs p on a.u = p.uu",
-      "found Uuid and Uuid",
-      tables,
-    )
-    refused(
-      "select a.k as x, p.kk as y from events a join pairs p on a.b = p.bb",
-      "found Binary and Binary",
-      tables,
+    )._1 shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(20)),
     )
   }
 

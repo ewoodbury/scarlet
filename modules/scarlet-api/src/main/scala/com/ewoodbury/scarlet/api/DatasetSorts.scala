@@ -9,8 +9,9 @@ private[scarlet] trait DatasetSorts[A]:
   self: Dataset[A] =>
 
   /**
-   * Sorts by one int, long, string, date, timestamp, or time, then an optional second of those
-   * kinds.
+   * Sorts by one int, long, string, date, timestamp, time, binary, or uuid column, then an
+   * optional second of those kinds. Binary orders as unsigned bytes, shorter prefix first. Uuid
+   * orders the most significant long as unsigned, then the least significant long as unsigned.
    */
   private[scarlet] def sortColumn(ordinal: Int, descending: Boolean, second: Option[Int] = None)(
       using ev: A =:= Row,
@@ -33,7 +34,7 @@ private[scarlet] trait DatasetSorts[A]:
     }
     field.kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-          ColumnKind.Timestamp | ColumnKind.Time =>
+          ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column ${field.name} is $other")

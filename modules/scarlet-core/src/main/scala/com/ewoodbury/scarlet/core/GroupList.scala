@@ -5,16 +5,17 @@ import scala.collection.mutable
 /**
  * Group a key list and a measure list in first-seen order.
  *
- * A null key drops the row. Empty keys are one group, and an empty input still emits it: the count
- * is zero and a sum or extremum that saw nothing is null. A null measure increments count and is
- * skipped by sum, min, and max. A sum that never sees a value is null. Present counts non-null
- * values and is zero when none were present. Distinct skips nulls, counts an empty string, and is
- * zero when every value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the
- * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal
- * min or max keeps the source precision and scale, skips nulls, and is null when nothing was
- * present. Present counts a non-null decimal. A decimal group key or distinct value is the
- * canonical scaled long, so equal values at different scales are one group. This is the fold for
- * shapes the one-key and two-key kernels do not run.
+ * A null key drops the row for other key kinds; a key list with a binary or uuid key keeps one
+ * null group. Empty keys are one group, and an empty input still emits it: the count is zero and a
+ * sum or extremum that saw nothing is null. A null measure increments count and is skipped by sum,
+ * min, and max. A sum that never sees a value is null. Present counts non-null values and is zero
+ * when none were present. Distinct skips nulls, counts an empty string, and is zero when every
+ * value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the source scale,
+ * skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal min or max
+ * keeps the source precision and scale, skips nulls, and is null when nothing was present. Present
+ * counts a non-null decimal. A decimal group key or distinct value is the canonical scaled long,
+ * so equal values at different scales are one group. A binary or uuid distinct value compares by
+ * bytes or both halves. This is the fold for shapes the one-key and two-key kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -49,19 +50,25 @@ private[scarlet] object GroupList:
       keys: Vector[Int],
       fields: Vector[ColumnField],
   ): Option[Key] =
+    val keepNull = keys.exists { ordinal =>
+      fields.lift(ordinal).exists { field =>
+        field.kind == ColumnKind.Binary || field.kind == ColumnKind.Uuid
+      }
+    }
     val parts = keys.map { ordinal =>
       if !groupKey(fields, ordinal) then
         throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
       cellAt(row, ordinal) match
-        case Cell.Null => None
+        case Cell.Null => if keepNull then Some((Cell.Null, Cell.Null)) else None
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
-            Cell.Timestamp(_) | Cell.Time(_)) =>
+            Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
           Some((cell, cell))
         case cell @ Cell.Decimal(_, scale, value) =>
           Some((cell, DecimalRules.keyCell(value, scale)))
         case other =>
           throw new IllegalArgumentException(
-            s"group key $other is not int, long, string, decimal, date, timestamp, or time",
+            s"group key $other is not int, long, string, decimal, date, timestamp, time, " +
+              "binary, or uuid",
           )
     }
     if parts.exists(_.isEmpty) then None
@@ -88,7 +95,8 @@ private[scarlet] object GroupList:
     fields.lift(ordinal).exists { field =>
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+            ColumnKind.Uuid =>
           true
         case _ => false
     }
@@ -151,7 +159,7 @@ private[scarlet] object GroupList:
   ): Unit = cell match
     case Cell.Null => ()
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) | Cell.Timestamp(_) |
-        Cell.Time(_) =>
+        Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _) =>
       acc.noteDistinct(index, cell)
     case Cell.Decimal(_, scale, value) =>
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
