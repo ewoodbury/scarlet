@@ -186,8 +186,8 @@ private[sql] object SqlSubquery:
     val innerKind = SqlConvert.kindAt(inner, selected)
     if !SqlFrom.joinKey(outerKind) || !SqlFrom.joinKey(innerKind) then
       throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
-          s"found $outerKind and $innerKind",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
+          s"a binary, or a uuid, found $outerKind and $innerKind",
       )
 
   private def plainMembership(

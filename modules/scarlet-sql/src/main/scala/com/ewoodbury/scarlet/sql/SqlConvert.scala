@@ -251,7 +251,7 @@ private object SqlConvert:
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
             QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
@@ -450,7 +450,8 @@ private object SqlConvert:
       case Some(ordinal) =>
         kindAt(frame, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+              ColumnKind.Uuid =>
             (frame, ordinal)
           case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
       case None =>
@@ -468,7 +469,8 @@ private object SqlConvert:
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+              ColumnKind.Uuid =>
             (bound, ordinal)
           case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 

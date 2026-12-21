@@ -130,7 +130,7 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
       }
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp | ColumnKind.Time =>
+            ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           ()
         case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
     }

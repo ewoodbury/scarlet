@@ -173,7 +173,8 @@ private[sql] object SqlUnion:
     SqlConvert.fieldsOf(next).lift(ordinal).map(_.kind) match
       case Some(
             ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
-            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time,
+            ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Binary | ColumnKind.Uuid,
           ) =>
         (next, (ordinal, !element.isAsc))
       case _ => SqlConvert.unsupported(element)

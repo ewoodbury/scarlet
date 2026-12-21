@@ -196,7 +196,8 @@ private[sql] object SqlGroup:
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+          ColumnKind.Uuid =>
         ()
       case other => throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 
@@ -220,7 +221,8 @@ private[sql] object SqlGroup:
       !bounds.exists(bound => decimalSource(frame, bound)) &&
       !bounds.exists(bound => temporalSource(frame, bound)) &&
       !keys.exists(ordinal => decimalKind(frame, ordinal)) &&
-      !keys.exists(ordinal => temporalKind(frame, ordinal))
+      !keys.exists(ordinal => temporalKind(frame, ordinal)) &&
+      !keys.exists(ordinal => binaryOrUuidKind(frame, ordinal))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
     bound.source.exists { ordinal =>
@@ -245,6 +247,12 @@ private[sql] object SqlGroup:
   private def temporalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
     SqlConvert.kindAt(frame, ordinal) match
       case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+      case _ => false
+
+  /** A binary or uuid classic bundle emits count only, so SQL aligns it as an exact list. */
+  private def binaryOrUuidKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Binary | ColumnKind.Uuid => true
       case _ => false
 
   private def forward(names: List[String]): Boolean =

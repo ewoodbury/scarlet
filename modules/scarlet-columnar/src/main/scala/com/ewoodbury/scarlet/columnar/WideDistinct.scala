@@ -1,18 +1,28 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import scala.collection.mutable
+
+import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind}
 
 import DistinctKernel.LongSet
 
 /**
- * Exact distinct count of one int, long, string, date, timestamp, or time column.
+ * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.
  *
- * Nulls are skipped. An empty string counts. `"é"` and `"e\u0301"` stay distinct because the set
- * stores the string, not the dictionary code. Empty input, and a column of only nulls, count as
- * zero. The grouped form is a second pass over the same batches: the group kernel is unchanged,
- * and each output row gains the size of that key's set. There is no spill.
+ * Nulls are skipped. An empty string and an empty binary count. `"é"` and `"e\u0301"` stay
+ * distinct because the set stores the string, not the dictionary code. Binary compares by bytes
+ * and uuid by both halves. Empty input, and a column of only nulls, count as zero. The grouped
+ * form is a second pass over the same batches: the group kernel is unchanged, and each output row
+ * gains the size of that key's set. A binary or uuid group key keeps one null group. There is no
+ * spill.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.Null",
+    "org.wartremover.warts.MutableDataStructures",
+  ),
+)
 private[scarlet] object WideDistinct:
 
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
@@ -26,6 +36,36 @@ private[scarlet] object WideDistinct:
         val seen = new StringSet
         batches.foreach(batch => addTexts(seen, batch, ordinal))
         seen.count
+      case ColumnKind.Binary =>
+        val seen = mutable.HashSet.empty[BinaryBytes]
+        batches.foreach { batch =>
+          val column = binaryColumn(batch, ordinal)
+          var row = 0
+          while row < batch.length do
+            if column.isValid(row) then
+              val _ = seen.add(
+                BinaryBytes.ofStored(
+                  java.util.Arrays.copyOfRange(
+                    column.bytes,
+                    column.offsets(row),
+                    column.offsets(row + 1),
+                  ),
+                ),
+              )
+            row += 1
+        }
+        seen.size.toLong
+      case ColumnKind.Uuid =>
+        val seen = mutable.HashSet.empty[(Long, Long)]
+        batches.foreach { batch =>
+          val column = uuidColumn(batch, ordinal)
+          var row = 0
+          while row < batch.length do
+            if column.isValid(row) then
+              val _ = seen.add((column.msbs(row), column.lssbs(row)))
+            row += 1
+        }
+        seen.size.toLong
       case other =>
         throw new IllegalArgumentException(s"distinct of $other is not supported")
 
@@ -41,14 +81,59 @@ private[scarlet] object WideDistinct:
       key2: Option[Int],
       distinct: Int,
   ): ColumnBatch =
+    val keyKind = WideGroup.fieldKind(fields, key)
+    val key2Kind = key2.map(WideGroup.fieldKind(fields, _))
     val kind = WideGroup.fieldKind(fields, distinct)
-    val groups = new Groups(
-      WideGroup.fieldKind(fields, key),
-      key2.map(WideGroup.fieldKind(fields, _)),
-      kind,
-    )
-    inputs.foreach(batch => groups.observe(batch, key, key2, distinct))
-    val counts = groups.counts(grouped)
+    if isWideKind(keyKind) || key2Kind.exists(isWideKind) || isWideKind(kind) then
+      attachGeneric(grouped, inputs, fields, key, key2, distinct)
+    else
+      val groups = new Groups(keyKind, key2Kind, kind)
+      inputs.foreach(batch => groups.observe(batch, key, key2, distinct))
+      val counts = groups.counts(grouped)
+      append(grouped, counts)
+
+  private def isWideKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Binary | ColumnKind.Uuid => true
+    case _ => false
+
+  /** Binary and uuid keys or values fold through cell equality and hashing. */
+  private def attachGeneric(
+      grouped: ColumnBatch,
+      inputs: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      key2: Option[Int],
+      distinct: Int,
+  ): ColumnBatch =
+    val keyOrdinals = key +: key2.toVector
+    val keepNullKeys = keyOrdinals.exists { ordinal =>
+      fields.lift(ordinal).exists(field => isWideKind(field.kind))
+    }
+    val sets = mutable.HashMap.empty[Vector[Cell], mutable.HashSet[Cell]]
+    inputs.foreach { batch =>
+      var row = 0
+      while row < batch.length do
+        val keyCells = keyOrdinals.map(ordinal => WideBatch.cellAt(batch, fields, ordinal, row))
+        if keepNullKeys || !keyCells.contains(Cell.Null) then
+          val value = WideBatch.cellAt(batch, fields, distinct, row)
+          if value != Cell.Null then
+            val set = sets.getOrElseUpdate(keyCells, mutable.HashSet.empty[Cell])
+            val _ = set.add(value)
+        row += 1
+    }
+    val keyFields = keyOrdinals.map { ordinal =>
+      fields.lift(ordinal).getOrElse {
+        throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
+      }
+    }
+    val counts = new Array[Long](grouped.length)
+    var row = 0
+    while row < grouped.length do
+      val keyCells = Vector.tabulate(keyOrdinals.size) { ordinal =>
+        WideBatch.cellAt(grouped, keyFields, ordinal, row)
+      }
+      counts(row) = sets.get(keyCells).map(_.size.toLong).getOrElse(0L)
+      row += 1
     append(grouped, counts)
 
   private def addLongs(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
@@ -106,6 +191,20 @@ private[scarlet] object WideDistinct:
     val column = Int64Column.of(values, Validity.allValid(batch.length), batch.length)
     val columns = batch.columns :+ column
     new ColumnBatch(batch.schema :+ column.logicalType, columns, batch.length)
+
+  private def binaryColumn(batch: ColumnBatch, ordinal: Int): BinaryColumn =
+    WideGroup.columnAt(batch, ordinal) match
+      case column: BinaryColumn => column
+      case other =>
+        throw new IllegalStateException(
+          s"column $ordinal is ${other.logicalType}, expected Binary",
+        )
+
+  private def uuidColumn(batch: ColumnBatch, ordinal: Int): UuidColumn =
+    WideGroup.columnAt(batch, ordinal) match
+      case column: UuidColumn => column
+      case other =>
+        throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Uuid")
 
   private def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     WideGroup.columnAt(batch, ordinal) match

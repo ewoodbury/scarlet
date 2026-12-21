@@ -8,16 +8,17 @@ import scala.reflect.ClassTag
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Groups one int, long, string, date, timestamp, or time key. A numeric measure emits count, sum,
- * min, and max. A string measure emits count, min, and max, and has no sum. `textMin` appends one
- * more string min.
+ * Groups one int, long, string, date, timestamp, time, binary, or uuid key. A numeric measure
+ * emits count, sum, min, and max. A string measure emits count, min, and max, and has no sum.
+ * `textMin` appends one more string min. Binary orders and hashes as unsigned bytes; uuid hashes
+ * both halves.
  *
- * One pass over each batch. A null key is dropped. A null measure increments count and does not
- * change sum, min, or max. A key whose measures are all null still emits a row, with those
- * aggregate columns null. Int sums widen to long. Long sums wrap. Float and double sums are
- * doubles. This does not build a list of values and it does not call `groupByKey`. Output order is
- * not a contract. Empty input emits no rows. `distinct` appends an exact distinct count and does
- * not change the aggregates already emitted.
+ * One pass over each batch. A null key is dropped for other kinds; a binary or uuid key keeps one
+ * null group. A null measure increments count and does not change sum, min, or max. A key whose
+ * measures are all null still emits a row, with those aggregate columns null. Int sums widen to
+ * long. Long sums wrap. Float and double sums are doubles. This does not build a list of values
+ * and it does not call `groupByKey`. Output order is not a contract. Empty input emits no rows.
+ * `distinct` appends an exact distinct count and does not change the aggregates already emitted.
  */
 private[scarlet] object WideGroup:
 
@@ -89,6 +90,10 @@ private[scarlet] object WideGroup:
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)
 
+  private def wideKey(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid => true
+    case _ => false
+
   private def dateOrTimestamp(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
       field.kind == ColumnKind.Date || field.kind == ColumnKind.Timestamp ||
@@ -121,9 +126,9 @@ private[scarlet] object WideGroup:
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
     val sides = kinds.map(new Measures(_, present))
-    val text = keys.exists(textKey(fields, _))
+    val many = keys.exists(at => wideKey(fieldKind(fields, at)))
     keys match
-      case Vector(at) if !text =>
+      case Vector(at) if !many =>
         val keyKind = fieldKind(fields, at)
         val table = new Keys(
           keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
@@ -133,7 +138,7 @@ private[scarlet] object WideGroup:
         )
         table.absorb(batches, at, columns)
         table.emit(picks)
-      case Vector(at, other) if !text =>
+      case Vector(at, other) if !many =>
         WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
       case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks)
 
@@ -165,15 +170,19 @@ private[scarlet] object WideGroup:
     def groups(ordinal: Int) =
       kindAt(ordinal).exists {
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp | ColumnKind.Time =>
+            ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
           true
         case _ => false
       }
+    val countedKinds =
+      (if columns.isEmpty then keys.take(1) else columns).map(fieldKind(fields, _))
+    val simpleCount =
+      !countedKinds.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
     val keyed =
       if keys.isEmpty then Option.when(distinct.isEmpty)(keys)
       else
         val distinctKeys = keys.distinct.size == keys.size && keys.forall(groups)
-        Option.when(distinctKeys && (distinct.isEmpty || keys.size <= 2))(keys)
+        Option.when(distinctKeys && (distinct.isEmpty || keys.size <= 2) && simpleCount)(keys)
     for
       key <- keyed
       if (columns.nonEmpty ||

@@ -3,10 +3,11 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.columnar.WideGroup.{intColumn, longColumn}
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
- * Groups two int or long columns and aggregates one numeric column.
+ * Groups two int or long columns and aggregates one numeric column, and reads any single group key
+ * column, including binary and uuid, for [[WideGroupText]]'s multi-key table.
  *
  * One pass over each batch. A null in either key is dropped. Measure nulls follow [[WideGroup]].
  * Output order is not a contract. This does not call `groupByKey`.
@@ -117,17 +118,27 @@ private[scarlet] object WideGroupPair:
       val folded = mixed ^ (mixed >>> 32)
       folded.toInt
 
-  /** One key column of a batch: longs, or strings for a string key, and which rows are set. */
+  /**
+   * One key column of a batch: longs (msb for a uuid), seconds (lsb for a uuid), strings for a
+   * string key, binary values for a binary key, and which rows are set.
+   */
   private[columnar] final class KeyLongs(
       val values: Array[Long],
       val texts: Array[String],
       val present: Array[Boolean],
+      val seconds: Array[Long] = Array.emptyLongArray,
+      val binaries: Array[BinaryBytes] = Array.empty[BinaryBytes],
   )
 
   private[columnar] def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
     val values = new Array[Long](batch.length)
     val texts =
       if (kind == ColumnKind.Utf8) then new Array[String](batch.length) else Array.empty[String]
+    val seconds =
+      if (kind == ColumnKind.Uuid) then new Array[Long](batch.length) else Array.emptyLongArray
+    val binaries =
+      if (kind == ColumnKind.Binary) then new Array[BinaryBytes](batch.length)
+      else Array.empty[BinaryBytes]
     val present = new Array[Boolean](batch.length)
     kind match
       case ColumnKind.Utf8 =>
@@ -157,43 +168,111 @@ private[scarlet] object WideGroupPair:
           if (valid) then values(row) = column.values(row)
           row += 1
         }
+      case ColumnKind.Binary =>
+        val column = WideGroup.columnAt(batch, ordinal) match
+          case found: BinaryColumn => found
+          case other =>
+            throw new IllegalStateException(
+              s"column $ordinal is ${other.logicalType}, expected Binary",
+            )
+        var row = 0
+        while (row < batch.length) {
+          val valid = column.isValid(row)
+          present(row) = valid
+          if (valid) then
+            binaries(row) = BinaryBytes.ofStored(
+              Arrays.copyOfRange(column.bytes, column.offsets(row), column.offsets(row + 1)),
+            )
+          row += 1
+        }
+      case ColumnKind.Uuid =>
+        val column = WideGroup.columnAt(batch, ordinal) match
+          case found: UuidColumn => found
+          case other =>
+            throw new IllegalStateException(
+              s"column $ordinal is ${other.logicalType}, expected Uuid",
+            )
+        var row = 0
+        while (row < batch.length) {
+          val valid = column.isValid(row)
+          present(row) = valid
+          if (valid) then
+            values(row) = column.msbs(row)
+            seconds(row) = column.lssbs(row)
+          row += 1
+        }
       case other =>
         throw new IllegalArgumentException(
-          s"group key $other is not int, long, string, date, timestamp, or time",
+          s"group key $other is not int, long, string, date, timestamp, time, binary, or uuid",
         )
-    new KeyLongs(values, texts, present)
+    new KeyLongs(values, texts, present, seconds, binaries)
 
-  /** All-valid key column of `kind` from the first `rows` longs, or the strings. */
+  /**
+   * All-valid key column of `kind` from the first `rows` longs (or uuid halves), strings, or
+   * binaries.
+   */
   private[columnar] def keyColumn(
       kind: ColumnKind,
       values: Array[Long],
       texts: Array[String],
       rows: Int,
-  ): Column = kind match
-    case ColumnKind.Utf8 => DictUtf8Column.allValid(texts)
-    case ColumnKind.Int32 =>
-      val ints = new Array[Int](rows)
-      var row = 0
-      while (row < rows) {
-        ints(row) = values(row).toInt
-        row += 1
-      }
-      Int32Column.of(ints, Validity.allValid(rows), rows)
-    case ColumnKind.Int64 =>
-      Int64Column.of(values, Validity.allValid(rows), rows)
-    case ColumnKind.Date =>
-      val days = new Array[Int](rows)
-      var day = 0
-      while (day < rows) {
-        days(day) = values(day).toInt
-        day += 1
-      }
-      DateColumn.of(days, Validity.allValid(rows), rows)
-    case ColumnKind.Timestamp =>
-      TimestampColumn.of(values, Validity.allValid(rows), rows)
-    case ColumnKind.Time =>
-      TimeColumn.of(values, Validity.allValid(rows), rows)
-    case other =>
-      throw new IllegalArgumentException(
-        s"group key $other is not int, long, string, date, timestamp, or time",
-      )
+      seconds: Array[Long] = Array.emptyLongArray,
+      binaries: Array[BinaryBytes] = Array.empty[BinaryBytes],
+      present: Array[Boolean] = Array.emptyBooleanArray,
+  ): Column =
+    val nullable = present.length == rows
+    def validity: Validity =
+      if nullable then Validity.pack(rows, row => present(row)) else Validity.allValid(rows)
+    def isPresent(row: Int): Boolean = !nullable || present(row)
+    kind match
+      case ColumnKind.Utf8 =>
+        if nullable then
+          DictUtf8Column.fromNullable(
+            Vector.tabulate(rows)(row => Option.when(present(row))(texts(row))),
+          )
+        else DictUtf8Column.allValid(texts)
+      case ColumnKind.Int32 =>
+        val ints = new Array[Int](rows)
+        var row = 0
+        while (row < rows) {
+          ints(row) = values(row).toInt
+          row += 1
+        }
+        Int32Column.of(ints, validity, rows)
+      case ColumnKind.Int64 =>
+        Int64Column.of(values, validity, rows)
+      case ColumnKind.Date =>
+        val days = new Array[Int](rows)
+        var day = 0
+        while (day < rows) {
+          days(day) = values(day).toInt
+          day += 1
+        }
+        DateColumn.of(days, validity, rows)
+      case ColumnKind.Timestamp =>
+        TimestampColumn.of(values, validity, rows)
+      case ColumnKind.Time =>
+        TimeColumn.of(values, validity, rows)
+      case ColumnKind.Binary =>
+        val offsets = new Array[Int](rows + 1)
+        var total = 0
+        var row = 0
+        while row < rows do
+          if isPresent(row) then total += binaries(row).length
+          offsets(row + 1) = total
+          row += 1
+        val bytes = new Array[Byte](total)
+        var at = 0
+        row = 0
+        while row < rows do
+          if isPresent(row) then
+            binaries(row).copyInto(bytes, at)
+            at += binaries(row).length
+          row += 1
+        BinaryColumn.of(offsets, bytes, validity, rows)
+      case ColumnKind.Uuid =>
+        UuidColumn.of(values, seconds, validity, rows)
+      case other =>
+        throw new IllegalArgumentException(
+          s"group key $other is not int, long, string, date, timestamp, time, binary, or uuid",
+        )

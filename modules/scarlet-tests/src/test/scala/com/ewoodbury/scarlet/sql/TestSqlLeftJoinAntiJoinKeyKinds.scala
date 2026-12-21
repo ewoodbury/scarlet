@@ -519,7 +519,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
     )
     refused("select l.k from l left join r on l.k = r.k", found, tables)
 
-  "a left join on an unsupported key kind" should "refuse Bool, Utf8, Binary, and Uuid by name" in {
+  "a left join on an unsupported key kind" should "refuse Bool and Utf8 and run Binary and Uuid" in {
     refusedKey(
       Dataset.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
       "found Bool and Bool",
@@ -528,25 +528,23 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       Dataset.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
       "found Utf8 and Utf8",
     )
-    refusedKey(
-      Dataset.ofColumns(
-        Vector(
-          WideInput.binaries(
-            "k",
-            Array(BinaryBytes(Array[Byte](1)), BinaryBytes.empty),
-          ),
-        ),
-        2,
-      ),
-      "found Binary and Binary",
+    val binaryKey = BinaryBytes(Array[Byte](1))
+    val binaryTable = Dataset.ofColumns(
+      Vector(WideInput.binaries("k", Array(binaryKey, BinaryBytes.empty))),
+      2,
     )
-    refusedKey(
-      Dataset.ofColumns(
-        Vector(WideInput.uuids("k", Array(1L, 2L), Array(3L, 4L))),
-        2,
-      ),
-      "found Uuid and Uuid",
+    samePaths(
+      "select l.k from l left join r on l.k = r.k",
+      Map("l" -> binaryTable, "r" -> binaryTable),
+    )._1.toSet shouldBe Set(Vector(Cell.Binary(binaryKey)), Vector(Cell.Binary(BinaryBytes.empty)))
+    val uuidTable = Dataset.ofColumns(
+      Vector(WideInput.uuids("k", Array(1L, 2L), Array(3L, 4L))),
+      2,
     )
+    samePaths(
+      "select l.k from l left join r on l.k = r.k",
+      Map("l" -> uuidTable, "r" -> uuidTable),
+    )._1.toSet shouldBe Set(Vector(Cell.Uuid(1L, 3L)), Vector(Cell.Uuid(2L, 4L)))
   }
 
 end TestSqlLeftJoinAntiJoinKeyKinds

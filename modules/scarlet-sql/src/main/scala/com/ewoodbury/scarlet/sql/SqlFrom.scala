@@ -225,8 +225,8 @@ private object SqlFrom:
     val rightKind = rightField.kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
       throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
-          s"found $leftKind and $rightKind",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
+          s"a binary, or a uuid, found $leftKind and $rightKind",
       )
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
@@ -418,7 +418,7 @@ private object SqlFrom:
 
   private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
-        ColumnKind.Timestamp | ColumnKind.Time =>
+        ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
     case _ => false
 
@@ -463,8 +463,8 @@ private object SqlFrom:
     val rightKind = SqlConvert.kindAt(inner, innerKey)
     if !joinKey(leftKind) || !joinKey(rightKind) then
       throw ScarletFailure.user(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
-          s"found $leftKind and $rightKind",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, a time, " +
+          s"a binary, or a uuid, found $leftKind and $rightKind",
       )
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then

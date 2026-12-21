@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
 /**
  * BINARY and UUID at the wide and columnar layers: content equality for [[BinaryBytes]], strict
  * canonical uuid text, round-trip with nulls and empty byte arrays, equality and list membership
- * filters, identity-only casts, count-only aggregates, and refusal by name of ordering, sorting,
- * distinct, group keys, and join keys.
+ * filters, identity-only casts, count-only aggregates, and binary and uuid as sort, distinct,
+ * group, and join keys. Ordered compares and sums stay refused by name.
  */
 class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -256,7 +256,7 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
     binaryText.getMessage should include("does not apply")
   }
 
-  "sorts, distinct, group keys, and join keys" should "refuse binary and uuid by name" in {
+  "sorts, distinct, group keys, and join keys" should "use binary and uuid by value" in {
     val table = Dataset.ofColumns(
       Vector(
         WideInput.binaries("b", Array(alpha, beta)),
@@ -265,42 +265,58 @@ class TestBinaryUuidKinds extends AnyFlatSpec with Matchers with BeforeAndAfterE
       ),
       1,
     )
-    val sortedBinary = the[IllegalArgumentException] thrownBy {
-      val _ = table.sortColumn(0, descending = false)
-    }
-    sortedBinary.getMessage should include("sort column b is Binary")
-    val sortedUuid = the[IllegalArgumentException] thrownBy {
-      val _ = table.sortColumn(1, descending = false)
-    }
-    sortedUuid.getMessage should include("sort column u is Uuid")
-    val distinctBinary = the[IllegalArgumentException] thrownBy {
-      val _ = table.countDistinctColumn(0)
-    }
-    distinctBinary.getMessage should include("distinct of Binary is not supported")
-    val distinctUuid = the[IllegalArgumentException] thrownBy {
-      val _ = table.countDistinctColumn(1)
-    }
-    distinctUuid.getMessage should include("distinct of Uuid is not supported")
-    val groupedBinary = the[IllegalArgumentException] thrownBy {
-      val _ = table.groupColumns(Vector(0), Vector(Measure.Sum(2)))
-    }
-    groupedBinary.getMessage should include("Binary")
-    val groupedUuid = the[IllegalArgumentException] thrownBy {
-      val _ = table.groupColumns(Vector(1), Vector(Measure.Sum(2)))
-    }
-    groupedUuid.getMessage should include("Uuid")
+    val row0 = Vector(Cell.Binary(alpha), Cell.Uuid(u1._1, u1._2), Cell.Int32(1))
+    val row1 = Vector(Cell.Binary(beta), Cell.Uuid(u2._1, u2._2), Cell.Int32(2))
+    both(table.sortColumn(0, descending = false)) shouldBe List(row0, row1)
+    both(table.sortColumn(0, descending = true)) shouldBe List(row1, row0)
+    both(table.sortColumn(1, descending = false)) shouldBe List(row0, row1)
+    both(table.sortColumn(1, descending = true)) shouldBe List(row1, row0)
+    table.countDistinctColumn(0) shouldBe 2L
+    table.countDistinctColumn(1) shouldBe 2L
+    both(table.groupColumns(Vector(0), Vector(Measure.Sum(2)))).toSet shouldBe Set(
+      Vector(Cell.Binary(alpha), Cell.Int64(1L), Cell.Int64(1L)),
+      Vector(Cell.Binary(beta), Cell.Int64(1L), Cell.Int64(2L)),
+    )
+    both(table.groupColumns(Vector(1), Vector(Measure.Sum(2)))).toSet shouldBe Set(
+      Vector(Cell.Uuid(u1._1, u1._2), Cell.Int64(1L), Cell.Int64(1L)),
+      Vector(Cell.Uuid(u2._1, u2._2), Cell.Int64(1L), Cell.Int64(2L)),
+    )
     val summedBinary = the[IllegalArgumentException] thrownBy {
       val _ = table.groupColumns(Vector(2), Vector(Measure.Sum(0)))
     }
     summedBinary.getMessage should include("Binary")
-    val joinedBinary = the[IllegalArgumentException] thrownBy {
-      val _ = table.joinColumns(table, 0, 0).collect()
-    }
-    joinedBinary.getMessage should include("Binary")
-    val joinedUuid = the[IllegalArgumentException] thrownBy {
-      val _ = table.joinColumns(table, 1, 1).collect()
-    }
-    joinedUuid.getMessage should include("Uuid")
+    both(table.joinColumns(table, 0, 0)).toSet shouldBe Set(
+      Vector(
+        Cell.Binary(alpha),
+        Cell.Uuid(u1._1, u1._2),
+        Cell.Int32(1),
+        Cell.Uuid(u1._1, u1._2),
+        Cell.Int32(1),
+      ),
+      Vector(
+        Cell.Binary(beta),
+        Cell.Uuid(u2._1, u2._2),
+        Cell.Int32(2),
+        Cell.Uuid(u2._1, u2._2),
+        Cell.Int32(2),
+      ),
+    )
+    both(table.joinColumns(table, 1, 1)).toSet shouldBe Set(
+      Vector(
+        Cell.Binary(alpha),
+        Cell.Uuid(u1._1, u1._2),
+        Cell.Int32(1),
+        Cell.Binary(alpha),
+        Cell.Int32(1),
+      ),
+      Vector(
+        Cell.Binary(beta),
+        Cell.Uuid(u2._1, u2._2),
+        Cell.Int32(2),
+        Cell.Binary(beta),
+        Cell.Int32(2),
+      ),
+    )
   }
 
   "count of binary and uuid" should "count only present values" in {
