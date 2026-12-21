@@ -23,7 +23,7 @@ private[execution] object WidePack:
       var ordinal = 0
       while ordinal < fields.size do
         val cell = row.cells.lift(ordinal).getOrElse {
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${row.cells.size}",
           )
         }
@@ -68,12 +68,12 @@ private[execution] object WidePack:
 
   private def fieldAt(row: Row, ordinal: Int): ColumnField =
     row.fields.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${row.fields.size}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${row.fields.size}")
     }
 
   private def cellAt(row: Row, ordinal: Int): Cell =
     row.cells.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+      throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
     }
 
   final case class Gathered(rows: Vector[Row], fields: Vector[ColumnField])
@@ -136,7 +136,7 @@ private[execution] object WidePack:
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
       val cells = rows.map { row =>
         row.cells.lift(ordinal).getOrElse {
-          throw new IllegalArgumentException(
+          throw ScarletFailure.user(
             s"column $ordinal outside width ${row.cells.size}",
           )
         }

@@ -45,11 +45,11 @@ private object SqlExists:
               case Some(pair) =>
                 extra match
                   case Some(_) =>
-                    throw ScarletFailure.classified("exists needs one outer column")
+                    throw ScarletFailure.user("exists needs one outer column")
                   case None => (found, rest, Some(pair))
               case None =>
                 if SqlFrom.mentionsOuter(part, frame) then
-                  throw ScarletFailure.classified("exists needs one outer column")
+                  throw ScarletFailure.user("exists needs one outer column")
                 else (found, rest :+ part, extra)
       }
 
@@ -65,7 +65,7 @@ private object SqlExists:
     val outerKind = SqlConvert.kindAt(frame, outerValue)
     val innerKind = SqlConvert.kindAt(filtered, innerValue)
     if !sameKind(outerKind, innerKind) then
-      throw ScarletFailure.classified(
+      throw ScarletFailure.user(
         "exists inequality needs the same int, long, or string kind",
       )
     val grouped = filtered.rows.groupColumns(
@@ -114,7 +114,7 @@ private object SqlExists:
           (rightOuter.isDefined && rightInner.isDefined)
         if shared then
           val name = Option(left.getColumnName).getOrElse(right.getColumnName)
-          throw ScarletFailure.classified(s"column $name is on both sides of the exists")
+          throw ScarletFailure.user(s"column $name is on both sides of the exists")
         else None
 
   private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
@@ -174,6 +174,6 @@ private object SqlExists:
     val fields = SqlConvert.schema(frame)
     val names = fields.map(_.name)
     if names.distinct.size != names.size then
-      throw ScarletFailure.classified("exists inequality needs unique column names")
+      throw ScarletFailure.user("exists inequality needs unique column names")
     val spec = fields.zipWithIndex.map { (field, ordinal) => (ordinal, field.name) }
     rows.projectColumns(spec)

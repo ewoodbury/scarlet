@@ -138,7 +138,7 @@ private[execution] object TableScanRun:
     val names = projection.getOrElse(schema.map(_.name))
     val found = batch.fields.map(_.name)
     if found != names then
-      throw new IllegalArgumentException(
+      throw ScarletFailure.user(
         s"scan returned columns ${found.mkString(", ")}, expected ${names.mkString(", ")}",
       )
     val byName = names.zipWithIndex.toMap
@@ -147,7 +147,7 @@ private[execution] object TableScanRun:
         case Some(ordinal) =>
           val found = columnField(batch.fields, ordinal)
           if found.kind != field.kind then
-            throw new IllegalArgumentException(
+            throw ScarletFailure.user(
               s"column ${field.name} is ${found.kind}, expected ${field.kind}",
             )
           WideInput.ofCells(field, cellsOf(batch, ordinal))
@@ -160,7 +160,7 @@ private[execution] object TableScanRun:
     fields.lift(ordinal) match
       case Some(field) => field
       case None =>
-        throw new IllegalArgumentException(s"column $ordinal is not in the batch")
+        throw ScarletFailure.user(s"column $ordinal is not in the batch")
 
   private def cellsOf(batch: ColumnarBatch, ordinal: Int): Vector[Cell] =
     val kind = columnField(batch.fields, ordinal).kind

@@ -60,9 +60,9 @@ private[sql] object SqlPosition:
         case (ColumnKind.Utf8, ColumnKind.Utf8) =>
           sought.bind(ColumnExpr.Position(ordinal, at))
         case (other, ColumnKind.Utf8) =>
-          throw ScarletFailure.classified(s"$name of $other is not supported")
+          throw ScarletFailure.unsupported(s"$name of $other is not supported")
         case (_, other) =>
-          throw ScarletFailure.classified(s"$name of $other is not supported")
+          throw ScarletFailure.unsupported(s"$name of $other is not supported")
 
   private def nullInt(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (flagFrame, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))

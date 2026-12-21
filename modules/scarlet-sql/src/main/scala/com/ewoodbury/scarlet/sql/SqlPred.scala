@@ -129,7 +129,7 @@ private object SqlPred:
         SqlConvert.kindAt(placed, ordinal) match
           case ColumnKind.Utf8 => placed.bind(ColumnExpr.Lower(ordinal))
           case otherKind =>
-            throw ScarletFailure.classified(s"ilike of $otherKind is not supported")
+            throw ScarletFailure.unsupported(s"ilike of $otherKind is not supported")
 
   private def wideOrBool(
       op: CompareOp,

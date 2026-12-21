@@ -36,7 +36,7 @@ private[sql] object SqlGroupAlias:
       case Nil => None
       case List(item) => Some(SqlConvert.expressionOf(item))
       case _ =>
-        throw ScarletFailure.classified(s"alias $name names more than one select item")
+        throw ScarletFailure.user(s"alias $name names more than one select item")
 
   private def sameAlias(item: SelectItem[?], name: String): Boolean =
     val alias = item.getAlias

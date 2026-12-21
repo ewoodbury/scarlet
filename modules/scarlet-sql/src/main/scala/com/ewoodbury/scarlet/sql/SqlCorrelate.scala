@@ -177,7 +177,7 @@ private[sql] object SqlCorrelate:
   private def single(plain: PlainSelect): Expression =
     SqlConvert.itemsOf(plain) match
       case List(item) => SqlConvert.expressionOf(item)
-      case _ => throw ScarletFailure.classified("a scalar subquery must be one column")
+      case _ => throw ScarletFailure.user("a scalar subquery must be one column")
 
   /**
    * A list group emits `count` before the min. Two inner rows for one outer key fail the query.
@@ -193,7 +193,7 @@ private[sql] object SqlCorrelate:
         ColumnCompare(CompareOp.Gt, ColumnLiteral.Int64(1L)),
       )
     if frame.rows.joinColumns(many, outerKey, 0).count() > 0 then
-      throw ScarletFailure.classified("a correlated scalar returned more than one row")
+      throw ScarletFailure.user("a correlated scalar returned more than one row")
 
   /** Columns of `grouped` that a join on column 0 still appends before `ordinal`. */
   private def keptBefore(ordinal: Int): Int =
@@ -216,7 +216,7 @@ private[sql] object SqlCorrelate:
     case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, 0L)
-    case other => throw ScarletFailure.classified(s"correlation of $other is not supported")
+    case other => throw ScarletFailure.unsupported(s"correlation of $other is not supported")
 
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true
@@ -235,13 +235,13 @@ private[sql] object SqlCorrelate:
 
   private def named(rows: Dataset[Row], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
-    if found < 0 then throw ScarletFailure.classified(s"a group did not emit $name")
+    if found < 0 then throw ScarletFailure.user(s"a group did not emit $name")
     else found
 
   private def widthOf(rows: Dataset[Row]): Int = SqlConvert.fieldsOf(rows).size
 
   private def mismatch(): Nothing =
-    throw ScarletFailure.classified("correlation needs the same int, long, or decimal")
+    throw ScarletFailure.user("correlation needs the same int, long, or decimal")
 
   private def refuse(): Nothing =
-    throw ScarletFailure.classified(SqlFrom.correlationRefused)
+    throw ScarletFailure.unsupported(SqlFrom.correlationRefused)

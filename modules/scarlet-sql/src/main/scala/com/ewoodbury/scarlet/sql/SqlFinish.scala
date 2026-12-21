@@ -90,7 +90,7 @@ private[sql] object SqlFinish:
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
       case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
-      case Some(kind) => throw ScarletFailure.classified(s"sort by $kind is not supported")
+      case Some(kind) => throw ScarletFailure.unsupported(s"sort by $kind is not supported")
       case None => SqlConvert.unsupported(element)
 
   private def sortOrdinal(
@@ -186,7 +186,7 @@ private[sql] object SqlFinish:
           rows.sortColumn(ordinal, descending, Some(second))
         case Vector(_, (_, true)) =>
           Dataset(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
-        case _ => throw ScarletFailure.classified("sort needs a key")
+        case _ => throw ScarletFailure.user("sort needs a key")
 
   private def project(
       rows: Dataset[Row],
@@ -255,7 +255,7 @@ private[sql] object SqlFinish:
           case long: LongValue => -long.getValue
           case other => SqlConvert.unsupported(other)
       case other => SqlConvert.unsupported(other)
-    if value < 0L then throw ScarletFailure.classified(negative)
+    if value < 0L then throw ScarletFailure.user(negative)
     if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
     value.toInt
 

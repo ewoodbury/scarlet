@@ -43,7 +43,7 @@ private[sql] object SqlGroup:
     }
     if asked.isEmpty then refused()
     if asked.count(isDistinctAsked) > 1 then
-      throw ScarletFailure.classified("a group has one distinct count")
+      throw ScarletFailure.user("a group has one distinct count")
     val (boundFrame, bounds) = bindAll(asked, frame)
     checkKinds(bounds, boundFrame)
     val measures =
@@ -182,8 +182,8 @@ private[sql] object SqlGroup:
           ColumnKind.Decimal(_, _) =>
         ()
       case ColumnKind.Utf8 =>
-        throw ScarletFailure.classified("sum of a string is not supported")
-      case other => throw ScarletFailure.classified(s"sum of $other is not supported")
+        throw ScarletFailure.unsupported("sum of a string is not supported")
+      case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -191,14 +191,14 @@ private[sql] object SqlGroup:
           ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time =>
         ()
-      case other => throw ScarletFailure.classified(s"$which of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"$which of $other is not supported")
 
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
           ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
         ()
-      case other => throw ScarletFailure.classified(s"distinct of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
@@ -206,7 +206,7 @@ private[sql] object SqlGroup:
           ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
         ()
-      case other => throw ScarletFailure.classified(s"count of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"count of $other is not supported")
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
@@ -320,7 +320,7 @@ private[sql] object SqlGroup:
   private def countColumn(fields: Vector[ColumnField], keyCount: Int): Unit =
     fields.lift(keyCount) match
       case Some(field) if field.name == "count" => ()
-      case _ => throw ScarletFailure.classified("a group did not emit count")
+      case _ => throw ScarletFailure.user("a group did not emit count")
 
   /**
    * Pairs each emitted measure with its output ordinal. A string bundle omits the sum column the
@@ -338,7 +338,7 @@ private[sql] object SqlGroup:
         if tail.lift(cursor).exists(_.name == expected) then
           ((measure, keyCount + 1 + cursor) :: acc, cursor + 1)
         else if isSum(measure) then (acc, cursor)
-        else throw ScarletFailure.classified(s"a group did not emit $expected")
+        else throw ScarletFailure.user(s"a group did not emit $expected")
     }
     pairedRev.reverse
 
@@ -465,10 +465,10 @@ private[sql] object SqlGroup:
 
   private def take(rest: List[(Measure, Int)], stem: String): (Int, List[(Measure, Int)]) =
     val index = rest.indexWhere((measure, _) => baseOf(measure) == stem)
-    if index < 0 then throw ScarletFailure.classified(s"a group did not emit $stem")
+    if index < 0 then throw ScarletFailure.user(s"a group did not emit $stem")
     rest.splitAt(index) match
       case (prefix, (_, ordinal) :: tail) => (ordinal, prefix ++ tail)
-      case _ => throw ScarletFailure.classified(s"a group did not emit $stem")
+      case _ => throw ScarletFailure.user(s"a group did not emit $stem")
 
   private def attachAvgs(
       frame: SqlConvert.Frame,
@@ -479,11 +479,11 @@ private[sql] object SqlGroup:
       case ((current, found), Piece.Avg(source, _)) if !found.contains(source) =>
         val sumAt = at.sum.getOrElse(
           source,
-          throw ScarletFailure.classified("a group did not emit sum"),
+          throw ScarletFailure.user("a group did not emit sum"),
         )
         val presentAt = at.present.getOrElse(
           source,
-          throw ScarletFailure.classified("a group did not emit present"),
+          throw ScarletFailure.user("a group did not emit present"),
         )
         val (divided, divOrdinal) = averageColumn(current, sumAt, presentAt)
         (divided, found.updated(source, divOrdinal))
@@ -510,24 +510,24 @@ private[sql] object SqlGroup:
           case Piece.Avg(source, name) =>
             val ordinal = divs.getOrElse(
               source,
-              throw ScarletFailure.classified("a group did not emit sum"),
+              throw ScarletFailure.user("a group did not emit sum"),
             )
             (built :+ (ordinal, name), pending)
           case Piece.Quotient(_, _, name) =>
             pending match
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil =>
-                throw ScarletFailure.classified("a group did not emit sum")
+                throw ScarletFailure.user("a group did not emit sum")
           case Piece.Scaled(_, _, _, name) =>
             pending match
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil =>
-                throw ScarletFailure.classified("a group did not emit sum")
+                throw ScarletFailure.user("a group did not emit sum")
           case Piece.Share(_, _, _, name) =>
             pending match
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil =>
-                throw ScarletFailure.classified("a group did not emit sum")
+                throw ScarletFailure.user("a group did not emit sum")
       }
       ._1
     (withRatios, unique(spec))
@@ -564,11 +564,11 @@ private[sql] object SqlGroup:
   ): (SqlConvert.Frame, Int) =
     val leftSum = at.sum.getOrElse(
       left,
-      throw ScarletFailure.classified("a group did not emit sum"),
+      throw ScarletFailure.user("a group did not emit sum"),
     )
     val rightSum = at.sum.getOrElse(
       right,
-      throw ScarletFailure.classified("a group did not emit sum"),
+      throw ScarletFailure.user("a group did not emit sum"),
     )
     val (castLeft, leftOrdinal) = frame.bind(ColumnExpr.Cast(leftSum, ColumnKind.Float64))
     val (castRight, rightOrdinal) =
@@ -587,7 +587,7 @@ private[sql] object SqlGroup:
   ): (SqlConvert.Frame, Int) =
     val sumAt = at.sum.getOrElse(
       source,
-      throw ScarletFailure.classified("a group did not emit sum"),
+      throw ScarletFailure.user("a group did not emit sum"),
     )
     val (withLit, litAt) = SqlExpr.side(literal, frame)
     if divide then withLit.bind(ColumnExpr.Div(sumAt, litAt))
@@ -603,11 +603,11 @@ private[sql] object SqlGroup:
   ): (SqlConvert.Frame, Int) =
     val left = at.sum.getOrElse(
       numer,
-      throw ScarletFailure.classified("a group did not emit sum"),
+      throw ScarletFailure.user("a group did not emit sum"),
     )
     val right = at.sum.getOrElse(
       denom,
-      throw ScarletFailure.classified("a group did not emit sum"),
+      throw ScarletFailure.user("a group did not emit sum"),
     )
     val (withLit, litAt) = SqlExpr.side(factor, frame)
     val (product, prodAt) = withLit.bind(ColumnExpr.Mul(left, litAt))
@@ -878,7 +878,7 @@ private[sql] object SqlGroup:
       false
 
   private def refused(): Nothing =
-    throw ScarletFailure.classified(
+    throw ScarletFailure.user(
       "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
     )
 

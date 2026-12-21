@@ -207,7 +207,7 @@ private[sql] object SqlTextCall:
                 if call.rawName then function.getName
                 else call.names.headOption.getOrElse(function.getName)
               val kind = SqlConvert.kindAt(bound, at)
-              throw ScarletFailure.classified(s"$label${arg.noun} of $kind is not supported")
+              throw ScarletFailure.unsupported(s"$label${arg.noun} of $kind is not supported")
             case None => bound.bind(call.build(ordinals))
       case _ => SqlConvert.unsupported(function)
 

@@ -22,14 +22,14 @@ private[sql] object SqlWith:
     val items = select.getWithItemsList
     if items == null || items.isEmpty then tables
     else if items.size > 1 && items.asScala.exists(_.isRecursive) then
-      throw ScarletFailure.classified("a recursive with has one name")
+      throw ScarletFailure.user("a recursive with has one name")
     else
       items.asScala.toVector
         .foldLeft((tables, Set.empty[String])) { (state, item) =>
           val (acc, seen) = state
           val name = nameOf(item)
           if seen.exists(already => already.equalsIgnoreCase(name)) then
-            throw ScarletFailure.classified(s"duplicate CTE name $name")
+            throw ScarletFailure.user(s"duplicate CTE name $name")
           val rows = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
           (acc + (name -> rows), seen + name)
         }
@@ -52,7 +52,7 @@ private[sql] object SqlWith:
       val fields = WideFields
         .known(rows.plan)
         .getOrElse(SqlConvert.unsupported(item))
-      if aliases.size != fields.size then throw ScarletFailure.classified("CTE columns disagree")
+      if aliases.size != fields.size then throw ScarletFailure.user("CTE columns disagree")
       val spec = aliases.zipWithIndex.map { (alias, ordinal) =>
         (ordinal, aliasName(alias, item))
       }

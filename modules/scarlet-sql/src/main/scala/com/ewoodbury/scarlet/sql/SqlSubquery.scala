@@ -58,7 +58,7 @@ private[sql] object SqlSubquery:
     val produced = SqlConvert.convert(plain, frame.tables, explainOnly = false) match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
-    if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.classified(oneKey)
+    if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.user(oneKey)
     if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then nothing(frame)
     else if isNot then antiPairs(frame, produced, keys)
     else semiPairs(frame, produced, keys)
@@ -70,7 +70,7 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     val (k0, k1) = keys match
       case Vector(first, second) => (first, second)
-      case _ => throw ScarletFailure.classified("semiPairs requires two keys")
+      case _ => throw ScarletFailure.user("semiPairs requires two keys")
     val joined = frame.rows.joinColumns(distinctPairs(rows), k0, 0)
     val width = SqlConvert.schema(frame).size
     val compared =
@@ -90,7 +90,7 @@ private[sql] object SqlSubquery:
       val flag = WideFields
         .known(flagged.plan)
         .map(_.size - 1)
-        .getOrElse(throw ScarletFailure.classified("a pair key did not append"))
+        .getOrElse(throw ScarletFailure.user("a pair key did not append"))
       flagged.filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
     }
     frame.copy(rows = present.projectColumns(outerSpec(frame)).except(hits, all = true))
@@ -153,14 +153,14 @@ private[sql] object SqlSubquery:
     SqlConvert.itemsOf(plain) match
       case List(item) =>
         val expr = SqlConvert.expressionOf(item)
-        if reachesOuter(expr, outer, inner) then throw ScarletFailure.classified(nestedMessage)
+        if reachesOuter(expr, outer, inner) then throw ScarletFailure.unsupported(nestedMessage)
         SqlConvert.unwrap(expr) match
           case column: Column =>
             val ordinal =
-              SqlFrom.owned(inner, column).getOrElse(throw ScarletFailure.classified(oneKey))
+              SqlFrom.owned(inner, column).getOrElse(throw ScarletFailure.user(oneKey))
             (inner, ordinal)
           case _ => SqlExpr.side(expr, inner)
-      case _ => throw ScarletFailure.classified(oneKey)
+      case _ => throw ScarletFailure.user(oneKey)
 
   private def requireKey(
       frame: SqlConvert.Frame,
@@ -171,7 +171,7 @@ private[sql] object SqlSubquery:
     val outerKind = SqlConvert.kindAt(frame, outerColumn)
     val innerKind = SqlConvert.kindAt(inner, selected)
     if !SqlFrom.joinKey(outerKind) || !SqlFrom.joinKey(innerKind) then
-      throw ScarletFailure.classified(
+      throw ScarletFailure.user(
         "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
           s"found $outerKind and $innerKind",
       )
@@ -204,7 +204,7 @@ private[sql] object SqlSubquery:
           innerKey,
           isNot,
         )
-      case _ => throw ScarletFailure.classified(oneKey)
+      case _ => throw ScarletFailure.user(oneKey)
 
   private def groupedMembership(
       plain: PlainSelect,
@@ -232,8 +232,8 @@ private[sql] object SqlSubquery:
       case List(expr: Expression) =>
         ownedColumn(expr, inner) match
           case Some(ordinal) if ordinal == selected => ordinal
-          case _ => throw ScarletFailure.classified(oneKey)
-      case _ => throw ScarletFailure.classified(oneKey)
+          case _ => throw ScarletFailure.user(oneKey)
+      case _ => throw ScarletFailure.user(oneKey)
 
   private def splitWhere(
       where: Expression,
@@ -245,13 +245,14 @@ private[sql] object SqlSubquery:
       SqlFrom.conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>
           if nested(part) then
-            if reachesOuter(part, outer, inner) then throw ScarletFailure.classified(nestedMessage)
+            if reachesOuter(part, outer, inner) then
+              throw ScarletFailure.unsupported(nestedMessage)
             else (found, rest :+ part)
           else
             SqlFrom.equiLink(part, outer, inner) match
               case Some(pair) => (found :+ pair, rest)
               case None if SqlFrom.mentionsOuter(part, outer) =>
-                throw ScarletFailure.classified(oneKey)
+                throw ScarletFailure.user(oneKey)
               case None => (found, rest :+ part)
       }
 
@@ -289,8 +290,8 @@ private[sql] object SqlSubquery:
     if where == null then Vector.empty
     else
       SqlFrom.conjuncts(where).toVector.map { part =>
-        if nested(part) then throw ScarletFailure.classified(nestedMessage)
-        if SqlFrom.mentionsOuter(part, outer) then throw ScarletFailure.classified(oneKey)
+        if nested(part) then throw ScarletFailure.unsupported(nestedMessage)
+        if SqlFrom.mentionsOuter(part, outer) then throw ScarletFailure.user(oneKey)
         part
       }
 
@@ -340,12 +341,12 @@ private[sql] object SqlSubquery:
   ): Dataset[Row] =
     val fields = SqlConvert.fieldsOf(rows)
     val ordinal = fields.indexWhere(field => field.name == spec.name)
-    if ordinal < 0 then throw ScarletFailure.classified(s"a group did not emit ${spec.name}")
+    if ordinal < 0 then throw ScarletFailure.user(s"a group did not emit ${spec.name}")
     val kind = fields
       .lift(ordinal)
       .map(_.kind)
       .getOrElse(
-        throw ScarletFailure.classified(s"a group did not emit ${spec.name}"),
+        throw ScarletFailure.user(s"a group did not emit ${spec.name}"),
       )
     val literal =
       SqlExpr
@@ -355,11 +356,11 @@ private[sql] object SqlSubquery:
         )
     val compare = ColumnCompare(spec.op, literal)
     if !compare.allows(kind) then
-      throw ScarletFailure.classified(s"${compare.op} on $kind is not supported")
+      throw ScarletFailure.unsupported(s"${compare.op} on $kind is not supported")
     rows.filterColumn(ordinal, compare)
 
   private def readHaving(expr: Expression, inner: SqlConvert.Frame, key: Int): Having =
-    if nested(expr) then throw ScarletFailure.classified(nestedMessage)
+    if nested(expr) then throw ScarletFailure.unsupported(nestedMessage)
     SqlConvert.unwrap(expr) match
       case node: GreaterThan =>
         oneHaving(CompareOp.Gt, node.getLeftExpression, node.getRightExpression, inner, key, node)
@@ -410,8 +411,8 @@ private[sql] object SqlSubquery:
     else
       call.argument match
         case Some(expr) =>
-          ownedColumn(expr, inner).getOrElse(throw ScarletFailure.classified(oneKey))
-        case None => throw ScarletFailure.classified(oneKey)
+          ownedColumn(expr, inner).getOrElse(throw ScarletFailure.user(oneKey))
+        case None => throw ScarletFailure.user(oneKey)
 
   private def ownedColumn(expr: Expression, inner: SqlConvert.Frame): Option[Int] =
     SqlConvert.unwrap(expr) match

@@ -101,7 +101,7 @@ private object SqlConvert:
     SqlBind(result) match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(_, _) =>
-        throw ScarletFailure.classified("explain does not compute a scalar")
+        throw ScarletFailure.user("explain does not compute a scalar")
 
   private[sql] def convert(
       plain: PlainSelect,
@@ -124,7 +124,7 @@ private object SqlConvert:
         select(plain, scoped, explainOnly)
       else
         val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
-        if ordinals.isEmpty then throw ScarletFailure.classified("a group needs a column")
+        if ordinals.isEmpty then throw ScarletFailure.user("a group needs a column")
         SqlGroup.prepare(plain, ordinals, exprs, keyed)
     SqlFinish.finish(plain, prepared)
 
@@ -173,7 +173,7 @@ private object SqlConvert:
                 case QueryResult.Rows(_) => unsupported(plain)
       case None if items.forall(item => aggregate(item).isDefined) => global(plain, frame)
       case None if items.exists(item => aggregate(item).isDefined) =>
-        throw ScarletFailure.classified("several aggregates need a group")
+        throw ScarletFailure.user("several aggregates need a group")
       case None if items.size == 1 && items.headOption.exists { item =>
             SqlFormula.matches(expressionOf(item))
           } =>
@@ -241,7 +241,7 @@ private object SqlConvert:
     val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
     kind match
       case Aggregate.Avg(_) =>
-        throw ScarletFailure.classified("avg needs a group")
+        throw ScarletFailure.user("avg needs a group")
       case Aggregate.Count =>
         QueryResult.Value(frame.rows.count(), frame.rows.plan)
       case Aggregate.Present(expr) => countPresent(expr, frame)
@@ -254,7 +254,7 @@ private object SqlConvert:
               ColumnKind.Timestamp | ColumnKind.Time =>
             QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
-            throw ScarletFailure.classified(s"distinct of $other is not supported")
+            throw ScarletFailure.unsupported(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
         val (placed, ordinal) = SqlExpr.side(expr, frame)
         val kindOf = kindAt(placed, ordinal)
@@ -262,12 +262,12 @@ private object SqlConvert:
           case "sum" => summed(placed, ordinal, kindOf)
           case "min" => (placed, ordinal, kindOf)
           case "max" => (placed, ordinal, kindOf)
-          case other => throw ScarletFailure.classified(s"$other is not supported")
+          case other => throw ScarletFailure.unsupported(s"$other is not supported")
         val value = name match
           case "sum" => sumValue(built, column, resultKind)
           case "min" => extremum(built, column, resultKind, least = true)
           case "max" => extremum(built, column, resultKind, least = false)
-          case other => throw ScarletFailure.classified(s"$other is not supported")
+          case other => throw ScarletFailure.unsupported(s"$other is not supported")
         QueryResult.Value(value, built.rows.plan)
 
   private def summed(frame: Frame, ordinal: Int, kind: ColumnKind): (Frame, Int, ColumnKind) =
@@ -276,15 +276,15 @@ private object SqlConvert:
         val (cast, column) = frame.bind(ColumnExpr.Cast(ordinal, ColumnKind.Int64))
         (cast, column, ColumnKind.Int64)
       case ColumnKind.Int64 => (frame, ordinal, kind)
-      case other => throw ScarletFailure.classified(s"sum of $other is not supported")
+      case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   private def sumValue(frame: Frame, ordinal: Int, kind: ColumnKind): Long = kind match
     case ColumnKind.Int64 => frame.rows.sumLongColumn(ordinal)
-    case other => throw ScarletFailure.classified(s"sum of $other is not supported")
+    case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
     val stem = if least then "min" else "max"
-    if temporalKind(kind) then throw ScarletFailure.classified(s"$stem of $kind is not supported")
+    if temporalKind(kind) then throw ScarletFailure.unsupported(s"$stem of $kind is not supported")
     else if joinPlan(frame.rows.plan) then groupedExtremum(frame, ordinal, least)
     else
       kind match
@@ -294,7 +294,7 @@ private object SqlConvert:
           value.toLong
         case ColumnKind.Int64 =>
           if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
-        case other => throw ScarletFailure.classified(s"$stem of $other is not supported")
+        case other => throw ScarletFailure.unsupported(s"$stem of $other is not supported")
 
   private def temporalKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
@@ -321,16 +321,16 @@ private object SqlConvert:
     val grouped = frame.rows.groupColumns(Vector.empty, Vector(measure))
     val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
-    if at < 0 then throw ScarletFailure.classified(s"a group did not emit $stem")
+    if at < 0 then throw ScarletFailure.user(s"a group did not emit $stem")
     grouped.collect().toList match
       case List(row) =>
         row.cells.lift(at) match
           case Some(Cell.Int32(value)) => value.toLong
           case Some(Cell.Int64(value)) => value
           case _ =>
-            throw ScarletFailure.classified(s"$stem of an empty column is not supported")
+            throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
       case _ =>
-        throw ScarletFailure.classified(s"$stem of an empty column is not supported")
+        throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
 
   private def project(
       items: List[SelectItem[?]],
@@ -415,7 +415,7 @@ private object SqlConvert:
                 val (next, ordinal) = keyOrdinal(resolved, current)
                 (next, ordinal :: ordinals, resolved :: exprs)
               case _ =>
-                throw ScarletFailure.classified("group key list contains a null entry")
+                throw ScarletFailure.user("group key list contains a null entry")
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
 
@@ -429,7 +429,7 @@ private object SqlConvert:
           else items.lift((number - 1).toInt)
         expressionOf(
           item.getOrElse(
-            throw ScarletFailure.classified(
+            throw ScarletFailure.user(
               s"group ordinal $number is outside the select list",
             ),
           ),
@@ -452,7 +452,7 @@ private object SqlConvert:
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
               ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
             (frame, ordinal)
-          case other => throw ScarletFailure.classified(s"group key $other is not supported")
+          case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
@@ -470,7 +470,7 @@ private object SqlConvert:
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
               ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
             (bound, ordinal)
-          case other => throw ScarletFailure.classified(s"group key $other is not supported")
+          case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 
   private def arithmeticKey(expr: Expression, frame: Frame): (Frame, Int) = expr match
     case add: Addition => binaryKey(add, frame, ColumnExpr.Add.apply)
@@ -493,7 +493,7 @@ private object SqlConvert:
       val ordinal = columnOrdinal(frame, column)
       kindAt(frame, ordinal) match
         case ColumnKind.Int32 | ColumnKind.Int64 => (frame, ordinal)
-        case other => throw ScarletFailure.classified(s"group key $other is not supported")
+        case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
     case value: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(value.getValue)))
     case value: SignedExpression if value.getSign == '-' =>
       value.getExpression match
@@ -652,7 +652,7 @@ private object SqlConvert:
       SqlFrom
         .owned(frame, column)
         .getOrElse(
-          throw ScarletFailure.classified(s"column $name is not in the table"),
+          throw ScarletFailure.user(s"column $name is not in the table"),
         )
     else
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
@@ -661,7 +661,7 @@ private object SqlConvert:
         SqlFrom
           .keptHit(frame, column, name)
           .getOrElse(
-            throw ScarletFailure.classified(s"column $name is not in the table"),
+            throw ScarletFailure.user(s"column $name is not in the table"),
           )
 
   private[sql] def kindAt(frame: Frame, ordinal: Int): ColumnKind =
@@ -669,14 +669,14 @@ private object SqlConvert:
       .lift(ordinal)
       .map(_.kind)
       .getOrElse(
-        throw ScarletFailure.classified(s"column $ordinal is not in the table"),
+        throw ScarletFailure.user(s"column $ordinal is not in the table"),
       )
 
   private[sql] def fieldsOf(rows: Dataset[Row]): Vector[ColumnField] =
     WideFields
       .known(rows.plan)
       .getOrElse(
-        throw ScarletFailure.classified("the table has no wide schema"),
+        throw ScarletFailure.user("the table has no wide schema"),
       )
 
   private[sql] def frameOf(rows: Dataset[Row], fields: Vector[ColumnField]): Frame =
@@ -729,10 +729,10 @@ private object SqlConvert:
       .collectFirst {
         case (table, rows) if table.equalsIgnoreCase(name) => rows
       }
-      .getOrElse(throw ScarletFailure.classified(s"table $name is not registered"))
+      .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
 
   private[sql] def unsupported(node: AnyRef): Nothing =
-    throw ScarletFailure.classified(s"${node.getClass.getSimpleName} is not supported")
+    throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:
@@ -755,7 +755,7 @@ private object SqlConvert:
     def filter(ordinal: Int, compare: ColumnCompare): Frame =
       val kind = kindAt(this, ordinal)
       if !compare.allows(kind) then
-        throw ScarletFailure.classified(s"${compare.op} on $kind is not supported")
+        throw ScarletFailure.unsupported(s"${compare.op} on $kind is not supported")
       copy(rows = rows.filterColumn(ordinal, compare))
 
     private def nextColumn(updated: Dataset[Row]): Int =
@@ -763,5 +763,5 @@ private object SqlConvert:
         .known(updated.plan)
         .map(_.size - 1)
         .getOrElse(
-          throw ScarletFailure.classified("a computed column did not append"),
+          throw ScarletFailure.user("a computed column did not append"),
         )

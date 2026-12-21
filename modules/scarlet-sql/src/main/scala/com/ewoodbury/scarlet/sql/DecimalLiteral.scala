@@ -13,10 +13,9 @@ import com.ewoodbury.scarlet.core.*
 private[sql] object DecimalLiteral:
 
   def parse(token: String): ColumnLiteral =
-    if token == null || token.isEmpty then
-      throw ScarletFailure.classified("a decimal literal is empty")
+    if token == null || token.isEmpty then throw ScarletFailure.user("a decimal literal is empty")
     if token.indexOf('e') >= 0 || token.indexOf('E') >= 0 then
-      throw ScarletFailure.classified("a decimal exponent is not supported")
+      throw ScarletFailure.unsupported("a decimal exponent is not supported")
     val dot = token.indexOf('.')
     if dot < 1 || token.indexOf('.', dot + 1) >= 0 then refused(token)
     val whole = token.substring(0, dot)
@@ -39,7 +38,7 @@ private[sql] object DecimalLiteral:
         try Math.negateExact(value)
         catch case _: ArithmeticException => overflow(precision)
       ColumnLiteral.Decimal(precision, scale, negated)
-    case other => throw ScarletFailure.classified(s"decimal literal $other")
+    case other => throw ScarletFailure.user(s"decimal literal $other")
 
   private def unscaledOf(digits: String): Long =
     try
@@ -52,7 +51,7 @@ private[sql] object DecimalLiteral:
     text.nonEmpty && text.forall(ch => ch >= '0' && ch <= '9')
 
   private def refused(token: String): Nothing =
-    throw ScarletFailure.classified(s"decimal literal $token")
+    throw ScarletFailure.user(s"decimal literal $token")
 
   private def overflow(precision: Int): Nothing =
-    throw ScarletFailure.classified(s"decimal value does not fit precision $precision")
+    throw ScarletFailure.user(s"decimal value does not fit precision $precision")
