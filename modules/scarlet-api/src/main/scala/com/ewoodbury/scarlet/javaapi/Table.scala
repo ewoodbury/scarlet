@@ -30,6 +30,12 @@ object Table:
     new Builder(Vector.empty, Vector.empty)
 
   /**
+   * A lazy table over `source`. Rows are read when an action runs. The engine closes each scan.
+   */
+  def from(source: TableSource): Table =
+    new Table(TableSources.dataset(source), source.columns().fields)
+
+  /**
    * Collects named columns and builds the table. Each column keeps the order it was added; names
    * must be unique. Building runs nothing: the table is a plan until an action executes it.
    */
