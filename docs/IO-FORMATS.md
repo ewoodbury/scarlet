@@ -27,20 +27,20 @@ The repository publishes no remote registry: hosts resolve these artifacts after
 The streaming CSV reader and writer live in `com.ewoodbury.scarlet.io` (`CsvReader.scala`,
 `CsvWriter.scala`). Chunked reads go straight into typed column arrays with RFC 4180 quoting and
 no dependency beyond the JDK
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:11-30`).
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:10-31`).
 
 ### Entry points
 
-`CsvReader` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:31`):
+`CsvReader` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:32`):
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `read` | `(path: Path, schema: Vector[ColumnField], numPartitions: Int = 1, delimiter: Char = ',', hasHeader: Boolean = true, projection: Option[Vector[String]] = None): DistCollection[WideRow]` | path form; carries the defaults (`CsvReader.scala:36-42`) |
-| `read` | `(in: InputStream, schema, numPartitions, delimiter, hasHeader, projection): DistCollection[WideRow]` | stream form; reads `in` to the end and closes it (`CsvReader.scala:47-55`) |
-| `batches` | `(path, schema, chunkRows: Int = 4096, delimiter = ',', hasHeader = true, projection = None): CsvBatches` | path form of the larger-than-heap iterator (`CsvReader.scala:78-86`) |
-| `batches` | `(in: InputStream, schema, chunkRows, delimiter, hasHeader, projection): CsvBatches` | stream form; the iterator closes `in` at the end of the stream or on `close` (`CsvReader.scala:91-99`) |
-| `infer` | `(path: Path, delimiter: Char = ',', sampleRows: Int = 1000): Vector[ColumnField]` | path form; the first record is the header and supplies the names (`CsvReader.scala:125-130`) |
-| `infer` | `(in: InputStream, delimiter, sampleRows): Vector[ColumnField]` | stream form; infers and closes `in` (`CsvReader.scala:133-143`) |
+| `read` | `(path: Path, schema: Vector[ColumnField], numPartitions: Int = 1, delimiter: Char = ',', hasHeader: Boolean = true, projection: Option[Vector[String]] = None): DistCollection[WideRow]` | path form; carries the defaults (`CsvReader.scala:37-45`) |
+| `read` | `(in: InputStream, schema, numPartitions, delimiter, hasHeader, projection): DistCollection[WideRow]` | stream form; reads `in` to the end and closes it (`CsvReader.scala:47-56`) |
+| `batches` | `(path, schema, chunkRows: Int = 4096, delimiter = ',', hasHeader = true, projection = None): CsvBatches` | path form of the larger-than-heap iterator (`CsvReader.scala:79-87`) |
+| `batches` | `(in: InputStream, schema, chunkRows, delimiter, hasHeader, projection): CsvBatches` | stream form; the iterator closes `in` at the end of the stream or on `close` (`CsvReader.scala:89-100`) |
+| `infer` | `(path: Path, delimiter: Char = ',', sampleRows: Int = 1000): Vector[ColumnField]` | path form; the first record is the header and supplies the names (`CsvReader.scala:126-131`) |
+| `infer` | `(in: InputStream, delimiter, sampleRows): Vector[ColumnField]` | stream form; infers and closes `in` (`CsvReader.scala:133-144`) |
 
 `read` materializes the file's columns into a `DistCollection[WideRow]` split into the requested
 contiguous partitions; a file source is built when the collection is built. `batches` is the
@@ -48,21 +48,24 @@ larger-than-heap path: an `AutoCloseable` iterator of column chunks holding at m
 rows plus the parse buffers
 (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:14-18`).
 
-`CsvWriter` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:21`):
+`CsvWriter` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:23`):
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `write` | `(collection: DistCollection[WideRow], path: Path, delimiter: Char = ',', includeHeader: Boolean = true): Unit` | path form; closes the output stream (`CsvWriter.scala:23-32`) |
-| `write` | `(collection: DistCollection[WideRow], out: OutputStream, delimiter: Char, includeHeader: Boolean): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`CsvWriter.scala:37-45`) |
+| `write` | `(collection: DistCollection[WideRow], path: Path, delimiter: Char = ',', includeHeader: Boolean = true): Unit` | path form; closes the output stream (`CsvWriter.scala:25-34`) |
+| `write` | `(collection: DistCollection[WideRow], out: OutputStream, delimiter: Char, includeHeader: Boolean): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`CsvWriter.scala:36-65`) |
 
 The writer collects the collection in partition order and writes record by record through a
 buffered UTF-8 writer, so memory stays bounded while the file grows. Quoting is minimal and RFC
 4180: a field is quoted only when it holds the delimiter, a quote, a carriage return, or a line
 feed, and an embedded quote doubles. A null writes the empty field, which reads back as a null.
 Decimals write their plain scaled string; `Float64` and `Float32` write their shortest
-round-trip form, and a non-finite value is refused — CSV has no token for it. Rows end with LF. An
-empty collection writes nothing, header included, because the schema is only known from the rows
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:11-20`).
+round-trip form, and a non-finite value is refused — CSV has no token for it. `Date` writes
+`YYYY-MM-DD` and `Timestamp` writes `YYYY-MM-DDTHH:MM:SS[.ffffff]`, the fraction only when
+non-zero as exactly six digits; a year outside 0001..9999 is refused. Rows end with LF. An empty
+collection writes nothing, header included, because the schema is only known from the rows
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:10-21`;
+`TemporalCodec.scala:6-14`, `:45-69`, `:82-86`).
 
 The delimiter must be a single ASCII character and cannot be a quote, CR, or LF
 (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/TextCodec.scala:24-32`).
@@ -73,8 +76,8 @@ The delimiter must be a single ASCII character and cannot be a quote, CR, or LF
 column's kind. The rule, per column over the non-empty sample values: all parse as `Int32` ->
 `Int32`; else all as `Int64` -> `Int64`; else all `true`/`false` -> `Bool`; else all a strict
 number shape -> `Float64`; else `Utf8`. A column with no present value is `Utf8`. Inference never
-produces `Float32` or `Decimal`; pass an explicit schema for those
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:19-23`).
+produces `Float32`, `Decimal`, `Date`, or `Timestamp`; pass an explicit schema for those
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:19-24`).
 
 ### Batch iterator
 
@@ -87,14 +90,14 @@ read never leaks the file handle; after `close` it refuses further reads
 carries a public `name` and `length`
 (`modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:85-88`); feed a
 chunk to `DistCollection.ofColumns(chunk, numPartitions)`
-(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollection.scala:633`) to run
+(`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/DistCollection.scala:635`) to run
 actions on it.
 
 ## NDJSON
 
 The streaming NDJSON reader and writer parse one JSON object per line straight into typed column
 arrays, no dependency beyond the JDK
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:11-24`).
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:10-24`).
 
 ### Entry points
 
@@ -103,55 +106,59 @@ arrays, no dependency beyond the JDK
 | Method | Signature | Notes |
 | --- | --- | --- |
 | `read` | `(path: Path, schema: Vector[ColumnField], numPartitions: Int = 1, projection: Option[Vector[String]] = None): DistCollection[WideRow]` | path form (`NdjsonReader.scala:27-33`) |
-| `read` | `(in: InputStream, schema, numPartitions, projection): DistCollection[WideRow]` | stream form; reads `in` to the end and closes it (`NdjsonReader.scala:36-44`) |
+| `read` | `(in: InputStream, schema, numPartitions, projection): DistCollection[WideRow]` | stream form; reads `in` to the end and closes it (`NdjsonReader.scala:36-48`) |
 | `batches` | `(path, schema, chunkRows: Int = 4096, projection = None): NdjsonBatches` | path form of the larger-than-heap iterator (`NdjsonReader.scala:67-73`) |
-| `batches` | `(in: InputStream, schema, chunkRows, projection): NdjsonBatches` | stream form; the iterator closes `in` at the end of the stream or on `close` (`NdjsonReader.scala:78-84`) |
+| `batches` | `(in: InputStream, schema, chunkRows, projection): NdjsonBatches` | stream form; the iterator closes `in` at the end of the stream or on `close` (`NdjsonReader.scala:78-90`) |
 
 The schema is explicit; there is no header and no inference. A missing key or a JSON `null` is a
 null; a nested object or array under a projected key is refused with a clear message; unknown keys
 are ignored. Blank lines are skipped; every other line must be exactly one JSON object
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:11-24`, nested
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:19-23`, nested
 refusal at `NdjsonReader.scala:20`). A
 projection keeps its own column order. `NdjsonBatches` has the same shape as `CsvBatches`: a
 public `Iterator[Vector[WideInput]] with AutoCloseable`
 (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:18-24`), closing
-its stream at the end of the file and on `close` (`NdjsonBatches.scala:13-15`).
+its stream at the end of the file and on `close` (`NdjsonBatches.scala:13-16`).
 
-`NdjsonWriter` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:19`):
+`NdjsonWriter` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:21`):
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `write` | `(collection: DistCollection[WideRow], path: Path): Unit` | path form; closes the output stream (`NdjsonWriter.scala:21-27`) |
-| `write` | `(collection: DistCollection[WideRow], out: OutputStream): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`NdjsonWriter.scala:29-36`) |
+| `write` | `(collection: DistCollection[WideRow], path: Path): Unit` | path form; closes the output stream (`NdjsonWriter.scala:23-29`) |
+| `write` | `(collection: DistCollection[WideRow], out: OutputStream): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`NdjsonWriter.scala:32-48`) |
 
 Keys are the row's field names in order, escaped as JSON strings; a null writes `null`, which
 reads back as a null. Decimals write their plain scaled number; `Float64` and `Float32` write their
-shortest round-trip form, and a non-finite value is refused — JSON has no token for it. An empty
-collection writes nothing
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:11-18`).
+shortest round-trip form, and a non-finite value is refused — JSON has no token for it. `Date`
+writes its `YYYY-MM-DD` JSON string and `Timestamp` its
+`YYYY-MM-DDTHH:MM:SS[.ffffff]` JSON string, the fraction only when non-zero; a year outside
+0001..9999 is refused. An empty collection writes nothing
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:10-20`;
+`TemporalCodec.scala:6-14`, `:45-69`, `:82-86`).
 
 ## Parquet
 
 The Parquet reader and writer live in `com.ewoodbury.scarlet.parquet`. The reader maps a file's
 flat schema onto a declared `ColumnField` schema positionally: column count, names, and kinds must
 agree, decimals down to precision and scale
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:10-21`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:9-23`).
 
 ### Entry points
 
-`ParquetReader` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:23`) —
+`ParquetReader` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:24`) —
 path forms only; the reader opens the file with a `RandomAccessFile`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:77-79`):
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:103-105`):
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `read` | `(path: Path, schema: Vector[ColumnField], numPartitions: Int = 1, projection: Option[Vector[String]] = None, filter: Option[RowGroupFilter] = None): DistCollection[WideRow]` | materializes the whole file (`ParquetReader.scala:25-31`) |
-| `batches` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None): ParquetBatches` | one column batch per row group, in file order; memory stays bounded by the largest row group (`ParquetReader.scala:61-67`) |
+| `read` | `(path: Path, schema: Vector[ColumnField], numPartitions: Int = 1, projection: Option[Vector[String]] = None, filter: Option[RowGroupFilter] = None): DistCollection[WideRow]` | materializes the whole file (`ParquetReader.scala:26-48`) |
+| `batches` | `(path: Path, schema: Vector[ColumnField], projection: Option[Vector[String]] = None): ParquetBatches` | one column batch per row group, in file order; memory stays bounded by the largest row group (`ParquetReader.scala:87-91`) |
 
 It reads uncompressed files with PLAIN or RLE_DICTIONARY values and v1 data pages. Compressed
-files, v2 pages, dictionary-encoded files with other encodings, nested schemas, and DATE,
-TIMESTAMP, or INT96 columns are refused by name
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:10-21`).
+files, v2 pages, dictionary-encoded files with other encodings, nested schemas, TIMESTAMP(NANOS),
+and INT96 columns are refused by name. A DATE leaf reads as days since 1970-01-01 and a TIMESTAMP
+leaf as microseconds, with MILLIS scaled by an exact x1000
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:9-23`).
 Dictionary-encoded FIXED decimals are read: the reader's dictionary path handles the FIXED case
 with the leaf's type length and a named bounds check
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:148`,
@@ -163,51 +170,52 @@ the behavior merged with assignment 128 (#993).
 projected column per row group
 (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:14-19`);
 it closes the file at the end of the file and on `close`, and a decode failure closes it too
-(`ParquetBatches.scala:8-11`).
+(`ParquetBatches.scala:9-11`).
 
 ### Row-group filter pushdown
 
-`RowGroupFilter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:194-215`)
+`RowGroupFilter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:221-242`)
 is a public predicate for `read` (`batches` takes no filter): `IntRange(column, low, high)` keeps a group only
 when its integer-like column can hold a value in `[low, high]`, and `NotNull(column)` keeps a group
 only when its column is not entirely null. The constructors are `RowGroupFilter.between(column,
 low, high)` and `RowGroupFilter.notNull(column)`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:217-226`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:247-252`).
 Skipping happens strictly from row-group statistics — `ColumnStatistics(name, numRows, nullCount,
 min, max)` with `allNull`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:178-189`) —
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:205-213`) —
 so a filter never changes the result: a group is read whenever the file does not prove it empty
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:191-193`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:215-219`).
 Min/max statistics exist for integer-like columns (Int32, Int64, or a decimal, compared as
 unscaled longs); absent values mean "the file does not say", never zero
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:173-177`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:200-203`).
 
 ### Writer
 
-`ParquetWriter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:27`):
+`ParquetWriter` (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:28`):
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `write` | `(collection: DistCollection[WideRow], path: Path, rowGroupRows: Int = 65536): Unit` | path form; closes the output stream (`ParquetWriter.scala:29-37`) |
-| `write` | `(collection: DistCollection[WideRow], out: OutputStream, rowGroupRows: Int): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`ParquetWriter.scala:42-49`) |
+| `write` | `(collection: DistCollection[WideRow], path: Path, rowGroupRows: Int = 65536): Unit` | path form; closes the output stream (`ParquetWriter.scala:30-38`) |
+| `write` | `(collection: DistCollection[WideRow], out: OutputStream, rowGroupRows: Int): Unit` | stream form; writes and flushes, `out` stays open — the caller owns it (`ParquetWriter.scala:43-48`) |
 
 The writer collects the rows in partition order and writes an uncompressed, PLAIN-encoded file
 with every column OPTIONAL, definition levels RLE-encoded, one data page per column per row group,
 and per-column statistics — null count everywhere, min/max for the ordered integer-like and text
 kinds; float and boolean columns carry no bound. Memory holds the collected rows and the assembled
 file, which is the writer's documented bound
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:14-26`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:13-26`).
 The schema comes from the collection's first row, so an empty collection is refused, and rows must
-agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:47-59`).
-Decimals ride INT32 up to precision 9 and INT64 above it; precision above 18 is refused
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:22-25`).
+agree on their schema (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:49-65`).
+Decimals ride INT32 up to precision 9 and INT64 above it; precision above 18 is refused. Dates
+ride INT32 day counts annotated DATE and timestamps INT64 micros annotated TIMESTAMP_MICROS
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:22-26`).
 
 ## Type mappings
 
 ### Text formats (CSV and NDJSON)
 
 Both text formats share one kind set, dispatched through the same column builders
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:27-96`):
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:25-132`):
 
 | `ColumnKind` | CSV reading | CSV writing | NDJSON |
 | --- | --- | --- | --- |
@@ -218,21 +226,34 @@ Both text formats share one kind set, dispatched through the same column builder
 | `Bool` | `true`/`false` only | `true`/`false` | JSON boolean |
 | `Utf8` | raw field text | minimally quoted field | JSON string |
 | `Decimal(precision, scale)` | plain scaled decimal | plain scaled string | JSON number |
+| `Date` | `YYYY-MM-DD` (`TemporalCodec.day`) | `YYYY-MM-DD` | JSON string |
+| `Timestamp` | `YYYY-MM-DDTHH:MM:SS[.ffffff]`, optional 1-6 digit fraction, `T` or space separator (`TemporalCodec.micros`) | `YYYY-MM-DDTHH:MM:SS[.ffffff]`, fraction only when non-zero as six digits | JSON string |
+
+The CSV reader dispatches `Date` and `Timestamp` through `FieldConverter.projected`
+(`FieldConverter.scala:107-132`) to `TemporalCodec.day` and `TemporalCodec.micros`
+(`TemporalCodec.scala:23-43`); a timestamp string with no clock is midnight (`TemporalCodec.scala:28-31`).
 
 An empty CSV field is a null for every kind
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:25-26`); a missing
-NDJSON key or a JSON `null` is a null. Inference never produces `Float32` or `Decimal` — pass an
-explicit schema for those
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:20-24`). A `NaN` or
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:26`); a missing
+NDJSON key or a JSON `null` is a null. Inference never produces `Float32`, `Decimal`, `Date`, or
+`Timestamp` — pass an explicit schema for those
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:19-24`). A `NaN` or
 infinite float is refused by both text writers with a `row R, column C: ... has no CSV form` /
 `... has no JSON form` message
-(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:85-96`,
-`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:63-74`).
+(`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:101-111`,
+`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:81-91`). The same
+`has no CSV form` / `has no JSON form` wrapper names the row and column for a temporal year
+outside 0001..9999 (`CsvWriter.scala:91-99`, `NdjsonWriter.scala:71-79`;
+`TemporalCodec.scala:82-86`). NDJSON reads and writes temporal values only as JSON strings; a
+number for a `Date` or `Timestamp` column is refused as `column 'x' is Date, found a number` or
+the Timestamp equivalent (`NdjsonParser.scala:97-99`, `:117-138`, `:173-174`). Malformed text
+reports the line, column, and a capped preview (`FieldConverter.scala:149-169`;
+`NdjsonParser.scala:157-171`).
 
 ### Parquet
 
 The reader maps a leaf's physical type, conversion, and logical annotation onto one `ColumnKind`,
-or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:103-135`):
+or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:110-152`):
 
 | File leaf | `ColumnKind` |
 | --- | --- |
@@ -243,38 +264,46 @@ or refuses it by name (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/sca
 | `DOUBLE` | `Float64` |
 | `BYTE_ARRAY` with a `UTF8` conversion or `STRING` annotation | `Utf8` |
 | `INT32`/`INT64`/`FIXED_LEN_BYTE_ARRAY` with a `DECIMAL` annotation | `Decimal(precision, scale)` |
+| `INT32` with a `DATE` conversion or logical `DATE` annotation | `Date` (days since 1970-01-01) |
+| `INT64` with a `TIMESTAMP_MILLIS`/`TIMESTAMP_MICROS` conversion, or logical `TIMESTAMP` with a MILLIS/MICROS unit | `Timestamp` (microseconds; MILLIS scales by exact x1000) |
 
 Refused by name, each an `IllegalArgumentException`
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:107-134`):
-`DATE` (INT32 with a date annotation), `TIMESTAMP` (INT64 with a timestamp annotation),
-`FIXED_LEN_BYTE_ARRAY` without a decimal annotation, `BYTE_ARRAY` without a UTF8 or STRING
-annotation, the deprecated `INT96`, and any other physical type. A decimal leaf is validated:
-scale present and within precision, INT32 decimals up to precision 9, INT64 and FIXED decimals up
-to precision 18, and a FIXED length between the digits the precision needs and 8 bytes
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:140-168`).
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:122-152`):
+`TIMESTAMP(NANOS)`, a logical `TIMESTAMP` without a readable unit, `FIXED_LEN_BYTE_ARRAY` without
+a decimal annotation, `BYTE_ARRAY` without a UTF8 or STRING annotation, the deprecated `INT96`,
+and any other physical type. A decimal leaf is validated: scale present and within precision,
+INT32 decimals up to precision 9, INT64 and FIXED decimals up to precision 18, and a FIXED length
+between the digits the precision needs and 8 bytes
+(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFormat.scala:164-195`).
+A MILLIS timestamp whose x1000 leaves the microsecond `Long` range is refused, never wrapped
+(`ColumnBuffers.scala:58-81`).
 
 The writer writes every supported kind: INT32 up to precision 9, INT64 above it and up to
-precision 18 for decimals, FLOAT, DOUBLE, BOOLEAN, BYTE_ARRAY with a UTF8 annotation for text, and
-PLAIN values for all of them
-(`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:105-132`).
+precision 18 for decimals, FLOAT, DOUBLE, BOOLEAN, BYTE_ARRAY with a UTF8 annotation for text,
+INT32 annotated DATE for dates, and INT64 annotated TIMESTAMP_MICROS for timestamps, with PLAIN
+values for all of them (`ParquetWriter.scala:105-158`, `:243-246`, `:404-405`). DATE and TIMESTAMP
+chunks carry min/max statistics like the other ordered integer-like kinds
+(`ParquetWriter.scala:133-144`).
 
 ## Resource behavior
 
 - **Reader streams.** The stream passed to any `read` or `infer` entry point is closed when the
   read finishes or fails, including a failed schema check
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:25`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:210`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:26-28`, `:67-71`,
+  `:242-246`; `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:22-23`,
+  `:132-136`).
 - **Batch iterators.** A `batches` iterator closes its stream at the end of the stream and on
   `close`; an early `close` refuses further reads
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:14-16`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:14-17`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:14-18`).
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonBatches.scala:13-16`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetBatches.scala:9-11`,
+  `:27-30`).
   A failed chunk read closes the iterator itself, so the file handle never leaks.
 - **Writer streams.** The path form of every writer closes its output stream; the
   `OutputStream` form writes and flushes but leaves the stream open — the caller owns it
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:33-35`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:29`,
-  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:40-41`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvWriter.scala:25-34`,
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonWriter.scala:23-29`,
+  `modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetWriter.scala:30-38`).
 - **Bounded memory.** CSV and NDJSON `batches` hold at most `chunkRows` rows plus the parse
   buffers; Parquet `batches` holds one row group at a time. The writers collect their collection
   driver-side before writing (that is their documented bound), then stream the file out record by
@@ -287,27 +316,27 @@ line, or column:
 
 - CSV: `line N: record has X fields, the schema has Y`, `line N: unterminated quoted field`,
   `line N: unexpected text after the closing quote`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:50-52`,
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:49-52`,
   `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:88`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:132`); a malformed
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvScanner.scala:132-134`); a malformed
   value is `'$value' is not true or false` or `not a number`
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:82`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:121`); header
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/FieldConverter.scala:147`); header
   problems are `the header record is empty` or `the file has no header record to infer from`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:149-151`).
-- NDJSON: `line N: <message>` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:267`);
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvReader.scala:148-152`).
+- NDJSON: `line N: <message>` (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonParser.scala:286-287`);
   a nested value under a projected key is refused with a clear message
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonReader.scala:20`).
 - Projection and schema: `projection column 'X' is not in the schema`, `a schema needs at least
   one column`, `schema column names must be unique`
-  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/ColumnBuilders.scala:181-193`,
-  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonSchema.scala:21-31`).
+  (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/ColumnBuilders.scala:221-233`,
+  `modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/NdjsonSchema.scala:20-31`).
 - Parquet: the refused types named above, plus structural errors — `the file ends inside a page
   header`, `the page header exceeds the read window`, `v2 data pages are not supported`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:112-128`) —
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetFileReader.scala:117-133`) —
   and positional schema mismatches — `the file has N columns, the schema declares M`, `column 'X'
   is KIND in the file, the schema expects KIND`
-  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:82-96`).
+  (`modules/scarlet-parquet/src/main/scala/com/ewoodbury/scarlet/parquet/ParquetReader.scala:108-124`).
 - Iterator and cursor misuse: `the batch iterator is closed` (`IllegalStateException`) and
   `no more batches` (`NoSuchElementException`)
   (`modules/scarlet-io/src/main/scala/com/ewoodbury/scarlet/io/CsvBatches.scala:30`,
