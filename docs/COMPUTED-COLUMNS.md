@@ -1,7 +1,7 @@
 # Computed columns
 
 `DistCollection.compute` appends one column built by a `ColumnExpr`. Checked on `origin/main`
-(`aed93133`). The method row is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Kind storage
+(`ae475c65`). The method row is in [DISTCOLLECTION-API.md](DISTCOLLECTION-API.md). Kind storage
 is in [COLUMN-KINDS.md](COLUMN-KINDS.md). The SQL names for these expressions are in
 [SQL-REFERENCE.md](SQL-REFERENCE.md) (Scalar function catalog). This page is the programmatic
 `compute` path.
@@ -69,9 +69,9 @@ not that throw. A decimal result that needs a 19th digit throws from `DecimalRul
 ## Literals, compares, and boolean logic
 
 `Lit` of one scalar has that literal's kind (`ColumnExpr.scala:172-173`). A membership list
-(`Int32s`, `Int64s`, `Float64s`, `Float32s`, `Bools`, `Utf8s`, `Decimals`) is not a column
+(`Int32s`, `Int64s`, `Float64s`, `Float32s`, `Bools`, `Utf8s`, `Dates`, `Timestamps`, `Decimals`) is not a column
 `compute` can append (`:494-503`). If one reached execution it would throw
-`a list is not a computed column` (`WideExpr.scala:221`).
+`a list is not a computed column` (`WideExpr.scala:225`).
 
 `Compare` yields `Bool` when the two kinds are a `Utf8` pair, a decimal with an int, long, float,
 or decimal, or two ranked numeric kinds (`compared` and `accepts`, `ColumnExpr.scala:299-320`).
@@ -103,7 +103,7 @@ The unchosen arm is not read. An int arm is not widened to long (`:45-47`).
 | a ranked numeric kind | another ranked numeric kind |
 
 Anything else is `None` at `checked`. Execution of a cast that the plan still rejects throws
-`cannot cast to $to` or `cannot cast ${logicalType} to varchar` (`WideExpr.scala:295`, `:302`).
+`cannot cast to $to` or `cannot cast ${logicalType} to varchar` (`WideExpr.scala:299`, `:306`).
 
 ## Strings
 
