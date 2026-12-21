@@ -5,36 +5,36 @@ import java.util.concurrent.CancellationException
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Public columnar results and owned ingest from outside `com.ewoodbury.scarlet`: owned `WideInput`
- * builders build a table, `collectColumns` and `openColumns` return columnar batches that match
- * `collect` row for row (including nulls and row-fallback output), the cursor closes early and at
- * the end, and copying builders isolate caller arrays.
+ * Public columnar results from outside `com.ewoodbury.scarlet`: copying [[Column]] factories build
+ * a table, `collectColumns` and `openColumns` match `collect` row for row, a SQL `SELECT` projects
+ * one column, the cursor closes early and at the end, and copying builders isolate caller arrays.
+ * Owned-builder checks live in `com.ewoodbury.scarlet.core.TestOwnedColumnBuilders`.
  */
 class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    Dataset.fromColumns(
       Vector(
-        WideInput.ownedInts("id", Array(1, 2, 3, 4)),
-        WideInput.ownedNullableLongs(
+        Column.int32("id", Array(1, 2, 3, 4)),
+        Column.nullableInt64(
           "amount",
           Array(10L, 0L, 30L, 40L),
           Array(true, false, true, true),
         ),
-        WideInput.ownedDoubles("score", Array(1.5, 2.5, 3.5, 4.5)),
-        WideInput.ownedFloats("ratio", Array(0.5f, 1.5f, 2.5f, 3.5f)),
-        WideInput.ownedBools("active", Array(true, false, true, false)),
-        WideInput.ownedNullableStrings(
+        Column.float64("score", Array(1.5, 2.5, 3.5, 4.5)),
+        Column.float32("ratio", Array(0.5f, 1.5f, 2.5f, 3.5f)),
+        Column.bool("active", Array(true, false, true, false)),
+        Column.nullableUtf8(
           "name",
           Array("ada", "", "cy", "dee"),
           Array(true, false, true, true),
         ),
-        WideInput.ownedNullableDecimals(
+        Column.nullableDecimal(
           "price",
           6,
           2,
@@ -45,7 +45,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
       2,
     )
 
-  test("owned builders feed collectColumns and match collect row for row") {
+  test("copying builders feed collectColumns and match collect row for row") {
     val rows = table
     val expected = rows.collect().toVector
     val batches = rows.collectColumns()
@@ -69,15 +69,13 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     first.rowCount shouldBe first.length
     first.columnCount shouldBe 7
     an[IllegalArgumentException] should be thrownBy first.doubles(0)
-    val direct = WideColumns(Vector(WideInput.ownedInts("x", Array(7, 8)))).columnar
-    direct.ints(0).toVector shouldBe Vector(7, 8)
   }
 
   test("a time column exposes times through columnar batches") {
-    val rows = Dataset.ofColumns(
+    val rows = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.nullableTimes(
+        Column.int32("id", Array(1, 2, 3)),
+        Column.nullableTime(
           "t",
           Array(0L, 3_723_500_000L, 0L),
           Array(true, true, false),
@@ -91,6 +89,21 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     first.fields.map(_.kind) shouldBe Vector(ColumnKind.Int32, ColumnKind.Time)
     first.times(1).toVector shouldBe Vector(0L, 3_723_500_000L, 0L)
     first.presence(1).toVector shouldBe Vector(true, true, false)
+  }
+
+  test("SQL select projects one column and collectColumns names that column") {
+    val projected = Sql.run("select amount from sales", Map("sales" -> table)) match
+      case QueryResult.Rows(rows) => rows
+      case other => fail(s"expected rows, got $other")
+    projected.collect().map(_.cells).toVector shouldBe Vector(
+      Vector(Cell.Int64(10L)),
+      Vector(Cell.Null),
+      Vector(Cell.Int64(30L)),
+      Vector(Cell.Int64(40L)),
+    )
+    val batches = projected.collectColumns()
+    batches.flatMap(_.fields.map(_.name)).distinct shouldBe Vector("amount")
+    rowsOf(batches) shouldBe projected.collect().toVector
   }
 
   test("openColumns yields the same batches and closes on close and at the end") {
@@ -159,41 +172,16 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     table.openColumns(QueryOptions()).toVector.length shouldBe 2
   }
 
-  test("copying builders isolate caller arrays and owned builders validate") {
+  test("copying builders isolate caller arrays") {
     val ids = Array(1, 2, 3)
-    val copied = WideInput.ints("id", ids)
+    val copied = Column.int32("id", ids)
     ids(0) = 99
-    val rows = Dataset.ofColumns(Vector(copied), 1).collect().map(_.cells).toVector
+    val rows = Dataset.fromColumns(Vector(copied), 1).collect().map(_.cells).toVector
     rows shouldBe Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
     )
-    val dense = Dataset
-      .ofColumns(
-        Vector(
-          WideInput.ownedLongs("l", Array(1L, 2L)),
-          WideInput.ownedDoubles("d", Array(1.0, 2.0)),
-          WideInput.ownedFloats("f", Array(1.0f, 2.0f)),
-          WideInput.ownedBools("b", Array(true, false)),
-          WideInput.ownedStrings("s", Array("x", "y")),
-          WideInput.ownedDecimals("m", 4, 2, Array(123L, 456L)),
-          WideInput.ownedInts("i", Array(1, 2), Array(true, false)),
-        ),
-        1,
-      )
-      .collect()
-      .toVector
-    dense.length shouldBe 2
-    an[IllegalArgumentException] should be thrownBy WideInput.ownedInts("", Array(1))
-    an[IllegalArgumentException] should be thrownBy
-      WideInput.ownedNullableInts("id", Array(1, 2), Array(true))
-    an[IllegalArgumentException] should be thrownBy
-      WideInput.ownedNullableStrings("name", Array("a"), Array(true, false))
-    an[IllegalArgumentException] should be thrownBy
-      WideInput.ownedNullableDecimals("m", 2, 0, Array(100L), Array(true))
-    an[IllegalArgumentException] should be thrownBy
-      WideInput.ownedNullableDecimals("m", 2, 3, Array(1L), Array(true))
   }
 
   private def rowsOf(batches: Vector[ColumnarBatch]): Vector[Row] =

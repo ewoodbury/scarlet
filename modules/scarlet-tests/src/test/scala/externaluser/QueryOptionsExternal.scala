@@ -6,13 +6,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{
-  CancellationToken,
-  MemoryLimitExceededException,
-  QueryOptions,
-  WideInput,
-}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.{CancellationToken, MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -42,10 +37,10 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
   }
 
   test("a query over its memory limit fails with the documented exception") {
-    val sales = Dataset.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.ints("k", Array(1, 1, 2)),
-        WideInput.ints("v", Array(1, 2, 3)),
+        Column.int32("k", Array(1, 1, 2)),
+        Column.int32("v", Array(1, 2, 3)),
       ),
       2,
     )
@@ -61,10 +56,10 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
   }
 
   test("a SQL scalar computed with a cancelled token fails") {
-    val sales = Dataset.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
       ),
       2,
     )

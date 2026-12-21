@@ -3,8 +3,8 @@ package externaluser
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.core.Cell
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -37,10 +37,10 @@ class TestExternalUser extends AnyFunSuite with Matchers:
   }
 
   test("a SQL query over wide rows compiles and runs outside the scarlet packages") {
-    val sales = Dataset.ofColumns(
+    val sales = Dataset.fromColumns(
       Vector(
-        WideInput.strings("customer", Array("ada", "grace", "ada")),
-        WideInput.longs("amount", Array(40L, 20L, 15L)),
+        Column.utf8("customer", Array("ada", "grace", "ada")),
+        Column.int64("amount", Array(40L, 20L, 15L)),
       ),
       2,
     )

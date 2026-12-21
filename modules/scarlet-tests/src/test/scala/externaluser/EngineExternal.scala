@@ -13,8 +13,8 @@ import java.util.concurrent.{
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
-import com.ewoodbury.scarlet.core.{CancellationToken, EngineConfig, QueryOptions, WideInput}
+import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.core.{CancellationToken, EngineConfig, QueryOptions}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -82,10 +82,10 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     )
     val quiet = ScarletEngine(base)
     try
-      val grouped = Dataset.ofColumns(
+      val grouped = Dataset.fromColumns(
         Vector(
-          WideInput.ints("k", Array(1, 1, 2, 2)),
-          WideInput.ints("v", Array(10, 20, 30, 40)),
+          Column.int32("k", Array(1, 1, 2, 2)),
+          Column.int32("v", Array(10, 20, 30, 40)),
         ),
         2,
       )
@@ -134,7 +134,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     val engine = ScarletEngine(base)
     val token = CancellationToken()
     token.cancel()
-    val rows = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val rows = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2, 3))), 1)
     try
       an[CancellationException] should be thrownBy
         engine.collectColumns(rows, QueryOptions(cancellation = Some(token)))
@@ -227,7 +227,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       engine.count(pairs) shouldBe 2L
       val strings = engine.ofStrings(Array("a", "b"), 2)
       engine.collect(strings).toSeq shouldBe Seq("a", "b")
-      val wide = engine.ofColumns(Vector(WideInput.ints("n", Array(1, 2))), 1)
+      val wide = engine.fromColumns(Vector(Column.int32("n", Array(1, 2))), 1)
       engine.count(wide) shouldBe 2L
       engine.countMeasured(ints).result shouldBe 3L
     finally engine.close()
@@ -236,10 +236,10 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("Sql.run with an engine matches the facade and Sql.explain describes the plan") {
     val engine = ScarletEngine(base)
     val tables = Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> Dataset.fromColumns(
         Vector(
-          WideInput.ints("id", Array(1, 2, 3)),
-          WideInput.ints("amount", Array(10, 20, 30)),
+          Column.int32("id", Array(1, 2, 3)),
+          Column.int32("amount", Array(10, 20, 30)),
         ),
         2,
       ),

@@ -4,7 +4,7 @@ package com.ewoodbury.scarlet.core
  * Service Provider Interface for executing plans. This allows the API module to trigger execution
  * without depending on the execution module.
  */
-trait ExecutionService {
+private[scarlet] trait ExecutionService {
 
   /**
    * Executes a plan and returns the results.
@@ -105,7 +105,7 @@ trait ExecutionService {
  * Global registry for the execution service. The execution module will register an implementation
  * here.
  */
-object ExecutionService {
+private[scarlet] object ExecutionService {
 
   private val placeholder: ExecutionService = new ExecutionService {
     def execute[A](plan: Plan[A]): Seq[A] = {

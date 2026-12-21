@@ -109,12 +109,20 @@ final class ScarletEngine private[api] (
   ): Dataset[(Int, Int)] =
     Dataset.ofIntPairs(keys, values, numPartitions)
 
+  /** Like [[Dataset.fromColumns]] with one partition. */
+  def fromColumns(columns: Vector[Column]): Dataset[Row] =
+    Dataset.fromColumns(columns)
+
+  /** Like [[Dataset.fromColumns]]. */
+  def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
+    Dataset.fromColumns(columns, numPartitions)
+
   /** Like [[Dataset.ofColumns]] with one partition. */
-  def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
+  private[scarlet] def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
     Dataset.ofColumns(inputs)
 
   /** Like [[Dataset.ofColumns]]. */
-  def ofColumns(
+  private[scarlet] def ofColumns(
       inputs: Vector[WideInput],
       numPartitions: Int,
   ): Dataset[Row] =

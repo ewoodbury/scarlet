@@ -125,7 +125,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
           val batches = iterator.toList
           batches.length shouldBe 2
           sameRows(
-            batches.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
+            batches.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1))),
             expected,
           )
         finally iterator.close()
@@ -163,7 +163,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
         val iterator = ParquetReader.batches(path, schema)
         try
           sameRows(
-            iterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))),
+            iterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1))),
             expected,
           )
         finally iterator.close()
@@ -200,7 +200,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
         val iterator = ParquetReader.batches(path, dictSchema)
         try
           val batchRows =
-            iterator.toList.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1)))
+            iterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1)))
           batchRows.length shouldBe 2000
           batchRows.take(6) shouldBe rows.take(6)
         finally iterator.close()

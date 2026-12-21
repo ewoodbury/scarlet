@@ -33,4 +33,8 @@ class TestExternalUserJavaEmbedding extends AnyFunSuite:
     JavaEmbeddingConsumerTest.multiQueryReuse()
   }
 
+  test("Engine.sql and Engine.explain run a grouped query and close the engine") {
+    JavaEmbeddingConsumerTest.engineSqlAndExplain()
+  }
+
 end TestExternalUserJavaEmbedding

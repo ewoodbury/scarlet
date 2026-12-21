@@ -153,12 +153,16 @@ final class ColumnarBatch private[scarlet] (
 
 object ColumnarBatch:
 
+  /** A one-column Int32 batch. Copying: the caller's array is not retained. */
+  def ofInt32(name: String, values: Array[Int]): ColumnarBatch =
+    ofInputs(Vector(WideInput.ints(name, values)))
+
   /**
    * A batch that owns `inputs`. Copying builders copy the arrays; `owned*` builders keep the
    * caller's arrays under their own contract. The batch is empty of rows when every column has
    * length zero. At least one column is required.
    */
-  def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
+  private[scarlet] def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
     fromColumns(WideColumns(inputs))
 
   private[scarlet] def fromColumns(columns: WideColumns): ColumnarBatch =

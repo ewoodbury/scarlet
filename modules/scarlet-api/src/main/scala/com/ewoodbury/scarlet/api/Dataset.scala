@@ -535,10 +535,10 @@ object Dataset:
    * Sum of an `Int` or `Long` column as a `Long`, a `Double` column as a `Double`, or a `Float`
    * column as a `Float`.
    */
-  trait SumOf[A, R]:
+  private[scarlet] trait SumOf[A, R]:
     def apply(plan: Plan[A]): R
 
-  object SumOf:
+  private[scarlet] object SumOf:
     given SumOf[Int, Long] with
       def apply(plan: Plan[Int]): Long = service.sumInt(plan)
 
@@ -623,10 +623,7 @@ object Dataset:
   /**
    * Partitions a `String` array. Each partition is a [[com.ewoodbury.scarlet.core.StringArrays]]
    * copy of its range. The caller's array is not retained, and the partition array is not publicly
-   * mutable. The source descriptor is
-   * [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.Strings]], including when the array is
-   * empty. [[apply]] on an `Iterable[String]` stays
-   * [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.Unknown]].
+   * mutable. An empty array keeps the string source. [[apply]] on an `Iterable[String]` does not.
    */
   /** Like [[ofStrings]] with one partition. */
   def ofStrings(values: Array[String]): Dataset[String] =
@@ -676,16 +673,18 @@ object Dataset:
     DatasetSource.ofIntPairs(keys, values, numPartitions)
 
   /**
-   * Partitions owned wide-row columns. Each partition is a
-   * [[com.ewoodbury.scarlet.core.WideColumns]] slice of the same schema, including an empty slice.
-   * The caller's arrays are copied by [[com.ewoodbury.scarlet.core.WideInput]] and are not
-   * retained.
+   * A table built from copying [[Column]] factories. `numPartitions` defaults to one. Each
+   * partition is a slice of the same schema, including an empty slice. The caller's arrays are
+   * copied and are not retained.
    */
-  /** Like [[ofColumns]] with one partition. */
-  def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
+  def fromColumns(columns: Vector[Column], numPartitions: Int = 1): Dataset[Row] =
+    ofColumns(columns.map(_.input), numPartitions)
+
+  /** Like [[fromColumns]] with one partition. In-package code may pass [[WideInput]] directly. */
+  private[scarlet] def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
     ofColumns(inputs, 1)
 
-  def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
+  private[scarlet] def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
     DatasetSource.ofColumns(inputs, numPartitions)
 
   /**
@@ -699,7 +698,7 @@ object Dataset:
   /**
    * Partitions primitive `(Long, Long)` keys and values. Each partition is a
    * [[com.ewoodbury.scarlet.core.LongPairArrays]] copy of its range and does not expose those
-   * arrays. The descriptor is [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.LongPairs]].
+   * arrays. An empty pair of arrays keeps the long-pair source.
    */
   /** Like [[ofLongPairs]] with one partition. */
   def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =

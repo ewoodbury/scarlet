@@ -7,9 +7,8 @@ package com.ewoodbury.scarlet.core
  * type and the closure declares the specialised `apply` that goes with it. The source carries no
  * schema, so the kind is stated here, where the closure is still typed. An instance exists only
  * for int, long, double, and string, the kinds one element pipeline runs. A 32-bit float has a
- * one-step kernel and stays a [[Plan.MapOp]]: two steps stay on the row path, and a rel would
- * lower that stack. A pair, a triple, or a wide row has none and the collection keeps its row
- * path.
+ * one-step kernel and stays a map node: two steps stay on the row path, and a rel would lower that
+ * stack. A pair, a triple, or a wide row has none and the collection keeps its row path.
  *
  * The witness table lives here rather than in execution because both the plan builder and the
  * planner need it. [[FunctionWitness.declaredSignature]] does the reflection; this names the

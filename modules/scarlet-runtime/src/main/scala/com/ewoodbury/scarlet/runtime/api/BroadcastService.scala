@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.core.BroadcastId
  * Service for broadcasting small datasets to all nodes in a cluster. For the local implementation,
  * this simply stores data in memory.
  */
-trait BroadcastService:
+private[scarlet] trait BroadcastService:
   /**
    * Broadcast a small dataset and return a broadcast ID for later reference.
    */

@@ -179,8 +179,8 @@ jobs:
           cat > "$consumer/src/main/scala/com/example/app/UmbrellaSmoke.scala" <<'CONSUMER_SCALA'
           package com.example.app
 
-          import com.ewoodbury.scarlet.api.Dataset
-          import com.ewoodbury.scarlet.core.{Row, WideInput}
+          import com.ewoodbury.scarlet.api.{Column, Dataset}
+          import com.ewoodbury.scarlet.core.Row
           import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
           object UmbrellaSmoke:
@@ -207,10 +207,10 @@ jobs:
               println("PURCHASES " + loyal.collect().toList)
               println("SUM " + loyal.map { case (_, spent) => spent }.sum)
 
-              val sales: Dataset[Row] = Dataset.ofColumns(
+              val sales: Dataset[Row] = Dataset.fromColumns(
                 Vector(
-                  WideInput.ints("customer", Array(1, 1, 2, 2, 3)),
-                  WideInput.longs("amount", Array(40L, 15L, 20L, 80L, 5L)),
+                  Column.int32("customer", Array(1, 1, 2, 2, 3)),
+                  Column.int64("amount", Array(40L, 15L, 20L, 80L, 5L)),
                 ),
                 numPartitions = 2,
               )

@@ -6,9 +6,9 @@ package com.ewoodbury.scarlet.core
  * @tparam A
  *   The type of elements in the collection represented by this plan node.
  */
-sealed trait Plan[A]
+private[scarlet] sealed trait Plan[A]
 
-object Plan {
+private[scarlet] object Plan {
 
   /**
    * Type information carried by a source for empty partitions and checked against non-empty data.

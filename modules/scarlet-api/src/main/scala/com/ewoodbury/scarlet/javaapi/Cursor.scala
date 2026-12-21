@@ -15,8 +15,8 @@ final class Cursor private[javaapi] (cursor: ColumnarCursor) extends java.lang.A
     cursor.hasNext
 
   /** The next result batch as a columnar view. Throws when the cursor is closed or exhausted. */
-  def next(): JavaBatch =
-    new JavaBatch(cursor.next())
+  def next(): Batch =
+    new Batch(cursor.next())
 
   /** Releases the cursor's state. Idempotent. */
   override def close(): Unit =
@@ -28,7 +28,7 @@ final class Cursor private[javaapi] (cursor: ColumnarCursor) extends java.lang.A
  * caller must not modify a returned array — copy it before changing it. Values at a `false`
  * presence bit are placeholders and must be ignored.
  */
-final class JavaBatch private[javaapi] (batch: ColumnarBatch):
+final class Batch private[javaapi] (batch: ColumnarBatch):
 
   /** The number of rows in this batch. */
   def rowCount(): Int =
@@ -43,18 +43,18 @@ final class JavaBatch private[javaapi] (batch: ColumnarBatch):
     batch.fields.map(_.name).toArray
 
   /** The column at `ordinal`, by position. Throws `IllegalArgumentException` when out of range. */
-  def column(ordinal: Int): JavaColumn =
+  def column(ordinal: Int): ColumnView =
     if ordinal < 0 || ordinal >= batch.columnCount then
       throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columnCount}")
-    new JavaColumn(batch, ordinal)
+    new ColumnView(batch, ordinal)
 
   /**
    * The column named `name`. Throws `IllegalArgumentException` when the batch has no such column.
    */
-  def column(name: String): JavaColumn =
+  def column(name: String): ColumnView =
     val ordinal = batch.fields.indexWhere(field => field.name == name)
     if ordinal < 0 then throw new IllegalArgumentException(s"batch has no column named $name")
-    new JavaColumn(batch, ordinal)
+    new ColumnView(batch, ordinal)
 
 /**
  * A read-only view of one batch column: its name, kind, presence array, and typed value array.
@@ -62,7 +62,7 @@ final class JavaBatch private[javaapi] (batch: ColumnarBatch):
  * `IllegalArgumentException` when the column has another kind. A decimal column's [[longValues]]
  * are unscaled.
  */
-final class JavaColumn private[javaapi] (batch: ColumnarBatch, ordinal: Int):
+final class ColumnView private[javaapi] (batch: ColumnarBatch, ordinal: Int):
 
   /** The column name. */
   def name(): String =

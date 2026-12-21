@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
 /**
  * Schedules tasks for execution and collects their results.
  */
-trait TaskScheduler:
+private[scarlet] trait TaskScheduler:
   /**
    * Submits a sequence of tasks (typically from a single stage) and returns results in order.
    *

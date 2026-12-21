@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.runtime.api
 /**
  * Strategy interface for mapping keys to partition indices.
  */
-trait Partitioner:
+private[scarlet] trait Partitioner:
   /**
    * Returns a partition index in the range [0, numPartitions).
    */

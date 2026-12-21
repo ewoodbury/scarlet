@@ -63,7 +63,7 @@ final class WideColumns private (private val buffers: Vector[WideColumn]) extend
 
 object WideColumns:
 
-  def apply(inputs: Vector[WideInput]): WideColumns =
+  private[scarlet] def apply(inputs: Vector[WideInput]): WideColumns =
     require(inputs.nonEmpty, "a wide row needs at least one column")
     val buffers = inputs.map(_.toColumn)
     val width = buffers.headOption.map(_.length).getOrElse(0)
@@ -81,12 +81,12 @@ object WideColumns:
  * One named input column. The copying builders copy the arrays; the `owned*` builders take the
  * caller's arrays without copying under their documented ownership contract.
  */
-sealed trait WideInput:
+private[scarlet] sealed trait WideInput:
   def name: String
   def length: Int
   private[scarlet] def toColumn: WideColumn
 
-object WideInput:
+private[scarlet] object WideInput:
 
   /** A column of `cells` of `field`'s kind; a null cell is absent, any other kind refuses. */
   def ofCells(field: ColumnField, cells: Vector[Cell]): WideInput =

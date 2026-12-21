@@ -80,9 +80,9 @@ public final class JavaApiInteropTest {
             try {
                 int groups = 0;
                 while (cursor.hasNext()) {
-                    JavaBatch batch = cursor.next();
-                    JavaColumn customer = batch.column("customer");
-                    JavaColumn total = batch.column("total");
+                    Batch batch = cursor.next();
+                    ColumnView customer = batch.column("customer");
+                    ColumnView total = batch.column("total");
                     checkEquals("Utf8", customer.kind(), "group key kind");
                     checkEquals("Int64", total.kind(), "group sum kind");
                     checkEquals(batch.rowCount(), customer.stringValues().length, "group key width");
@@ -122,15 +122,15 @@ public final class JavaApiInteropTest {
                 int seen = 0;
                 boolean sawNull = false;
                 while (cursor.hasNext()) {
-                    JavaBatch batch = cursor.next();
-                    JavaColumn id = batch.column("id");
+                    Batch batch = cursor.next();
+                    ColumnView id = batch.column("id");
                     checkEquals("Int32", id.kind(), "id kind");
                     checkEquals("id", id.name(), "id name");
                     int[] ids = id.intValues();
                     boolean[] present = id.present();
                     check(present[0] && present[1] && !present[2], "id presence bits");
                     check(ids[0] == 1 && ids[1] == 2, "id values");
-                    JavaColumn note = batch.column(1);
+                    ColumnView note = batch.column(1);
                     checkEquals("note", note.name(), "note name by ordinal");
                     checkEquals("x", note.stringValues()[0], "note value");
                     for (int row = 0; row < present.length; row++) {

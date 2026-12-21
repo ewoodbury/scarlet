@@ -44,9 +44,8 @@ final class ScarletEngine private[javaapi] (private[javaapi] val engine: Engine)
       .map(row => new Row(row))
 
   /**
-   * Action: opens a closeable [[Cursor]] over `table`'s result partitions as columnar
-   * [[JavaBatch]] views. Close the cursor when done. Fails with `IllegalStateException` after
-   * [[close]].
+   * Action: opens a closeable [[Cursor]] over `table`'s result partitions as columnar [[Batch]]
+   * views. Close the cursor when done. Fails with `IllegalStateException` after [[close]].
    */
   def openCursor(table: Table): Cursor =
     new Cursor(engine.openColumns(table.collection))

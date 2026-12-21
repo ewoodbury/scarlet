@@ -9,7 +9,7 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -23,10 +23,10 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class ErrorsExternal extends AnyFunSuite with Matchers:
 
   private def sales: Dataset[Row] =
-    Dataset.ofColumns(
+    Dataset.fromColumns(
       Vector(
-        WideInput.ints("id", Array(1, 2, 3)),
-        WideInput.ints("amount", Array(10, 20, 30)),
+        Column.int32("id", Array(1, 2, 3)),
+        Column.int32("amount", Array(10, 20, 30)),
       ),
       2,
     )
@@ -123,7 +123,7 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
             while !token.isCancelled && System.nanoTime() < deadline do
               LockSupport.parkNanos(1_000_000L)
             if !token.isCancelled then fail("the query timeout did not fire")
-            ColumnarBatch.ofInputs(Vector(WideInput.ints("id", Array(1))))
+            ColumnarBatch.ofInt32("id", Array(1))
           def close(): Unit =
             val _ = open.set(false)
     val thrown = intercept[TimeoutException] {
