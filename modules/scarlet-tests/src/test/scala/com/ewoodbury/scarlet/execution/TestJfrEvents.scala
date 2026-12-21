@@ -77,6 +77,37 @@ class TestJfrEvents
     }
   }
 
+  "JFR query events" should "record a positive duration when enabled and emit nothing when disabled" in {
+    val (_, events) = recorded(Seq("scarlet.QueryStart", "scarlet.QueryEnd")) {
+      QueryContext.run(QueryContext.compatibility)(_ =>
+        java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L),
+      )
+    }
+    named(events, "scarlet.QueryStart") should have size 1
+    named(events, "scarlet.QueryEnd") should have size 1
+    val end = one(events, "scarlet.QueryEnd")
+    end.getLong("durationNanos") should be > 0L
+    end.getString("outcome") shouldBe "success"
+    named(events, "scarlet.StageStart") shouldBe empty
+    named(events, "scarlet.StageEnd") shouldBe empty
+
+    val (_, endOnly) = recorded(Seq("scarlet.QueryEnd")) {
+      QueryContext.run(QueryContext.compatibility)(_ =>
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L),
+      )
+    }
+    named(endOnly, "scarlet.QueryStart") shouldBe empty
+    one(endOnly, "scarlet.QueryEnd").getLong("durationNanos") should be > 0L
+
+    val (_, quiet) = recorded(Seq.empty) {
+      QueryContext.run(QueryContext.compatibility)(_ =>
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L),
+      )
+    }
+    named(quiet, "scarlet.QueryStart") shouldBe empty
+    named(quiet, "scarlet.QueryEnd") shouldBe empty
+  }
+
   "a cancelled query" should "emit a failed query end event" in {
     val token = new CancellationToken
     token.cancel()

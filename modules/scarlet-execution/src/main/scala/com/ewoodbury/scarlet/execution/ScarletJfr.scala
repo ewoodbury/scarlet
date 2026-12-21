@@ -23,6 +23,10 @@ private[scarlet] object ScarletJfr:
 
   installSpillHook()
 
+  def queryStartEnabled: Boolean = queryStartType.isEnabled
+
+  def queryEndEnabled: Boolean = queryEndType.isEnabled
+
   def stageStartEnabled: Boolean = stageStartType.isEnabled
 
   def stageEndEnabled: Boolean = stageEndType.isEnabled
@@ -36,7 +40,7 @@ private[scarlet] object ScarletJfr:
       spillWrite(queryId, kind, bytes)
 
   def queryStart(queryId: String, jobId: Long): Unit =
-    if queryStartType.isEnabled then
+    if queryStartEnabled then
       val event = new ScarletQueryStart
       event.queryId = queryId
       event.jobId = jobId
@@ -49,7 +53,7 @@ private[scarlet] object ScarletJfr:
       durationNanos: Long,
       fallbackCount: Int,
   ): Unit =
-    if queryEndType.isEnabled then
+    if queryEndEnabled then
       val event = new ScarletQueryEnd
       event.queryId = queryId
       event.jobId = jobId
