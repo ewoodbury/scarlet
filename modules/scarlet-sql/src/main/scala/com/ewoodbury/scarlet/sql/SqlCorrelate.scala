@@ -206,10 +206,22 @@ private[sql] object SqlCorrelate:
   ): Dataset[Row] =
     val withFalse = rows.compute(ColumnExpr.Lit(ColumnLiteral.Bool(false)), "corrNo")
     val no = widthOf(withFalse) - 1
-    val withSample = withFalse.compute(ColumnExpr.Lit(SqlParams.sampleLiteral(kind)), "corrSample")
+    val withSample = withFalse.compute(ColumnExpr.Lit(correlateSample(kind)), "corrSample")
     val sample = widthOf(withSample) - 1
     val cased = withSample.compute(ColumnExpr.Case(no, Some(sample), None), "corr")
     cased.projectColumns(spec :+ ((widthOf(cased) - 1, "corr")))
+
+  /**
+   * A present sample of `kind` for the null arm. A searched case cannot build a date, a timestamp,
+   * or a time, so those kinds fail here instead of as a raw argument error.
+   */
+  private def correlateSample(kind: ColumnKind): ColumnLiteral = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      SqlParams.sampleLiteral(kind)
+    case other =>
+      throw ScarletFailure.unsupported(s"correlation of $other is not supported")
 
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true

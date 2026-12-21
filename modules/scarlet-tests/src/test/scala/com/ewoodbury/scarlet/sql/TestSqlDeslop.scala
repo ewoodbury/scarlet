@@ -4,7 +4,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row, ScarletUnsupportedFailure}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -68,4 +68,20 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
       Vector(Cell.Int32(1), Cell.Utf8("x")),
       Vector(Cell.Int32(2), Cell.Null),
     )
+  }
+
+  test("a correlated scalar of a date, timestamp, or time refuses by name") {
+    val cases = List(
+      ("d", Column.date("d", Array(0)), "Date"),
+      ("ts", Column.timestamp("ts", Array(0L)), "Timestamp"),
+      ("tm", Column.time("tm", Array(0L)), "Time"),
+    )
+    cases.foreach { (name, column, kindName) =>
+      val inner = Dataset.fromColumns(Vector(Column.int32("k", Array(1)), column), 1)
+      val thrown = the[ScarletUnsupportedFailure] thrownBy cells(
+        s"select t.id, (select i.$name from i where i.k = t.id) as v from t order by t.id",
+        Map("t" -> outer, "i" -> inner),
+      )
+      thrown.getMessage shouldBe s"correlation of $kindName is not supported"
+    }
   }
