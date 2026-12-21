@@ -7,7 +7,8 @@ import ParquetFormat.*
 /**
  * The Parquet enum values this module reads and writes, and the mapping between [[ColumnKind]] and
  * the physical/logical type pair. The writer emits one data page per column per row group,
- * PLAIN-encoded and uncompressed, with all columns OPTIONAL so nulls ride definition levels.
+ * PLAIN-encoded and optionally compressed (Uncompressed, Snappy, or Zstd), with all columns
+ * OPTIONAL so nulls ride definition levels.
  */
 private[parquet] object ParquetFormat:
 
@@ -31,8 +32,22 @@ private[parquet] object ParquetFormat:
   final val DeltaByteArray: Int = 7
   final val RleDictionary: Int = 8
 
-  // Compression codecs; this module reads and writes uncompressed only.
+  // Compression codecs this module reads and writes.
   final val Uncompressed: Int = 0
+  final val Snappy: Int = 1
+  final val Zstd: Int = 6
+
+  /** The Parquet CompressionCodec name, for clear refusals. */
+  def codecName(codec: Int): String = codec match
+    case Uncompressed => "UNCOMPRESSED"
+    case Snappy => "SNAPPY"
+    case 2 => "GZIP"
+    case 3 => "LZO"
+    case 4 => "BROTLI"
+    case 5 => "LZ4"
+    case Zstd => "ZSTD"
+    case 7 => "LZ4_RAW"
+    case other => s"codec id $other"
 
   // Page types.
   final val DataPage: Int = 0

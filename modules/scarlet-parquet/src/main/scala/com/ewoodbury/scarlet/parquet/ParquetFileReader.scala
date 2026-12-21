@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind}
  * row-group decoder. A row group decodes column chunk by column chunk, one page at a time,
  * straight into the caller's column buffers, so memory is bounded by the row group and the page,
  * never by the file. Dictionary pages decode once per chunk; definition levels split nulls from
- * values in one interleaved pass, so null slots land in row order; only uncompressed chunks read.
+ * values in one interleaved pass, so null slots land in row order. Page payloads may be
+ * UNCOMPRESSED, SNAPPY, or ZSTD; other codecs are refused by name.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] final class ParquetFileReader(
@@ -41,11 +42,10 @@ private[parquet] final class ParquetFileReader(
     leafIndices.zip(buffers).foreach { (leafIndex, buffer) =>
       val chunk = chunkArrays(groupIndex)(leafIndex)
       val leaf = leafArray(leafIndex)
-      if chunk.codec != ParquetFormat.Uncompressed then
-        throw new IllegalArgumentException(
-          s"row group $groupIndex, column '${leaf.name}': compression codec ${chunk.codec} " +
-            "is not supported; this reader reads uncompressed Parquet",
-        )
+      ParquetCompressionCodecs.requireSupported(
+        chunk.codec,
+        s"row group $groupIndex, column '${leaf.name}'",
+      )
       readChunk(groupIndex, chunk, leaf, buffer)
     }
 
@@ -120,15 +120,31 @@ private[parquet] final class ParquetFileReader(
       val header = ParquetMeta.parsePageHeader(ThriftReader(window))
       if header.headerBytes > read then
         throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
-      file.seek(offset + header.headerBytes)
-      val page = new Array[Byte](header.compressedSize)
-      val pageRead = file.read(page)
+      val pageStart = offset + header.headerBytes
+      ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
+      if header.compressedSize.toLong > chunkEnd - pageStart then
+        throw new IllegalArgumentException(s"$where: the file ends inside a page")
+      file.seek(pageStart)
+      val compressed = new Array[Byte](header.compressedSize)
+      val pageRead = file.read(compressed)
       if pageRead != header.compressedSize then
         throw new IllegalArgumentException(s"$where: the file ends inside a page")
       header.pageType match
         case ParquetFormat.DictionaryPage =>
+          val page = ParquetCompressionCodecs.decompress(
+            chunk.codec,
+            compressed,
+            header.uncompressedSize,
+            where,
+          )
           dictionary = Some(readDictionary(where, leaf, page, header.numValues))
         case ParquetFormat.DataPage =>
+          val page = ParquetCompressionCodecs.decompress(
+            chunk.codec,
+            compressed,
+            header.uncompressedSize,
+            where,
+          )
           readDataPage(where, leaf, buffer, page, header, dictionary)
           remaining -= header.numValues
         case ParquetFormat.DataPageV2 =>

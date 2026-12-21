@@ -26,6 +26,7 @@ private[parquet] object ParquetMeta:
       physical: Int,
       codec: Int,
       numValues: Long,
+      totalUncompressedSize: Long,
       totalCompressedSize: Long,
       dataPageOffset: Long,
       dictionaryPageOffset: Option[Long],
@@ -50,6 +51,7 @@ private[parquet] object ParquetMeta:
   final case class PageHeaderInfo(
       pageType: Int,
       compressedSize: Int,
+      uncompressedSize: Int,
       numValues: Int,
       encoding: Int,
       headerBytes: Int,
@@ -285,7 +287,7 @@ private[parquet] object ParquetMeta:
     (0 until size).map { _ => nested(reader)(parseColumnChunk) }.toVector
 
   private def parseColumnChunk(reader: ThriftReader): ColumnChunkMeta =
-    var meta = ColumnChunkMeta(-1, ParquetFormat.Uncompressed, 0L, 0L, 0L, None, None)
+    var meta = ColumnChunkMeta(-1, ParquetFormat.Uncompressed, 0L, 0L, 0L, 0L, None, None)
     reader.beginStruct()
     var done = false
     while !done do
@@ -302,6 +304,7 @@ private[parquet] object ParquetMeta:
     var physical = -1
     var codec = ParquetFormat.Uncompressed
     var numValues = 0L
+    var totalUncompressedSize = 0L
     var totalCompressedSize = 0L
     var dataPageOffset = 0L
     var dictionaryPageOffset = Option.empty[Long]
@@ -318,7 +321,7 @@ private[parquet] object ParquetMeta:
           case 3 => skipWholeList(reader)
           case 4 => codec = reader.zigZagInt()
           case 5 => numValues = reader.zigZagLong()
-          case 6 => val _ = reader.zigZagLong() // total_uncompressed_size
+          case 6 => totalUncompressedSize = reader.zigZagLong()
           case 7 => totalCompressedSize = reader.zigZagLong()
           case 9 => dataPageOffset = reader.zigZagLong()
           case 11 => dictionaryPageOffset = Some(reader.zigZagLong())
@@ -328,6 +331,7 @@ private[parquet] object ParquetMeta:
       physical,
       codec,
       numValues,
+      totalUncompressedSize,
       totalCompressedSize,
       dataPageOffset,
       dictionaryPageOffset,
@@ -369,6 +373,7 @@ private[parquet] object ParquetMeta:
   def parsePageHeader(reader: ThriftReader): PageHeaderInfo =
     var pageType = -1
     var compressedSize = 0
+    var uncompressedSize = 0
     var numValues = 0
     var encoding = ParquetFormat.Plain
     reader.beginStruct()
@@ -379,7 +384,7 @@ private[parquet] object ParquetMeta:
       else
         reader.fieldId(header) match
           case 1 => pageType = reader.zigZagInt()
-          case 2 => val _ = reader.zigZagInt() // uncompressed_page_size
+          case 2 => uncompressedSize = reader.zigZagInt()
           case 3 => compressedSize = reader.zigZagInt()
           case 5 =>
             val (values, enc) = nested(reader)(parseDataPageHeaderFields)
@@ -389,7 +394,14 @@ private[parquet] object ParquetMeta:
             // DictionaryPageHeader: num_values; the dictionary itself is PLAIN.
             numValues = nested(reader)(parseDataPageHeaderFields)._1
           case other => reader.skip(other & 0x0f)
-    PageHeaderInfo(pageType, compressedSize, numValues, encoding, reader.position)
+    PageHeaderInfo(
+      pageType,
+      compressedSize,
+      uncompressedSize,
+      numValues,
+      encoding,
+      reader.position,
+    )
 
   /** The num_values and encoding fields shared by the data and dictionary page headers. */
   private def parseDataPageHeaderFields(reader: ThriftReader): (Int, Int) =
