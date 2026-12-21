@@ -272,7 +272,7 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val saved = EngineConfig.get
     try
       EngineConfig.set(
-        saved.copy(columnarExecution = true, threadPoolSize = 1, defaultShufflePartitions = 1),
+        saved.copy(columnarExecution = true, threadPoolSize = 1, defaultPartitions = 1),
       )
       val reduced = Dataset
         .ofLongPairs(Array(1L, 1L, 2L, 3L, 2L), Array(10L, 1L, 4L, 5L, 6L), 1)

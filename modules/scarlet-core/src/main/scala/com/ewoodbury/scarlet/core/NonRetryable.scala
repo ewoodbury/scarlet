@@ -9,6 +9,6 @@ import java.util.concurrent.RejectedExecutionException
 trait NonRetryable
 
 /** Thrown when work is submitted to or left running on a morsel pool that has been shut down. */
-final class MorselPoolClosed
+private[scarlet] final class MorselPoolClosed
     extends RejectedExecutionException("morsel pool closed")
     with NonRetryable

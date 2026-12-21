@@ -1,4 +1,4 @@
 package com.ewoodbury.scarlet.core
 
 /** One wide join key. The ordinal is a column of that side's schema. A null key is dropped. */
-final case class JoinKey(ordinal: Int)
+private[scarlet] final case class JoinKey(ordinal: Int)

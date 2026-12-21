@@ -36,8 +36,8 @@ class TestEngineConfig extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "reject non-positive sizes at construction" in {
-    rejectsConf("defaultShufflePartitions must be > 0, got 0") {
-      EngineConfig(defaultShufflePartitions = 0)
+    rejectsConf("defaultPartitions must be > 0, got 0") {
+      EngineConfig(defaultPartitions = 0)
     }
     rejectsConf("threadPoolSize must be > 0, got 0") {
       EngineConfig(threadPoolSize = 0)
@@ -124,14 +124,14 @@ class TestEngineConfig extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "preserve existing configuration when setting new values" in {
     val customConf = EngineConfig().copy(
-      defaultShufflePartitions = 8,
+      defaultPartitions = 8,
       maxTaskRetries = 2,
     )
 
     EngineConfig.set(customConf)
     val retrieved = EngineConfig.get
 
-    retrieved.defaultShufflePartitions shouldBe 8
+    retrieved.defaultPartitions shouldBe 8
     retrieved.maxTaskRetries shouldBe 2
     retrieved.threadPoolSize shouldBe 4 // unchanged
   }

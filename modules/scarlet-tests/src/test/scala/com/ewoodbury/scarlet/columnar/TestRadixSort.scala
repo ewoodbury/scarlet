@@ -184,7 +184,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         columnarExecution = true,
         spillEnabled = false,
         threadPoolSize = 4,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     val source = Dataset.ofIntPairs(keys, values, 4)

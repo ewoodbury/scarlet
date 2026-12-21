@@ -30,16 +30,16 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     columnarExecution = true,
     columnarBatchSize = 64,
     threadPoolSize = 2,
-    defaultShufflePartitions = 2,
+    defaultPartitions = 2,
     spillEnabled = false,
   )
 
   test("two engines with different confs run concurrently and return correct results") {
     val small = ScarletEngine(
-      base.copy(threadPoolSize = 2, columnarBatchSize = 4, defaultShufflePartitions = 2),
+      base.copy(threadPoolSize = 2, columnarBatchSize = 4, defaultPartitions = 2),
     )
     val large = ScarletEngine(
-      base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultShufflePartitions = 5),
+      base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5),
     )
     val data = Dataset.ofInts(Array.tabulate(64)(identity), 4)
     val failures = new AtomicReference[Option[Throwable]](None)
@@ -77,7 +77,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
         spillBudgetBytes = 1L,
         spillDirectory = dir.toString,
         columnarBatchSize = 1024,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     val quiet = ScarletEngine(base)

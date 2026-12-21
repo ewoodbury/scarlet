@@ -384,7 +384,7 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = 1,
+        defaultPartitions = 1,
         spillEnabled = true,
         spillBudgetBytes = budget,
         spillDirectory = dir.toString,

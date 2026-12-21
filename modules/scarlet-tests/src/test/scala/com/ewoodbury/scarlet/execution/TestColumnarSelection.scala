@@ -94,7 +94,7 @@ class TestColumnarSelection
     val reducedInfo = infoOf(reduced).getOrElse(fail("string reduce stayed on the row path"))
     reducedInfo.layout shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     reducedInfo.distribution shouldBe Distribution.Hash(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
@@ -131,7 +131,7 @@ class TestColumnarSelection
       Int.MinValue -> -3,
     )
     val reduced = Dataset(rows, 3).reduceByKey[Int, Int](_ + _)
-    val width = EngineConfig.get.defaultShufflePartitions
+    val width = EngineConfig.get.defaultPartitions
 
     reduced.collect().toMap shouldBe Map(
       0 -> 3,
@@ -519,7 +519,7 @@ class TestColumnarSelection
       (2, 20, 200),
     )
     val parts = partitionsOf(joined)
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     assertBuckets(parts)
     assertHashed(joined)
   }
@@ -594,7 +594,7 @@ class TestColumnarSelection
     val conf = originalConf.copy(
       columnarExecution = true,
       columnarBatchSize = 1024,
-      defaultShufflePartitions = 4,
+      defaultPartitions = 4,
       threadPoolSize = 2,
     )
     EngineConfig.set(conf)
@@ -613,8 +613,8 @@ class TestColumnarSelection
     predicateCalls.get() shouldBe baseline.count.toInt
     // The bare count publishes no match batch. The filtered count still writes the join, one
     // batch per partition, and then the filter, one batch per partition.
-    compacted.batches - baseline.batches shouldBe (conf.defaultShufflePartitions.toLong * 2L)
-    compacted.visits - baseline.visits shouldBe conf.defaultShufflePartitions.toLong
+    compacted.batches - baseline.batches shouldBe (conf.defaultPartitions.toLong * 2L)
+    compacted.visits - baseline.visits shouldBe conf.defaultPartitions.toLong
   }
 
   "string filter" should "keep input order, nulls, and a dictionary layout" in {
@@ -862,7 +862,7 @@ class TestColumnarSelection
   private def assertHashed[A](collection: Dataset[A]): PartitioningInfo =
     val info = infoOf(collection).getOrElse(fail("expected a columnar plan"))
     info.distribution shouldBe Distribution.Hash(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Unsorted

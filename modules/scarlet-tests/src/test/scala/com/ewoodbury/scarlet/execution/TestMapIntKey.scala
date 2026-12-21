@@ -497,7 +497,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "shuffle again after partitionBy because the key changed" in {
     val width = 4
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = width))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = width))
     val keys = Array(0, 1, 2, 3, 4, 5)
     val values = Array.fill(keys.length)(1)
     val counted = Dataset

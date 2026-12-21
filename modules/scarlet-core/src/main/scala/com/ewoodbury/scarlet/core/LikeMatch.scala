@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  * `"e\u0301"` do not match each other.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LikeMatch:
+private[scarlet] object LikeMatch:
 
   def matches(text: String, pattern: String): Boolean =
     val textLength = text.length

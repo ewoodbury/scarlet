@@ -31,7 +31,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
         columnarExecution = true,
         columnarBatchSize = 2,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()

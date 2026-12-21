@@ -13,7 +13,7 @@ package com.ewoodbury.scarlet.core
  * frame. `IGNORE NULLS` on lag, lead, first_value, and last_value skips null source rows; the
  * default is RESPECT NULLS.
  */
-enum WindowFn:
+private[scarlet] enum WindowFn:
   case RowNumber
   case Rank
   case DenseRank
@@ -38,7 +38,7 @@ enum WindowFn:
     case FirstValue(_, _) => "first_value"
     case LastValue(_, _) => "last_value"
 
-object WindowFn:
+private[scarlet] object WindowFn:
 
   /** Output kind of one call, given the input schema. */
   def outputKind(fn: WindowFn, fields: Vector[ColumnField]): ColumnKind = fn match
@@ -79,4 +79,4 @@ object WindowFn:
     case other => throw new IllegalArgumentException(s"avg of $other is not supported")
 
 /** One window result appended after the input columns. `name` is the output field. */
-final case class WindowCall(fn: WindowFn, name: String)
+private[scarlet] final case class WindowCall(fn: WindowFn, name: String)

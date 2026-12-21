@@ -65,7 +65,7 @@ trait RankSplitSpillSupport extends Assertions with Matchers:
       original.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = shufflePartitions,
+        defaultPartitions = shufflePartitions,
         threadPoolSize = 1,
         spillEnabled = enabled,
         spillBudgetBytes = budget,

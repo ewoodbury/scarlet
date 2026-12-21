@@ -30,7 +30,7 @@ class TestWideColumnExchange
         columnarExecution = false,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = false,
       ),
     )

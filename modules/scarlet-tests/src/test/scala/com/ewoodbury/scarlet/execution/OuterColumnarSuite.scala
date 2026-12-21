@@ -25,7 +25,7 @@ abstract class OuterColumnarSuite(joinName: String)
   protected def runningConf: EngineConfig = originalConf.copy(columnarExecution = true)
 
   protected def shuffledConf: EngineConfig =
-    originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
+    originalConf.copy(columnarExecution = true, defaultPartitions = 4)
 
   protected def spillConf: EngineConfig = shuffledConf
 

@@ -289,7 +289,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
         spillDirectory = dir.toString,
         columnarBatchSize = batchSize,
         columnarExecution = true,
-        defaultShufflePartitions = partitions,
+        defaultPartitions = partitions,
         threadPoolSize = 2,
         spillMaxFiles = SpillStore.DefaultMaxFiles,
         spillMaxBytes = SpillStore.DefaultMaxBytes,

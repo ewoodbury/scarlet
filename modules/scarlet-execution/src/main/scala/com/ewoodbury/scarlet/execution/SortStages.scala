@@ -72,7 +72,7 @@ private[execution] object SortStages:
   ): (StageId, Option[Plan[?]]) =
     val (sourceStageId, _) =
       StageBuilder.buildStagesFromPlan(ctx, source, builderMap, dependencies)
-    val numPartitions = ctx.query.conf.defaultShufflePartitions
+    val numPartitions = ctx.query.conf.defaultPartitions
     val shuffleId = StageBuilder.createShuffleStageUnified(
       ctx,
       Seq(sourceStageId),

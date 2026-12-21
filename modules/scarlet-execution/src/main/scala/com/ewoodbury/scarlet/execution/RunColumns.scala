@@ -285,7 +285,7 @@ private[execution] object RunColumns:
           .reduceOption(_.merge(_))
           .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
           .emit()
-        val width = math.max(query.conf.defaultShufflePartitions, 1)
+        val width = math.max(query.conf.defaultPartitions, 1)
         val par = math.max(query.conf.threadPoolSize, 1)
         val split =
           if batch.length == 0 then Vector.empty[ColumnBatch]

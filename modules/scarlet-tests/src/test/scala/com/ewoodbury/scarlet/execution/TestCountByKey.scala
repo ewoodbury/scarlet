@@ -25,7 +25,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
         columnarExecution = true,
         columnarBatchSize = 8,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -36,7 +36,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val wide = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).countByKey
     assertColumnar(wide.plan, "WideGroup(Scan)")
     val parts = ExecutionService.get.executePartitions(wide.plan)
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     countsOf(wide.collect()) shouldBe Map.empty[Int, Int]
   }
@@ -469,7 +469,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     FilterCountChecksum.expected(keys, values, groups) shouldBe 10821571L
     EngineConfig.set(
       EngineConfig.get
-        .copy(columnarBatchSize = 8192, threadPoolSize = 4, defaultShufflePartitions = 4),
+        .copy(columnarBatchSize = 8192, threadPoolSize = 4, defaultPartitions = 4),
     )
     val counted = Dataset
       .ofIntPairs(keys, values, 2)
@@ -651,14 +651,14 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val lowered = PhysicalPlanner.lower(wide.plan)
     lowered.map(CountByGroup.longKeyed) shouldBe Some(true)
     val parts = ExecutionService.get.executePartitions(wide.plan)
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     countsOf(wide.collect()) shouldBe Map.empty[Long, Int]
   }
 
   it should "hash-shuffle, and bypass that shuffle when the keys are already hashed" in {
     val pairs = Dataset.ofIntPairs(Array(1, 1, 2), Array(3, 4, 5), 1).plan
-    val width = EngineConfig.get.defaultShufflePartitions
+    val width = EngineConfig.get.defaultPartitions
     val direct = StageBuilder.buildStageGraph(TypedAggregate.count(pairs))
     direct.stages.size shouldBe 2
     val shuffled = direct.stages(direct.finalStageId)
@@ -771,7 +771,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
         EngineConfig.get.copy(
           columnarBatchSize = 8192,
           threadPoolSize = 4,
-          defaultShufflePartitions = parts,
+          defaultPartitions = parts,
           spillEnabled = false,
           spillBudgetBytes = 64L * 1024L * 1024L,
         ),

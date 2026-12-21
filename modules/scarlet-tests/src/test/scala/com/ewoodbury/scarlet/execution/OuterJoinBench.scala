@@ -42,7 +42,7 @@ object OuterJoinBench:
           threadPoolSize = threads,
           columnarExecution = true,
           columnarBatchSize = 8192,
-          defaultShufflePartitions = 4,
+          defaultPartitions = 4,
           traceLowering = false,
         ),
       )

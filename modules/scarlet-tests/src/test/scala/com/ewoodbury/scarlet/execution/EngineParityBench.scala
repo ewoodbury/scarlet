@@ -70,7 +70,7 @@ object EngineParityBench:
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
-          defaultShufflePartitions = threads,
+          defaultPartitions = threads,
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))

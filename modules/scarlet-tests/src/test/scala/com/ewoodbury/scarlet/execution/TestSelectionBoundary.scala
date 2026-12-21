@@ -795,7 +795,7 @@ class TestSelectionBoundary
         columnarExecution = true,
         columnarBatchSize = 1024,
         threadPoolSize = 1,
-        defaultShufflePartitions = 1,
+        defaultPartitions = 1,
       ),
     )
 
@@ -806,7 +806,7 @@ class TestSelectionBoundary
         columnarExecution = true,
         columnarBatchSize = wideBatch,
         threadPoolSize = 4,
-        defaultShufflePartitions = 1,
+        defaultPartitions = 1,
       ),
     )
 

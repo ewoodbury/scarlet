@@ -10,8 +10,8 @@ private[scarlet] enum SortForm:
 
   /**
    * Global sort of an int-pair scan. Each source partition is sorted by effective key, then the
-   * sorted runs are rank-merged into `defaultShufflePartitions`. A null key orders as zero and
-   * stays null. A null value stays null. Ties keep input order. Output kind is
+   * sorted runs are rank-merged into `defaultPartitions`. A null key orders as zero and stays
+   * null. A null value stays null. Ties keep input order. Output kind is
    * [[PhysicalOp.Kind.Pairs]].
    *
    * The ordering tag is [[OrderingTag.Sorted]] with `Seq(0)` and `Seq(true)`. That is ascending by
@@ -37,8 +37,8 @@ private[scarlet] enum SortForm:
 
   /**
    * Global sort of a long-pair scan. Each source partition is sorted by effective key, then the
-   * sorted runs are rank-merged into `defaultShufflePartitions`. A null key orders as zero and
-   * stays null. A null value stays null. Ties keep input order. Output kind is
+   * sorted runs are rank-merged into `defaultPartitions`. A null key orders as zero and stays
+   * null. A null value stays null. Ties keep input order. Output kind is
    * [[PhysicalOp.Kind.LongPairs]].
    *
    * The ordering tag is [[OrderingTag.Sorted]] with `Seq(0)` and `Seq(true)`. That is ascending by
@@ -51,7 +51,7 @@ private[scarlet] enum SortForm:
 
   /**
    * Global sort of a string-pair scan. Each source partition is sorted by effective key, then the
-   * sorted runs are rank-merged into `defaultShufflePartitions`. A present key orders by
+   * sorted runs are rank-merged into `defaultPartitions`. A present key orders by
    * `String.compareTo` (UTF-16 code units). A null key orders as `""` and stays null. Ties keep
    * input order. Output kind is [[PhysicalOp.Kind.StringPairs]]. Over the budget, with spill on,
    * each input partition is one sorted run and the runs are merged. One input partition is still

@@ -687,10 +687,10 @@ private[scarlet] object PhysicalPlanner:
 
   /**
    * Shuffle width of the query currently inside [[PhysicalPlanner.lower]] or a try-path. Outside
-   * that scope this is `EngineConfig.get.defaultShufflePartitions`.
+   * that scope this is `EngineConfig.get.defaultPartitions`.
    */
   private[execution] def shuffleWidth: Int =
-    val width = activeConf.defaultShufflePartitions
+    val width = activeConf.defaultPartitions
     require(width > 0, s"shuffle partitions must be positive, got $width")
     width
 

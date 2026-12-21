@@ -94,7 +94,7 @@ private[scarlet] object ShuffleWriteReason:
         if reduceOps.forall(op => (op.meta.reduceFunc: AnyRef) eq canonical) then
           // Named erasure: V is existential on ReduceByKeyWideOp[_]; the functions are the same
           // reference, so the runtime shape (V, V) => V is identical for every dependent.
-          // Width: all ReduceByKeyWideOp nodes today take defaultShufflePartitions at build
+          // Width: all ReduceByKeyWideOp nodes today take defaultPartitions at build
           // time, so first.meta.numPartitions matches every dependent's ShuffleInput width.
           // If that ever diverges, the write would use this count while a later dependent
           // still reads its own meta.numPartitions.

@@ -33,7 +33,7 @@ class TestSelectionStrings
         columnarExecution = true,
         columnarBatchSize = 2,
         threadPoolSize = 1,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -148,7 +148,7 @@ class TestSelectionStrings
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(
         StringPairWalk.batches(columns),
-        EngineConfig.get.defaultShufflePartitions,
+        EngineConfig.get.defaultPartitions,
         EngineConfig.get.threadPoolSize,
       )
       (mid, ColumnMetrics.batchCount)
@@ -467,7 +467,7 @@ class TestSelectionStrings
   private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
 
-  private def width: Int = EngineConfig.get.defaultShufflePartitions
+  private def width: Int = EngineConfig.get.defaultPartitions
 
   private def workers: Int = EngineConfig.get.threadPoolSize
 

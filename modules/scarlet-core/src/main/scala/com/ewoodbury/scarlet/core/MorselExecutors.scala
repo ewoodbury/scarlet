@@ -12,7 +12,7 @@ package com.ewoodbury.scarlet.core
     "org.wartremover.warts.Equals",
   ),
 )
-object MorselExecutors:
+private[scarlet] object MorselExecutors:
   @volatile private var factory: Int => MorselExecutor = _ => Inline
 
   @volatile private var installed: MorselExecutor | Null = null

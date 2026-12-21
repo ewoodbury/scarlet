@@ -39,7 +39,7 @@ class TestStringKeyReduce
         columnarExecution = true,
         columnarBatchSize = 2,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -76,7 +76,7 @@ class TestStringKeyReduce
     val info = PhysicalPlanner.partitioning(reduced.plan).getOrElse(fail("reduce stayed on rows"))
     info.layout shouldBe Layout.StringPair(EngineConfig.get.columnarBatchSize)
     info.distribution shouldBe Distribution.Hash(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     demand(reduced) shouldBe Set(0, 1)
@@ -188,7 +188,7 @@ class TestStringKeyReduce
 
     val dropped = source.filterKeys((_: String) => false).reduceByKey[String, Int](_ + _)
     val parts = stringPairs(dropped.plan)
-    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(assertEmptyPair)
     dropped.collect() shouldBe empty
   }
@@ -218,7 +218,7 @@ class TestStringKeyReduce
 
   /** First-seen order inside each hash bucket. A null key is omitted. */
   private def grouped(op: (Int, Int) => Int): Vector[Seq[(String, Int)]] =
-    val parts = EngineConfig.get.defaultShufflePartitions
+    val parts = EngineConfig.get.defaultPartitions
     val partitioner = new HashPartitioner
     val rows = Seq(leftRows, rightRows).flatten.filterNot { (key, _) =>
       hasNullKey(Seq(key))

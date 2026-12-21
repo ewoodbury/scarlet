@@ -61,7 +61,7 @@ object BenchSlice:
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
-          defaultShufflePartitions = ClickBenchSlice.partitions,
+          defaultPartitions = ClickBenchSlice.partitions,
           columnarExecution = true,
           spillEnabled = false,
         ),

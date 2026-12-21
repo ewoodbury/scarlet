@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  * columnar encoder copies them into columns. The partition stays readable for a later action, so
  * the columns do not adopt the arrays.
  */
-final class IntPairArrays private (
+private[scarlet] final class IntPairArrays private (
     private[scarlet] val keys: Array[Int],
     private[scarlet] val values: Array[Int],
 ) extends Iterable[(Int, Int)]:
@@ -18,7 +18,7 @@ final class IntPairArrays private (
   override def iterator: Iterator[(Int, Int)] =
     Iterator.tabulate(keys.length)(row => (keys(row), values(row)))
 
-object IntPairArrays:
+private[scarlet] object IntPairArrays:
 
   /**
    * Wording for a key/value length mismatch. [[requireSameLength]] is the check.

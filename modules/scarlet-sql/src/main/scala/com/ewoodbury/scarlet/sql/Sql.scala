@@ -19,7 +19,7 @@ enum SqlTable:
 
 /** A converted statement. A scalar carries the plan the aggregate read. */
 enum QueryResult:
-  case Value(result: Long, private[scarlet] val plan: Plan[Row])
+  case Value private[scarlet] (result: Long, private[scarlet] val plan: Plan[Row])
   case Rows(rows: Dataset[Row])
 
 /**

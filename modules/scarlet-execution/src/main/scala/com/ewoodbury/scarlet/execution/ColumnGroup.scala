@@ -6,9 +6,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Folds staged column batches with the existing [[WideGroup]] / [[WideGroupList]] kernels and
  * [[ColumnSpill]]. A keyed group splits in memory with the [[HashExchange]] bucket rule and emits
- * one partition per [[EngineConfig.defaultShufflePartitions]] bucket. A global group stays one
- * partition. Neither path writes through the job-scoped shuffle: on a single node the batches are
- * already local, and a prior hash-exchange would be extra work.
+ * one partition per [[EngineConfig.defaultPartitions]] bucket. A global group stays one partition.
+ * Neither path writes through the job-scoped shuffle: on a single node the batches are already
+ * local, and a prior hash-exchange would be extra work.
  */
 private[execution] object ColumnGroup:
 
@@ -62,7 +62,7 @@ private[execution] object ColumnGroup:
         val (outFields, batch) = fold(batches, fields)
         Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
       case Some(ordinal) =>
-        val width = math.max(query.conf.defaultShufflePartitions, 1)
+        val width = math.max(query.conf.defaultPartitions, 1)
         val par = math.max(query.conf.threadPoolSize, 1)
         if batches.exists(_.length > 0) then
           val split = splitByKey(batches, fields, ordinal, width, par)

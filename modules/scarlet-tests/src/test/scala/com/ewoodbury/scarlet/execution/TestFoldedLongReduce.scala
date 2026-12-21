@@ -32,7 +32,7 @@ class TestFoldedLongReduce
 
   override def beforeEach(): Unit =
     super.beforeEach()
-    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultPartitions = 4))
     ScarletRuntime.get.shuffle.clear()
     FoldedLongReduce.resetPartialSetsForTest()
 

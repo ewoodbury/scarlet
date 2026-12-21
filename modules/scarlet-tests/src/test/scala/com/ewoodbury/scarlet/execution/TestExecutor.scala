@@ -322,7 +322,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val saved = EngineConfig.get
     EngineConfig.set(
       saved.copy(
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         threadPoolSize = 2,
         spillEnabled = true,
         spillBudgetBytes = 1024L,
@@ -478,7 +478,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val saved = EngineConfig.get
     EngineConfig.set(
       saved.copy(
-        defaultShufflePartitions = width,
+        defaultPartitions = width,
         threadPoolSize = 2,
         spillEnabled = false,
         columnarExecution = true,

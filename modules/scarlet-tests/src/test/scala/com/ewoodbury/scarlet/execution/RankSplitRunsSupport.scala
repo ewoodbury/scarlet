@@ -50,7 +50,7 @@ trait RankSplitRunsSupport[V] extends RankSplitSpillSupport with BeforeAndAfterE
         saved.copy(
           columnarExecution = true,
           spillEnabled = false,
-          defaultShufflePartitions = shufflePartitions,
+          defaultPartitions = shufflePartitions,
           threadPoolSize = 1,
         ),
       )

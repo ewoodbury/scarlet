@@ -17,8 +17,8 @@ class TestPluggability extends AnyFlatSpec with Matchers {
         tasks.map(_.run())
 
       def submitWithRetry[A, B](
-        tasks: Seq[RunnableTask[A, B]],
-        retryPolicy: RetryPolicy,
+          tasks: Seq[RunnableTask[A, B]],
+          retryPolicy: RetryPolicy,
       ): Seq[Partition[B]] =
         submit(tasks) // Simple implementation for test
 
@@ -29,7 +29,11 @@ class TestPluggability extends AnyFlatSpec with Matchers {
 
     val fakeShuffle = new ShuffleService {
       import ShuffleService.*
-      def partitionByKey[K, V](data: Seq[Partition[(K, V)]], numPartitions: Int, partitioner: Partitioner): ShuffleData[K, V] =
+      def partitionByKey[K, V](
+          data: Seq[Partition[(K, V)]],
+          numPartitions: Int,
+          partitioner: Partitioner,
+      ): ShuffleData[K, V] =
         ShuffleData(Map.empty)
       def write[K, V](sd: ShuffleData[K, V]): ShuffleId = ShuffleId(0)
       def readPartition[K, V](id: ShuffleId, pid: PartitionId): Partition[(K, V)] =
@@ -51,12 +55,13 @@ class TestPluggability extends AnyFlatSpec with Matchers {
         shuffle = fakeShuffle,
         partitioner = fakePartitioner,
         broadcast = fakeBroadcast,
-      )
+      ),
     )
 
     try {
       val partition = Partition(Seq(1, 2, 3))
-      val task = com.ewoodbury.scarlet.execution.Task.StageTask(partition, com.ewoodbury.scarlet.execution.Stage.map((x: Int) => x + 1))
+      val task = com.ewoodbury.scarlet.execution.Task
+        .StageTask(partition, com.ewoodbury.scarlet.execution.Stage.map((x: Int) => x + 1))
       val result = ScarletRuntime.get.scheduler.submit(Seq(task))
       result.headOption.map(_.data.toSeq) shouldEqual Some(Seq(2, 3, 4))
     } finally {

@@ -137,7 +137,7 @@ class TestSortMergeJoin
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         threadPoolSize = 2,
       ),
     )
@@ -191,7 +191,7 @@ class TestSortMergeJoin
     actual shouldBe presentTriples(expected)
     nonDecreasing(Vector(joined))
 
-    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(originalConf.copy(columnarExecution = true, defaultPartitions = 4))
     val plan = Dataset(left, 2).sortMergeJoin(Dataset(right, 2)).plan
     val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
     parts.length shouldBe 4

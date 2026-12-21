@@ -39,9 +39,9 @@ class TestQueryContext
 
   "QueryContext.compatibility" should "read EngineConfig live, not as a snapshot" in {
     val query = QueryContext.compatibility
-    val first = query.conf.defaultShufflePartitions
-    EngineConfig.set(original.copy(defaultShufflePartitions = first + 3))
-    query.conf.defaultShufflePartitions shouldBe first + 3
+    val first = query.conf.defaultPartitions
+    EngineConfig.set(original.copy(defaultPartitions = first + 3))
+    query.conf.defaultPartitions shouldBe first + 3
   }
 
   it should "expose the current runtime components and the installed metrics sink" in {
@@ -90,7 +90,7 @@ class TestQueryContext
         spillEnabled = false,
         spillBudgetBytes = 1L,
         spillDirectory = dir.toString,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
       ),
     )
     val left = Dataset.ofColumns(
@@ -133,11 +133,11 @@ class TestQueryContext
     PhysicalPlanner.lower(plan).isDefined shouldBe true
   }
 
-  "StageBuilder" should "use defaultShufflePartitions from the explicit context" in {
-    EngineConfig.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
+  "StageBuilder" should "use defaultPartitions from the explicit context" in {
+    EngineConfig.set(original.copy(columnarExecution = false, defaultPartitions = 4))
     val plan = Dataset(Seq(1, 2, 2, 3, 1), 2).distinct().plan
     val query = QueryContext.of(
-      EngineConfig.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultPartitions = 7),
       ScarletRuntime.get,
     )
     shuffleWidth(StageBuilder.buildStageGraph(plan, query)) shouldBe 7
@@ -145,12 +145,12 @@ class TestQueryContext
   }
 
   "DefaultExecutionService" should "execute a row distinct at the context shuffle width" in {
-    EngineConfig.set(original.copy(columnarExecution = false, defaultShufflePartitions = 4))
+    EngineConfig.set(original.copy(columnarExecution = false, defaultPartitions = 4))
     val plan = Dataset(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
-      EngineConfig.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultPartitions = 7),
       ScarletRuntime.get,
     )
     val parts = service.executePartitions(plan, query)
@@ -175,12 +175,12 @@ class TestQueryContext
   }
 
   it should "execute a columnar distinct at the context shuffle width" in {
-    EngineConfig.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(original.copy(columnarExecution = true, defaultPartitions = 4))
     val plan = Dataset(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
-      EngineConfig.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultPartitions = 7),
       ScarletRuntime.get,
     )
     val parts = service.executePartitions(plan, query)
@@ -190,7 +190,7 @@ class TestQueryContext
   }
 
   it should "use the context shuffle width for a mixed join and cogroup" in {
-    EngineConfig.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
+    EngineConfig.set(original.copy(columnarExecution = true, defaultPartitions = 4))
     val left = Dataset(Seq((1, 10), (2, 20), (3, 30)), 2)
     val right = Dataset(Seq((1, "a"), (2, "b"), (3, "c")), 2)
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
@@ -201,7 +201,7 @@ class TestQueryContext
       .joinOneSide(joinPlan, QueryContext.of(EngineConfig.get, ScarletRuntime.get))
       .isDefined shouldBe true
     val query = QueryContext.of(
-      EngineConfig.get.copy(defaultShufflePartitions = 7),
+      EngineConfig.get.copy(defaultPartitions = 7),
       ScarletRuntime.get,
     )
     val service = new DefaultExecutionService()

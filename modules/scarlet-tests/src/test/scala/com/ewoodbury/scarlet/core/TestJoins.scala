@@ -128,7 +128,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
 
     ScarletRuntime.get.shuffle.clear()
     val bypassed = toDataset(rows)
-      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
+      .partitionBy[String, Int](EngineConfig.get.defaultPartitions)
       .groupByKey
       .collect()
       .toSeq

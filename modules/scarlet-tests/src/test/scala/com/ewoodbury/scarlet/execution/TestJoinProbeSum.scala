@@ -48,7 +48,7 @@ class TestJoinProbeSum
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
       ),
     )

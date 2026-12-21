@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  * an int widens to long. A sum of a float or a double is a double. Min and max keep the source
  * kind. Distinct is an exact count of an int, a long, or a string.
  */
-enum Measure:
+private[scarlet] enum Measure:
   case Sum(column: Int)
   case Min(column: Int)
   case Max(column: Int)

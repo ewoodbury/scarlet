@@ -283,7 +283,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         columnarExecution = true,
         columnarBatchSize = 1024,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
         spillBudgetBytes = 1L,
         spillDirectory = dir.toString,

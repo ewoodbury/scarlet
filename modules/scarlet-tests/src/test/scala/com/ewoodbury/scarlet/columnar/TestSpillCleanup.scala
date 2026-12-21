@@ -189,7 +189,7 @@ class TestSpillCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         columnarExecution = columnar,
         columnarBatchSize = 1024,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = true,
         spillBudgetBytes = budget,
         spillDirectory = dir.toString,

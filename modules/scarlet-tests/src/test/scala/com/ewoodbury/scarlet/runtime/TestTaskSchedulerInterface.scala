@@ -16,8 +16,8 @@ class TestTaskSchedulerInterface extends AnyFlatSpec with Matchers {
       Seq.empty[Partition[B]]
 
     override def submitWithRetry[A, B](
-      tasks: Seq[RunnableTask[A, B]],
-      retryPolicy: RetryPolicy
+        tasks: Seq[RunnableTask[A, B]],
+        retryPolicy: RetryPolicy,
     ): Seq[Partition[B]] =
       submit(tasks) // Simple implementation for testing
 
@@ -48,7 +48,7 @@ class TestTaskSchedulerInterface extends AnyFlatSpec with Matchers {
       RetryPolicy.NoRetry,
       RetryPolicy.default,
       RetryPolicy.ExponentialBackoff(5, 2.seconds, 60.seconds),
-      RetryPolicy.forExceptions(3, 1.second, 30.seconds)(classOf[RuntimeException])
+      RetryPolicy.forExceptions(3, 1.second, 30.seconds)(classOf[RuntimeException]),
     )
 
     // All should compile and work

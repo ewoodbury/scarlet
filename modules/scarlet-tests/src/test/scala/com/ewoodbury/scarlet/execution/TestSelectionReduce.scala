@@ -132,7 +132,7 @@ class TestSelectionReduce
     PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(FilterValue(FilterKey(Scan))))",
     )
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     reduced.collect() shouldBe empty
   }

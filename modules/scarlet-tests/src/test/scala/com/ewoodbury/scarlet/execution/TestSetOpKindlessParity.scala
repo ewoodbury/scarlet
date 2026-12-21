@@ -34,7 +34,7 @@ class TestSetOpKindlessParity
         columnarExecution = true,
         columnarBatchSize = 8,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = false,
       ),
     )

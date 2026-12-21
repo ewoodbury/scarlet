@@ -44,7 +44,7 @@ class TestGroupByKeyColumnar
       Int.MinValue -> Seq(50),
     )
     ExecutionService.get.executePartitions(grouped.plan).size shouldBe
-      EngineConfig.get.defaultShufflePartitions
+      EngineConfig.get.defaultPartitions
   }
 
   it should "count the same groups at batch size 1 and 8192" in {
@@ -75,7 +75,7 @@ class TestGroupByKeyColumnar
     val grouped = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
     grouped.count() shouldBe 0L
@@ -139,7 +139,7 @@ class TestGroupByKeyColumnar
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.int32(
         RunNarrow.pairsOf(columns),
-        EngineConfig.get.defaultShufflePartitions,
+        EngineConfig.get.defaultPartitions,
         EngineConfig.get.threadPoolSize,
       )
       (mid, ColumnMetrics.batchCount)
@@ -201,7 +201,7 @@ class TestGroupByKeyColumnar
     )
     accent should not be decomposed
     ExecutionService.get.executePartitions(grouped.plan).size shouldBe
-      EngineConfig.get.defaultShufflePartitions
+      EngineConfig.get.defaultPartitions
   }
 
   it should "drop a null key on count and keep a null value's key" in {
@@ -240,7 +240,7 @@ class TestGroupByKeyColumnar
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
     PhysicalPlanner.lower(grouped.plan).shouldBeEmpty
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
     grouped.count() shouldBe 0L
@@ -254,7 +254,7 @@ class TestGroupByKeyColumnar
     PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(Scan)))",
     )
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
     grouped.count() shouldBe 0L
@@ -319,7 +319,7 @@ class TestGroupByKeyColumnar
       Long.MinValue -> Seq(50L),
     )
     ExecutionService.get.executePartitions(grouped.plan).size shouldBe
-      EngineConfig.get.defaultShufflePartitions
+      EngineConfig.get.defaultPartitions
   }
 
   it should "count hash-colliding longs as distinct groups" in {
@@ -402,7 +402,7 @@ class TestGroupByKeyColumnar
     val grouped = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    parts.size shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.size shouldBe EngineConfig.get.defaultPartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
     grouped.count() shouldBe 0L

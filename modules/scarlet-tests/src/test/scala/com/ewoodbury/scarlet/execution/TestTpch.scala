@@ -20,7 +20,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = TpchSlice.partitions,
+        defaultPartitions = TpchSlice.partitions,
         spillEnabled = false,
       ),
     )

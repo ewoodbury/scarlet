@@ -34,7 +34,7 @@ class TestGroupByKeyKeys
         columnarExecution = true,
         columnarBatchSize = 2,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -54,7 +54,7 @@ class TestGroupByKeyKeys
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 1))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 1))
     assertSameOrder(keys)
   }
 
@@ -72,7 +72,7 @@ class TestGroupByKeyKeys
   }
 
   it should "keep one key that lands on two input partitions" in {
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 2))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 2))
     val source = Dataset.ofIntPairs(Array(5, 6, 5, 7), Array(1, 2, 3, 4), 2)
     val keys = source.groupByKey.keys
 
@@ -159,7 +159,7 @@ class TestGroupByKeyKeys
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 1))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 1))
     assertSameOrder(keys)
   }
 
@@ -240,7 +240,7 @@ class TestGroupByKeyKeys
     found should contain(decomposed)
     found should contain("")
     accent should not be decomposed
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 1))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 1))
     assertSameOrder(keys)
   }
 

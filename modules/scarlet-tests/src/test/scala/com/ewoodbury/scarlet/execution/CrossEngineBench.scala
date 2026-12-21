@@ -150,7 +150,7 @@ object CrossEngineBench:
           threadPoolSize = threads,
           columnarExecution = true,
           columnarBatchSize = batchSize,
-          defaultShufflePartitions = 4,
+          defaultPartitions = 4,
           spillEnabled = true,
           traceLowering = false,
         ),

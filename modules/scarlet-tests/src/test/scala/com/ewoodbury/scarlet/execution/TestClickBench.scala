@@ -21,7 +21,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = ClickBenchSlice.partitions,
+        defaultPartitions = ClickBenchSlice.partitions,
         spillEnabled = false,
       ),
     )

@@ -23,7 +23,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
         columnarExecution = true,
         columnarBatchSize = 8,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
@@ -203,7 +203,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
         EngineConfig.get.copy(
           columnarBatchSize = 8192,
           threadPoolSize = 4,
-          defaultShufflePartitions = parts,
+          defaultPartitions = parts,
           spillEnabled = false,
           spillBudgetBytes = 64L * 1024L * 1024L,
         ),

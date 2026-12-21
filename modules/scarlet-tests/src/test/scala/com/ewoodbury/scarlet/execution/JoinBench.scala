@@ -69,7 +69,7 @@ object JoinBench:
           threadPoolSize = threads,
           columnarExecution = columnar,
           columnarBatchSize = batchSize,
-          defaultShufflePartitions = shufflePartitions,
+          defaultPartitions = shufflePartitions,
           broadcastJoinThreshold = threshold,
           enableSortMergeJoin = sortMerge,
         ),

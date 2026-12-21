@@ -25,7 +25,7 @@ class TestWideSort
         columnarExecution = true,
         columnarBatchSize = 8192,
         threadPoolSize = 2,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
         spillEnabled = false,
       ),
     )

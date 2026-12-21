@@ -27,7 +27,7 @@ class TestStringFilter
         columnarExecution = true,
         columnarBatchSize = 4,
         threadPoolSize = 2,
-        defaultShufflePartitions = 2,
+        defaultPartitions = 2,
         spillEnabled = false,
       ),
     )

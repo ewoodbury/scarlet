@@ -32,7 +32,7 @@ class TestCountOptimizeParity
         columnarExecution = true,
         columnarBatchSize = 8,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()
