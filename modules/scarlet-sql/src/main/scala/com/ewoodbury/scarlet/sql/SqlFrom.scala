@@ -480,7 +480,7 @@ private object SqlFrom:
         if reject then
           val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
           val built = grouped.projectColumns(Vector((0, keyName), (1, countName)))
-          SqlSubquery.unmatched(frame, built, outerKey)
+          SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
         else
           val built = grouped.projectColumns(Vector((0, keyName)))
           frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))

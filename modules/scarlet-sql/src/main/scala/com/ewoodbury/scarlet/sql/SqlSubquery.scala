@@ -105,11 +105,14 @@ private[sql] object SqlSubquery:
 
   /**
    * Left join, then the rows whose partner count is missing. Projects back to the outer schema.
+   * When `keepNullOuter` is true, outer rows whose key is null are kept as unmatched too; a left
+   * join itself drops them, which is right for a non-empty NOT IN but not for NOT EXISTS.
    */
   def unmatched(
       frame: SqlConvert.Frame,
       keys: Dataset[Row],
       outerKey: Int,
+      keepNullOuter: Boolean,
   ): SqlConvert.Frame =
     val width = SqlConvert.schema(frame).size
     val joined = frame.rows.leftJoinColumns(keys, outerKey, 0)
@@ -118,7 +121,18 @@ private[sql] object SqlSubquery:
     val spec = SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
       (ordinal, field.name)
     }
-    frame.copy(rows = marked.projectColumns(spec))
+    val base = marked.projectColumns(spec)
+    val kept =
+      if keepNullOuter then base.union(nullOuterRows(frame, outerKey))
+      else base
+    frame.copy(rows = kept)
+
+  /** Outer rows whose join key is null; a left join drops these, anti-joins keep them. */
+  private[sql] def nullOuterRows(frame: SqlConvert.Frame, outerKey: Int): Dataset[Row] =
+    frame.rows.filterColumn(
+      outerKey,
+      ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)),
+    )
 
   def nested(expr: Expression): Boolean =
     if expr == null then false else walk(SqlConvert.unwrap(expr))
@@ -321,7 +335,7 @@ private[sql] object SqlSubquery:
       if isNot then
         val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
         val built = kept.projectColumns(Vector((0, keyName), (1, countName)))
-        unmatched(frame, built, outerColumn)
+        unmatched(frame, built, outerColumn, keepNullOuter = kept.count() == 0L)
       else
         val built = kept.projectColumns(Vector((0, keyName)))
         frame.copy(rows = frame.rows.joinColumns(built, outerColumn, 0))
