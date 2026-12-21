@@ -251,7 +251,7 @@ private object SqlConvert:
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
             QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
@@ -450,12 +450,15 @@ private object SqlConvert:
       case Some(ordinal) =>
         kindAt(frame, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+              ColumnKind.Uuid =>
             (frame, ordinal)
           case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
+          case _: JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in GROUP BY")
           case extract: ExtractExpression => SqlExpr.extractOf(extract, frame)
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
@@ -468,7 +471,8 @@ private object SqlConvert:
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+              ColumnKind.Uuid =>
             (bound, ordinal)
           case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 
@@ -489,6 +493,8 @@ private object SqlConvert:
     rightFrame.bind(op(left, right))
 
   private def keyLeaf(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
+    case _: JdbcParameter =>
+      throw ScarletFailure.unsupported("a sql parameter is not supported in a GROUP BY key")
     case column: Column =>
       val ordinal = columnOrdinal(frame, column)
       kindAt(frame, ordinal) match
@@ -732,7 +738,11 @@ private object SqlConvert:
       .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
 
   private[sql] def unsupported(node: AnyRef): Nothing =
-    throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
+    node match
+      case _: JdbcParameter =>
+        throw ScarletFailure.unsupported("a sql parameter is not supported in this position")
+      case _ =>
+        throw ScarletFailure.unsupported(s"${node.getClass.getSimpleName} is not supported")
 
   /** A select before order, project, and limit. `spec` names the output columns. */
   private[sql] enum Prepared:

@@ -7,11 +7,12 @@ import com.ewoodbury.scarlet.core.*
  *
  * Rows are ordered by the partition keys ascending, then the window keys, then the input index. A
  * null in a key orders after every present value, in both directions. Date, timestamp, and time
- * keys compare as their stored days or microseconds. `row_number` is the 1-based offset in that
- * partition. `rank` shares a number when the window keys compare equal and then skips.
- * `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
- * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
- * with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
+ * keys compare as their stored days or microseconds. Binary keys compare as unsigned bytes,
+ * shorter prefix first; uuid keys compare both halves as unsigned longs. `row_number` is the
+ * 1-based offset in that partition. `rank` shares a number when the window keys compare equal and
+ * then skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the
+ * whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current
+ * row, with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
  * preceding or following. A RANGE literal offset is a value distance on a single numeric ORDER BY
  * key, peers included. A sum or average is null when no value was present. `lag` and `lead` use a
  * literal offset in the partition order. `first_value` and `last_value` use the frame, and are
@@ -866,6 +867,22 @@ private[scarlet] object WideWindow:
             decimals.scale,
             decimals.values(right),
             decimals.scale,
+          )
+        case binaries: BinaryColumn =>
+          BinaryKey.compareBinary(
+            binaries.bytes,
+            binaries.offsets(left),
+            binaries.offsets(left + 1),
+            binaries.bytes,
+            binaries.offsets(right),
+            binaries.offsets(right + 1),
+          )
+        case uuids: UuidColumn =>
+          BinaryKey.compareUuid(
+            uuids.msbs(left),
+            uuids.lssbs(left),
+            uuids.msbs(right),
+            uuids.lssbs(right),
           )
         case other =>
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")

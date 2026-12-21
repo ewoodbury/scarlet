@@ -5,7 +5,7 @@ import scala.reflect.ClassTag
 import com.ewoodbury.scarlet.core.DecimalRules
 
 /**
- * Hash-partitions batches on an `Int32`, `Int64`, decimal, or dictionary string key.
+ * Hash-partitions batches on an `Int32`, `Int64`, decimal, dictionary string, binary, or uuid key.
  *
  * Bucket assignment, null-key handling, within-parent splits, and selected scatter are specified
  * in `docs/SPILL-AND-NULLS.md`.
@@ -106,6 +106,46 @@ private[scarlet] object HashExchange:
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = timeAt(batch, keyOrdinal)
     partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
+
+  /**
+   * Partition on a binary key. The bucket is `floorMod(BinaryKey.hashBinary(bytes),
+   * numPartitions)`, matching the group and join key hash. Equal bytes land together.
+   */
+  def partitionBinary(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = binaryAt(batch, keyOrdinal)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val offsets = keys.offsets
+      val bytes = keys.bytes
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(BinaryKey.hashBinary(bytes, offsets(row), offsets(row + 1)), numPartitions)
+      }
+
+  /**
+   * Partition on a uuid key. The bucket is `floorMod(BinaryKey.hashUuid(msb, lsb),
+   * numPartitions)`, matching the group and join key hash. Equal pairs land together.
+   */
+  def partitionUuid(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = uuidAt(batch, keyOrdinal)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val msbs = keys.msbs
+      val lssbs = keys.lssbs
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(BinaryKey.hashUuid(msbs(row), lssbs(row)), numPartitions)
+      }
 
   private def partitionIntKey(
       batch: ColumnBatch,
@@ -279,6 +319,30 @@ private[scarlet] object HashExchange:
   ): Vector[ColumnBatch] =
     partitionAllWith(batches, "partitionAllTime", numPartitions, parallelism, carryNullKeys) {
       (batch, parts, carry) => partitionTime(batch, keyOrdinal, parts, carry)
+    }
+
+  /** [[partitionAll]] for a binary key. Bucket assignment is [[partitionBinary]]. */
+  def partitionAllBinary(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    partitionAllWith(batches, "partitionAllBinary", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionBinary(batch, keyOrdinal, parts, carry)
+    }
+
+  /** [[partitionAll]] for a uuid key. Bucket assignment is [[partitionUuid]]. */
+  def partitionAllUuid(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    partitionAllWith(batches, "partitionAllUuid", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) => partitionUuid(batch, keyOrdinal, parts, carry)
     }
 
   /**
@@ -600,6 +664,22 @@ private[scarlet] object HashExchange:
       case other =>
         throw new IllegalArgumentException(
           s"column $ordinal is ${other.logicalType}, expected Time",
+        )
+
+  private def binaryAt(batch: ColumnBatch, ordinal: Int): BinaryColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case binaries: BinaryColumn => binaries
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Binary",
+        )
+
+  private def uuidAt(batch: ColumnBatch, ordinal: Int): UuidColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case uuids: UuidColumn => uuids
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Uuid",
         )
 
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =

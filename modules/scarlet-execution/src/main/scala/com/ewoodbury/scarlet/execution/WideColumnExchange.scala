@@ -94,6 +94,8 @@ private[execution] object WideColumnExchange:
       case Some(ColumnKind.Timestamp) =>
         HashExchange.partitionAllTimestamp(batches, key, width, par)
       case Some(ColumnKind.Time) => HashExchange.partitionAllTime(batches, key, width, par)
+      case Some(ColumnKind.Binary) => HashExchange.partitionAllBinary(batches, key, width, par)
+      case Some(ColumnKind.Uuid) => HashExchange.partitionAllUuid(batches, key, width, par)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
 
@@ -162,6 +164,10 @@ private[execution] object WideColumnExchange:
             HashExchange.partitionTimestamp(batch, ordinal, numPartitions)
           case Some(ColumnKind.Time) =>
             HashExchange.partitionTime(batch, ordinal, numPartitions)
+          case Some(ColumnKind.Binary) =>
+            HashExchange.partitionBinary(batch, ordinal, numPartitions)
+          case Some(ColumnKind.Uuid) =>
+            HashExchange.partitionUuid(batch, ordinal, numPartitions)
           case _ => Vector.empty[ColumnBatch]
         if parts.isEmpty then keyedParts(batch, keys, fields, numPartitions)
         else present(parts)
@@ -174,7 +180,8 @@ private[execution] object WideColumnExchange:
   private def scatterable(batch: ColumnBatch): Boolean =
     batch.columns.forall {
       case _: Int32Column | _: Int64Column | _: Float64Column | _: Float32Column | _: BoolColumn |
-          _: DictUtf8Column | _: DateColumn | _: TimestampColumn | _: TimeColumn =>
+          _: DictUtf8Column | _: DateColumn | _: TimestampColumn | _: TimeColumn |
+          _: BinaryColumn | _: UuidColumn =>
         true
       case _ => false
     }

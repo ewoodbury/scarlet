@@ -228,12 +228,14 @@ private object SqlExpr:
         value.getExpression match
           case inner: LongValue => Some(literalFor(-inner.getValue, kind))
           case inner: DoubleValue => signedFraction(inner, kind, negative = true)
+          case inner: JdbcParameter => signedLiteral(inner, negative = true, kind)
           case _ => None
       case value: SignedExpression if value.getSign == '+' =>
         value.getExpression match
           case inner: DoubleValue => signedFraction(inner, kind, negative = false)
           case inner: LongValue if kind == ColumnKind.Float32 =>
             Some(literalFor(inner.getValue, kind))
+          case inner: JdbcParameter => signedLiteral(inner, negative = false, kind)
           case _ => None
       case value: DoubleValue =>
         kind match
@@ -280,6 +282,18 @@ private object SqlExpr:
     if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
     else ColumnLiteral.Int64(value)
 
+  private def signedLiteral(
+      parameter: JdbcParameter,
+      negative: Boolean,
+      kind: ColumnKind,
+  ): Option[ColumnLiteral] =
+    SqlParams.signed(parameter, negative) match
+      case SqlParam.Null => None
+      case bound =>
+        SqlParams.toLiteral(bound, kind) match
+          case Some(literal) => Some(literal)
+          case None => throw ScarletFailure.user(s"parameter is not a $kind")
+
   private def signedSide(
       value: SignedExpression,
       frame: SqlConvert.Frame,
@@ -290,6 +304,8 @@ private object SqlExpr:
         frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
       case inner: DoubleValue if sign == '-' || sign == '+' =>
         frame.bind(ColumnExpr.Lit(fractional(inner, sign == '-')))
+      case inner: JdbcParameter if sign == '-' || sign == '+' =>
+        SqlParams.projectSigned(inner, sign == '-', frame)
       case other => SqlConvert.unsupported(other)
 
   /**

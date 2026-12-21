@@ -196,7 +196,8 @@ private[sql] object SqlGroup:
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+          ColumnKind.Uuid =>
         ()
       case other => throw ScarletFailure.unsupported(s"distinct of $other is not supported")
 
@@ -220,7 +221,8 @@ private[sql] object SqlGroup:
       !bounds.exists(bound => decimalSource(frame, bound)) &&
       !bounds.exists(bound => temporalSource(frame, bound)) &&
       !keys.exists(ordinal => decimalKind(frame, ordinal)) &&
-      !keys.exists(ordinal => temporalKind(frame, ordinal))
+      !keys.exists(ordinal => temporalKind(frame, ordinal)) &&
+      !keys.exists(ordinal => binaryOrUuidKind(frame, ordinal))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
     bound.source.exists { ordinal =>
@@ -245,6 +247,12 @@ private[sql] object SqlGroup:
   private def temporalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
     SqlConvert.kindAt(frame, ordinal) match
       case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+      case _ => false
+
+  /** A binary or uuid classic bundle emits count only, so SQL aligns it as an exact list. */
+  private def binaryOrUuidKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Binary | ColumnKind.Uuid => true
       case _ => false
 
   private def forward(names: List[String]): Boolean =
@@ -665,7 +673,11 @@ private[sql] object SqlGroup:
   ): (SqlConvert.Frame, Int) =
     relation(expr) match
       case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
-      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+      case None =>
+        SqlConvert.unwrap(expr) match
+          case _: net.sf.jsqlparser.expression.JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+          case other => SqlConvert.unsupported(other)
 
   private def oneBool(
       op: CompareOp,
@@ -717,7 +729,11 @@ private[sql] object SqlGroup:
   ): SqlConvert.Frame =
     relation(expr) match
       case Some((op, left, right)) => oneCompare(op, left, right, frame, pre, at, expr)
-      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+      case None =>
+        SqlConvert.unwrap(expr) match
+          case _: net.sf.jsqlparser.expression.JdbcParameter =>
+            throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+          case other => SqlConvert.unsupported(other)
 
   private def relation(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match

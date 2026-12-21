@@ -12,13 +12,13 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
  * SQL `SELECT DISTINCT`, window functions, set operations, `CASE`, `COALESCE`, and `NULLIF` on
  * Binary and Uuid columns.
  *
- * Equality-based `SELECT DISTINCT`, distinct `UNION`/`INTERSECT`/`EXCEPT`, value windows (`lag`,
- * `lead`, `first_value`, `last_value`), and `CASE`/`COALESCE`/`NULLIF` on Binary and Uuid return
- * values. Equality is by bytes, or by both UUID halves. Window keys, `ORDER BY`, group keys, join
- * keys, `sum`/`avg`, and `count(distinct)` stay refused and are pinned by substring. Each
- * supported query checks optimize on, optimize off, and the row path. DuckDB is the value oracle
- * where order is defined or the comparison is a set. Fixtures use three partitions for `events`
- * and two for `more`.
+ * Equality-based `SELECT DISTINCT`, distinct `UNION`/`INTERSECT`/`EXCEPT`, value and ranking
+ * windows, set-operation `ORDER BY`, and `CASE`/`COALESCE`/`NULLIF` on Binary and Uuid return
+ * values. Equality is by bytes, or by both UUID halves. Window partition and order keys and
+ * `ORDER BY` on Binary and Uuid use the same value order. `sum`/`avg` window aggregates stay
+ * refused and are pinned by substring. Each supported query checks optimize on, optimize off, and
+ * the row path. DuckDB is the value oracle where order is defined or the comparison is a set.
+ * Fixtures use three partitions for `events` and two for `more`.
  */
 class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -240,23 +240,47 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "window keys and value offsets over Binary and Uuid" should "return lag, lead, and frame edges, and still refuse a Binary or Uuid key" in {
-    refusedAll(
+  "window keys and value offsets over Binary and Uuid" should "return ranking, counts, lag, lead, and frame edges by value" in {
+    checked(
       "select id, row_number() over (partition by b order by id) as rn from events order by id",
-      "is Binary",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(1)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, rank() over (order by b) as rk from events order by id",
-      "is Binary",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(4)),
+        Vector(Cell.Int32(5), Cell.Int64(5)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, dense_rank() over (partition by b order by id) as rk " +
         "from events order by id",
-      "is Binary",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(1)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, count(b) over (partition by b) as c from events order by id",
-      "is Binary",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(0)),
+      ),
     )
     checked(
       "select id, lag(b) over (order by id) as p from events order by id",
@@ -322,22 +346,46 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
         Vector(Cell.Int32(5), binB),
       ),
     )
-    refusedAll(
+    checked(
       "select id, row_number() over (partition by u order by id) as rn from events order by id",
-      "is Uuid",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(1)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, rank() over (order by u) as rk from events order by id",
-      "is Uuid",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(3)),
+        Vector(Cell.Int32(3), Cell.Int64(1)),
+        Vector(Cell.Int32(4), Cell.Int64(4)),
+        Vector(Cell.Int32(5), Cell.Int64(5)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, dense_rank() over (partition by u order by id) as rk " +
         "from events order by id",
-      "is Uuid",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(1)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(1)),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, count(u) over (partition by u) as c from events order by id",
-      "is Uuid",
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2)),
+        Vector(Cell.Int32(2), Cell.Int64(1)),
+        Vector(Cell.Int32(3), Cell.Int64(2)),
+        Vector(Cell.Int32(4), Cell.Int64(1)),
+        Vector(Cell.Int32(5), Cell.Int64(0)),
+      ),
     )
     checked(
       s"select id, lag(u, 1, '$uuid1Text') over (order by id) as p from events order by id",
@@ -511,22 +559,54 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     )
   }
 
-  "ordering a Binary or Uuid set-operation result" should "be refused by kind" in {
-    refusedAll(
-      "select tag, b from events union all select tag, b from more order by b",
-      "OrderByElement is not supported",
+  "ordering a Binary or Uuid set-operation result" should "order by unsigned bytes and UUID halves" in {
+    checked(
+      "select tag, b from events union all select tag, b from more order by b, tag",
+      List(
+        Vector(Cell.Int32(20), binEmpty),
+        Vector(Cell.Int32(35), binEmpty),
+        Vector(Cell.Int32(10), binA),
+        Vector(Cell.Int32(15), binA),
+        Vector(Cell.Int32(30), binA),
+        Vector(Cell.Int32(25), binB),
+        Vector(Cell.Int32(40), binB),
+        Vector(Cell.Int32(45), Cell.Null),
+        Vector(Cell.Int32(50), Cell.Null),
+      ),
     )
-    refusedAll(
-      "select tag, u from events union all select tag, u from more order by u",
-      "OrderByElement is not supported",
+    checked(
+      "select tag, u from events union all select tag, u from more order by u, tag",
+      List(
+        Vector(Cell.Int32(10), cellU1),
+        Vector(Cell.Int32(15), cellU1),
+        Vector(Cell.Int32(30), cellU1),
+        Vector(Cell.Int32(20), cellU2),
+        Vector(Cell.Int32(35), cellU2),
+        Vector(Cell.Int32(25), cellU3),
+        Vector(Cell.Int32(40), cellU3),
+        Vector(Cell.Int32(45), Cell.Null),
+        Vector(Cell.Int32(50), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select b from events order by b",
-      "sort by Binary is not supported",
+      List(
+        Vector(binEmpty),
+        Vector(binA),
+        Vector(binA),
+        Vector(binB),
+        Vector(Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select u from events order by u",
-      "sort by Uuid is not supported",
+      List(
+        Vector(cellU1),
+        Vector(cellU1),
+        Vector(cellU2),
+        Vector(cellU3),
+        Vector(Cell.Null),
+      ),
     )
   }
 

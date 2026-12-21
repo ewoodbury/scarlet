@@ -64,28 +64,12 @@ private[scarlet] trait DatasetJoins[A]:
       outer: Boolean,
   )(using ev: A =:= Row): Dataset[Row] =
     val leftPlan = DatasetErasure.widePlan(plan)
-    requireJoinKey(leftPlan, leftOrdinal)
-    requireJoinKey(right.plan, rightOrdinal)
     val left = JoinKey(leftOrdinal)
     val key = JoinKey(rightOrdinal)
     val joined = WideRel.join(leftPlan, right.plan) { (leftRel, rightRel) =>
       Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
     }
     Dataset(joined)
-
-  /** Binary and uuid join keys refuse by name; other kinds keep their existing path. */
-  private def requireJoinKey(plan: Plan[Row], ordinal: Int): Unit =
-    WideFields.known(plan).foreach { fields =>
-      fields.lift(ordinal).foreach { field =>
-        field.kind match
-          case ColumnKind.Binary | ColumnKind.Uuid =>
-            throw new IllegalArgumentException(
-              "wide join key must be int, long, decimal, date, timestamp, or time, " +
-                s"found ${field.kind}",
-            )
-          case _ => ()
-      }
-    }
 
   /**
    * Transformation: Joins this collection with another collection by key, requiring a shuffle

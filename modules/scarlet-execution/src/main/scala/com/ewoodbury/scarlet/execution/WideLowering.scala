@@ -111,7 +111,8 @@ private[execution] object WideLowering:
         com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) |
         com.ewoodbury.scarlet.core.ColumnKind.Date |
         com.ewoodbury.scarlet.core.ColumnKind.Timestamp |
-        com.ewoodbury.scarlet.core.ColumnKind.Time =>
+        com.ewoodbury.scarlet.core.ColumnKind.Time | com.ewoodbury.scarlet.core.ColumnKind.Binary |
+        com.ewoodbury.scarlet.core.ColumnKind.Uuid =>
       true
     case _ => false
 

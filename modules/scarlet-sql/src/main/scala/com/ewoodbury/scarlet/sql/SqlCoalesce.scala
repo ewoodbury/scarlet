@@ -27,8 +27,9 @@ private[sql] object SqlCoalesce:
     else SqlConvert.unsupported(function)
 
   private def coalesce(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val args = SqlConvert.arguments(function).map(SqlConvert.unwrap).filterNot(nullLiteral)
-    if args.size < 2 then SqlConvert.unsupported(function)
+    val raw = SqlConvert.arguments(function).map(SqlConvert.unwrap)
+    val args = raw.filterNot(nullArg)
+    if raw.size < 2 || args.isEmpty then SqlConvert.unsupported(function)
     else coalesceOf(args, frame, function)
 
   private def coalesceOf(
@@ -50,13 +51,13 @@ private[sql] object SqlCoalesce:
 
   private def nullIf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function).map(SqlConvert.unwrap) match
-      case List(left, right) if nullLiteral(left) && nullLiteral(right) =>
+      case List(left, right) if nullArg(left) && nullArg(right) =>
         SqlConvert.unsupported(function)
-      case List(left, right) if nullLiteral(left) =>
+      case List(left, right) if nullArg(left) =>
         val (rightFrame, rightOrd) = SqlExpr.side(right, frame)
         val (truth, flag) = rightFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
         truth.bind(ColumnExpr.Case(flag, None, Some(rightOrd)))
-      case List(left, right) if nullLiteral(right) =>
+      case List(left, right) if nullArg(right) =>
         val (leftFrame, leftOrd) = SqlExpr.side(left, frame)
         val (truth, flag) = leftFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
         truth.bind(ColumnExpr.Case(flag, Some(leftOrd), Some(leftOrd)))
@@ -88,3 +89,5 @@ private[sql] object SqlCoalesce:
   private def nullLiteral(expr: Expression): Boolean = expr match
     case _: NullValue => true
     case _ => false
+
+  private def nullArg(expr: Expression): Boolean = nullLiteral(expr) || SqlParams.isNull(expr)
