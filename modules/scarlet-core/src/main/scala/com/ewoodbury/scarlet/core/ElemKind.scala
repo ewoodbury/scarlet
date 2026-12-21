@@ -25,15 +25,13 @@ trait ElemKind[A]:
   /** True when `function` declares the one-argument `apply` of `A => Boolean`. */
   def declaresPredicate(function: Any): Boolean
 
-/** The fallback: a collection whose element kind a plan cannot name keeps its row path. */
-trait ElemKindLowPriority:
+object ElemKind:
 
+  /** The fallback: a collection whose element kind a plan cannot name keeps its row path. */
   given unknown[A]: ElemKind[A] with
     def column: Option[ColumnKind] = None
     def declaresMap(function: Any): Boolean = false
     def declaresPredicate(function: Any): Boolean = false
-
-object ElemKind extends ElemKindLowPriority:
 
   /**
    * A kind whose closures are specialised on a primitive argument.

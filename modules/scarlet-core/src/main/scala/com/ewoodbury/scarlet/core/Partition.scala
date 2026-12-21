@@ -9,4 +9,4 @@ package com.ewoodbury.scarlet.core
  * @tparam A
  *   The type of elements in the partition.
  */
-final case class Partition[A](data: Iterable[A])
+private[scarlet] final case class Partition[A](data: Iterable[A])

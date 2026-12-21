@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import scala.collection.mutable
+import java.util.{HashMap, HashSet}
 
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind}
 
@@ -16,13 +16,7 @@ import DistinctKernel.LongSet
  * gains the size of that key's set. A binary or uuid group key keeps one null group. There is no
  * spill.
  */
-@SuppressWarnings(
-  Array(
-    "org.wartremover.warts.Var",
-    "org.wartremover.warts.Null",
-    "org.wartremover.warts.MutableDataStructures",
-  ),
-)
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] object WideDistinct:
 
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
@@ -37,7 +31,7 @@ private[scarlet] object WideDistinct:
         batches.foreach(batch => addTexts(seen, batch, ordinal))
         seen.count
       case ColumnKind.Binary =>
-        val seen = mutable.HashSet.empty[BinaryBytes]
+        val seen = new HashSet[BinaryBytes]()
         batches.foreach { batch =>
           val column = binaryColumn(batch, ordinal)
           var row = 0
@@ -56,7 +50,7 @@ private[scarlet] object WideDistinct:
         }
         seen.size.toLong
       case ColumnKind.Uuid =>
-        val seen = mutable.HashSet.empty[(Long, Long)]
+        val seen = new HashSet[(Long, Long)]()
         batches.foreach { batch =>
           val column = uuidColumn(batch, ordinal)
           var row = 0
@@ -109,7 +103,7 @@ private[scarlet] object WideDistinct:
     val keepNullKeys = keyOrdinals.exists { ordinal =>
       fields.lift(ordinal).exists(field => isWideKind(field.kind))
     }
-    val sets = mutable.HashMap.empty[Vector[Cell], mutable.HashSet[Cell]]
+    val sets = new HashMap[Vector[Cell], HashSet[Cell]]()
     inputs.foreach { batch =>
       var row = 0
       while row < batch.length do
@@ -117,7 +111,13 @@ private[scarlet] object WideDistinct:
         if keepNullKeys || !keyCells.contains(Cell.Null) then
           val value = WideBatch.cellAt(batch, fields, distinct, row)
           if value != Cell.Null then
-            val set = sets.getOrElseUpdate(keyCells, mutable.HashSet.empty[Cell])
+            val existing = sets.get(keyCells)
+            val set =
+              if existing == null then
+                val created = new HashSet[Cell]()
+                val _ = sets.put(keyCells, created)
+                created
+              else existing
             val _ = set.add(value)
         row += 1
     }
@@ -132,7 +132,8 @@ private[scarlet] object WideDistinct:
       val keyCells = Vector.tabulate(keyOrdinals.size) { ordinal =>
         WideBatch.cellAt(grouped, keyFields, ordinal, row)
       }
-      counts(row) = sets.get(keyCells).map(_.size.toLong).getOrElse(0L)
+      val set = sets.get(keyCells)
+      counts(row) = if set == null then 0L else set.size.toLong
       row += 1
     append(grouped, counts)
 
