@@ -141,7 +141,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
   }
 
   test("row-fallback partitions become columnar batches") {
-    val rows = table.mapPartitions(iterator => iterator)
+    val rows = table.filter((_: Row) => true)
     val expected = rows.collect().toVector
     rowsOf(rows.collectColumns()) shouldBe expected
     rowsOf(rows.openColumns().toVector) shouldBe expected

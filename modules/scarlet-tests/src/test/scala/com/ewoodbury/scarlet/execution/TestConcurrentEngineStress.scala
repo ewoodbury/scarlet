@@ -434,7 +434,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       columnarExecution = true,
       columnarBatchSize = 64,
       threadPoolSize = 4,
-      defaultShufflePartitions = 2,
+      defaultPartitions = 2,
       spillEnabled = false,
     )
 
@@ -443,7 +443,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       columnarExecution = true,
       columnarBatchSize = 1024,
       threadPoolSize = 2,
-      defaultShufflePartitions = 4,
+      defaultPartitions = 4,
       spillEnabled = true,
       spillBudgetBytes = 1L,
       spillDirectory = dir.toString,

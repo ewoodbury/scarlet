@@ -521,7 +521,7 @@ class TestColumnarActions
     mappedFootprint.result shouldBe mappedExpected
     kept.get() shouldBe rows.length
     rewritten.get() shouldBe rows.length
-    val width = groupedConf(columnarExecution = true).defaultShufflePartitions.toLong
+    val width = groupedConf(columnarExecution = true).defaultPartitions.toLong
     val batches = 1L + 1L + width + width
     val visits = 1L + 1L + 1L + width
     filteredFootprint.batches shouldBe batches
@@ -944,7 +944,7 @@ class TestColumnarActions
     originalConf.copy(
       columnarExecution = columnarExecution,
       columnarBatchSize = 1024,
-      defaultShufflePartitions = 4,
+      defaultPartitions = 4,
       threadPoolSize = 2,
     )
 

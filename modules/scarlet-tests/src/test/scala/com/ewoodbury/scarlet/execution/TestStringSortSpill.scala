@@ -656,7 +656,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = shufflePartitions,
+        defaultPartitions = shufflePartitions,
         threadPoolSize = 1,
         spillEnabled = enabled,
         spillBudgetBytes = budget,

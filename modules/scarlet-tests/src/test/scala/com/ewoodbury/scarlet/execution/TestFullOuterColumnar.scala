@@ -930,7 +930,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   override protected def runningConf: EngineConfig =
     originalConf.copy(
       columnarExecution = true,
-      defaultShufflePartitions = 4,
+      defaultPartitions = 4,
       threadPoolSize = 4,
     )
 

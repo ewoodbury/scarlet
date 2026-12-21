@@ -10,7 +10,8 @@ import scala.collection.AbstractIterator
  * columnar encoder copies it into a column. The partition stays readable for a later action, so
  * the column does not adopt the array.
  */
-final class IntArrays private (private[scarlet] val values: Array[Int]) extends Iterable[Int]:
+private[scarlet] final class IntArrays private (private[scarlet] val values: Array[Int])
+    extends Iterable[Int]:
 
   override def knownSize: Int = values.length
 
@@ -32,7 +33,7 @@ final class IntArrays private (private[scarlet] val values: Array[Int]) extends 
       index += 1
       current
 
-object IntArrays:
+private[scarlet] object IntArrays:
 
   /** Copies `values`. Later writes to that array do not change this partition. */
   def apply(values: Array[Int]): IntArrays =

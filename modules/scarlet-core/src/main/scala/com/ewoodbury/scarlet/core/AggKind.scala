@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.core
  * None of these is a wide SQL group. The kind is unset for a group over columns. A reduce keeps
  * its function here so the plan does not need a second node.
  */
-enum AggKind:
+private[scarlet] enum AggKind:
 
   case GroupByKey
 

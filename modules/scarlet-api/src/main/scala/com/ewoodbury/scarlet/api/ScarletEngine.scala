@@ -46,7 +46,7 @@ final class ScarletEngine private[api] (
     apply(data, 1)
 
   /** Like [[Dataset.apply]]: splits `data` into exactly `numPartitions` partitions. */
-  def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
+  def apply[A](data: Iterable[A], numPartitions: Int = 1): Dataset[A] =
     Dataset(data, numPartitions)
 
   /** Like [[Dataset.ofInts]] with one partition. */

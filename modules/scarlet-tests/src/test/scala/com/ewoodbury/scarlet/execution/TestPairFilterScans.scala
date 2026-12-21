@@ -169,7 +169,7 @@ class TestPairFilterScans
       originalConf.copy(
         columnarExecution = true,
         columnarBatchSize = batchSize,
-        defaultShufflePartitions = partitions,
+        defaultPartitions = partitions,
         threadPoolSize = threads,
       ),
     )

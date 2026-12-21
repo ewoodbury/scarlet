@@ -7,20 +7,24 @@ package com.ewoodbury.scarlet.core
  * unbounded preceding to the current row, peers included. A RANGE frame of a literal offset is a
  * value distance on a single numeric ORDER BY key, peers included.
  */
-enum WindowUnits:
+private[scarlet] enum WindowUnits:
   case Rows
   case Range
 
-enum WindowBound:
+private[scarlet] enum WindowBound:
   case UnboundedPreceding
   case Preceding(count: Int)
   case CurrentRow
   case Following(count: Int)
   case UnboundedFollowing
 
-final case class WindowFrame(units: WindowUnits, start: WindowBound, end: WindowBound)
+private[scarlet] final case class WindowFrame(
+    units: WindowUnits,
+    start: WindowBound,
+    end: WindowBound,
+)
 
-object WindowFrame:
+private[scarlet] object WindowFrame:
 
   val wholePartition: WindowFrame =
     WindowFrame(WindowUnits.Range, WindowBound.UnboundedPreceding, WindowBound.UnboundedFollowing)

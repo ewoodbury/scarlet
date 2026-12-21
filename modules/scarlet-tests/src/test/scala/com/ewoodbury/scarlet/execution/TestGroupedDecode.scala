@@ -37,7 +37,7 @@ class TestGroupedDecode
         columnarExecution = true,
         columnarBatchSize = 4,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
       ),
     )
     ScarletRuntime.get.shuffle.clear()

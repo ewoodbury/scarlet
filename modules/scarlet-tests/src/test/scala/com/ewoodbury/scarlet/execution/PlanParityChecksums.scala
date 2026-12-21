@@ -4,8 +4,8 @@ package com.ewoodbury.scarlet.execution
  * Pinned checksums, partition counts, and physical shapes for [[TestPlanParity]].
  *
  * Values were recorded on `1c2ed612` (#524) with `columnarExecution` on, two source partitions,
- * and `defaultShufflePartitions = 4`. A later PR that changes a result, a gather-to-one-partition
- * wide sort or limit, or a physical shape must update this file deliberately. Wide hash joins and
+ * and `defaultPartitions = 4`. A later PR that changes a result, a gather-to-one-partition wide
+ * sort or limit, or a physical shape must update this file deliberately. Wide hash joins and
  * groups emit one output partition per shuffle partition.
  */
 private[execution] object PlanParityChecksums:

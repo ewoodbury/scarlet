@@ -6,10 +6,10 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both
  * sides in memory with the same bucket rule as [[WideJoin.hash]] and emits one partition per
- * [[EngineConfig.defaultShufflePartitions]] bucket. A broadcast join probes the already-local
- * build and gathers to one partition. Neither path writes through the job-scoped shuffle: on a
- * single node the batches are already local, and a prior both-side shuffle plus a width-1 re-split
- * would be extra work.
+ * [[EngineConfig.defaultPartitions]] bucket. A broadcast join probes the already-local build and
+ * gathers to one partition. Neither path writes through the job-scoped shuffle: on a single node
+ * the batches are already local, and a prior both-side shuffle plus a width-1 re-split would be
+ * extra work.
  */
 private[execution] object ColumnJoin:
 
@@ -37,7 +37,7 @@ private[execution] object ColumnJoin:
     val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
     val leftBatches = ColumnSlices.batches(left)
     val rightBatches = ColumnSlices.batches(right)
-    val width = math.max(query.conf.defaultShufflePartitions, 1)
+    val width = math.max(query.conf.defaultPartitions, 1)
     val (outFields, out) =
       if outer then
         WideJoin.hashLeft(

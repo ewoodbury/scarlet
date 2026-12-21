@@ -19,7 +19,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnarExecution = true,
     columnarBatchSize = 4,
     threadPoolSize = 2,
-    defaultShufflePartitions = 2,
+    defaultPartitions = 2,
     spillEnabled = false,
     optimize = true,
   )

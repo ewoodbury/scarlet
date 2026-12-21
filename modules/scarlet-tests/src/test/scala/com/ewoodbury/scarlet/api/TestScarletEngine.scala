@@ -28,7 +28,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     columnarExecution = true,
     columnarBatchSize = 64,
     threadPoolSize = 2,
-    defaultShufflePartitions = 2,
+    defaultPartitions = 2,
     spillEnabled = false,
   )
 
@@ -95,7 +95,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         spillBudgetBytes = GroupByKeySpill.inputRowBytes(4L),
         spillDirectory = dir.toString,
         columnarBatchSize = 4,
-        defaultShufflePartitions = 1,
+        defaultPartitions = 1,
       ),
     )
     GroupByKeySpill.resetForTest()
@@ -123,13 +123,13 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val smallConf = base.copy(
       threadPoolSize = 2,
       columnarBatchSize = 4,
-      defaultShufflePartitions = 2,
+      defaultPartitions = 2,
       spillEnabled = true,
       spillBudgetBytes = 1L,
       spillDirectory = spillDir.toString,
     )
     val largeConf =
-      base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultShufflePartitions = 5)
+      base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5)
     val small = ScarletEngine(smallConf)
     val large = ScarletEngine(largeConf)
     val data = Dataset.ofInts(Array.tabulate(64)(identity), 4)

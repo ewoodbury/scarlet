@@ -26,7 +26,7 @@ class TestUngroupedExtremum
         columnarExecution = true,
         columnarBatchSize = 64,
         threadPoolSize = 2,
-        defaultShufflePartitions = 4,
+        defaultPartitions = 4,
         spillEnabled = false,
       ),
     )

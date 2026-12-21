@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.core
 
 /** Opaque bag for a snapshot of caller-scoped worker state. */
-final class WorkerSnapshot private[core] (
+private[scarlet] final class WorkerSnapshot private[core] (
     private[core] val raw: Any,
     private[core] val job: Option[Long],
     private[core] val options: QueryOptions,
@@ -24,7 +24,7 @@ final class WorkerSnapshot private[core] (
     "org.wartremover.warts.Var",
   ),
 )
-object WorkerLocals:
+private[scarlet] object WorkerLocals:
   @volatile private var take: () => Any = () => ()
 
   @volatile private var use: (Any, () => Any) => Any = (_, body) => body()

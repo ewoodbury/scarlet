@@ -179,7 +179,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
 
     collect(sorted) shouldBe Seq.empty[(Int, Int)]
     rowCollect(sorted) shouldBe Seq.empty[(Int, Int)]
-    parts.length shouldBe EngineConfig.get.defaultShufflePartitions
+    parts.length shouldBe EngineConfig.get.defaultPartitions
     parts.foreach { batch =>
       batch.length shouldBe 0
       batch.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int32)
@@ -187,7 +187,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "split ranks so partition sizes differ by at most one" in {
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = 8))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 8))
     val source = Dataset.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
     val parts = sortedParts(source.sortByIntKey.plan)
 
@@ -202,7 +202,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     info.distribution shouldBe Distribution.Range(
-      EngineConfig.get.defaultShufflePartitions,
+      EngineConfig.get.defaultPartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))

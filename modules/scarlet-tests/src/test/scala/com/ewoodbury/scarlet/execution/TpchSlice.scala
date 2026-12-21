@@ -97,7 +97,7 @@ object TpchSlice:
         savedConf.copy(
           threadPoolSize = 2,
           columnarBatchSize = 8192,
-          defaultShufflePartitions = partitions,
+          defaultPartitions = partitions,
           columnarExecution = true,
           spillEnabled = false,
         ),

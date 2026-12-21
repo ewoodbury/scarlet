@@ -33,10 +33,10 @@ import scala.annotation.tailrec
  * an empty pad is an error only when padding is needed. `LIKE` stays [[LikeMatch]]. Equality of a
  * dictionary string stays on its codes.
  */
-enum TextTrim:
+private[scarlet] enum TextTrim:
   case Both, Leading, Trailing
 
-object TextRule:
+private[scarlet] object TextRule:
 
   def compare(left: String, right: String): Int = left.compareTo(right)
 

@@ -23,7 +23,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   protected def suiteLabel: String = s"$joinName outer join"
 
   override protected def runningConf: EngineConfig =
-    originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
+    originalConf.copy(columnarExecution = true, defaultPartitions = 4)
 
   override def beforeEach(): Unit =
     super.beforeEach()

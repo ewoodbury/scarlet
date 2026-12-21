@@ -27,7 +27,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
     ()
   }
 
-  private def shuffleN: Int = EngineConfig.get.defaultShufflePartitions
+  private def shuffleN: Int = EngineConfig.get.defaultPartitions
 
   private def partitionsOf[A](collection: Dataset[A]): Seq[Partition[A]] =
     ExecutionService.get.executePartitions(collection.plan)
@@ -81,8 +81,8 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
     mapped.collect().toMap shouldBe Map("a" -> 3, "b" -> 3)
   }
 
-  it should "honor defaultShufflePartitions rather than a hardcoded width" in {
-    EngineConfig.set(originalConf.copy(defaultShufflePartitions = 8))
+  it should "honor defaultPartitions rather than a hardcoded width" in {
+    EngineConfig.set(originalConf.copy(defaultPartitions = 8))
     val partitions = partitionsOf(
       Dataset(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4), 3).groupByKey,
     )

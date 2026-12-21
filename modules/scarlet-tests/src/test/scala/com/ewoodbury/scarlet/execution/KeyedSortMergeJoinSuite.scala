@@ -35,7 +35,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   protected def triplesKind: PhysicalOp.Kind
 
   override protected def runningConf: EngineConfig =
-    originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
+    originalConf.copy(columnarExecution = true, defaultPartitions = 4)
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -95,7 +95,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
       width: Int,
       expectedShape: String,
   ): Unit =
-    EngineConfig.set(EngineConfig.get.copy(defaultShufflePartitions = width))
+    EngineConfig.set(EngineConfig.get.copy(defaultPartitions = width))
     val columnar = joined.collect().toList
     val rowRows = row(joined.collect().toList)
     agreeValues(columnar, expected)

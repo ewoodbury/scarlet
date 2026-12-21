@@ -67,9 +67,9 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
     ScarletRuntime.get.shuffle.clear()
     val source = toDataset(Seq("a" -> 1, "b" -> 2, "a" -> 3, "b" -> 4))
 
-    // partitionBy(defaultShufflePartitions) enables the shuffle bypass for downstream keyed ops
+    // partitionBy(defaultPartitions) enables the shuffle bypass for downstream keyed ops
     val reduced = source
-      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
+      .partitionBy[String, Int](EngineConfig.get.defaultPartitions)
       .reduceByKey[String, Int](_ + _)
       .collect()
       .toMap
@@ -77,7 +77,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
     reduced("b") shouldBe 6
 
     val grouped = source
-      .partitionBy[String, Int](EngineConfig.get.defaultShufflePartitions)
+      .partitionBy[String, Int](EngineConfig.get.defaultPartitions)
       .groupByKey
       .collect()
       .toMap
@@ -87,9 +87,9 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "support repartition to the current partition count" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = Dataset(1 to 10, EngineConfig.get.defaultShufflePartitions)
+    val source = Dataset(1 to 10, EngineConfig.get.defaultPartitions)
 
-    val result = source.repartition(EngineConfig.get.defaultShufflePartitions).collect()
+    val result = source.repartition(EngineConfig.get.defaultPartitions).collect()
 
     result should contain theSameElementsAs (1 to 10)
   }

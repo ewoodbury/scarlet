@@ -36,7 +36,7 @@ object PerfCheck:
         savedConf.copy(
           threadPoolSize = threads,
           columnarBatchSize = batchSize,
-          defaultShufflePartitions = 4,
+          defaultPartitions = 4,
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))

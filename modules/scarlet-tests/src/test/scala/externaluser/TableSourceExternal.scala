@@ -220,9 +220,9 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       .collect()
       .size shouldBe 3
     lazyRows.map((row: Row) => row).filter((_: Row) => true).collect().size shouldBe 4
-    lazyRows.mapPartitions(rows => rows).collect().size shouldBe 4
-    lazyRows.repartition(2).count() shouldBe 4L
-    lazyRows.coalesce(1).collect().size shouldBe 4
+    lazyRows.take(4).size shouldBe 4
+    lazyRows.count() shouldBe 4L
+    lazyRows.collect().size shouldBe 4
     lazyRows.distinct().count() shouldBe 4L
     lazyRows.union(lazyRows).count() shouldBe 8L
   }

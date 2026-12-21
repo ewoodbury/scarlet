@@ -51,7 +51,7 @@ object BinaryBytes:
  * The canonical UUID text rule: 32 hex digits in 8-4-4-4-12 groups with dashes. Reading accepts
  * upper-case hex; [[format]] always writes lower case.
  */
-object UuidRule:
+private[scarlet] object UuidRule:
 
   /**
    * The `(msb, lsb)` pair of the canonical UUID `text`. Upper-case hex is accepted; anything else
