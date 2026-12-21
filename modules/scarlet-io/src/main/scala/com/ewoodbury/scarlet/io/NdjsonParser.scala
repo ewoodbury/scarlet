@@ -97,6 +97,7 @@ private[io] final class NdjsonParser(
           case typed: DateBuilder => typed.add(decodeTemporal(key, text)(TemporalCodec.day(text)))
           case typed: TimestampBuilder =>
             typed.add(decodeTemporal(key, text)(TemporalCodec.micros(text)))
+          case typed: TimeBuilder => typed.add(decodeTemporal(key, text)(TemporalCodec.time(text)))
           case _ => refuse(key, "a string", builder)
       case '{' | '[' =>
         fail(s"column '$key' is nested JSON, which Scarlet does not read")

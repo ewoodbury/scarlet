@@ -459,6 +459,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       case Cell.Utf8(value)         => s"s$value"
       case Cell.Date(days)          => s"D$days"
       case Cell.Timestamp(micros)   => s"t$micros"
+      case Cell.Time(micros)        => s"T$micros"
       case Cell.Decimal(p, s, value) => s"p$p.$s.$value"
       case Cell.Null                => "n"
 

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.{DateRule, DecimalRules}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is
@@ -525,3 +525,28 @@ private[scarlet] object TimestampColumn:
   def of(values: Array[Long], validity: Validity, length: Int): TimestampColumn =
     Column.check(length, values.length, validity)
     new TimestampColumn(values, validity, length)
+
+/**
+ * Microseconds since midnight, 00:00:00 through 23:59:59.999999, stored as `Int64`. A null slot
+ * stores `0` and is not a value. A present value outside that range is refused. There is no
+ * absence bitmap.
+ */
+private[scarlet] final class TimeColumn private (
+    val values: Array[Long],
+    val validity: Validity,
+    val length: Int,
+) extends Column:
+  def logicalType: LogicalType = LogicalType.Time
+
+private[scarlet] object TimeColumn:
+
+  // Validation walks the caller array by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def of(values: Array[Long], validity: Validity, length: Int): TimeColumn =
+    Column.check(length, values.length, validity)
+    var row = 0
+    while (row < length) {
+      if (validity.isValid(row)) then DateRule.requireTime(values(row))
+      row += 1
+    }
+    new TimeColumn(values, validity, length)

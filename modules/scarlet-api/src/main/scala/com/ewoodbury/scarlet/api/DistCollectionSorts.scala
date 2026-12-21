@@ -9,7 +9,8 @@ private[scarlet] trait DistCollectionSorts[A]:
   self: DistCollection[A] =>
 
   /**
-   * Sorts by one int, long, string, date, or timestamp, then an optional second of those kinds.
+   * Sorts by one int, long, string, date, timestamp, or time, then an optional second of those
+   * kinds.
    */
   def sortColumn(ordinal: Int, descending: Boolean, second: Option[Int] = None)(using
       ev: A =:= WideRow,
@@ -32,7 +33,7 @@ private[scarlet] trait DistCollectionSorts[A]:
     }
     field.kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-          ColumnKind.Timestamp =>
+          ColumnKind.Timestamp | ColumnKind.Time =>
         ()
       case other =>
         throw new IllegalArgumentException(s"sort column ${field.name} is $other")

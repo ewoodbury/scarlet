@@ -172,7 +172,7 @@ private[sql] object SqlSubquery:
       !SqlFrom.joinKey(SqlConvert.kindAt(inner, selected))
     then
       throw ScarletFailure.classified(
-        "a join key must be an int, a long, a decimal, a date, or a timestamp",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time",
       )
 
   private def plainMembership(

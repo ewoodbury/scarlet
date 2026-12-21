@@ -181,6 +181,57 @@ private[scarlet] object DateRule:
         s"${padded(year, 4)}-${padded(monthOfDay(days), 2)}-${padded(dayOfMonth(days), 2)}",
       )
 
+  /** True when `micros` is a valid time of day, 00:00:00 through 23:59:59.999999. */
+  def validTime(micros: Long): Boolean = micros >= 0L && micros < MicrosPerDay
+
+  /** Refuses a time outside 00:00:00 through 23:59:59.999999. */
+  def requireTime(micros: Long): Unit =
+    if !validTime(micros) then
+      throw new IllegalArgumentException(
+        s"time micros $micros is outside 0..${MicrosPerDay - 1L}",
+      )
+
+  /**
+   * Microseconds since midnight of a `HH:MM:SS[.ffffff]` text. The fraction is optional and one to
+   * six digits. None for any other shape or a time outside 00:00:00 through 23:59:59.999999.
+   */
+  def parseTime(text: String): Option[Long] =
+    val dot = text.indexOf('.')
+    val base = if dot < 0 then text else text.substring(0, dot)
+    if base.length != 8 then None
+    else
+      (
+        digitPair(base, 0),
+        isChar(base, 2, ':'),
+        digitPair(base, 3),
+        isChar(base, 5, ':'),
+        digitPair(base, 6),
+      ) match
+        case (Some(hour), true, Some(minute), true, Some(second))
+            if validClock(hour, minute, second) =>
+          val fraction =
+            if dot < 0 then Some(0L)
+            else if text.indexOf('.', dot + 1) >= 0 then None
+            else fractionMicros(text.substring(dot + 1))
+          fraction.map { micros =>
+            (hour.toLong * 3600L + minute.toLong * 60L + second.toLong) * MicrosPerSecond + micros
+          }
+        case _ => None
+
+  /**
+   * The `HH:MM:SS[.ffffff]` text of a time of day. The fraction appears only when it is non-zero,
+   * as exactly six digits. None when the value is outside 00:00:00 through 23:59:59.999999.
+   */
+  def timeText(micros: Long): Option[String] =
+    if !validTime(micros) then None
+    else
+      val seconds = micros / MicrosPerSecond
+      val fraction = micros % MicrosPerSecond
+      val clock =
+        s"${padded((seconds / 3600L).toInt, 2)}:${padded(((seconds % 3600L) / 60L).toInt, 2)}:${padded((seconds % 60L).toInt, 2)}"
+      if fraction == 0L then Some(clock)
+      else Some(s"$clock.${padded(fraction.toInt, 6)}")
+
   /**
    * The `YYYY-MM-DDTHH:MM:SS[.ffffff]` text of a microsecond count. The fraction appears only when
    * it is non-zero, as exactly six digits. A negative count floors. None when the year is outside

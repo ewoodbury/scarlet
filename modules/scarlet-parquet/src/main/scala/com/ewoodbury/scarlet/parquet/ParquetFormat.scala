@@ -58,6 +58,8 @@ private[parquet] object ParquetFormat:
   // Converted types for the temporal kinds this module maps: DATE rides INT32 days and TIMESTAMP
   // rides INT64 micros, MILLIS an exact x1000 away from the micros the wide kind stores.
   final val ConvertedDate: Int = 6
+  final val ConvertedTimeMillis: Int = 7
+  final val ConvertedTimeMicros: Int = 8
   final val ConvertedTimestampMillis: Int = 9
   final val ConvertedTimestampMicros: Int = 10
 
@@ -65,6 +67,7 @@ private[parquet] object ParquetFormat:
   final val LogicalString: Int = 1
   final val LogicalDecimal: Int = 5
   final val LogicalDate: Int = 6
+  final val LogicalTime: Int = 7
   final val LogicalTimestamp: Int = 8
   final val LogicalInteger: Int = 10
 
@@ -110,6 +113,8 @@ private[parquet] final case class LeafSchema(
   /** The wide kind this leaf carries, or a refusal naming the leaf and the reason. */
   def kind: ColumnKind =
     (physical, converted, logical) match
+      case (_, Some(ConvertedTimeMillis | ConvertedTimeMicros), _) | (_, _, Some(LogicalTime)) =>
+        throw refusal(s"column '$name' is a TIME, which this reader does not map")
       case (TypeBoolean, _, _) => ColumnKind.Bool
       case (TypeInt32, Some(ConvertedDate), _) | (TypeInt32, _, Some(LogicalDate)) =>
         ColumnKind.Date

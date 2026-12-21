@@ -16,10 +16,10 @@ package com.ewoodbury.scarlet.core
  * string literal is refused. Equality against a list of the same kind keeps a present value that
  * the list contains. A null literal is omitted, and it does not change the other literals. `Date`
  * stores days since 1970-01-01. `Timestamp` stores microseconds since 1970-01-01T00:00:00 and has
- * no zone. Both sit outside this compare set.
+ * no zone. `Time` stores microseconds since midnight. These sit outside this compare set.
  */
 enum ColumnKind:
-  case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp
+  case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time
   case Decimal(precision: Int, scale: Int)
 
 final case class ColumnField(name: String, kind: ColumnKind):
@@ -65,6 +65,7 @@ enum ColumnLiteral:
   case Utf8(value: String)
   case Date(days: Int)
   case Timestamp(micros: Long)
+  case Time(micros: Long)
   case Int32s(values: Vector[Int])
   case Int64s(values: Vector[Long])
   case Float64s(values: Vector[Double])
@@ -73,6 +74,7 @@ enum ColumnLiteral:
   case Utf8s(values: Vector[String])
   case Dates(values: Vector[Int])
   case Timestamps(values: Vector[Long])
+  case Times(values: Vector[Long])
   case Decimals(precision: Int, scale: Int, values: Vector[Long])
 
   def kind: ColumnKind = this match
@@ -83,6 +85,12 @@ enum ColumnLiteral:
     case _: Bool | _: Bools => ColumnKind.Bool
     case _: Date | _: Dates => ColumnKind.Date
     case _: Timestamp | _: Timestamps => ColumnKind.Timestamp
+    case Time(micros) =>
+      DateRule.requireTime(micros)
+      ColumnKind.Time
+    case Times(values) =>
+      values.foreach(DateRule.requireTime)
+      ColumnKind.Time
     case Utf8(value) =>
       require(value != null, "a string literal must not be null")
       ColumnKind.Utf8
@@ -110,6 +118,8 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       DecimalRules.check(precision, scale)
       if (values.exists(value => !DecimalRules.fits(value, precision))) then
         throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+    case ColumnLiteral.Time(micros) => DateRule.requireTime(micros)
+    case ColumnLiteral.Times(values) => values.foreach(DateRule.requireTime)
     case _ => ()
 
   /** True when this compare is legal for a column of `kind`. */
@@ -132,8 +142,10 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Date, _: ColumnLiteral.Date, operator) if numeric(operator) => true
     case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamp, operator) if numeric(operator) =>
       true
+    case (ColumnKind.Time, _: ColumnLiteral.Time, operator) if numeric(operator) => true
     case (ColumnKind.Date, _: ColumnLiteral.Dates, CompareOp.Eq) => true
     case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamps, CompareOp.Eq) => true
+    case (ColumnKind.Time, _: ColumnLiteral.Times, CompareOp.Eq) => true
     case (column, ColumnLiteral.Bool(false), CompareOp.Ne) if column != ColumnKind.Bool => true
     case _ => false
 
@@ -223,9 +235,13 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (operator, ColumnLiteral.Timestamp(constant), Cell.Timestamp(value))
         if numeric(operator) =>
       relateSigned(operator, java.lang.Long.compare(value, constant))
+    case (operator, ColumnLiteral.Time(constant), Cell.Time(value)) if numeric(operator) =>
+      relateSigned(operator, java.lang.Long.compare(value, constant))
     case (CompareOp.Eq, ColumnLiteral.Dates(constants), Cell.Date(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Timestamps(constants), Cell.Timestamp(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Times(constants), Cell.Time(value)) =>
       constants.contains(value)
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
@@ -274,6 +290,7 @@ enum Cell:
   case Float32(value: Float)
   case Date(days: Int)
   case Timestamp(micros: Long)
+  case Time(micros: Long)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Null
 

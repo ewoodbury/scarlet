@@ -301,6 +301,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
     case Cell.Null => "null"
     case Cell.Date(_) => throw new IllegalArgumentException("Date is not supported")
     case Cell.Timestamp(_) => throw new IllegalArgumentException("Timestamp is not supported")
+    case Cell.Time(_) => throw new IllegalArgumentException("Time is not supported")
 
   private def run(
       sql: String,

@@ -32,6 +32,7 @@ object Schema:
     case (ColumnKind.Float32, ColumnKind.Float32) => true
     case (ColumnKind.Date, ColumnKind.Date) => true
     case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
+    case (ColumnKind.Time, ColumnKind.Time) => true
     case (
           ColumnKind.Decimal(leftPrecision, leftScale),
           ColumnKind.Decimal(rightPrecision, rightScale),

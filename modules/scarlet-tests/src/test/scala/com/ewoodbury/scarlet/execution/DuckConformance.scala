@@ -104,7 +104,7 @@ private[execution] object DuckConformance:
       case Cell.Utf8(value) => statement.setString(index, value)
       case Cell.Decimal(_, scale, unscaled) =>
         statement.setBigDecimal(index, java.math.BigDecimal.valueOf(unscaled, scale))
-      case Cell.Date(_) | Cell.Timestamp(_) =>
+      case Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) =>
         throw new IllegalArgumentException(s"$cell is not supported")
 
   private def typeSql(kind: ColumnKind): String = kind match
@@ -115,7 +115,7 @@ private[execution] object DuckConformance:
     case ColumnKind.Bool => "BOOLEAN"
     case ColumnKind.Utf8 => "VARCHAR"
     case ColumnKind.Decimal(precision, scale) => s"DECIMAL($precision, $scale)"
-    case ColumnKind.Date | ColumnKind.Timestamp =>
+    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       throw new IllegalArgumentException(s"$kind is not supported")
 
   private def read(results: ResultSet): List[Vector[Cell]] =

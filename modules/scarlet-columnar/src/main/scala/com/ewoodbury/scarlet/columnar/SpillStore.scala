@@ -25,10 +25,11 @@ import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions, ScarletConf}
  * dictionary, then the codes. The dictionary is an int count followed by each entry's UTF-16
  * code-unit count and code units. A decimal column stores the same validity words and unscaled
  * longs. Precision and scale ride in the tag. A date column stores validity words and int days
- * since 1970-01-01; a timestamp column stores validity words and long microseconds. A zero-row
- * batch is legal. Any other column type is refused. The writer uses version 5. A version-2 file
- * still reads Int32, Int64, and Utf8Dict. A version-3 file also reads Float64, Float32, and Bool.
- * A version-4 file also reads decimals. A date or timestamp tag in an older file is refused.
+ * since 1970-01-01; a timestamp column stores validity words and long microseconds; a time column
+ * stores validity words and long microseconds since midnight. A zero-row batch is legal. Any other
+ * column type is refused. The writer uses version 5. A version-2 file still reads Int32, Int64,
+ * and Utf8Dict. A version-3 file also reads Float64, Float32, and Bool. A version-4 file also
+ * reads decimals. A date, timestamp, or time tag in an older file is refused.
  *
  * The bytes are written to `<id>.<pid>.tmp`, fsynced, then moved into `<id>.<pid>.spill` with an
  * atomic move. `maxFiles` and `maxBytes` are exclusive upper bounds on the files this store has
@@ -488,7 +489,7 @@ private[columnar] object SpillLayout:
   /** Decimal tags exist from this version on. */
   val DecimalVersion: Int = 4
 
-  /** Date and timestamp tags exist from this version on. */
+  /** Date, timestamp, and time tags exist from this version on. */
   val TemporalVersion: Int = 5
 
   val Int32Tag: Int = 1
@@ -509,6 +510,9 @@ private[columnar] object SpillLayout:
 
   /** A timestamp tag, present since version 5. The payload is long microseconds. */
   val TimestampTag: Int = 10
+
+  /** A time tag, present since version 5. The payload is long microseconds since midnight. */
+  val TimeTag: Int = 11
 
   /** Offset, length, row count, and the CRC32 of that batch. */
   val FooterEntryBytes: Int = 24
@@ -535,11 +539,12 @@ private[columnar] object SpillLayout:
       DecimalTag | (precision << 8) | (scale << 16)
     case LogicalType.Date => DateTag
     case LogicalType.Timestamp => TimestampTag
+    case LogicalType.Time => TimeTag
 
   /**
    * Column type of `tag` in a file of `version`. Float and bool tags need version 3. A decimal tag
-   * needs version 4. Date and timestamp tags need version 5, so an older file that carries one is
-   * refused here.
+   * needs version 4. Date, timestamp, and time tags need version 5, so an older file that carries
+   * one is refused here.
    */
   def logicalType(tag: Int, version: Int): LogicalType =
     if (version >= DecimalVersion && (tag & 0xff) == DecimalTag) then
@@ -557,6 +562,7 @@ private[columnar] object SpillLayout:
         case BoolTag if version >= FloatVersion => LogicalType.Bool
         case DateTag if version >= TemporalVersion => LogicalType.Date
         case TimestampTag if version >= TemporalVersion => LogicalType.Timestamp
+        case TimeTag if version >= TemporalVersion => LogicalType.Time
         case other => throw new IllegalArgumentException(s"unknown spill column tag $other")
 
   def accepts(version: Int): Boolean =
@@ -663,6 +669,9 @@ private[columnar] object SpillCodec:
       case stamps: TimestampColumn =>
         writeValidity(channel, crc, stamps.validity, stamps.length) +
           writeLongs(channel, crc, stamps.values, stamps.length)
+      case times: TimeColumn =>
+        writeValidity(channel, crc, times.validity, times.length) +
+          writeLongs(channel, crc, times.values, times.length)
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every
@@ -1037,6 +1046,8 @@ private[columnar] object SpillCodec:
         DateColumn.of(readInts(cursor, rows), validity, rows)
       case SpillLayout.TimestampTag =>
         TimestampColumn.of(readLongs(cursor, rows), validity, rows)
+      case SpillLayout.TimeTag =>
+        TimeColumn.of(readLongs(cursor, rows), validity, rows)
       case tag if (tag & 0xff) == SpillLayout.DecimalTag =>
         SpillLayout.logicalType(tag, SpillLayout.Version) match
           case LogicalType.Decimal(precision, scale) =>

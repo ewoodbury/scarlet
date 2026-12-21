@@ -245,7 +245,7 @@ private object SqlConvert:
           case None => SqlExpr.side(expr, frame)
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-              ColumnKind.Timestamp =>
+              ColumnKind.Timestamp | ColumnKind.Time =>
             SqlResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
           case other =>
             throw ScarletFailure.classified(s"distinct of $other is not supported")
@@ -291,7 +291,7 @@ private object SqlConvert:
         case other => throw ScarletFailure.classified(s"min of $other is not supported")
 
   private def temporalKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Date | ColumnKind.Timestamp => true
+    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
     case _ => false
 
   private def joinPlan(plan: Plan[?]): Boolean = plan match
@@ -444,7 +444,7 @@ private object SqlConvert:
       case Some(ordinal) =>
         kindAt(frame, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
             (frame, ordinal)
           case other => throw ScarletFailure.classified(s"group key $other is not supported")
       case None =>
@@ -462,7 +462,7 @@ private object SqlConvert:
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp =>
+              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
             (bound, ordinal)
           case other => throw ScarletFailure.classified(s"group key $other is not supported")
 
@@ -546,7 +546,8 @@ private object SqlConvert:
           leftValue != null && rightValue != null && leftValue.equals(rightValue)
         case (leftCast: CastExpression, rightCast: CastExpression)
             if (leftCast.isDate && rightCast.isDate) ||
-              (leftCast.isTimeStamp && rightCast.isTimeStamp) =>
+              (leftCast.isTimeStamp && rightCast.isTimeStamp) ||
+              (leftCast.isTime && rightCast.isTime) =>
           val leftInner = leftCast.getLeftExpression
           val rightInner = rightCast.getLeftExpression
           leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)

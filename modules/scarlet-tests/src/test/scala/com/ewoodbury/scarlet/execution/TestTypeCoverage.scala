@@ -639,7 +639,7 @@ class TestTypeCoverage
     case LogicalType.Utf8Dict => Some(CoverageType.Strings)
     case LogicalType.Float32 => Some(CoverageType.Float32)
     case LogicalType.Decimal(_, _) => None
-    case LogicalType.Date | LogicalType.Timestamp => None
+    case LogicalType.Date | LogicalType.Timestamp | LogicalType.Time => None
 
   private def open(sumInt: Boolean, sumLong: Boolean, sumDouble: Boolean): Gates =
     Gates(

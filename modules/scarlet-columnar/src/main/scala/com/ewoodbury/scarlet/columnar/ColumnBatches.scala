@@ -450,6 +450,10 @@ private[scarlet] object ColumnBatches:
         val values = new Array[Long](length)
         System.arraycopy(stamp.values, start, values, 0, length)
         TimestampColumn.of(values, validityRange(stamp.validity, start, length), length)
+      case time: TimeColumn =>
+        val values = new Array[Long](length)
+        System.arraycopy(time.values, start, values, 0, length)
+        TimeColumn.of(values, validityRange(time.validity, start, length), length)
 
   private def append(columns: Vector[Column], total: Int, memo: DictionaryMemo): Column =
     columns.headOption match
@@ -471,6 +475,8 @@ private[scarlet] object ColumnBatches:
         appendDate(columns.collect { case column: DateColumn => column }, total)
       case Some(_: TimestampColumn) =>
         appendTimestamp(columns.collect { case column: TimestampColumn => column }, total)
+      case Some(_: TimeColumn) =>
+        appendTime(columns.collect { case column: TimeColumn => column }, total)
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 
@@ -561,6 +567,18 @@ private[scarlet] object ColumnBatches:
     }
     require(written == total, s"copied $written rows into $total")
     TimestampColumn.of(values, Validity.fromWords(words, total), total)
+
+  private def appendTime(columns: Vector[TimeColumn], total: Int): TimeColumn =
+    val values = new Array[Long](total)
+    val words = Validity.allocate(total)
+    val written = columns.foldLeft(0) { (offset, column) =>
+      val length = column.length
+      System.arraycopy(column.values, 0, values, offset, length)
+      copyBits(column.validity, 0, words, offset, length)
+      offset + length
+    }
+    require(written == total, s"copied $written rows into $total")
+    TimeColumn.of(values, Validity.fromWords(words, total), total)
 
   private def appendFloat64(columns: Vector[Float64Column], total: Int): Float64Column =
     val values = new Array[Double](total)
@@ -848,3 +866,7 @@ private[scarlet] object ColumnBatches:
         val values = new Array[Long](capacity)
         fill((slot, row) => values(slot) = source.values(row))
         TimestampColumn.of(values, validity, count)
+      case source: TimeColumn =>
+        val values = new Array[Long](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        TimeColumn.of(values, validity, count)

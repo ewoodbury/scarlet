@@ -244,7 +244,7 @@ private[sql] object SqlIn:
       case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
       case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
         SqlConvert.unsupported(number)
-      case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) =>
+      case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) && !timeLike(text) =>
         SqlConvert.unsupported(text)
       case _ =>
         SqlExpr.typedLiteral(item, kind) match
@@ -255,11 +255,17 @@ private[sql] object SqlIn:
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Decimal(_, _) =>
       false
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => true
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
+      true
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
     value != null && (value.length == 10 || DateRule.parseMicros(value).isDefined)
+
+  private def timeLike(text: StringValue): Boolean =
+    val value = text.getValue
+    value != null && DateRule.parseTime(value).isDefined
 
   private def pack(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral = values match
     case Vector(single) => single
@@ -277,6 +283,7 @@ private[sql] object SqlIn:
         ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
       case ColumnKind.Date => ColumnLiteral.Dates(values.map(dateOf))
       case ColumnKind.Timestamp => ColumnLiteral.Timestamps(values.map(timestampOf))
+      case ColumnKind.Time => ColumnLiteral.Times(values.map(timeOf))
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value
@@ -313,3 +320,7 @@ private[sql] object SqlIn:
   private def timestampOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Timestamp(value) => value
     case other => throw ScarletFailure.classified(s"$other is not a timestamp")
+
+  private def timeOf(literal: ColumnLiteral): Long = literal match
+    case ColumnLiteral.Time(value) => value
+    case other => throw ScarletFailure.classified(s"$other is not a time")

@@ -110,7 +110,8 @@ private[execution] object WideLowering:
         com.ewoodbury.scarlet.core.ColumnKind.Int64 |
         com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) |
         com.ewoodbury.scarlet.core.ColumnKind.Date |
-        com.ewoodbury.scarlet.core.ColumnKind.Timestamp =>
+        com.ewoodbury.scarlet.core.ColumnKind.Timestamp |
+        com.ewoodbury.scarlet.core.ColumnKind.Time =>
       true
     case _ => false
 

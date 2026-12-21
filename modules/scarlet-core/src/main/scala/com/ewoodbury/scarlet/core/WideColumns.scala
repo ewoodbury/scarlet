@@ -125,6 +125,8 @@ object WideInput:
         WideInput.nullableDates(field.name, fill(dateCell, 0), present)
       case ColumnKind.Timestamp =>
         WideInput.nullableTimestamps(field.name, fill(timestampCell, 0L), present)
+      case ColumnKind.Time =>
+        WideInput.nullableTimes(field.name, fill(timeCell, 0L), present)
 
   private def intCell(cell: Cell): Option[Int] = cell match
     case Cell.Int32(value) => Some(value)
@@ -160,6 +162,10 @@ object WideInput:
 
   private def timestampCell(cell: Cell): Option[Long] = cell match
     case Cell.Timestamp(micros) => Some(micros)
+    case _ => None
+
+  private def timeCell(cell: Cell): Option[Long] = cell match
+    case Cell.Time(micros) => Some(micros)
     case _ => None
 
   private def refuse(field: ColumnField, cell: Cell): Nothing =
@@ -270,6 +276,27 @@ object WideInput:
   def nullableTimestamps(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
     requireLength(name, values.length, present.length)
     new TimestampInput(name, values.clone(), present.clone())
+
+  /** Microseconds since midnight, 00:00:00 through 23:59:59.999999. Copies `values`. */
+  def times(name: String, values: Array[Long]): WideInput =
+    nullableTimes(name, values, allPresent(values.length))
+
+  /**
+   * Microseconds since midnight, 00:00:00 through 23:59:59.999999. A clear presence bit is null
+   * and stores `0`. An out-of-range present value is refused. Copies both arrays.
+   */
+  // Validation walks the copied arrays by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def nullableTimes(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
+    requireLength(name, values.length, present.length)
+    val copied = values.clone()
+    val bits = present.clone()
+    var row = 0
+    while (row < copied.length) {
+      if (bits(row)) then DateRule.requireTime(copied(row))
+      row += 1
+    }
+    new TimeInput(name, copied, bits)
 
   /**
    * Owned dense `Int32` column. Takes `values` without copying. The caller must not modify
@@ -550,6 +577,15 @@ object WideInput:
     private[scarlet] def toColumn: WideColumn =
       new WideTimestamp(ColumnField(name, ColumnKind.Timestamp), values, present)
 
+  private final class TimeInput(
+      val name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ) extends WideInput:
+    def length: Int = values.length
+    private[scarlet] def toColumn: WideColumn =
+      new WideTime(ColumnField(name, ColumnKind.Time), values, present)
+
   private final class DecimalInput(
       val name: String,
       precision: Int,
@@ -771,3 +807,31 @@ private[scarlet] final class WideTimestamp private[scarlet] (
       index += 1
     }
     new WideTimestamp(field, out, bits)
+
+/**
+ * Microseconds since midnight, 00:00:00 through 23:59:59.999999. A clear bit stores `0` and is
+ * null.
+ */
+private[scarlet] final class WideTime private[scarlet] (
+    val field: ColumnField,
+    private[scarlet] val values: Array[Long],
+    private[scarlet] val present: Array[Boolean],
+) extends WideColumn:
+  def length: Int = values.length
+  def isPresent(row: Int): Boolean = present(row)
+  def cell(row: Int): Cell = if (present(row)) then Cell.Time(values(row)) else Cell.Null
+  def renamed(name: String): WideColumn = new WideTime(field.copy(name = name), values, present)
+
+  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def copyRows(rows: Array[Int], count: Int): WideColumn =
+    val out = new Array[Long](count)
+    val bits = new Array[Boolean](count)
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      bits(index) = present(row)
+      if (present(row)) then out(index) = values(row)
+      index += 1
+    }
+    new WideTime(field, out, bits)

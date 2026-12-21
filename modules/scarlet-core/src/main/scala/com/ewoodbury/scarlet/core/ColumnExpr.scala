@@ -315,6 +315,7 @@ object ColumnExpr:
   private def temporalPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Date, ColumnKind.Date) => true
     case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
+    case (ColumnKind.Time, ColumnKind.Time) => true
     case _ => false
 
   private def decimalComparable(left: ColumnKind, right: ColumnKind): Boolean =
@@ -324,7 +325,9 @@ object ColumnExpr:
     case ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
         ColumnKind.Float64 =>
       true
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => false
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
+      false
 
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
@@ -337,12 +340,13 @@ object ColumnExpr:
           ColumnKind.Utf8,
         ) =>
       Some(ColumnKind.Utf8)
-    case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp) => Some(to)
+    case (ColumnKind.Utf8, ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time) => Some(to)
     case (ColumnKind.Date, ColumnKind.Timestamp) => Some(to)
     case (ColumnKind.Timestamp, ColumnKind.Date) => Some(to)
-    case (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) =>
+    case (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) |
+        (ColumnKind.Time, ColumnKind.Time) =>
       Some(to)
-    case (ColumnKind.Date | ColumnKind.Timestamp, ColumnKind.Utf8) => Some(to)
+    case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => Some(to)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
 
@@ -508,11 +512,13 @@ object ColumnExpr:
   private def listed(value: ColumnLiteral): Boolean = value match
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
         ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
-        ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Decimals(_, _, _) =>
+        ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
+        ColumnLiteral.Decimals(_, _, _) =>
       true
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
-        ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
+        ColumnLiteral.Decimal(_, _, _) =>
       false
 
   /** One kind from the two arms. A missing arm is null of the other arm's kind. */

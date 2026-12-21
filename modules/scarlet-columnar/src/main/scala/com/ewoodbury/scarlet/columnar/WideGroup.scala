@@ -81,7 +81,8 @@ private[scarlet] object WideGroup:
 
   private def dateOrTimestamp(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
-      field.kind == ColumnKind.Date || field.kind == ColumnKind.Timestamp
+      field.kind == ColumnKind.Date || field.kind == ColumnKind.Timestamp ||
+      field.kind == ColumnKind.Time
     }
 
   private def refuseSecond(
@@ -154,7 +155,7 @@ private[scarlet] object WideGroup:
     def groups(ordinal: Int) =
       kindAt(ordinal).exists {
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp =>
+            ColumnKind.Timestamp | ColumnKind.Time =>
           true
         case _ => false
       }
@@ -169,7 +170,8 @@ private[scarlet] object WideGroup:
         keys.size >= 2 && body.isEmpty && distinct.isEmpty ||
         keys.size == 1 && body.isEmpty && distinct.isEmpty &&
         keys.headOption.flatMap(kindAt).exists {
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+              ColumnKind.Time =>
             true
           case _ => false
         }) &&
@@ -224,17 +226,19 @@ private[scarlet] object WideGroup:
   private enum Family:
     case Ints, Longs, Doubles, Floats, Strings
 
-  /** Date reuses the int accumulators. Timestamp reuses the long accumulators. Neither sums. */
+  /**
+   * Date reuses the int accumulators. Timestamp and Time reuse the long accumulators. None sums.
+   */
   private def family(kind: ColumnKind): Family = kind match
     case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
-    case ColumnKind.Int64 | ColumnKind.Timestamp => Family.Longs
+    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time => Family.Longs
     case ColumnKind.Float64 => Family.Doubles
     case ColumnKind.Float32 => Family.Floats
     case ColumnKind.Utf8 => Family.Strings
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def temporalKey(kind: ColumnKind): Option[ColumnKind] = kind match
-    case ColumnKind.Date | ColumnKind.Timestamp => Some(kind)
+    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => Some(kind)
     case _ => None
 
   /**
@@ -548,6 +552,7 @@ private[scarlet] object WideGroup:
         case Family.Longs =>
           val values = picked(slots, if (minimum) then longMin else longMax)
           if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
+          else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
           else Int64Column.of(values, validity, rows)
         case Family.Doubles =>
           val values = picked(slots, if (minimum) then doubleMin else doubleMax)
@@ -684,6 +689,7 @@ private[scarlet] object WideGroup:
       val keyColumn: Column = temporalKey match
         case Some(ColumnKind.Date) => DateColumn.of(narrow, presentKeys, rows)
         case Some(ColumnKind.Timestamp) => TimestampColumn.of(wide, presentKeys, rows)
+        case Some(ColumnKind.Time) => TimeColumn.of(wide, presentKeys, rows)
         case _ if intKey => Int32Column.of(narrow, presentKeys, rows)
         case _ => Int64Column.of(wide, presentKeys, rows)
       laid(Vector(keyColumn), sides, slots, picks)
@@ -720,6 +726,7 @@ private[scarlet] object WideGroup:
               case c: Int64Column => c.values(row)
               case c: DateColumn => c.values(row).toLong
               case c: TimestampColumn => c.values(row)
+              case c: TimeColumn => c.values(row)
               case other => throw new IllegalStateException(s"key ${other.logicalType}")
             low = math.min(low, value)
             high = math.max(high, value)
@@ -795,6 +802,8 @@ private[scarlet] object WideGroup:
     columnAt(batch, ordinal) match
       case column: Int64Column => column
       case column: TimestampColumn =>
+        Int64Column.of(column.values, column.validity, column.length)
+      case column: TimeColumn =>
         Int64Column.of(column.values, column.validity, column.length)
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int64")

@@ -124,7 +124,7 @@ final case class DistCollection[A](plan: Plan[A])
       }
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
-            ColumnKind.Timestamp =>
+            ColumnKind.Timestamp | ColumnKind.Time =>
           ()
         case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
     }

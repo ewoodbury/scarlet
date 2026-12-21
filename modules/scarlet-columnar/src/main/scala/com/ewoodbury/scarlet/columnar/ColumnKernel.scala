@@ -848,6 +848,7 @@ private[scarlet] object ColumnKernel:
       case decimal: DecimalColumn => DecimalColumn.gather(decimal, selection, count, capacity)
       case date: DateColumn => ColumnBatches.gather(date, selection, count, capacity)
       case stamp: TimestampColumn => ColumnBatches.gather(stamp, selection, count, capacity)
+      case time: TimeColumn => ColumnBatches.gather(time, selection, count, capacity)
 
   private def compactInt32(
       column: Int32Column,

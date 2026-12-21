@@ -319,6 +319,7 @@ private[execution] object WideOrderSpill:
         LogicalType.Decimal(precision, scale)
       case ColumnField(_, ColumnKind.Date) => LogicalType.Date
       case ColumnField(_, ColumnKind.Timestamp) => LogicalType.Timestamp
+      case ColumnField(_, ColumnKind.Time) => LogicalType.Time
     }
 
   private def fileSize(file: SpillFile): Long =

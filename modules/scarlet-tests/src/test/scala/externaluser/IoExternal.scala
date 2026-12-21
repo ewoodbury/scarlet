@@ -120,6 +120,48 @@ class TestExternalUserIo extends AnyFunSuite with Matchers:
     }
   }
 
+  test("times round-trip through CSV and NDJSON") {
+    val timeSchema = Vector(
+      ColumnField("id", ColumnKind.Int32),
+      ColumnField("clock", ColumnKind.Time),
+    )
+    val expected = List(
+      List(Cell.Int32(1), Cell.Time(3_723_500_000L)),
+      List(Cell.Int32(2), Cell.Null),
+      List(Cell.Int32(3), Cell.Time(0L)),
+    )
+    withFile("id,clock\n1,01:02:03.5\n2,\n3,00:00:00\n") { path =>
+      CsvReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe expected
+    }
+    withFile(
+      """{"id":1,"clock":"01:02:03.5"}
+        |{"id":2,"clock":null}
+        |{"id":3,"clock":"00:00:00"}
+        |""".stripMargin,
+    ) { path =>
+      NdjsonReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe expected
+    }
+    val original = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3)),
+        WideInput.nullableTimes(
+          "clock",
+          Array(3_723_500_000L, 0L, 0L),
+          Array(true, false, true),
+        ),
+      ),
+      1,
+    )
+    withFile("") { path =>
+      CsvWriter.write(original, path)
+      CsvReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+      NdjsonWriter.write(original, path)
+      NdjsonReader.read(path, timeSchema).collect().map(_.cells).toList shouldBe
+        original.collect().map(_.cells).toList
+    }
+  }
+
   private def withFile(content: String)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-io-external")
     val file = dir.resolve("data")

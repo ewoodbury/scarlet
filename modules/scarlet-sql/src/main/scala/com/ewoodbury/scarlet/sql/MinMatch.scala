@@ -321,18 +321,21 @@ private object MinMatch:
     case ColumnKind.Float32 | ColumnKind.Float64 => Some(ColumnKind.Float64)
     case ColumnKind.Decimal(_, scale) =>
       Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, scale))
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => None
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
+      None
 
   private def extremum(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
       true
     case ColumnKind.Bool => false
 
   private def numeric(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
-        ColumnKind.Timestamp =>
+        ColumnKind.Timestamp | ColumnKind.Time =>
       false
 
   private def decimalKind(kind: ColumnKind): Boolean = kind match
@@ -340,7 +343,7 @@ private object MinMatch:
     case _ => false
 
   private def temporalKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Date | ColumnKind.Timestamp => true
+    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
     case _ => false
 
   private def floatKind(kind: ColumnKind): Boolean = kind match

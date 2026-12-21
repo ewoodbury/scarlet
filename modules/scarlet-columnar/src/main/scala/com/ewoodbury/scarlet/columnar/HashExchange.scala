@@ -117,6 +117,25 @@ private[scarlet] object HashExchange:
       }
 
   /**
+   * Partition on a time key. The bucket is `floorMod(Long.hashCode(micros), numPartitions)`, the
+   * same rule as [[partitionInt64]]. The output columns stay times.
+   */
+  def partitionTime(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = timeAt(batch, keyOrdinal)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val keyValues = keys.values
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
+      }
+
+  /**
    * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
    * `docs/SPILL-AND-NULLS.md`. [[partitionInt64]] is unchanged.
    */
@@ -255,6 +274,20 @@ private[scarlet] object HashExchange:
     require(batches.nonEmpty, "partitionAllTimestamp needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionTimestamp(batch, keyOrdinal, numPartitions, carryNullKeys)
+    }
+    concatParts(scattered, numPartitions)
+
+  /** [[partitionAll]] for a time key. Bucket assignment is [[partitionTime]]. */
+  def partitionAllTime(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(batches.nonEmpty, "partitionAllTime needs at least one batch")
+    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+      partitionTime(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
     concatParts(scattered, numPartitions)
 
@@ -560,6 +593,14 @@ private[scarlet] object HashExchange:
           s"column $ordinal is ${other.logicalType}, expected Timestamp",
         )
 
+  private def timeAt(batch: ColumnBatch, ordinal: Int): TimeColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case times: TimeColumn => times
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Time",
+        )
+
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
@@ -581,6 +622,8 @@ private[scarlet] object HashExchange:
         scatterValues(stamp.values, stamp.validity, dest, counts, dest.length, s => s)(
           TimestampColumn.of,
         )
+      case time: TimeColumn =>
+        scatterValues(time.values, time.validity, dest, counts, dest.length, s => s)(TimeColumn.of)
 
   private def scatterSelected(
       column: Column,

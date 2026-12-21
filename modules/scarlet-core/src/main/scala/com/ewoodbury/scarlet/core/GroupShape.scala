@@ -160,7 +160,7 @@ private[scarlet] object GroupShape:
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-        ColumnKind.Date | ColumnKind.Timestamp =>
+        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       true
     case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
 
@@ -169,22 +169,26 @@ private[scarlet] object GroupShape:
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
     case ColumnKind.Decimal(_, scale) =>
       Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, scale))
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp => None
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
+      None
 
   private def comparable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
       true
     case ColumnKind.Bool => false
 
   private def presentKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
       true
     case ColumnKind.Bool => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-        ColumnKind.Date | ColumnKind.Timestamp =>
+        ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       true
     case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false

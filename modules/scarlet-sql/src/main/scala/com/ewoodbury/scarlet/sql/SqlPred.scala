@@ -251,9 +251,9 @@ private object SqlPred:
     rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
 
   /**
-   * A string beside a string column stays text, including a date-shaped literal. A date or
-   * timestamp literal beside a temporal column stays in that kind. Any other string keeps the date
-   * literal path, so a non-date still names its node.
+   * A string beside a string column stays text, including a date-shaped literal. A date,
+   * timestamp, or time literal beside a temporal column stays in that kind. Any other string keeps
+   * the date literal path, so a non-date still names its node.
    */
   private def compareSide(
       expr: Expression,
@@ -282,8 +282,9 @@ private object SqlPred:
       case _ => None
 
   /**
-   * A date or timestamp literal beside a date or timestamp column. The compare stays in that kind.
-   * A numeric literal beside a temporal column is left to the old path, which refuses it.
+   * A date, timestamp, or time literal beside a date, timestamp, or time column. The compare stays
+   * in that kind. A numeric literal beside a temporal column is left to the old path, which
+   * refuses it.
    */
   private def typedTemporal(
       expr: Expression,
@@ -292,7 +293,8 @@ private object SqlPred:
   ): Option[ColumnLiteral] =
     SqlConvert.plainColumn(peer, frame).flatMap { ordinal =>
       SqlConvert.kindAt(frame, ordinal) match
-        case kind @ (ColumnKind.Date | ColumnKind.Timestamp) if SqlDate.binds(expr) =>
+        case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
+            if SqlDate.binds(expr) =>
           SqlExpr.typedLiteral(expr, kind).filter(_.kind == kind)
         case _ => None
     }
