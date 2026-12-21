@@ -1,8 +1,9 @@
 package com.ewoodbury.scarlet.sql
 
 import scala.annotation.targetName
+import scala.deriving.Mirror
 
-import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.{Plan, QueryOptions, Row, ScarletFailure, TableSource}
 
 /**
@@ -21,6 +22,21 @@ enum SqlTable:
 enum QueryResult:
   case Value private[scarlet] (result: Long, private[scarlet] val plan: Plan[Row])
   case Rows(rows: Dataset[Row])
+
+  /**
+   * Reads each row as case class `A`. Columns match field names, in any order. A scalar result is
+   * refused.
+   */
+  inline def as[A <: Product](using Mirror.ProductOf[A]): List[A] =
+    Products.read(QueryResult.rowsOf(this))
+
+object QueryResult:
+
+  private def rowsOf(result: QueryResult): Dataset[Row] =
+    result match
+      case Rows(rows) => rows
+      case Value(_, _) =>
+        throw ScarletFailure.user("this result is a scalar; as needs a row result")
 
 /**
  * Turns one SELECT into the wide builders.

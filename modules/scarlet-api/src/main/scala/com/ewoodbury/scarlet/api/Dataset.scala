@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.api
 
+import scala.deriving.Mirror
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -677,6 +679,16 @@ object Dataset:
       numPartitions: Int,
   ): Dataset[(Int, Int)] =
     DatasetSource.ofIntPairs(keys, values, numPartitions)
+
+  /**
+   * A table of case-class values. Columns are the fields of `A`, in declaration order, including
+   * when `values` is empty. `Option` fields are nullable. A null anywhere else, or a field type
+   * this bridge does not map, is refused and the message names the field.
+   */
+  inline def fromProducts[A <: Product](
+      values: Iterable[A],
+  )(using Mirror.ProductOf[A]): Dataset[Row] =
+    Products.fromProducts(values)
 
   /**
    * A table built from copying [[Column]] factories. `numPartitions` defaults to one. Each
