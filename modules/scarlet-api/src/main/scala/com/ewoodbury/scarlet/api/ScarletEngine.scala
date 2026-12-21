@@ -45,64 +45,57 @@ final class ScarletEngine private[api] (
   def dataset[A](data: Iterable[A]): Dataset[A] =
     apply(data, 1)
 
-  /** Like [[Dataset.apply]]: splits `data` into exactly `numPartitions` partitions. */
-  def apply[A](data: Iterable[A], numPartitions: Int = 1): Dataset[A] =
+  /** Splits `data` into exactly `numPartitions` partitions. */
+  private[scarlet] def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
     Dataset(data, numPartitions)
 
   /** Like [[Dataset.ofInts]] with one partition. */
   def ofInts(values: Array[Int]): Dataset[Int] =
     Dataset.ofInts(values)
 
-  /** Like [[Dataset.ofInts]]. */
-  def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
+  private[scarlet] def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
     Dataset.ofInts(values, numPartitions)
 
   /** Like [[Dataset.ofLongs]] with one partition. */
   def ofLongs(values: Array[Long]): Dataset[Long] =
     Dataset.ofLongs(values)
 
-  /** Like [[Dataset.ofLongs]]. */
-  def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
+  private[scarlet] def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
     Dataset.ofLongs(values, numPartitions)
 
   /** Like [[Dataset.ofBools]] with one partition. */
   def ofBools(values: Array[Boolean]): Dataset[Boolean] =
     Dataset.ofBools(values)
 
-  /** Like [[Dataset.ofBools]]. */
-  def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
+  private[scarlet] def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
     Dataset.ofBools(values, numPartitions)
 
   /** Like [[Dataset.ofStrings]] with one partition. */
   def ofStrings(values: Array[String]): Dataset[String] =
     Dataset.ofStrings(values)
 
-  /** Like [[Dataset.ofStrings]]. */
-  def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
+  private[scarlet] def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
     Dataset.ofStrings(values, numPartitions)
 
   /** Like [[Dataset.ofDoubles]] with one partition. */
   def ofDoubles(values: Array[Double]): Dataset[Double] =
     Dataset.ofDoubles(values)
 
-  /** Like [[Dataset.ofDoubles]]. */
-  def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
+  private[scarlet] def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
     Dataset.ofDoubles(values, numPartitions)
 
   /** Like [[Dataset.ofFloats]] with one partition. */
   def ofFloats(values: Array[Float]): Dataset[Float] =
     Dataset.ofFloats(values)
 
-  /** Like [[Dataset.ofFloats]]. */
-  def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
+  private[scarlet] def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
     Dataset.ofFloats(values, numPartitions)
 
   /** Like [[Dataset.ofIntPairs]] with one partition. */
   def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
     Dataset.ofIntPairs(keys, values)
 
-  /** Like [[Dataset.ofIntPairs]]. */
-  def ofIntPairs(
+  private[scarlet] def ofIntPairs(
       keys: Array[Int],
       values: Array[Int],
       numPartitions: Int,
@@ -113,8 +106,7 @@ final class ScarletEngine private[api] (
   def fromColumns(columns: Vector[Column]): Dataset[Row] =
     Dataset.fromColumns(columns)
 
-  /** Like [[Dataset.fromColumns]]. */
-  def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
+  private[scarlet] def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
     Dataset.fromColumns(columns, numPartitions)
 
   /** Like [[Dataset.ofColumns]] with one partition. */
@@ -132,8 +124,7 @@ final class ScarletEngine private[api] (
   def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
     Dataset.ofLongPairs(keys, values)
 
-  /** Like [[Dataset.ofLongPairs]]. */
-  def ofLongPairs(
+  private[scarlet] def ofLongPairs(
       keys: Array[Long],
       values: Array[Long],
       numPartitions: Int,

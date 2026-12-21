@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
 
   test("collect with default options returns the same results as a plain collect") {
-    val orders = Dataset(Seq("ada" -> 40L, "ada" -> 15L, "grace" -> 100L), 2)
+    val orders = Dataset.from(Seq("ada" -> 40L, "ada" -> 15L, "grace" -> 100L))
     orders.collect(QueryOptions()).toSeq.sorted shouldBe orders.collect().toSeq.sorted
   }
 
@@ -27,7 +27,7 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
     val token = CancellationToken()
     token.cancel()
     val ran = AtomicInteger(0)
-    val orders = Dataset(Seq(1, 2, 3), 2).map { value =>
+    val orders = Dataset.from(Seq(1, 2, 3)).map { value =>
       val _ = ran.incrementAndGet()
       value
     }
@@ -42,7 +42,6 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
         Column.int32("k", Array(1, 1, 2)),
         Column.int32("v", Array(1, 2, 3)),
       ),
-      2,
     )
     val thrown = intercept[MemoryLimitExceededException] {
       Sql.run("select k, sum(v) as total from sales group by k", Map("sales" -> sales)) match
@@ -61,7 +60,6 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
         Column.int32("id", Array(1, 2, 3)),
         Column.int32("amount", Array(10, 20, 30)),
       ),
-      2,
     )
     val token = CancellationToken()
     token.cancel()

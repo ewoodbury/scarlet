@@ -40,7 +40,6 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
           Column.int32("a", pairs.map(_._1).toArray),
           Column.utf8("b", pairs.map(_._2).toArray),
         ),
-        1,
       )
       .collect()
       .toVector
@@ -61,7 +60,6 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     val source = new MemoryTable(pairs)
     val other = Dataset.fromColumns(
       Vector(Column.int32("a", Array(9)), Column.utf8("b", Array("nine"))),
-      1,
     )
     val rows = rowsOf(
       Sql.run(

@@ -28,7 +28,7 @@ public final class JavaApiInteropTest {
                 .int32("id", new int[] {1, 2, 3, 4})
                 .utf8("name", new String[] {"a", "b", "c", "d"})
                 .float64("score", new double[] {1.5, 2.5, 3.5, 4.5})
-                .build(2);
+                .build();
         checkEquals(3, table.columnCount(), "column count");
         checkEquals("[id, name, score]", java.util.Arrays.toString(table.columnNames()), "column names");
 
@@ -56,7 +56,7 @@ public final class JavaApiInteropTest {
         Table orders = Table.builder()
                 .utf8("customer", new String[] {"a", "b", "a", "b", "a"})
                 .int64("amount", new long[] {10L, 20L, 30L, 40L, 50L})
-                .build(2);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
@@ -110,7 +110,7 @@ public final class JavaApiInteropTest {
         Table people = Table.builder()
                 .nullableInt32("id", new int[] {1, 2, 3}, new boolean[] {true, true, false})
                 .utf8("note", new String[] {"x", "y", "z"})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
@@ -162,7 +162,7 @@ public final class JavaApiInteropTest {
     public static void timeoutAndCancellationOptions() {
         Table orders = Table.builder()
                 .int64("amount", new long[] {10L, 20L, 30L})
-                .build(1);
+                .build();
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
@@ -199,7 +199,7 @@ public final class JavaApiInteropTest {
     public static void engineCloseSemantics() {
         Table table = Table.builder()
                 .int32("id", new int[] {1, 2, 3})
-                .build(1);
+                .build();
 
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
