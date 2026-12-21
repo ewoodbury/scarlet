@@ -1,19 +1,14 @@
 package externaluser
 
 import java.nio.file.Files
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 import java.util.concurrent.{Callable, CancellationException, CountDownLatch, Executors, TimeUnit}
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
-import com.ewoodbury.scarlet.core.{
-  CancellationToken,
-  EngineConfig,
-  MemoryLimitExceededException,
-  QueryOptions,
-  RowLimitExceededException,
-}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.javaapi.{
   QueryOptions as JavaOptions,
   ScarletEngine as JavaEngine,
@@ -22,9 +17,9 @@ import com.ewoodbury.scarlet.javaapi.{
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Per-query row limits from outside `com.ewoodbury.scarlet`, and one shared engine under
- * cancellation, row limits, memory pressure, and spill. Spill stays off except inside the spill
- * case, and that case leaves no spill file behind.
+ * Per-query row limits from outside `com.ewoodbury.scarlet`, including rows a [[TableSource]]
+ * actually yields. One run cancels a query after it has started and, beside it, trips row limits,
+ * trips a memory limit, and spills. The spill directory is empty when those queries finish.
  */
 class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
 
@@ -97,104 +92,200 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
     finally engine.close()
   }
 
-  test("one shared engine isolates row limits, cancellation, and memory pressure") {
-    val engine = ScarletEngine(
+  test("maxInputRows counts rows a TableSource yields and closes the cursor") {
+    val atLimit = new AtomicInteger(0)
+    Dataset
+      .fromSource(oneBatch(Array(1, 2, 3, 4), atLimit))
+      .collect(QueryOptions(maxInputRows = Some(4L)))
+      .size shouldBe 4
+    atLimit.get() shouldBe 1
+
+    val over = new AtomicInteger(0)
+    val thrown = intercept[RowLimitExceededException] {
+      val _ = Dataset
+        .fromSource(oneBatch(Array(1, 2, 3, 4), over))
+        .collect(QueryOptions(maxInputRows = Some(3L)))
+    }
+    thrown.limitRows shouldBe 3L
+    thrown.observedRows shouldBe 4L
+    thrown.getMessage should include("input row limit exceeded")
+    thrown.getMessage should include("limit is 3 rows")
+    over.get() shouldBe 1
+
+    val batchesAt = new AtomicInteger(0)
+    Dataset
+      .fromSource(rowBatches(Array(1, 2, 3, 4), batchesAt))
+      .collect(QueryOptions(maxInputRows = Some(4L)))
+      .size shouldBe 4
+    batchesAt.get() shouldBe 1
+
+    val batchesOver = new AtomicInteger(0)
+    val crossed = intercept[RowLimitExceededException] {
+      val _ = Dataset
+        .fromSource(rowBatches(Array(1, 2, 3, 4), batchesOver))
+        .collect(QueryOptions(maxInputRows = Some(3L)))
+    }
+    crossed.limitRows shouldBe 3L
+    crossed.observedRows shouldBe 4L
+    batchesOver.get() shouldBe 1
+  }
+
+  test("row limits, mid-query cancellation, memory pressure, and spill run together") {
+    val dir = Files.createTempDirectory("scarlet-row-limit-spill")
+    val plain = ScarletEngine(
       EngineConfig.get.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
-        threadPoolSize = 4,
+        threadPoolSize = 8,
         defaultPartitions = 2,
         spillEnabled = false,
       ),
     )
-    val rows = Dataset(Seq(1, 2, 3, 4), 2)
-    val sales = Dataset.fromColumns(
-      Vector(
-        Column.int32("k", Array(1, 1, 2, 2, 3, 3)),
-        Column.int32("v", Array(10, 20, 30, 40, 50, 60)),
-      ),
-      2,
-    )
-    val grouped = Sql.run(
-      "select k, sum(v) as total from sales group by k",
-      Map("sales" -> sales),
-    ) match
-      case QueryResult.Rows(out) => out
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
-    val token = CancellationToken()
-    token.cancel()
-    val start = new CountDownLatch(1)
-    val pool = Executors.newFixedThreadPool(4)
-    def run(body: => String): Callable[String] = () =>
-      val _ = start.await(5L, TimeUnit.SECONDS)
-      try body
-      catch
-        case failed: RowLimitExceededException => s"rows:${failed.limitRows}"
-        case _: MemoryLimitExceededException => "memory"
-        case _: CancellationException => "cancelled"
-        case other => s"unexpected:${other.getClass.getName}:${other.getMessage}"
-    try
-      val plain = pool.submit(run {
-        engine.collect(rows).toSeq.mkString(",")
-      })
-      val limited = pool.submit(run {
-        val _ = engine.collect(rows, QueryOptions(maxInputRows = Some(1L)))
-        "no-throw"
-      })
-      val memory = pool.submit(run {
-        val _ = engine.collect(grouped, QueryOptions(memoryLimitBytes = Some(1L)))
-        "no-throw"
-      })
-      val cancelled = pool.submit(run {
-        val _ = engine.collect(rows, QueryOptions(cancellation = Some(token)))
-        "no-throw"
-      })
-      start.countDown()
-      plain.get(30L, TimeUnit.SECONDS) shouldBe "1,2,3,4"
-      limited.get(30L, TimeUnit.SECONDS) shouldBe "rows:1"
-      memory.get(30L, TimeUnit.SECONDS) shouldBe "memory"
-      cancelled.get(30L, TimeUnit.SECONDS) shouldBe "cancelled"
-      engine.collect(rows).toSeq shouldBe Seq(1, 2, 3, 4)
-      engine.isClosed shouldBe false
-    finally
-      pool.shutdownNow()
-      engine.close()
-  }
-
-  test("a spilling query on one shared engine leaves no spill file") {
-    val dir = Files.createTempDirectory("scarlet-row-limit-spill")
-    val engine = ScarletEngine(
+    val spilling = ScarletEngine(
       EngineConfig.get.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
         spillDirectory = dir.toString,
         columnarBatchSize = 1024,
         defaultPartitions = 4,
+        threadPoolSize = 8,
       ),
     )
-    val rows = Dataset(Seq(1, 2, 3), 1)
-    val sales = Dataset.fromColumns(
+    val rows = Dataset(Seq(1, 2, 3, 4), 2)
+    val memorySales = Dataset.fromColumns(
+      Vector(
+        Column.int32("k", Array(1, 1, 2, 2, 3, 3)),
+        Column.int32("v", Array(10, 20, 30, 40, 50, 60)),
+      ),
+      2,
+    )
+    val memoryGrouped = Sql.run(
+      "select k, sum(v) as total from sales group by k",
+      Map("sales" -> memorySales),
+    ) match
+      case QueryResult.Rows(out) => out
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    val spillSales = Dataset.fromColumns(
       Vector(
         Column.int32("k", Array(1, 1, 2, 2)),
         Column.int32("v", Array(10, 20, 30, 40)),
       ),
       2,
     )
-    val grouped = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> sales)) match
+    val spillGrouped = Sql.run(
+      "select k, sum(v) as s from t group by k",
+      Map("t" -> spillSales),
+    ) match
       case QueryResult.Rows(out) => out
       case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    val entered = new CountDownLatch(1)
+    val release = new CountDownLatch(1)
+    val slow = Dataset(Seq(1, 2, 3, 4), 2).map { (value: Int) =>
+      val _ = entered.countDown()
+      val _ = release.await(30L, TimeUnit.SECONDS)
+      value
+    }
+    val token = CancellationToken()
+    val start = new CountDownLatch(1)
+    val pool = Executors.newFixedThreadPool(16)
+    def run(body: => String): Callable[String] = () =>
+      val _ = start.await(30L, TimeUnit.SECONDS)
+      try body
+      catch
+        case failed: RowLimitExceededException => s"rows:${failed.limitRows}"
+        case _: MemoryLimitExceededException => "memory"
+        case _: CancellationException => "cancelled"
+        case other =>
+          val message = Option(other.getMessage).getOrElse("")
+          s"unexpected:${other.getClass.getName}:$message"
+    val tasks = Vector.fill(4)(run {
+      plain.collect(rows).toSeq.mkString(",")
+    }) ++ Vector.fill(2)(run {
+      val _ = plain.collect(rows, QueryOptions(maxInputRows = Some(1L)))
+      "no-throw"
+    }) ++ Vector.fill(2)(run {
+      val _ = plain.collect(rows, QueryOptions(maxResultRows = Some(1L)))
+      "no-throw"
+    }) ++ Vector.fill(2)(run {
+      val _ = plain.collect(memoryGrouped, QueryOptions(memoryLimitBytes = Some(1L)))
+      "no-throw"
+    }) ++ Vector(
+      run {
+        val _ = plain.collect(slow, QueryOptions(cancellation = Some(token)))
+        "no-throw"
+      },
+      run {
+        val _ = entered.await(30L, TimeUnit.SECONDS)
+        token.cancel()
+        release.countDown()
+        "signalled"
+      },
+    ) ++ Vector.fill(4)(run {
+      val measured = spilling.collectMeasured(spillGrouped)
+      val files = measured.metrics.spillFileCount
+      if measured.result.size == 2 && files > 0L then "spilled" else s"spill-miss:${files}"
+    })
     try
-      val spilled = engine.collectMeasured(grouped)
-      spilled.metrics.spillFileCount should be > 0L
-      spilled.result.toSeq should have size 2
-      engine.collect(rows, QueryOptions(maxResultRows = Some(3L))).toSeq shouldBe Seq(1, 2, 3)
+      val futures = tasks.map(task => pool.submit(task))
+      tasks.size shouldBe 16
+      start.countDown()
+      val results = futures.map(_.get(60L, TimeUnit.SECONDS))
+      results.count(_ == "1,2,3,4") shouldBe 4
+      results.count(_ == "rows:1") shouldBe 4
+      results.count(_ == "memory") shouldBe 2
+      results.count(_ == "cancelled") shouldBe 1
+      results.count(_ == "signalled") shouldBe 1
+      results.count(_ == "spilled") shouldBe 4
       val listed = Files.list(dir)
       try listed.count() shouldBe 0L
       finally listed.close()
+      plain.collect(rows).toSeq shouldBe Seq(1, 2, 3, 4)
+      spilling.collect(rows).toSeq shouldBe Seq(1, 2, 3, 4)
+      plain.isClosed shouldBe false
+      spilling.isClosed shouldBe false
     finally
-      engine.close()
+      release.countDown()
+      pool.shutdownNow()
+      plain.close()
+      spilling.close()
       val left = Files.list(dir)
       try left.forEach((path: java.nio.file.Path) => Files.deleteIfExists(path))
       finally left.close()
       Files.deleteIfExists(dir)
   }
+
+  private def oneBatch(ids: Array[Int], closed: AtomicInteger): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = Vector(ColumnField("id", ColumnKind.Int32))
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = projection
+        val _ = limit
+        new ColumnarCursor:
+          private val open = new AtomicBoolean(true)
+          private val served = new AtomicBoolean(false)
+          def hasNext: Boolean = open.get() && !served.get()
+          def next(): ColumnarBatch =
+            if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
+            val _ = served.set(true)
+            Column.batch(Vector(Column.int32("id", ids)))
+          def close(): Unit =
+            if open.compareAndSet(true, false) then
+              val _ = closed.incrementAndGet()
+
+  private def rowBatches(ids: Array[Int], closed: AtomicInteger): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = Vector(ColumnField("id", ColumnKind.Int32))
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = projection
+        val _ = limit
+        new ColumnarCursor:
+          private val open = new AtomicBoolean(true)
+          private val index = new AtomicInteger(0)
+          def hasNext: Boolean = open.get() && index.get() < ids.length
+          def next(): ColumnarBatch =
+            if !hasNext then throw new NoSuchElementException("columnar cursor is exhausted")
+            val row = ids(index.getAndIncrement())
+            Column.batch(Vector(Column.int32("id", Array(row))))
+          def close(): Unit =
+            if open.compareAndSet(true, false) then
+              val _ = closed.incrementAndGet()

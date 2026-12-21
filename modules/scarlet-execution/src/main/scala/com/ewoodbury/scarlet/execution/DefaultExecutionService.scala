@@ -133,10 +133,14 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     case Plan.CoGroupOp(left, right) => sourceRows(left) + sourceRows(right)
     case Plan.RelOp(_, sources) => sources.iterator.map(sourceRows).sum
 
-  /** Fails the action when leaf source rows pass `maxInputRows`. `None` does not check. */
+  /**
+   * Fails the action when in-memory leaf rows pass `maxInputRows`. A table scan is not estimated:
+   * [[TableScanRun]] counts the rows the cursor yields and fails as soon as they pass the limit.
+   * `None` does not check.
+   */
   private def refuseInput(plan: Plan[?], query: QueryContext): Unit =
     query.options.maxInputRows.foreach { limit =>
-      val observed = sourceRows(plan)
+      val observed = TableScanRun.inMemoryRows(plan)
       if observed > limit then throw new RowLimitExceededException(limit, observed, input = true)
     }
 

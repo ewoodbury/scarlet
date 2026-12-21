@@ -20,11 +20,14 @@ import scala.concurrent.duration.FiniteDuration
  * the limit, the query fails with [[MemoryLimitExceededException]], which names the limit and the
  * observed bytes.
  *
- * `maxInputRows` bounds the leaf source rows of the action, the same count metrics report as input
- * rows. `maxResultRows` bounds the rows an action returns. A count or other scalar aggregate
+ * `maxInputRows` bounds the leaf source rows of the action. Rows already in memory are counted
+ * before the action runs, the same count metrics report as input rows for those sources. A table
+ * scan counts the rows its cursor actually yields and fails as soon as the pulled rows pass the
+ * limit. `maxResultRows` bounds the rows an action returns. A count or other scalar aggregate
  * returns one value, so `maxResultRows` does not bound it. Either limit, when set and exceeded,
  * fails the action with [[RowLimitExceededException]] before a success is reported. `None` keeps
- * today's unbounded behavior.
+ * today's unbounded behavior. The two row limits are the last fields so existing positional
+ * callers keep the previous argument order.
  *
  * `spillMaxFiles` and `spillMaxBytes` are per-query replacements for the process-wide spill caps
  * of the same name, with the same exclusive-upper-bound semantics; a spill store opened while
@@ -36,16 +39,6 @@ import scala.concurrent.duration.FiniteDuration
 final case class QueryOptions(
     /** Accounted working-set limit in bytes; None keeps today's unbounded behavior. */
     memoryLimitBytes: Option[Long] = None,
-    /**
-     * Maximum leaf source rows the action may read. None keeps today's unbounded behavior. The
-     * count is the same one metrics report as input rows.
-     */
-    maxInputRows: Option[Long] = None,
-    /**
-     * Maximum rows the action may return. None keeps today's unbounded behavior. A scalar
-     * aggregate is not bounded by this limit.
-     */
-    maxResultRows: Option[Long] = None,
     /**
      * Per-query exclusive cap on files one spill store may publish; None uses the process conf.
      */
@@ -60,6 +53,16 @@ final case class QueryOptions(
      * Token another thread can cancel to stop this query at its next checkpoint; None, no token.
      */
     cancellation: Option[CancellationToken] = None,
+    /**
+     * Maximum leaf source rows the action may read. None keeps today's unbounded behavior. An
+     * in-memory source counts its partitions. A table scan counts rows the cursor yields.
+     */
+    maxInputRows: Option[Long] = None,
+    /**
+     * Maximum rows the action may return. None keeps today's unbounded behavior. A scalar
+     * aggregate is not bounded by this limit.
+     */
+    maxResultRows: Option[Long] = None,
 ):
   require(
     memoryLimitBytes.forall(_ > 0L),
