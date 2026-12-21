@@ -512,7 +512,7 @@ The generic refusal names the JSQLParser node: `<Node> is not supported`
 | `that interval is not supported` / `a month interval needs the first of the month` | an unsupported interval shape | `SqlDate.scala:114`, `:124`, `:127`, `:135`, `:144` |
 | `a decimal literal is empty` / `a decimal exponent is not supported` / `decimal value does not fit precision <p>` / `decimal literal <token>` | decimal literal validation | `DecimalLiteral.scala:17`, `:19`, `:58`, `:55` |
 | `<value> does not fit an int column` | an integer literal beside an int column out of range | `SqlExpr.scala:249` |
-| `Eq on Float32 is not supported` | an `IN` list pack over Float32 | `SqlIn.scala:276` |
+| `<name> is not supported` | a string or bool in a Float32 `IN` list | `SqlIn.scala:248`, `:253`; `SqlConvert.scala:719` |
 | `correlation of <kind> is not supported` | a correlated null sample of another kind | `SqlCorrelate.scala:219` |
 | `a group did not emit <name>` | a measure the group kernel did not emit | `SqlConvert.scala:311`, `:320`; `SqlGroup.scala:302`, `:320`; `SqlCorrelate.scala:238`; `SqlSubquery.scala:340`, `:345`; `MinMatch.scala:314` |
 
