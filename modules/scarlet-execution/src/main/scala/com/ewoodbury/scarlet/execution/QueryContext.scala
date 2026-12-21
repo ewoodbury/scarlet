@@ -78,12 +78,12 @@ private[scarlet] object JobId:
  * for group, sort, and live column-batch working sets. Spill stays off unless
  * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set.
  *
- * A context also carries per-query `QueryOptions`: a memory limit on [[memory]], per-query spill
- * caps that spill stores opened under the options use, a timeout, and a cancellation token.
- * `compatibility` reads the options bound on the creating thread; `of` with options takes them
- * explicitly. Options never mutate the process conf. `run` checks the token before the body and
- * once more after it, so a cancelled or timed-out query produces no result, and every path
- * releases the job.
+ * A context also carries per-query `QueryOptions`: a memory limit on [[memory]], input and result
+ * row limits, per-query spill caps that spill stores opened under the options use, a timeout, and
+ * a cancellation token. `compatibility` reads the options bound on the creating thread; `of` with
+ * options takes them explicitly. Options never mutate the process conf. `run` checks the token
+ * before the body and once more after it, so a cancelled or timed-out query produces no result,
+ * and every path releases the job.
  */
 private[scarlet] final class QueryContext private (
     confOf: () => EngineConfig,
