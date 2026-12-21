@@ -814,7 +814,9 @@ private[execution] object Executor:
       val parts = stream.iterator
         .map(part => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
         .toVector
-      if parts.isEmpty then Seq(Partition(Seq(emptySlice(stream.schema)))) else parts
+      if parts.isEmpty then
+        Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
+      else parts
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
@@ -834,7 +836,9 @@ private[execution] object Executor:
       stream.close()
       val collected = (0 until acc.size).map(index => acc.get(index)).toVector
       val bounded = limitSlices(
-        if collected.isEmpty then Seq(Partition(Seq(emptySlice(stream.schema)))) else collected,
+        if collected.isEmpty then
+          Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), before))))
+        else collected,
         limitCount,
         limitSkip,
       )

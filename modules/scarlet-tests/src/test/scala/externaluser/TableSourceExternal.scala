@@ -370,6 +370,97 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       .isEmpty shouldBe true
   }
 
+  test("UNION and UNION ALL over empty TableSource scans keep projected schema") {
+    val empty = emptySource
+    val source = new MemoryTable(pairs)
+    val eagerEmpty = Dataset.fromColumns(
+      Vector(Column.int32("a", Array.empty[Int]), Column.utf8("b", Array.empty[String])),
+    )
+    val eagerSource = Dataset.fromColumns(
+      Vector(
+        Column.int32("a", pairs.map(_._1).toArray),
+        Column.utf8("b", pairs.map(_._2).toArray),
+      ),
+    )
+    val lazyLeft = Map[String, TableSource]("t" -> empty, "u" -> source)
+    val lazyRight = Map[String, TableSource]("t" -> source, "u" -> empty)
+    val eagerLeft = Map("t" -> eagerEmpty, "u" -> eagerSource)
+    val eagerRight = Map("t" -> eagerSource, "u" -> eagerEmpty)
+    Vector("UNION", "UNION ALL").foreach { operator =>
+      val sql = s"select a from t $operator select a from u"
+      withClue(s"$sql: ") {
+        resultRows(Sql.run(sql, lazyLeft)) shouldBe resultRows(Sql.run(sql, eagerLeft))
+        resultRows(Sql.run(sql, lazyRight)) shouldBe resultRows(Sql.run(sql, eagerRight))
+      }
+    }
+  }
+
+  test("LEFT JOIN against an empty TableSource keeps the projected schema") {
+    val empty = emptySource
+    val source = new MemoryTable(pairs)
+    val eagerT = Dataset.fromColumns(
+      Vector(
+        Column.int32("a", pairs.map(_._1).toArray),
+        Column.utf8("b", pairs.map(_._2).toArray),
+      ),
+    )
+    val sql = "select x.a, y.b from t as x left join u as y on x.a = y.a"
+    val expected = pairs
+      .map { case (a, _) =>
+        (Vector("a", "b"), Vector(Cell.Int32(a), Cell.Null))
+      }
+      .sortBy(row =>
+        row._2.headOption match
+          case Some(Cell.Int32(value)) => value
+          case _ => 0,
+      )
+    def check(result: QueryResult): Unit =
+      val rows = resultRows(result)
+      rows.map(_._1).foreach(_ shouldBe Vector("a", "b"))
+      rows.map(row => row._2.size).foreach(_ shouldBe 2)
+      rows.sortBy(row =>
+        row._2.headOption match
+          case Some(Cell.Int32(value)) => value
+          case _ => 0,
+      ) shouldBe expected
+    check(Sql.run(sql, Map[String, TableSource]("t" -> source, "u" -> empty)))
+    check(
+      Sql.run(
+        sql,
+        Map[String, SqlTable]("t" -> SqlTable.Rows(eagerT), "u" -> SqlTable.Source(empty)),
+      ),
+    )
+  }
+
+  test("an empty TableSource with projection and limit keeps its schema") {
+    val empty = emptySource
+    val eagerEmpty = Dataset.fromColumns(
+      Vector(Column.int32("a", Array.empty[Int]), Column.utf8("b", Array.empty[String])),
+    )
+    val sql = "select b from t limit 2"
+    def shape(result: QueryResult): Vector[(Vector[String], Int)] = result match
+      case QueryResult.Rows(rows) =>
+        rows.collectColumns().map(batch => (batch.fields.map(_.name), batch.rowCount))
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    val lazyShape = shape(Sql.run(sql, Map[String, TableSource]("t" -> empty)))
+    val eagerShape = shape(Sql.run(sql, Map("t" -> eagerEmpty)))
+    lazyShape shouldBe eagerShape
+    lazyShape shouldBe Vector((Vector("b"), 0))
+  }
+
+  private def emptySource: TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = TableSourceExternal.this.schema
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = (projection, limit)
+        ColumnarCursor.of(Vector.empty)
+
+  private def resultRows(result: QueryResult): Vector[(Vector[String], Vector[Cell])] =
+    result match
+      case QueryResult.Rows(rows) =>
+        rows.collect().toVector.map(row => (row.fields.map(_.name), row.cells))
+      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+
   private def cells(rows: Dataset[Row]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 
