@@ -2,7 +2,7 @@
 
 How a Java or Kotlin host builds tables, runs actions and SQL, and reads rows or columnar
 batches without calling Scala collections. Every claim cites the code on `origin/main`
-(`473cbaca`). This document adds no API. The short Scala path is
+(`e84ab7a9`). This document adds no API. The short Scala path is
 [EMBEDDING.md](EMBEDDING.md); compatibility rules are in
 [BINARY-COMPATIBILITY.md](BINARY-COMPATIBILITY.md).
 
@@ -21,7 +21,7 @@ Sources: `modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/javaapi/` and
 `modules/scarlet-sql/src/main/scala/com/ewoodbury/scarlet/javaapi/sql/`.
 
 `JavaEngine.create` needs the execution module on the classpath. Without it, creation throws
-`IllegalStateException` (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/ScarletEngine.scala:191-194`).
+`IllegalStateException` (`modules/scarlet-api/src/main/scala/com/ewoodbury/scarlet/api/ScarletEngine.scala:222-230`).
 The umbrella artifact `"com.ewoodbury" %% "scarlet"` depends on `scarlet-api`, `scarlet-sql`,
 and `scarlet-execution` and has no sources of its own (`build.sbt:301-311`). `scarlet-io` and
 `scarlet-parquet` are separate jars.
@@ -39,12 +39,12 @@ and `scarlet-execution` and has no sources of its own (`build.sbt:301-311`). `sc
 | `create(threadPoolSize, executor)` | Borrows `executor`. `threadPoolSize` sizes the morsel pool the engine owns. | `JavaEngine.scala:111-112` |
 
 `close()` shuts owned pools down and is idempotent (`JavaEngine.scala:69-74`,
-`ScarletEngine.scala:145-149`). A borrowed pool keeps running. `isClosed()` is true after the
+`ScarletEngine.scala:164-169`). A borrowed pool keeps running. `isClosed()` is true after the
 first close (`JavaEngine.scala:66-67`). After close, `count`, `collect`, `openCursor`, and
-`explain` throw `IllegalStateException`
-(`ScarletEngine.scala:140-155`). A `JavaQueryResult` from `JavaSql.run(engine, ...)` stays bound
+`explain` throw `IllegalStateException` (`ScarletEngine.scala:153-156`, `:171-176`, `:188-191`).
+A `JavaQueryResult` from `JavaSql.run(engine, ...)` stays bound
 to that engine: `rows()` and `openCursor()` throw the same exception after the engine closes
-(`JavaSql.scala:37-42`, `JavaQueryResult.scala:38-54`).
+(`JavaSql.scala:37-42`, `JavaQueryResult.scala:38-58`).
 
 Actions on an open engine: `count` and `collect` (each with an options overload), `openCursor`
 (options overload), and `explain`, which executes nothing (`JavaEngine.scala:25-63`). `collect`
@@ -53,21 +53,22 @@ returns `JavaRow[]` in the engine's row order.
 ## Tables, rows, and batches
 
 `JavaTable.builder()` copies every array it is given, so the caller may reuse the arrays
-(`JavaTable.scala:7-10`; each `WideInput` factory clones, `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:156-239`).
+(`JavaTable.scala:7-10`; each `WideInput` factory clones, `modules/scarlet-core/src/main/scala/com/ewoodbury/scarlet/core/WideColumns.scala:168-272`).
 `build(numPartitions)` needs at least one column and does not run the plan
 (`JavaTable.scala:112-115`). `columnCount()` and `columnNames()` follow build order
 (`JavaTable.scala:18-23`).
 
 Column builders, all copying: `int32`, `int64`, `float64`, `float32`, `bool`, `utf8`,
 `decimal(name, precision, scale, values)`, and a `nullable*` twin of each
-(`JavaTable.scala:39-110`). A decimal column stores unscaled `long` values; each stored value
+(`JavaTable.scala:39-110`). There is no `date` or `timestamp` builder on `JavaTable.Builder`
+(`JavaTable.scala:36-118`). A decimal column stores unscaled `long` values; each stored value
 must fit the precision (`JavaTable.scala:89-97`).
 
 `present[i] == false` means the cell is null and the value at that slot is ignored
 (`JavaTable.scala:42-45`). For `utf8` and `nullableUtf8` the value array still must not contain
-Java `null`, including at an absent slot (`JavaTable.scala:81-87`, `WideColumns.scala:206-208`).
+Java `null`, including at an absent slot (`JavaTable.scala:81-87`, `WideColumns.scala:218-221`).
 
-`JavaRow.values()` returns a fresh `Object[]` (`JavaRow.scala:16-27`):
+`JavaRow.values()` returns a fresh `Object[]` (`JavaRow.scala:17-29`):
 
 | Kind | Boxed as |
 | --- | --- |
@@ -78,6 +79,8 @@ Java `null`, including at an absent slot (`JavaTable.scala:81-87`, `WideColumns.
 | Bool | `Boolean` |
 | Utf8 | `String` |
 | Decimal | `Long`, unscaled |
+| Date | `Integer`, days since 1970-01-01 (`JavaRow.scala:7`, `:41`) |
+| Timestamp | `Long`, microseconds since 1970-01-01T00:00:00, no zone (`JavaRow.scala:7-8`, `:42`) |
 | null cell | `null` |
 
 `JavaCursor` is `AutoCloseable`. `hasNext` / `next` follow iterator rules. `close` is
@@ -87,11 +90,12 @@ early.
 
 `JavaBatch` and `JavaColumn` are read-only views of the batch's own arrays. Do not write those
 arrays; copy first. A `false` presence bit means the value is a placeholder
-(`JavaCursor.scala:26-29`, `:85-90`). `column(int)` and `column(String)` throw
+(`JavaCursor.scala:25-30`, `:87-92`). `column(int)` and `column(String)` throw
 `IllegalArgumentException` when the ordinal or name is missing (`JavaCursor.scala:45-57`).
-`kind()` is `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, or `Decimal(p, s)`
-(`JavaCursor.scala:75-83`). A typed accessor throws `IllegalArgumentException` for another kind.
-Decimal `longValues()` are unscaled (`JavaCursor.scala:96-98`).
+`kind()` is `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, `Date`, `Timestamp`, or
+`Decimal(p, s)` (`JavaCursor.scala:71-85`). A typed accessor throws `IllegalArgumentException` for
+another kind. `JavaColumn` has no date or timestamp accessor; its typed accessors cover the other
+kinds (`JavaCursor.scala:94-116`). Decimal `longValues()` are unscaled (`JavaCursor.scala:98-100`).
 
 ## SQL, options, and cancellation
 
@@ -115,7 +119,7 @@ closed set throws, and the message names the node (`JavaSql.scala:16-17`). Gramm
 
 `JavaQueryOptions.builder()` starts from today's defaults: no memory limit, process spill caps,
 no timeout, no cancellation. Options apply only to the action that receives them
-(`JavaQueryOptions.scala:13-16`, `:23-24`).
+(`JavaQueryOptions.scala:13-15`, `:23-24`).
 
 | Builder | Effect | Source |
 | --- | --- | --- |
@@ -123,7 +127,7 @@ no timeout, no cancellation. Options apply only to the action that receives them
 | `spillMaxFiles(int)` | Exclusive file cap for one spill store on this query. | `JavaQueryOptions.scala:47-49` |
 | `spillMaxBytes(long)` | Exclusive byte cap for one spill store on this query. | `JavaQueryOptions.scala:51-53` |
 | `timeout(Duration)` | Fails at the next checkpoint with `TimeoutException`. A long user function is not preempted. | `JavaQueryOptions.scala:55-66` |
-| `cancellation(JavaCancellation)` | `cancel()` from any thread fails the query at the next checkpoint with `CancellationException`. | `JavaQueryOptions.scala:68-73`, `JavaCancellation.scala:6-16` |
+| `cancellation(JavaCancellation)` | `cancel()` from any thread fails the query at the next checkpoint with `CancellationException`. | `JavaQueryOptions.scala:68-73`, `JavaCancellation.scala:6-15` |
 
 `JavaCancellation.create()` is not cancelled. `isCancelled()` is also true after a timeout fires
 the same token (`JavaCancellation.scala:17-25`).
