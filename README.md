@@ -214,11 +214,13 @@ val rows = ParquetReader.read(
 The writer emits uncompressed, PLAIN-encoded files with one data page per column per row group
 and per-column statistics (null count, and min/max for the ordered kinds). The reader reads those
 files and files written by other writers that use PLAIN or RLE_DICTIONARY values and v1 data
-pages; it maps Int32, Int64, Float32, Float64, Bool, Utf8, and Decimal columns (precision up to
-18), validates the file's schema against the declared one column by column, and skips row groups
+pages; it maps Int32, Int64, Float32, Float64, Bool, Utf8, Decimal (precision up to 18), Date
+(days since 1970-01-01), and Timestamp (microseconds; MILLIS scales by an exact x1000) columns,
+validates the file's schema against the declared one column by column, and skips row groups
 whose statistics prove they hold no matching rows — a skip only ever happens on a bound the file
 really gives, so the result never differs from filtering after the read. Compressed files, v2
-data pages, nested schemas, and DATE, TIMESTAMP, or INT96 columns are refused by name.
+data pages, nested schemas, TIMESTAMP(NANOS), a TIMESTAMP without a readable unit, and INT96
+columns are refused by name.
 
 ## Performance and memory
 
