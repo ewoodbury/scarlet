@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -45,7 +45,7 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
     Vector(Cell.Int32(4), Cell.Binary(emptyBytes), Cell.Uuid(u3._1, u3._2)),
   )
 
-  private val table = DistCollection.ofColumns(
+  private val table = Dataset.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4)),
       WideInput.nullableBinaries(
@@ -86,7 +86,7 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
         try
           val batches = iterator.toList
           batches.isEmpty shouldBe false
-          batches.flatMap(batch => cellsOf(DistCollection.ofColumns(batch, 1))) shouldBe expected
+          batches.flatMap(batch => cellsOf(Dataset.ofColumns(batch, 1))) shouldBe expected
         finally iterator.close()
       }
     }
@@ -129,7 +129,7 @@ class TestBinaryUuidParquetInterop extends AnyFlatSpec with Matchers with Before
       meta.rowGroups.flatMap(_.chunks.map(_.codec))
     finally file.close()
 
-  private def cellsOf(collection: DistCollection[WideRow]): Vector[Vector[Cell]] =
+  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 
   private def duckExecute(sql: String): Unit =

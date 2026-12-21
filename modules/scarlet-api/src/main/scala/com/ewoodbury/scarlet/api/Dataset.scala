@@ -3,11 +3,11 @@ package com.ewoodbury.scarlet.api
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A lazy, immutable representation of a "distributed" collection. Operations build up a Plan,
- * execution is deferred until an action is called.
+ * A lazy, immutable collection. Operations build up a Plan, execution is deferred until an action
+ * is called.
  *
  * This is the primary user-facing API for Scarlet, providing familiar transformation and action
- * operations for distributed data processing.
+ * operations for in-process data processing on a single node.
  *
  * @param plan
  *   The logical plan defining how to compute this collection.
