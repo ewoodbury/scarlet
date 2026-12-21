@@ -20,4 +20,5 @@ private[scarlet] object ExecutionModuleInit {
     MorselScheduler.bindFactory()
     DefaultExecutionService.initialize()
     ScarletEngine.registerEngineRuntime(ScarletEngineRuntime.create)
+    ScarletJfr.installSpillHook()
 }

@@ -42,12 +42,13 @@ private[execution] object WideOrderSpill:
       schema: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Option[Seq[Partition[Row]]] =
     val fields = WidePack.fieldsFromParts(inputs).getOrElse(schema)
     val rows = inputs.iterator.map(rowCount).foldLeft(0)(_ + _)
     if !exceeds(rows, fields.size, conf) then None
     else if rows == 0 then Some(WideOrderSupport.packed(Iterator.empty[Row], fields))
-    else Some(spill(op, inputs, fields, conf, metrics))
+    else Some(spill(op, inputs, fields, conf, metrics, queryId))
 
   private def spill(
       op: WideColumnSortOp,
@@ -55,25 +56,28 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Seq[Partition[Row]] =
     val directory = SpillStore.directory(conf)
     val chunk = math.max(chunkRows(fields.size, conf), 1)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      var next = 0L
-      val runs = Vector.newBuilder[SpillFile]
-      inputs.foreach { part =>
-        chunksOf(part, chunk).foreach { slice =>
-          if slice.nonEmpty then
-            val indexed = slice.zipWithIndex.map { (row, offset) =>
-              val at = next + offset.toLong
-              numbered(row, fields, at)
-            }
-            next += slice.size.toLong
-            val sorted = WideOrderSupport.sortRows(indexed, op.keys, fields)
-            val _ = runs += writeRun(store, sorted, fields, conf, metrics)
+    SpillPublish.using("sort") {
+      SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+        var next = 0L
+        val runs = Vector.newBuilder[SpillFile]
+        inputs.foreach { part =>
+          chunksOf(part, chunk).foreach { slice =>
+            if slice.nonEmpty then
+              val indexed = slice.zipWithIndex.map { (row, offset) =>
+                val at = next + offset.toLong
+                numbered(row, fields, at)
+              }
+              next += slice.size.toLong
+              val sorted = WideOrderSupport.sortRows(indexed, op.keys, fields)
+              val _ = runs += writeRun(store, sorted, fields, conf, metrics, queryId)
+          }
         }
+        emit(store, runs.result(), op, fields, conf, metrics, queryId)
       }
-      emit(store, runs.result(), op, fields, conf, metrics)
     }
 
   private def emit(
@@ -83,8 +87,9 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Seq[Partition[Row]] =
-    val runs = reduce(store, start, op, fields, conf, metrics)
+    val runs = reduce(store, start, op, fields, conf, metrics, queryId)
     if runs.isEmpty then WideOrderSupport.packed(Iterator.empty[Row], fields)
     else if runs.size == 1 then
       runs.headOption match
@@ -99,6 +104,7 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      queryId: String,
   ): Vector[SpillFile] =
     var runs = start
     val fan = conf.spillFanIn
@@ -107,7 +113,7 @@ private[execution] object WideOrderSpill:
       runs.grouped(fan).foreach { group =>
         if group.size == 1 then group.headOption.foreach(file => next += file)
         else
-          val merged = mergeFiles(store, group, op, fields, conf, metrics)
+          val merged = mergeFiles(store, group, op, fields, conf, metrics, queryId)
           group.foreach(_.delete())
           next += merged
       }
@@ -162,6 +168,7 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      @scala.annotation.unused queryId: String,
   ): SpillFile =
     val batchSize = math.max(conf.columnarBatchSize, 1)
     val cursors = group.flatMap(file => openCursor(file, fields))
@@ -188,7 +195,8 @@ private[execution] object WideOrderSpill:
     writer
       .finish()
       .map { file =>
-        metrics.spillPublished(fileSize(file))
+        val bytes = fileSize(file)
+        metrics.spillPublished(bytes)
         file
       }
       .getOrElse {
@@ -201,6 +209,7 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
       conf: EngineConfig,
       metrics: MetricsSink,
+      @scala.annotation.unused queryId: String,
   ): SpillFile =
     val batchSize = math.max(conf.columnarBatchSize, 1)
     val writer = store.openWriter(schemaOf(fields :+ GatherField))
@@ -210,7 +219,8 @@ private[execution] object WideOrderSpill:
     writer
       .finish()
       .map { file =>
-        metrics.spillPublished(fileSize(file))
+        val bytes = fileSize(file)
+        metrics.spillPublished(bytes)
         file
       }
       .getOrElse {

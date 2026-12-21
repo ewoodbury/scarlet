@@ -167,6 +167,7 @@ private[scarlet] final class QueryContext private (
   /** Records one runtime fallback to the row path and tells the public listeners. */
   private[execution] def noteFallback(reason: String): Unit =
     val _ = fallbacks.incrementAndGet()
+    ScarletJfr.fallback(queryId, reason)
     QueryMetricsListeners.notifyFallback(queryId, reason)
 
   /** Policy from the current [[conf]]. Used for row-scheduler submissions from this context. */
@@ -307,32 +308,54 @@ private[scarlet] object QueryContext:
     "id=E235",
   ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
-    val watchdog = query.startWatchdog()
-    try
-      QueryOptions.using(query.effectiveOptions) {
-        JobScope.using(query.jobId.toLong) {
-          withMetrics(query) {
-            query.token.foreach(_.throwIfCancelled())
-            val outcome: Either[Throwable, A] =
-              try Right[Throwable, A](body(query))
-              catch case failed: Throwable => Left[Throwable, A](failed)
-            try query.release()
-            catch
-              case released: Throwable =>
-                outcome match
-                  case Left(failed) =>
-                    failed.addSuppressed(released)
-                  case Right(_) =>
-                    throw released
-            outcome match
-              case Right(value) =>
+    val started = System.nanoTime()
+    ScarletJfr.queryStart(query.queryId, query.jobId.toLong)
+    val result =
+      try
+        val watchdog = query.startWatchdog()
+        try
+          QueryOptions.using(query.effectiveOptions) {
+            JobScope.using(query.jobId.toLong) {
+              withMetrics(query) {
                 query.token.foreach(_.throwIfCancelled())
-                value
-              case Left(failed) => throw failed
+                val outcome: Either[Throwable, A] =
+                  try Right[Throwable, A](body(query))
+                  catch case failed: Throwable => Left[Throwable, A](failed)
+                try query.release()
+                catch
+                  case released: Throwable =>
+                    outcome match
+                      case Left(failed) =>
+                        failed.addSuppressed(released)
+                      case Right(_) =>
+                        throw released
+                outcome match
+                  case Right(value) =>
+                    query.token.foreach(_.throwIfCancelled())
+                    value
+                  case Left(failed) => throw failed
+              }
+            }
           }
-        }
-      }
-    finally watchdog.foreach(_.apply())
+        finally watchdog.foreach(_.apply())
+      catch
+        case failed: Throwable =>
+          ScarletJfr.queryEnd(
+            query.queryId,
+            query.jobId.toLong,
+            "failure",
+            System.nanoTime() - started,
+            query.fallbackCount,
+          )
+          throw failed
+    ScarletJfr.queryEnd(
+      query.queryId,
+      query.jobId.toLong,
+      "success",
+      System.nanoTime() - started,
+      query.fallbackCount,
+    )
+    result
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job

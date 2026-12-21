@@ -37,6 +37,7 @@ private[execution] object ColumnSpill:
         fields,
         query.conf,
         query.metrics,
+        query.queryId,
         () => (),
       )
       encode(folded, fields, keys, measures)
@@ -60,6 +61,7 @@ private[execution] object ColumnSpill:
         fields,
         query.conf,
         query.metrics,
+        query.queryId,
       ) match
         case None => inMemory
         case Some(spilled) =>
