@@ -24,6 +24,7 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int32At(batch, keyOrdinal)
     partitionIntKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
@@ -60,6 +61,7 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int64At(batch, keyOrdinal)
     partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
@@ -73,6 +75,7 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = dateAt(batch, keyOrdinal)
     partitionIntKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
@@ -86,6 +89,7 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = timestampAt(batch, keyOrdinal)
     partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
@@ -99,6 +103,7 @@ private[scarlet] object HashExchange:
       numPartitions: Int,
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = timeAt(batch, keyOrdinal)
     partitionLongKey(batch, keys, keys.values, numPartitions, carryNullKeys)
 
