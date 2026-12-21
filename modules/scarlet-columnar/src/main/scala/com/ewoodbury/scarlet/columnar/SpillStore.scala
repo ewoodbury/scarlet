@@ -149,6 +149,7 @@ private[scarlet] final class SpillStore private (
             val _ = Files.deleteIfExists(destination)
           catch case _: java.io.IOException => ()
           throw thrown
+      SpillPublish.note(size)
       new SpillFile(destination, forget)
     }
 
@@ -237,6 +238,7 @@ private[scarlet] final class SpillStore private (
       if (used >= maxBytes || size >= maxBytes - used) then
         throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
+      SpillPublish.note(size)
       new SpillFile(destination, forget)
     }
 

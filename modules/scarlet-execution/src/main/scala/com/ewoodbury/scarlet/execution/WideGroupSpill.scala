@@ -67,21 +67,23 @@ private[execution] object WideGroupSpill:
     val estimated = retainedBytes(numbered.length, fields.size)
     val parts = splitCount(numbered.length, estimated, conf)
     val directory = SpillStore.directory(conf)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      val pieces =
-        writeSplit(
-          store,
-          numbered,
-          fields,
-          op.keys,
-          parts,
-          parentWidth = 0,
-          conf,
-          metrics,
-          queryId,
-        )
-      release()
-      foldPieces(store, pieces, op, fields, parts, depth = 1, conf, metrics, queryId)
+    SpillPublish.using("group") {
+      SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+        val pieces =
+          writeSplit(
+            store,
+            numbered,
+            fields,
+            op.keys,
+            parts,
+            parentWidth = 0,
+            conf,
+            metrics,
+            queryId,
+          )
+        release()
+        foldPieces(store, pieces, op, fields, parts, depth = 1, conf, metrics, queryId)
+      }
     }
 
   private def spillGlobal(
@@ -99,12 +101,14 @@ private[execution] object WideGroupSpill:
       result
     else
       val directory = SpillStore.directory(conf)
-      SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-        val piece = writeGlobal(store, numbered, fields, conf, metrics, queryId)
-        release()
-        piece match
-          case None => WideGroupFold.foldNumbered(op, Array.empty[(Long, Row)], fields)
-          case Some(written) => streamFold(written, op, fields)
+      SpillPublish.using("group") {
+        SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
+          val piece = writeGlobal(store, numbered, fields, conf, metrics, queryId)
+          release()
+          piece match
+            case None => WideGroupFold.foldNumbered(op, Array.empty[(Long, Row)], fields)
+            case Some(written) => streamFold(written, op, fields)
+        }
       }
 
   private def writeGlobal(
@@ -203,14 +207,13 @@ private[execution] object WideGroupSpill:
   private def finishWriter(
       writer: Option[SpillWriter],
       metrics: MetricsSink,
-      queryId: String,
+      @scala.annotation.unused queryId: String,
   ): Option[Piece] =
     writer.flatMap { open =>
       val rows = open.rowCount
       open.finish().map { file =>
         val bytes = fileSize(file)
         metrics.spillPublished(bytes)
-        ScarletJfr.spillWrite(queryId, "group", bytes)
         Piece(file, rows)
       }
     }

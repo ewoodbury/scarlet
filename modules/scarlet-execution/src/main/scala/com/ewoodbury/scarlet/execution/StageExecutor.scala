@@ -71,13 +71,15 @@ private[scarlet] final class StageExecutor(
       stageToShuffleId: Map[StageId, ShuffleId],
       @unused stageResults: Map[StageId, Seq[Partition[?]]] = Map.empty,
   ): Seq[Partition[?]] = {
-    val started = System.nanoTime()
     val queryId = query.queryId
     val stageId = stageInfo.id.toInt
     val shuffle = stageInfo.isShuffleStage
-    val operation = stageOperation(stageInfo)
     val inputCount = inputPartitions.size
-    ScarletJfr.stageStart(queryId, stageId, shuffle, operation, inputCount)
+    val recordStart = ScarletJfr.stageStartEnabled
+    val recordEnd = ScarletJfr.stageEndEnabled
+    val operation = if recordStart || recordEnd then stageOperation(stageInfo) else ""
+    val started = if recordEnd then System.nanoTime() else 0L
+    if recordStart then ScarletJfr.stageStart(queryId, stageId, shuffle, operation, inputCount)
     val result =
       try
         stageInfo.wideOp match {
@@ -91,27 +93,29 @@ private[scarlet] final class StageExecutor(
         }
       catch
         case failed: Throwable =>
-          ScarletJfr.stageEnd(
-            queryId,
-            stageId,
-            shuffle,
-            operation,
-            inputCount,
-            0,
-            "failure",
-            System.nanoTime() - started,
-          )
+          if recordEnd then
+            ScarletJfr.stageEnd(
+              queryId,
+              stageId,
+              shuffle,
+              operation,
+              inputCount,
+              0,
+              "failure",
+              System.nanoTime() - started,
+            )
           throw failed
-    ScarletJfr.stageEnd(
-      queryId,
-      stageId,
-      shuffle,
-      operation,
-      inputCount,
-      result.size,
-      "success",
-      System.nanoTime() - started,
-    )
+    if recordEnd then
+      ScarletJfr.stageEnd(
+        queryId,
+        stageId,
+        shuffle,
+        operation,
+        inputCount,
+        result.size,
+        "success",
+        System.nanoTime() - started,
+      )
     result
   }
 

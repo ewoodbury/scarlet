@@ -11,7 +11,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
-import com.ewoodbury.scarlet.columnar.SpillStore
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -217,6 +217,32 @@ class TestJfrEvents
     finally
       engine.close()
       deleteDirectory(dir)
+  }
+
+  "a columnar spill write" should "emit one spill event for the published file" in {
+    val dir = Files.createTempDirectory("scarlet-jfr-columnar-spill")
+    try
+      val (bytes, events) = recorded() {
+        JobScope.using(77L) {
+          SpillStore.withSpill(dir, SpillStore.DefaultMaxFiles, SpillStore.DefaultMaxBytes) {
+            store =>
+              val column = Int32Column(Seq(1, 2, 3, 4))
+              val batch = new ColumnBatch(Vector(LogicalType.Int32), Vector(column), column.length)
+              val file = store.write(Vector(batch))
+              val size = Files.size(file.location)
+              file.delete()
+              size
+          }
+        }
+      }
+      val spills = named(events, "scarlet.SpillWrite")
+      spills should have size 1
+      val event = one(events, "scarlet.SpillWrite")
+      event.getString("queryId") shouldBe "77"
+      event.getString("kind") shouldBe "columnar"
+      event.getLong("bytes") shouldBe bytes
+      bytes should be > 0L
+    finally deleteDirectory(dir)
   }
 
   "a recording with no Scarlet events enabled" should "capture none" in {

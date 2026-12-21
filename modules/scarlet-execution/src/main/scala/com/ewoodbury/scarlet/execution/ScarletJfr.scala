@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import jdk.jfr.*
 
+import com.ewoodbury.scarlet.columnar.SpillPublish
+
 /**
  * Zero-dependency Java Flight Recorder events for query and stage lifecycle, columnar fallbacks to
  * the row path, and spill writes.
@@ -18,6 +20,20 @@ private[scarlet] object ScarletJfr:
   private val stageEndType: EventType = EventType.getEventType(classOf[ScarletStageEnd])
   private val fallbackType: EventType = EventType.getEventType(classOf[ScarletFallback])
   private val spillWriteType: EventType = EventType.getEventType(classOf[ScarletSpillWrite])
+
+  installSpillHook()
+
+  def stageStartEnabled: Boolean = stageStartType.isEnabled
+
+  def stageEndEnabled: Boolean = stageEndType.isEnabled
+
+  def installSpillHook(): Unit =
+    SpillPublish.install(new SpillHook)
+
+  private final class SpillHook extends SpillPublish.Hook:
+    def enabled: Boolean = spillWriteType.isEnabled
+    def note(queryId: String, kind: String, bytes: Long): Unit =
+      spillWrite(queryId, kind, bytes)
 
   def queryStart(queryId: String, jobId: Long): Unit =
     if queryStartType.isEnabled then
