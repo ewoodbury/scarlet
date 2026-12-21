@@ -7,8 +7,8 @@ import io.airlift.compress.{Compressor, Decompressor}
 /**
  * Pure-Java page codecs for Parquet Snappy and Zstd chunks. Only the page payload after the Thrift
  * page header is compressed or decompressed. Unsupported codecs are refused by name with the
- * row-group and column context; malformed compressed payloads are wrapped in an
- * `IllegalArgumentException` carrying that same context.
+ * row-group and column context; malformed compressed payloads and uncompressed payloads whose
+ * length differs from the header's uncompressed size are refused with that same context.
  */
 private[parquet] object ParquetCompressionCodecs:
 
@@ -56,7 +56,12 @@ private[parquet] object ParquetCompressionCodecs:
   ): Array[Byte] =
     requirePageSize(uncompressedSize, "uncompressed", where)
     codec match
-      case ParquetFormat.Uncompressed => input
+      case ParquetFormat.Uncompressed =>
+        if input.length != uncompressedSize then
+          throw new IllegalArgumentException(
+            s"$where: uncompressed page payload is ${input.length} bytes, header expects $uncompressedSize",
+          )
+        input
       case ParquetFormat.Snappy =>
         decompressWith(new SnappyDecompressor, input, uncompressedSize, where)
       case ParquetFormat.Zstd =>
