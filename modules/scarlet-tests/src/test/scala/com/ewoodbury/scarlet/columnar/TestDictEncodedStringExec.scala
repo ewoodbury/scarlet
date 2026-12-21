@@ -232,7 +232,9 @@ final class TestDictEncodedStringExec extends AnyFlatSpec with Matchers:
       Vector(utf8(Array("a"), Array(0)), buildValues),
     )
     val probed = batch(Vector(utf8(Array("a"), Array(0)), probeValues))
-    triples(StringHashJoin.joinBucket(built, probed)) shouldBe Vector(("a", None, Some(5)))
+    triples(StringHashJoin.joinBucket(built, probed)) shouldBe Vector(
+      ("a", Option.empty[Int], Some(5)),
+    )
     triples(StringHashJoin.joinBucket(build, probe)).sorted shouldBe Vector(
       ("a", Some(1), Some(5)),
       ("a", Some(1), Some(7)),
