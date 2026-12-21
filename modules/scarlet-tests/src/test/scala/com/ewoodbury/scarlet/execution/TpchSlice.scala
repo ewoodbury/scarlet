@@ -634,7 +634,7 @@ object TpchSlice:
     case Cell.Int32(number) => step(step(acc, 1L), number.toLong)
     case Cell.Int64(number) => step(step(acc, 2L), number)
     case Cell.Float64(_) | Cell.Float32(_) | Cell.Bool(_) | Cell.Utf8(_) | Cell.Decimal(_, _, _) |
-        Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) =>
+        Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _) =>
       throw new IllegalArgumentException("outer cell is not an int or a long")
 
   private def step(acc: Long, value: Long): Long = acc * 31L + value

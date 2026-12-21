@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.parquet
 
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput}
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 
 /**
  * One growable column of the file being read: a value slot plus a presence flag per row, copied
@@ -133,6 +133,36 @@ private[parquet] final class Utf8Buffer(val name: String) extends ColumnBuffer:
   def input: WideInput = WideInput.nullableStrings(name, values.toArray, present.toArray)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[parquet] final class BinaryBuffer(val name: String) extends ColumnBuffer:
+  private val values = ArrayBuffer.empty[BinaryBytes]
+  private val present = ArrayBuffer.empty[Boolean]
+  def rows: Int = present.size
+  def addAbsent(): Unit =
+    values += BinaryBytes.empty
+    present += false
+  def add(value: BinaryBytes): Unit =
+    values += value
+    present += true
+  def input: WideInput = WideInput.nullableBinaries(name, values.toArray, present.toArray)
+
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
+  private val msbs = ArrayBuffer.empty[Long]
+  private val lssbs = ArrayBuffer.empty[Long]
+  private val present = ArrayBuffer.empty[Boolean]
+  def rows: Int = present.size
+  def addAbsent(): Unit =
+    msbs += 0L
+    lssbs += 0L
+    present += false
+  def add(msb: Long, lsb: Long): Unit =
+    msbs += msb
+    lssbs += lsb
+    present += true
+  def input: WideInput =
+    WideInput.nullableUuids(name, msbs.toArray, lssbs.toArray, present.toArray)
+
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class DecimalBuffer(
     val name: String,
     val precision: Int,
@@ -167,6 +197,8 @@ private[parquet] object ColumnBuffer:
     case ColumnKind.Decimal(precision, scale) => DecimalBuffer(field.name, precision, scale)
     case ColumnKind.Date => DateBuffer(field.name)
     case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis)
+    case ColumnKind.Binary => BinaryBuffer(field.name)
+    case ColumnKind.Uuid => UuidBuffer(field.name)
     case ColumnKind.Time =>
       throw new IllegalArgumentException(
         s"column '${field.name}' is a TIME, which this reader does not map",

@@ -9,7 +9,9 @@ import com.ewoodbury.scarlet.core.*
  * predicate is not called, except the absence compare, which keeps that null. A null in another
  * column stays null. Project drops or reorders columns and does not compute. A Float32 literal
  * compare uses the same cell predicate as [[com.ewoodbury.scarlet.core.ColumnCompare.keep]].
- * String equality compares dictionary codes. String order and `LIKE` read the dictionary string.
+ * String equality compares dictionary codes. String order and `LIKE` read the dictionary string. A
+ * binary literal compare is equality by content, and a uuid literal compare is equality of the two
+ * longs; both also accept a list of their own kind.
  */
 private[scarlet] object WideBatch:
 
@@ -66,6 +68,22 @@ private[scarlet] object WideBatch:
         WideMembers.filterTimestamp(batch, ordinal, value => compare.keep(Cell.Timestamp(value)))
       case (ColumnKind.Time, _: ColumnLiteral.Time) =>
         WideMembers.filterTime(batch, ordinal, value => compare.keep(Cell.Time(value)))
+      case (ColumnKind.Binary, ColumnLiteral.Binary(constant)) =>
+        val eq = compare.op == CompareOp.Eq
+        WideMembers.filterBinary(
+          batch,
+          ordinal,
+          value => if (eq) value == constant else value != constant,
+        )
+      case (ColumnKind.Uuid, ColumnLiteral.Uuid(cMsb, cLsb)) =>
+        val eq = compare.op == CompareOp.Eq
+        WideMembers.filterUuid(
+          batch,
+          ordinal,
+          (msb, lsb) =>
+            val same = msb == cMsb && lsb == cLsb
+            if (eq) same else !same,
+        )
       case _ if WideMembers.accepts(compare.literal) =>
         WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>
@@ -120,6 +138,35 @@ private[scarlet] object WideBatch:
       TimestampColumn.of(timestamp.values, bits(timestamp), timestamp.length)
     case time: WideTime =>
       TimeColumn.of(time.values, bits(time), time.length)
+    case binary: WideBinary =>
+      binaryColumn(binary)
+    case uuid: WideUuid =>
+      UuidColumn.of(uuid.msbs, uuid.lssbs, bits(uuid), uuid.length)
+
+  // The encode walks the rows twice by index; while loops avoid iterator allocations.
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def binaryColumn(column: WideBinary): BinaryColumn =
+    val length = column.length
+    val offsets = new Array[Int](length + 1)
+    var total = 0
+    var row = 0
+    while (row < length) {
+      offsets(row) = total
+      if (column.isPresent(row)) then total += column.values(row).length
+      row += 1
+    }
+    offsets(length) = total
+    val bytes = new Array[Byte](total)
+    var write = 0
+    row = 0
+    while (row < length) {
+      if (column.isPresent(row)) then
+        val value = column.values(row)
+        System.arraycopy(value.toArray, 0, bytes, write, value.length)
+        write += value.length
+      row += 1
+    }
+    BinaryColumn.of(offsets, bytes, bits(column), length)
 
   private def bits(column: WideColumn): Validity =
     Validity.pack(column.length, row => column.isPresent(row))
@@ -159,6 +206,8 @@ private[scarlet] object WideBatch:
     case LogicalType.Date => ColumnKind.Date
     case LogicalType.Timestamp => ColumnKind.Timestamp
     case LogicalType.Time => ColumnKind.Time
+    case LogicalType.Binary => ColumnKind.Binary
+    case LogicalType.Uuid => ColumnKind.Uuid
     case LogicalType.Decimal(precision, scale) => ColumnKind.Decimal(precision, scale)
 
   private def sameType(logical: LogicalType, kind: ColumnKind): Boolean =
@@ -172,6 +221,8 @@ private[scarlet] object WideBatch:
       case (LogicalType.Date, ColumnKind.Date) => true
       case (LogicalType.Timestamp, ColumnKind.Timestamp) => true
       case (LogicalType.Time, ColumnKind.Time) => true
+      case (LogicalType.Binary, ColumnKind.Binary) => true
+      case (LogicalType.Uuid, ColumnKind.Uuid) => true
       case (
             LogicalType.Decimal(leftPrecision, leftScale),
             ColumnKind.Decimal(rightPrecision, rightScale),
@@ -209,6 +260,9 @@ private[scarlet] object WideBatch:
         case (timestamp: TimestampColumn, ColumnKind.Timestamp) =>
           Cell.Timestamp(timestamp.values(row))
         case (time: TimeColumn, ColumnKind.Time) => Cell.Time(time.values(row))
+        case (binary: BinaryColumn, ColumnKind.Binary) =>
+          Cell.Binary(BinaryBytes.ofStored(binary.value(row)))
+        case (uuid: UuidColumn, ColumnKind.Uuid) => Cell.Uuid(uuid.msbs(row), uuid.lssbs(row))
         case _ =>
           throw new IllegalArgumentException(
             s"column $ordinal is ${column.logicalType}, field is $kind",

@@ -90,7 +90,8 @@ private[sql] object SqlFinish:
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
       case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
-      case _ => SqlConvert.unsupported(element)
+      case Some(kind) => throw ScarletFailure.classified(s"sort by $kind is not supported")
+      case None => SqlConvert.unsupported(element)
 
   private def sortOrdinal(
       plain: PlainSelect,

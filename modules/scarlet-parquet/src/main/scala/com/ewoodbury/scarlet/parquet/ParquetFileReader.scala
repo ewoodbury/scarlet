@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.parquet
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind}
+
 /**
  * The Parquet file behind [[ParquetReader]]: one random-access handle, the decoded footer, and the
  * row-group decoder. A row group decodes column chunk by column chunk, one page at a time,
@@ -205,9 +207,8 @@ private[parquet] final class ParquetFileReader(
         PlainCodecs.readByteArray(cursor, entries, v => { values(at) = v; at += 1 })
         Dictionary.Texts(values)
       case ParquetFormat.TypeFixed =>
-        // FIXED dictionary entries are decimal unscaled values: two's-complement big-endian of
-        // the leaf's type length. A FIXED leaf without a decimal annotation is refused earlier,
-        // by LeafSchema.kind, before a chunk is read.
+        // FIXED dictionary entries are two's-complement big-endian of the leaf's type length:
+        // decimal unscaled values land in `Ints`, and a uuid leaf is FIXED(16) as two longs.
         val byteLength = leaf.typeLength.getOrElse(
           throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
         )
@@ -217,10 +218,20 @@ private[parquet] final class ParquetFileReader(
             s"$where: the dictionary page holds $available bytes, not $entries FIXED values of " +
               s"$byteLength bytes",
           )
-        val values = new Array[Long](entries)
-        var at = 0
-        PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
-        Dictionary.Ints(values)
+        if leaf.kind == ColumnKind.Uuid then
+          val msbs = new Array[Long](entries)
+          val lssbs = new Array[Long](entries)
+          var at = 0
+          while at < entries do
+            msbs(at) = PlainCodecs.readFixedLong(cursor, 8)
+            lssbs(at) = PlainCodecs.readFixedLong(cursor, 8)
+            at += 1
+          Dictionary.Uuids(msbs, lssbs)
+        else
+          val values = new Array[Long](entries)
+          var at = 0
+          PlainCodecs.readFixed(cursor, byteLength, entries, v => { values(at) = v; at += 1 })
+          Dictionary.Ints(values)
       case other =>
         throw new IllegalArgumentException(
           s"$where: dictionary entries of physical type $other are not supported",
@@ -346,12 +357,19 @@ private[parquet] final class ParquetFileReader(
         val bytes =
           java.util.Arrays.copyOfRange(cursor.bytes, cursor.position, cursor.position + length)
         cursor.advance(length)
-        addText(where, buffer, new String(bytes, StandardCharsets.UTF_8))
+        buffer match
+          case _: BinaryBuffer => addBinary(where, buffer, BinaryBytes.ofStored(bytes))
+          case _ => addText(where, buffer, new String(bytes, StandardCharsets.UTF_8))
       case ParquetFormat.TypeFixed =>
         val byteLength = leaf.typeLength.getOrElse(
           throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
         )
-        addLong(where, buffer, PlainCodecs.readFixedLong(cursor, byteLength))
+        if leaf.kind == ColumnKind.Uuid then
+          // A uuid leaf is FIXED(16): the first eight bytes are the most-significant long, the
+          // last eight the least-significant, both big-endian.
+          val bytes = PlainCodecs.readFixedBytes(cursor, byteLength)
+          addUuid(where, buffer, bigEndian(bytes, 0), bigEndian(bytes, 8))
+        else addLong(where, buffer, PlainCodecs.readFixedLong(cursor, byteLength))
       case other =>
         throw new IllegalArgumentException(
           s"$where: PLAIN values of physical type $other are not supported",
@@ -376,9 +394,13 @@ private[parquet] final class ParquetFileReader(
       case (ParquetFormat.TypeBoolean, Dictionary.Bools(values)) =>
         addBool(where, buffer, values(index))
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values)) =>
-        addText(where, buffer, new String(values(index), StandardCharsets.UTF_8))
+        buffer match
+          case _: BinaryBuffer => addBinary(where, buffer, BinaryBytes(values(index)))
+          case _ => addText(where, buffer, new String(values(index), StandardCharsets.UTF_8))
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values)) =>
         addLong(where, buffer, values(index))
+      case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs)) =>
+        addUuid(where, buffer, msbs(index), lssbs(index))
       case _ =>
         throw new IllegalArgumentException(
           s"$where: the dictionary kind does not match the leaf's physical type",
@@ -419,6 +441,22 @@ private[parquet] final class ParquetFileReader(
     case _ =>
       throw new IllegalArgumentException(s"$where: BYTE_ARRAY data meets ${buffer.name}'s kind")
 
+  private def addBinary(where: String, buffer: ColumnBuffer, value: BinaryBytes): Unit =
+    buffer.match
+      case typed: BinaryBuffer => typed.add(value)
+      case _ =>
+        throw new IllegalArgumentException(s"$where: BYTE_ARRAY data meets ${buffer.name}'s kind")
+
+  private def addUuid(where: String, buffer: ColumnBuffer, msb: Long, lsb: Long): Unit =
+    buffer.match
+      case typed: UuidBuffer => typed.add(msb, lsb)
+      case _ =>
+        throw new IllegalArgumentException(s"$where: FIXED data meets ${buffer.name}'s kind")
+
+  /** The big-endian 64-bit value of the eight bytes of `bytes` from `from`. */
+  private def bigEndian(bytes: Array[Byte], from: Int): Long =
+    bytes.slice(from, from + 8).foldLeft(0L)((acc, b) => (acc << 8) | (b.toLong & 0xff))
+
 end ParquetFileReader
 
 /** The decoded dictionary page values, by physical kind. */
@@ -428,6 +466,7 @@ private[parquet] enum Dictionary:
   case Floats(values: Array[Float])
   case Bools(values: Array[Boolean])
   case Texts(values: Array[Array[Byte]])
+  case Uuids(msbs: Array[Long], lssbs: Array[Long])
 
   def size: Int = this match
     case Ints(values) => values.length
@@ -435,4 +474,5 @@ private[parquet] enum Dictionary:
     case Floats(values) => values.length
     case Bools(values) => values.length
     case Texts(values) => values.length
+    case Uuids(msbs, _) => msbs.length
 end Dictionary

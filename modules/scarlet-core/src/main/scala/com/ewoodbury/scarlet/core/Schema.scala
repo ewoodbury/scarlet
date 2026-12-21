@@ -33,6 +33,8 @@ object Schema:
     case (ColumnKind.Date, ColumnKind.Date) => true
     case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
     case (ColumnKind.Time, ColumnKind.Time) => true
+    case (ColumnKind.Binary, ColumnKind.Binary) => true
+    case (ColumnKind.Uuid, ColumnKind.Uuid) => true
     case (
           ColumnKind.Decimal(leftPrecision, leftScale),
           ColumnKind.Decimal(rightPrecision, rightScale),

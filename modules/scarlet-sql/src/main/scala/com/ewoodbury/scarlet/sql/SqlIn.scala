@@ -244,8 +244,10 @@ private[sql] object SqlIn:
       case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
       case number: DoubleValue if kind != ColumnKind.Float64 && kind != ColumnKind.Float32 =>
         SqlConvert.unsupported(number)
-      case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) && !timeLike(text) =>
-        SqlConvert.unsupported(text)
+      case text: StringValue
+          if kind != ColumnKind.Utf8 && kind != ColumnKind.Uuid && !dateLike(text) &&
+            !timeLike(text) =>
+        throw ScarletFailure.classified(s"${text.getValue} is not ${kindPhrase(kind)}")
       case _ =>
         SqlExpr.typedLiteral(item, kind) match
           case Some(value) if value.kind == kind => Some(value)
@@ -256,8 +258,22 @@ private[sql] object SqlIn:
         ColumnKind.Decimal(_, _) =>
       false
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
-        ColumnKind.Time =>
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       true
+
+  private def kindPhrase(kind: ColumnKind): String = kind match
+    case ColumnKind.Int32 => "an int"
+    case ColumnKind.Int64 => "a long"
+    case ColumnKind.Float64 => "a double"
+    case ColumnKind.Float32 => "a float32"
+    case ColumnKind.Bool => "a bool"
+    case ColumnKind.Utf8 => "a string"
+    case ColumnKind.Decimal(_, _) => "a decimal"
+    case ColumnKind.Date => "a date"
+    case ColumnKind.Timestamp => "a timestamp"
+    case ColumnKind.Time => "a time"
+    case ColumnKind.Binary => "a binary"
+    case ColumnKind.Uuid => "a uuid"
 
   private def dateLike(text: StringValue): Boolean =
     val value = text.getValue
@@ -284,6 +300,10 @@ private[sql] object SqlIn:
       case ColumnKind.Date => ColumnLiteral.Dates(values.map(dateOf))
       case ColumnKind.Timestamp => ColumnLiteral.Timestamps(values.map(timestampOf))
       case ColumnKind.Time => ColumnLiteral.Times(values.map(timeOf))
+      case ColumnKind.Binary => ColumnLiteral.Binaries(values.map(binaryOf))
+      case ColumnKind.Uuid =>
+        val pairs = values.map(uuidOf)
+        ColumnLiteral.Uuids(pairs.map(_._1), pairs.map(_._2))
 
   private def int32Of(literal: ColumnLiteral): Int = literal match
     case ColumnLiteral.Int32(value) => value
@@ -324,3 +344,11 @@ private[sql] object SqlIn:
   private def timeOf(literal: ColumnLiteral): Long = literal match
     case ColumnLiteral.Time(value) => value
     case other => throw ScarletFailure.classified(s"$other is not a time")
+
+  private def binaryOf(literal: ColumnLiteral): BinaryBytes = literal match
+    case ColumnLiteral.Binary(value) => value
+    case other => throw ScarletFailure.classified(s"$other is not a binary")
+
+  private def uuidOf(literal: ColumnLiteral): (Long, Long) = literal match
+    case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb)
+    case other => throw ScarletFailure.classified(s"$other is not a uuid")

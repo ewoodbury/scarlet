@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Cell, WideRow}
+import com.ewoodbury.scarlet.core.{Cell, UuidRule, WideRow}
 
 /**
  * Streaming CSV writer: the collection is collected in partition order and written record by
@@ -89,6 +89,11 @@ object CsvWriter:
         temporalText("Timestamp", row, column)(TemporalCodec.microsText(micros))
       case Cell.Time(micros) =>
         temporalText("Time", row, column)(TemporalCodec.timeText(micros))
+      case Cell.Binary(value) =>
+        val text = BinaryCodec.encode(value)
+        if text.isEmpty then "\"\"" else TextCodec.csvField(text, delimiter, absent = false)
+      case Cell.Uuid(msb, lsb) =>
+        TextCodec.csvField(UuidRule.format(msb, lsb), delimiter, absent = false)
 
   private def temporalText(kind: String, row: Int, column: Int)(text: => String): String =
     try text

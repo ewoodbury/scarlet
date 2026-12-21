@@ -2,19 +2,21 @@ package com.ewoodbury.scarlet.io
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, UuidRule}
 
 /**
- * Turns one CSV field's bytes into a builder call. An empty field is a null for every kind; a
- * present field must parse strictly, and a parse failure names the line and the column. The field
- * buffer is reused across fields, so a converter must consume the span before returning.
+ * Turns one CSV field's bytes into a builder call. An empty field is a null for every kind, except
+ * that a quoted empty field beside a Binary column is the empty byte array (the canonical base64
+ * text of no bytes is empty, and the writer quotes it so it stays distinct from null). A present
+ * field must parse strictly, and a parse failure names the line and the column. The field buffer
+ * is reused across fields, so a converter must consume the span before returning.
  */
 private[io] trait FieldConverter:
-  def convert(bytes: Array[Byte], length: Int, line: Int): Unit
+  def convert(bytes: Array[Byte], length: Int, line: Int, quoted: Boolean): Unit
 
 /** A column the projection does not read: fields are scanned past, nothing is built. */
 private[io] object SkipConverter extends FieldConverter:
-  def convert(bytes: Array[Byte], length: Int, line: Int): Unit = ()
+  def convert(bytes: Array[Byte], length: Int, line: Int, quoted: Boolean): Unit = ()
 
 private[io] object FieldConverter:
 
@@ -143,13 +145,38 @@ private[io] object FieldConverter:
               ),
           ),
         )
+      case ColumnKind.Binary =>
+        val builder = new BinaryBuilder(field)
+        (
+          builder,
+          of(
+            field.name,
+            () => builder.addAbsent(),
+            (bytes, from, until) => builder.add(BinaryCodec.decode(bytes, from, until)),
+            quotedEmptyPresent = true,
+          ),
+        )
+      case ColumnKind.Uuid =>
+        val builder = new UuidBuilder(field)
+        (
+          builder,
+          of(
+            field.name,
+            () => builder.addAbsent(),
+            (bytes, from, until) =>
+              val (msb, lsb) =
+                UuidRule.parse(new String(bytes, from, until, StandardCharsets.UTF_8))
+              builder.add(msb, lsb),
+          ),
+        )
 
   private def of(
       name: String,
       addAbsent: () => Unit,
       addPresent: (Array[Byte], Int, Int) => Unit,
+      quotedEmptyPresent: Boolean = false,
   ): FieldConverter =
-    new FieldConverterImpl(name, addAbsent, addPresent)
+    new FieldConverterImpl(name, addAbsent, addPresent, quotedEmptyPresent)
 
   private def requireShape(
       bytes: Array[Byte],
@@ -163,9 +190,11 @@ private[io] object FieldConverter:
       name: String,
       addAbsent: () => Unit,
       addPresent: (Array[Byte], Int, Int) => Unit,
+      quotedEmptyPresent: Boolean,
   ) extends FieldConverter:
-    def convert(bytes: Array[Byte], length: Int, line: Int): Unit =
-      if length == 0 then addAbsent()
+    def convert(bytes: Array[Byte], length: Int, line: Int, quoted: Boolean): Unit =
+      if length == 0 then
+        if quoted && quotedEmptyPresent then addPresent(bytes, 0, 0) else addAbsent()
       else
         try addPresent(bytes, 0, length)
         catch

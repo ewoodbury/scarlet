@@ -168,7 +168,8 @@ private[scarlet] object GroupList:
   ): Unit = cell match
     case Cell.Null => ()
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) |
-        Cell.Decimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) =>
+        Cell.Decimal(_, _, _) | Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) |
+        Cell.Uuid(_, _) =>
       acc.addPresent(index)
     case _ =>
       val kind = fieldKind(fields, measure)

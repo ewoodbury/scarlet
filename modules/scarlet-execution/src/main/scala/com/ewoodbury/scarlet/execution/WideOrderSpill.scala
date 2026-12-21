@@ -320,6 +320,8 @@ private[execution] object WideOrderSpill:
       case ColumnField(_, ColumnKind.Date) => LogicalType.Date
       case ColumnField(_, ColumnKind.Timestamp) => LogicalType.Timestamp
       case ColumnField(_, ColumnKind.Time) => LogicalType.Time
+      case ColumnField(_, ColumnKind.Binary) => LogicalType.Binary
+      case ColumnField(_, ColumnKind.Uuid) => LogicalType.Uuid
     }
 
   private def fileSize(file: SpillFile): Long =

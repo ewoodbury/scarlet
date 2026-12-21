@@ -131,3 +131,5 @@ private[execution] object PublishedWalkCheck:
     case Cell.Date(_) => throw new IllegalArgumentException("Date is not supported")
     case Cell.Timestamp(_) => throw new IllegalArgumentException("Timestamp is not supported")
     case Cell.Time(_) => throw new IllegalArgumentException("Time is not supported")
+    case Cell.Binary(_) => throw new IllegalArgumentException("Binary is not supported")
+    case Cell.Uuid(_, _) => throw new IllegalArgumentException("Uuid is not supported")

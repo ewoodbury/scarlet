@@ -225,7 +225,8 @@ private object SqlFrom:
     val rightKind = rightField.kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
       throw ScarletFailure.classified(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
+          s"found $leftKind and $rightKind",
       )
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
@@ -458,10 +459,12 @@ private object SqlFrom:
     val (outerKey, innerKey) = links match
       case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
       case _ => throw ScarletFailure.classified("exists needs one outer column")
-    if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
-    then
+    val leftKind = SqlConvert.kindAt(frame, outerKey)
+    val rightKind = SqlConvert.kindAt(inner, innerKey)
+    if !joinKey(leftKind) || !joinKey(rightKind) then
       throw ScarletFailure.classified(
-        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time",
+        "a join key must be an int, a long, a decimal, a date, a timestamp, or a time, " +
+          s"found $leftKind and $rightKind",
       )
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then

@@ -38,6 +38,8 @@ private[scarlet] object LiteralFold:
     case ColumnLiteral.Date(value) => Some(Cell.Date(value))
     case ColumnLiteral.Timestamp(value) => Some(Cell.Timestamp(value))
     case ColumnLiteral.Time(value) => Some(Cell.Time(value))
+    case ColumnLiteral.Binary(value) => Some(Cell.Binary(value))
+    case ColumnLiteral.Uuid(msb, lsb) => Some(Cell.Uuid(msb, lsb))
     case _ => None
 
   def same(left: ColumnLiteral, right: ColumnLiteral): Boolean = (left, right) match
@@ -55,4 +57,7 @@ private[scarlet] object LiteralFold:
     case (ColumnLiteral.Date(a), ColumnLiteral.Date(b)) => a == b
     case (ColumnLiteral.Timestamp(a), ColumnLiteral.Timestamp(b)) => a == b
     case (ColumnLiteral.Time(a), ColumnLiteral.Time(b)) => a == b
+    case (ColumnLiteral.Binary(a), ColumnLiteral.Binary(b)) => a == b
+    case (ColumnLiteral.Uuid(aMsb, aLsb), ColumnLiteral.Uuid(bMsb, bLsb)) =>
+      aMsb == bMsb && aLsb == bLsb
     case _ => false

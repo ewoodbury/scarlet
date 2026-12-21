@@ -311,11 +311,17 @@ object ColumnExpr:
     textPair(left, right) || decimalComparable(left, right) || temporalPair(left, right) ||
       wider(left, right).nonEmpty
 
-  /** A date compares with a date and a timestamp with a timestamp. No cross-kind pair. */
+  /**
+   * A date compares with a date, a timestamp with a timestamp, a time with a time, a binary with a
+   * binary, and a uuid with a uuid. No cross-kind pair. Binary and uuid compare only for equality
+   * and inequality; an ordered compare of either is refused by name when it runs.
+   */
   private def temporalPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Date, ColumnKind.Date) => true
     case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
     case (ColumnKind.Time, ColumnKind.Time) => true
+    case (ColumnKind.Binary, ColumnKind.Binary) => true
+    case (ColumnKind.Uuid, ColumnKind.Uuid) => true
     case _ => false
 
   private def decimalComparable(left: ColumnKind, right: ColumnKind): Boolean =
@@ -326,7 +332,7 @@ object ColumnExpr:
         ColumnKind.Float64 =>
       true
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp |
-        ColumnKind.Time =>
+        ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       false
 
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
@@ -347,6 +353,7 @@ object ColumnExpr:
         (ColumnKind.Time, ColumnKind.Time) =>
       Some(to)
     case (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time, ColumnKind.Utf8) => Some(to)
+    case (ColumnKind.Binary, ColumnKind.Binary) | (ColumnKind.Uuid, ColumnKind.Uuid) => Some(to)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
 
@@ -513,12 +520,12 @@ object ColumnExpr:
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
         ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
         ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
-        ColumnLiteral.Decimals(_, _, _) =>
+        ColumnLiteral.Binaries(_) | ColumnLiteral.Uuids(_, _) | ColumnLiteral.Decimals(_, _, _) =>
       true
     case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
         ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
         ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
-        ColumnLiteral.Decimal(_, _, _) =>
+        ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
       false
 
   /** One kind from the two arms. A missing arm is null of the other arm's kind. */

@@ -16,10 +16,12 @@ package com.ewoodbury.scarlet.core
  * string literal is refused. Equality against a list of the same kind keeps a present value that
  * the list contains. A null literal is omitted, and it does not change the other literals. `Date`
  * stores days since 1970-01-01. `Timestamp` stores microseconds since 1970-01-01T00:00:00 and has
- * no zone. `Time` stores microseconds since midnight. These sit outside this compare set.
+ * no zone. `Time` stores microseconds since midnight. `Binary` stores an immutable run of bytes
+ * and `Uuid` stores the two longs of a UUID; both only compare for equality and membership in a
+ * list of their own kind. Ordering, sort, and group or join keys refuse both by name.
  */
 enum ColumnKind:
-  case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time
+  case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time, Binary, Uuid
   case Decimal(precision: Int, scale: Int)
 
 final case class ColumnField(name: String, kind: ColumnKind):
@@ -75,6 +77,10 @@ enum ColumnLiteral:
   case Dates(values: Vector[Int])
   case Timestamps(values: Vector[Long])
   case Times(values: Vector[Long])
+  case Binary(value: BinaryBytes)
+  case Uuid(msb: Long, lsb: Long)
+  case Binaries(values: Vector[BinaryBytes])
+  case Uuids(msbs: Vector[Long], lssbs: Vector[Long])
   case Decimals(precision: Int, scale: Int, values: Vector[Long])
 
   def kind: ColumnKind = this match
@@ -97,6 +103,11 @@ enum ColumnLiteral:
     case Utf8s(values) =>
       require(values.forall(value => value != null), "a string literal must not be null")
       ColumnKind.Utf8
+    case _: Binary | _: Binaries => ColumnKind.Binary
+    case _: Uuid => ColumnKind.Uuid
+    case Uuids(msbs, lssbs) =>
+      require(msbs.length == lssbs.length, "a uuid list must pair msb and lsb values")
+      ColumnKind.Uuid
     case Decimal(precision, scale, value) =>
       decimalKind(precision, scale, Vector(value))
     case Decimals(precision, scale, values) =>
@@ -146,6 +157,10 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Date, _: ColumnLiteral.Dates, CompareOp.Eq) => true
     case (ColumnKind.Timestamp, _: ColumnLiteral.Timestamps, CompareOp.Eq) => true
     case (ColumnKind.Time, _: ColumnLiteral.Times, CompareOp.Eq) => true
+    case (ColumnKind.Binary, _: ColumnLiteral.Binary, CompareOp.Eq | CompareOp.Ne) => true
+    case (ColumnKind.Uuid, _: ColumnLiteral.Uuid, CompareOp.Eq | CompareOp.Ne) => true
+    case (ColumnKind.Binary, _: ColumnLiteral.Binaries, CompareOp.Eq) => true
+    case (ColumnKind.Uuid, _: ColumnLiteral.Uuids, CompareOp.Eq) => true
     case (column, ColumnLiteral.Bool(false), CompareOp.Ne) if column != ColumnKind.Bool => true
     case _ => false
 
@@ -243,6 +258,18 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Times(constants), Cell.Time(value)) =>
       constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Binary(constant), Cell.Binary(value)) =>
+      value == constant
+    case (CompareOp.Ne, ColumnLiteral.Binary(constant), Cell.Binary(value)) =>
+      value != constant
+    case (CompareOp.Eq, ColumnLiteral.Uuid(cMsb, cLsb), Cell.Uuid(valueMsb, valueLsb)) =>
+      valueMsb == cMsb && valueLsb == cLsb
+    case (CompareOp.Ne, ColumnLiteral.Uuid(cMsb, cLsb), Cell.Uuid(valueMsb, valueLsb)) =>
+      valueMsb != cMsb || valueLsb != cLsb
+    case (CompareOp.Eq, ColumnLiteral.Binaries(constants), Cell.Binary(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Uuids(msbs, lssbs), Cell.Uuid(valueMsb, valueLsb)) =>
+      msbs.zip(lssbs).contains((valueMsb, valueLsb))
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
 
@@ -291,6 +318,8 @@ enum Cell:
   case Date(days: Int)
   case Timestamp(micros: Long)
   case Time(micros: Long)
+  case Binary(value: BinaryBytes)
+  case Uuid(msb: Long, lsb: Long)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Null
 

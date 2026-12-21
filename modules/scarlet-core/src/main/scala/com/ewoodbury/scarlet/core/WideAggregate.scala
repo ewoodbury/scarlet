@@ -10,8 +10,8 @@ package com.ewoodbury.scarlet.core
  * timestamp is microseconds, and a time is microseconds since midnight; none is summed. Those
  * strings compare with JVM `compareTo`. `textMin` appends the min of one other string column after
  * max. A bool measure is not in this set. A null key is dropped. A null measure is counted and is
- * not a sum, min, or max. `distinct` appends one long column when that source column is an int, a
- * long, or a string.
+ * not a sum, min, or max. A binary or uuid measure emits count only. `distinct` appends one long
+ * column when that source column is an int, a long, or a string.
  */
 private[scarlet] object WideAggregate:
 
@@ -70,7 +70,9 @@ private[scarlet] object WideAggregate:
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
         ColumnKind.Timestamp | ColumnKind.Time =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      false
     case ColumnKind.Decimal(_, _) => false
 
   private def secondField(
@@ -89,7 +91,9 @@ private[scarlet] object WideAggregate:
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
         ColumnKind.Timestamp | ColumnKind.Time =>
       true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Binary |
+        ColumnKind.Uuid =>
+      false
     case ColumnKind.Decimal(_, _) => false
 
   private def body(
@@ -124,11 +128,13 @@ private[scarlet] object WideAggregate:
                 ColumnField("max", measure.kind),
               ),
             )
+          case ColumnKind.Binary | ColumnKind.Uuid if !second =>
+            Some(Vector(ColumnField("count", ColumnKind.Int64)))
           case _ => None
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date |
-        ColumnKind.Timestamp | ColumnKind.Time =>
+        ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
       None

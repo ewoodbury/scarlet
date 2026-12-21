@@ -466,7 +466,8 @@ class TestLayout extends AnyFlatSpec with Matchers:
       case LogicalType.Float32 => ColumnType.Float32
       case LogicalType.Decimal(_, _) =>
         throw new IllegalArgumentException("decimal is not a physical column")
-      case LogicalType.Date | LogicalType.Timestamp | LogicalType.Time =>
+      case LogicalType.Date | LogicalType.Timestamp | LogicalType.Time | LogicalType.Binary |
+          LogicalType.Uuid =>
         throw new IllegalArgumentException(s"$tpe is not a physical column")
     ColumnLayout(typed, NullPolicy.Nullable)
 

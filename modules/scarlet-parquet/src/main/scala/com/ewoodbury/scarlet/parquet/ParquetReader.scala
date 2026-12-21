@@ -16,10 +16,12 @@ import com.ewoodbury.scarlet.core.*
  * must agree, decimals down to precision and scale. It reads files compressed with UNCOMPRESSED,
  * SNAPPY, or ZSTD, with PLAIN or RLE_DICTIONARY values and v1 data pages; other codecs, v2 pages,
  * dictionary-encoded files with other encodings, nested schemas, TIMESTAMP(NANOS), TIME, and INT96
- * columns are refused by name. A DATE leaf reads as days since 1970-01-01 and a TIMESTAMP leaf as
- * micros, MILLIS scaling by an exact x1000. An optional [[RowGroupFilter]] skips row groups whose
- * statistics prove they hold no matching rows, which never changes the result — a group is read
- * whenever the file does not prove it empty.
+ * columns are refused by name. A bare BYTE_ARRAY leaf reads as Binary and a bare
+ * FIXED_LEN_BYTE_ARRAY(16) leaf reads as Uuid, with other bare FIXED lengths refused. A DATE leaf
+ * reads as days since 1970-01-01 and a TIMESTAMP leaf as micros, MILLIS scaling by an exact x1000.
+ * An optional [[RowGroupFilter]] skips row groups whose statistics prove they hold no matching
+ * rows, which never changes the result — a group is read whenever the file does not prove it
+ * empty.
  */
 object ParquetReader:
 
@@ -138,6 +140,8 @@ object ParquetReader:
     case ColumnKind.Date => "Date"
     case ColumnKind.Timestamp => "Timestamp"
     case ColumnKind.Time => "Time"
+    case ColumnKind.Binary => "Binary"
+    case ColumnKind.Uuid => "Uuid"
 
   /** The leaf indices to read, in projection order; names must exist and not repeat. */
   private def projected(
