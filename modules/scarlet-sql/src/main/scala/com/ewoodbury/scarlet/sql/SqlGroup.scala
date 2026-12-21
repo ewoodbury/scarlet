@@ -55,7 +55,7 @@ private[sql] object SqlGroup:
     countColumn(fields, keyOrdinals.size)
     val aligned = align(fields, keyOrdinals.size, measures)
     val placedAt = placed(aligned, keyOrdinals.size)
-    val at = placedAt.copy(sumArgs = sumArguments(bounds, placedAt))
+    val at = keyedAt(placedAt, bounds, slots, fields)
     val pieces = outputPieces(slots, bounds, aligned, at, fields)
     val (averaged, spec) = attachAvgs(grouped, pieces, at)
     val filtered = applyHaving(plain, averaged, boundFrame, at)
@@ -831,15 +831,20 @@ private[sql] object SqlGroup:
     val name = column.getColumnName
     if name == null then None
     else
-      val fields = SqlConvert.schema(post)
-      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-      if found < 0 then None
-      else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
-        at.min.values.exists(ordinal => ordinal == found) ||
-        at.max.values.exists(ordinal => ordinal == found) ||
-        at.present.values.exists(ordinal => ordinal == found)
-      then Some(found)
-      else None
+      at.keys
+        .collectFirst { case (label, ordinal) if label.equalsIgnoreCase(name) => ordinal }
+        .orElse(aggregateColumn(name, post, at))
+
+  private def aggregateColumn(name: String, post: SqlConvert.Frame, at: AggAt): Option[Int] =
+    val fields = SqlConvert.schema(post)
+    val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+    if found < 0 then None
+    else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
+      at.min.values.exists(ordinal => ordinal == found) ||
+      at.max.values.exists(ordinal => ordinal == found) ||
+      at.present.values.exists(ordinal => ordinal == found)
+    then Some(found)
+    else None
 
   private def kernelName(bound: Bound): String = bound.kind match
     case SqlConvert.Aggregate.Count => "count"
@@ -892,6 +897,7 @@ private[sql] object SqlGroup:
       max: Map[Int, Int],
       present: Map[Int, Int],
       sumArgs: List[(Expression, Int)] = Nil,
+      keys: List[(String, Int)] = Nil,
   )
 
   private enum Piece:
@@ -907,4 +913,20 @@ private[sql] object SqlGroup:
         case SqlConvert.Aggregate.Of("sum", expr) =>
           bound.source.flatMap(source => at.sum.get(source)).toList.map(ordinal => (expr, ordinal))
         case _ => Nil
+    }
+
+  private def keyedAt(
+      base: AggAt,
+      bounds: List[Bound],
+      slots: List[Slot],
+      fields: Vector[ColumnField],
+  ): AggAt =
+    base.copy(
+      sumArgs = sumArguments(bounds, base),
+      keys = keyColumns(slots, fields),
+    )
+
+  private def keyColumns(slots: List[Slot], fields: Vector[ColumnField]): List[(String, Int)] =
+    slots.collect { case Slot.Key(index, item) =>
+      keyName(item, index, fields) -> index
     }

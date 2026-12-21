@@ -203,6 +203,19 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )._1 shouldBe List(Vector(Cell.Int32(2)))
   }
 
+  it should "refuse a string IN item that is not a date or timestamp" in {
+    refused(
+      "select k from events where d in ('nope') order by k",
+      "nope is not a date",
+      tables,
+    )
+    refused(
+      "select k from events where ts in ('nope') order by k",
+      "nope is not a timestamp",
+      tables,
+    )
+  }
+
   it should "apply after a conjunct and read a subquery" in {
     samePaths(
       "select k from events where d in ('1970-01-06', '1970-01-08') and k = 3 order by k",
@@ -320,6 +333,17 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Date(5), Cell.Int64(1)),
         Vector(Cell.Date(7), Cell.Int64(1)),
       )
+  }
+
+  it should "filter a date or timestamp key with HAVING" in {
+    samePaths(
+      "select d, count(*) as c from events group by d having d > '1970-01-07' order by d",
+      tables,
+    )._1 shouldBe List(Vector(Cell.Date(7), Cell.Int64(1)))
+    samePaths(
+      "select ts, count(*) as c from events group by ts having ts > '1970-01-01T00:00:01' order by ts",
+      tables,
+    )._1 shouldBe List(Vector(Cell.Timestamp(1_500_000L), Cell.Int64(1)))
   }
 
   "a scalar aggregate" should "count distinct and present temporal values" in {

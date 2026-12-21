@@ -9,6 +9,38 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /** GROUP BY may name one select alias when that name is not a column of the frame. */
 class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
+  "HAVING a group key" should "filter the keys-first frame" in {
+    val tables = Map("dept" -> departments)
+    val kept = List(
+      Vector(Cell.Int32(2), Cell.Int64(2L)),
+      Vector(Cell.Int32(3), Cell.Int64(3L)),
+    )
+    samePaths(
+      "select dept, count(*) as c from dept group by dept having dept > 1 order by dept",
+      tables,
+    )._1 shouldBe kept
+    samePaths(
+      "select dept as d, count(*) as c from dept group by dept having d > 1 order by d",
+      tables,
+    )._1 shouldBe kept
+    samePaths(
+      "select dept, count(*) as c from dept group by dept having 1 < dept order by dept",
+      tables,
+    )._1 shouldBe kept
+    samePaths(
+      "select dept, count(*) as c from dept group by dept having dept > 1 and count(*) > 0 order by dept",
+      tables,
+    )._1 shouldBe kept
+  }
+
+  it should "keep the refusal for a name that is not a key or aggregate" in {
+    refused(
+      "select dept, count(*) as c from dept group by dept having missing > 1",
+      "GreaterThan",
+      Map("dept" -> departments),
+    )
+  }
+
   "a minute alias" should "match grouping by the extract" in {
     val aliased =
       """select extract(minute from EventTime) as m, count(*)
@@ -135,6 +167,15 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     case Some(Cell.Int32(value)) => value.toLong
     case Some(Cell.Int64(value)) => value
     case _ => fail("a group key is the first cell")
+
+  private val departments: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("dept", Array(1, 2, 2, 3, 3, 3)),
+        WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
+      ),
+      1,
+    )
 
   private def hits(): DistCollection[WideRow] =
     DistCollection.ofColumns(
