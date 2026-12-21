@@ -1,6 +1,6 @@
 # Column kinds, cells, and literals
 
-The kinds a host can store today. Checked on `origin/main` (`5e9de9bc`). This document adds
+The kinds a host can store today. Checked on `origin/main` (`e84ab7a9`). This document adds
 no API. File formats are in [IO-FORMATS.md](IO-FORMATS.md). `DATE` and `TIMESTAMP` are kinds
 since 140; `TIME`, `BINARY`, and `UUID` are not kinds yet.
 
@@ -70,7 +70,7 @@ divisor throws `divide by zero` (`:135`). A result that needs a 19th digit throw
 `ColumnCompare.allows` is the closed set (`:116-138`). The `WideSchema` file comment still says
 `Date` and `Timestamp` "sit outside this compare set" (`:17-20`); the code since 141 accepts
 them, and the table below follows the code. Line numbers in this section and in "SQL literals
-and casts" were checked on `origin/main` `5e9de9bc`.
+and casts" were checked on `origin/main` `e84ab7a9`.
 
 | Column | Literal | Operators |
 | --- | --- | --- |
@@ -139,9 +139,13 @@ A compare the set rejects, once a literal exists, throws `OP on KIND is not supp
 (`SqlConvert.scala:739-742`). A numeric literal beside `Float32` is in that set. Assignment
 139 added it and is merged as `37f6d47a` (#1015). This document describes the set above.
 
-CSV, NDJSON, and Parquet read and write the seven non-temporal kinds; they refuse `DATE` and
-`TIMESTAMP`. Inference never produces `Float32` or `Decimal`. Parquet also refuses the other
-leaves named in [IO-FORMATS.md](IO-FORMATS.md).
+CSV, NDJSON, and Parquet read and write `DATE` and `TIMESTAMP` as well as the seven
+non-temporal kinds (`CsvWriter.scala:18`, `FieldConverter.scala:107-132`,
+`NdjsonWriter.scala:17`, `NdjsonParser.scala:16`, `ParquetReader.scala:18-19`,
+`ParquetWriter.scala:25-26`). CSV inference never produces `Float32`, `Decimal`, `Date`, or
+`Timestamp` (`CsvReader.scala:22-23`). Parquet still refuses `TIMESTAMP(NANOS)`, a TIMESTAMP
+without a readable unit, and INT96 (`ParquetFormat.scala:122-127`, `:150-151`). Text forms and
+the Parquet annotations are in [IO-FORMATS.md](IO-FORMATS.md).
 
 ## Example
 
