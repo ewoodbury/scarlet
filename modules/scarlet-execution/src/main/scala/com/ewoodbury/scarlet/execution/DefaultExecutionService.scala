@@ -38,7 +38,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   /**
    * One job scope per public action; shuffle, broadcast, and leftover spill are released after.
    */
-  private def runPublic[A](body: QueryContext => A): A =
+  private def runPublic[A](plan: Plan[?])(body: QueryContext => A): A =
     val query = QueryContext.compatibility
     QueryMetricsListeners.notifyStart(query.queryId)
     try
@@ -48,10 +48,15 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       val bound = query.metrics match
         case _: CountingSink => None
         case _ => Some(new CountingSink)
+      val limited: QueryContext => A = active =>
+        refuseInput(plan, active)
+        body(active)
       val result = bound match
         case Some(counting) =>
-          ColumnMetrics.withJobSink(query.jobId.toLong, counting)(QueryContext.run(query)(body))
-        case None => QueryContext.run(query)(body)
+          ColumnMetrics.withJobSink(query.jobId.toLong, counting)(
+            QueryContext.run(query)(limited),
+          )
+        case None => QueryContext.run(query)(limited)
       bound match
         case Some(counting) => noteSpillPublished(query, counting)
         case None => noteSpillPublished(query)
@@ -128,11 +133,35 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     case Plan.CoGroupOp(left, right) => sourceRows(left) + sourceRows(right)
     case Plan.RelOp(_, sources) => sources.iterator.map(sourceRows).sum
 
+  /**
+   * Fails the action when in-memory leaf rows pass `maxInputRows`. A table scan is not estimated:
+   * [[TableScanRun]] counts the rows the cursor yields and fails as soon as they pass the limit.
+   * `None` does not check.
+   */
+  private def refuseInput(plan: Plan[?], query: QueryContext): Unit =
+    query.options.maxInputRows.foreach { limit =>
+      val observed = TableScanRun.inMemoryRows(plan)
+      if observed > limit then throw new RowLimitExceededException(limit, observed, input = true)
+    }
+
+  /** Fails the action when returned rows pass `maxResultRows`. `None` does not check. */
+  private def refuseResult(observed: Long, query: QueryContext): Unit =
+    query.options.maxResultRows.foreach { limit =>
+      if observed > limit then throw new RowLimitExceededException(limit, observed, input = false)
+    }
+
+  private def resultRows(parts: Seq[Partition[?]]): Long =
+    parts.iterator.map(part => part.data.size.toLong).sum
+
   def execute[A](plan: Plan[A]): Seq[A] =
     executePartitions(plan).flatMap(_.data)
 
   def executePartitions[A](plan: Plan[A]): Seq[Partition[A]] =
-    runPublic(query => executePartitions(plan, query))
+    runPublic(plan) { query =>
+      val parts = executePartitions(plan, query)
+      refuseResult(resultRows(parts), query)
+      parts
+    }
 
   private[execution] def executePartitions[A](
       plan: Plan[A],
@@ -320,7 +349,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       Seq(Partition(first.toSeq))
 
   def count[A](plan: Plan[A]): Long =
-    runPublic(query => count(plan, query))
+    runPublic(plan)(query => count(plan, query))
 
   def explain(plan: Plan[?]): String =
     QueryExplain.of(plan, QueryContext.compatibility)
@@ -352,9 +381,11 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     QueryMetricsListeners.notifyStart(context.queryId)
     try
       QueryContext.run(context) { query =>
+        refuseInput(plan, query)
         val columnar = PhysicalPlanner.lower(plan, query).isDefined
         val inputRows = sourceRows(plan)
         val ran = body(query)
+        ran._3.foreach(rows => refuseResult(rows, query))
         val sink = query.dedicatedMetrics match
           case Some(counting: CountingSink) => Some(counting)
           case _ => None
@@ -477,7 +508,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case _ => None
 
   def sumInt(plan: Plan[Int]): Long =
-    runPublic { query =>
+    runPublic(plan) { query =>
       Executor.act(plan, query, Executor.TypedAction.SumInt).getOrElse {
         rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
@@ -486,7 +517,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   def sumLong(plan: Plan[Long]): Long =
-    runPublic { query =>
+    runPublic(plan) { query =>
       Executor.act(plan, query, Executor.TypedAction.SumLong).getOrElse {
         rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
@@ -495,7 +526,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   def sumWideLong(plan: Plan[Row], ordinal: Int): Long =
-    runPublic { query =>
+    runPublic(plan) { query =>
       WideSum.longColumn(plan, ordinal, query).getOrElse {
         // A join under this sum is not a stage. The partition path runs that join on rows.
         executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
@@ -517,27 +548,27 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         throw ScarletFailure.user(s"column $ordinal is $other, expected a long")
 
   def minWideInt(plan: Plan[Row], ordinal: Int): Int =
-    runPublic(query =>
+    runPublic(plan)(query =>
       WideExtremum.minInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, true, query)),
     )
 
   def maxWideInt(plan: Plan[Row], ordinal: Int): Int =
-    runPublic(query =>
+    runPublic(plan)(query =>
       WideExtremum.maxInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, false, query)),
     )
 
   def minWideLong(plan: Plan[Row], ordinal: Int): Long =
-    runPublic(query =>
+    runPublic(plan)(query =>
       WideExtremum.minLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, true, query)),
     )
 
   def maxWideLong(plan: Plan[Row], ordinal: Int): Long =
-    runPublic(query =>
+    runPublic(plan)(query =>
       WideExtremum.maxLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, false, query)),
     )
 
   def countWideDistinct(plan: Plan[Row], ordinal: Int): Long =
-    runPublic { query =>
+    runPublic(plan) { query =>
       WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
     }
 
@@ -610,7 +641,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       ._1
 
   def sumDouble(plan: Plan[Double]): Double =
-    runPublic { query =>
+    runPublic(plan) { query =>
       Executor.act(plan, query, Executor.TypedAction.SumDouble).getOrElse {
         rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
@@ -619,7 +650,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   def sumFloat(plan: Plan[Float]): Float =
-    runPublic { query =>
+    runPublic(plan) { query =>
       Executor.act(plan, query, Executor.TypedAction.SumFloat).getOrElse {
         rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
@@ -628,7 +659,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     }
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
-    runPublic { query =>
+    runPublic(plan) { query =>
       Executor
         .act(plan, query, Executor.TypedAction.GroupedSum)
         .getOrElse(groupedSumOnRows(plan, query))
@@ -733,9 +764,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   def take[A](plan: Plan[A], n: Int): Seq[A] =
     if (n <= 0) Seq.empty
     else
-      runPublic { query =>
+      runPublic(plan) { query =>
         val bound = TableScanRun.bind(plan, Some(n))
-        Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
+        val rows = Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
           case Some(result) => result
           case None =>
             noteRuntimeFallback(query, bound)
@@ -745,6 +776,8 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
               joinedSumRows[A](bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
             else
               RowBoundary.afterMiss(bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+        refuseResult(rows.size.toLong, query)
+        rows
       }
 
   /**
