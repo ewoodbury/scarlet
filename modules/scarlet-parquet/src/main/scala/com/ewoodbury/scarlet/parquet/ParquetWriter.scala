@@ -11,13 +11,17 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 
 /**
- * The Parquet writer: it collects the rows in partition order and writes a PLAIN-encoded file with
- * every column OPTIONAL, definition levels RLE-encoded, one data page per column per row group,
- * optional page compression ([[ParquetCompression]]; the default is uncompressed), and per-column
- * statistics (null count everywhere, min/max for the ordered integer-like and text kinds; float
- * and boolean columns carry no bound, since PLAIN statistics for them have no agreed NaN and bit
- * semantics). Memory holds the collected rows and the assembled file, which is the writer's
- * documented bound; a row group's page buffers are the only per-group state.
+ * The Parquet writer: it collects the rows in partition order and writes a file with every column
+ * OPTIONAL, definition levels RLE-encoded, one data page per column per row group, optional page
+ * compression ([[ParquetCompression]]; the default is uncompressed), and per-column statistics
+ * (null count everywhere, min/max for the ordered integer-like and text kinds; float and boolean
+ * columns carry no bound, since PLAIN statistics for them have no agreed NaN and bit semantics). A
+ * low-cardinality integer, decimal, text, or binary chunk also gets one PLAIN dictionary page and
+ * an `RLE_DICTIONARY` data page when that encoding is smaller than PLAIN; otherwise the chunk
+ * stays PLAIN. Floats stay PLAIN because NaN has no dictionary key, and booleans stay PLAIN
+ * because their bit packing is already denser. Memory holds the collected rows and the assembled
+ * file, which is the writer's documented bound; a row group's page buffers are the only per-group
+ * state.
  *
  * The schema comes from the collection's first row, so an empty collection is refused: there is
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
@@ -118,6 +122,7 @@ object ParquetWriter:
     val valueOut = ByteArrayOutputStream()
     var minBytes = Option.empty[Array[Byte]]
     var maxBytes = Option.empty[Array[Byte]]
+    var offered = Option.empty[(Array[Byte], Array[Int])]
     field.kind match
       case ColumnKind.Int32 | ColumnKind.Date =>
         val expected = if field.kind == ColumnKind.Date then "Date" else "Int32"
@@ -129,6 +134,7 @@ object ParquetWriter:
         val bounds = intBounds(values)(PlainCodecs.statInt32)
         minBytes = bounds._1
         maxBytes = bounds._2
+        offered = intOffer(values)
       case ColumnKind.Int64 | ColumnKind.Timestamp =>
         val expected = if field.kind == ColumnKind.Timestamp then "Timestamp" else "Int64"
         val values = gather(where, expected, groupRows, column, levels) {
@@ -139,6 +145,7 @@ object ParquetWriter:
         val bounds = intBounds(values)(PlainCodecs.statInt64)
         minBytes = bounds._1
         maxBytes = bounds._2
+        offered = longOffer(values)
       case ColumnKind.Float64 =>
         val values = gather(where, "Float64", groupRows, column, levels) {
           case Cell.Float64(value) => value
@@ -158,10 +165,12 @@ object ParquetWriter:
         val values = gather(where, "Utf8", groupRows, column, levels) { case Cell.Utf8(value) =>
           value
         }
-        PlainCodecs.byteArray(valueOut, values.map(_.getBytes(StandardCharsets.UTF_8)))
+        val encoded = values.map(_.getBytes(StandardCharsets.UTF_8))
+        PlainCodecs.byteArray(valueOut, encoded)
         val bounds = textBounds(values)
         minBytes = bounds._1
         maxBytes = bounds._2
+        offered = byteArrayOffer(encoded)
       case ColumnKind.Time =>
         throw new IllegalArgumentException(s"$where is a TIME, which this writer does not map")
       case ColumnKind.Binary =>
@@ -173,6 +182,7 @@ object ParquetWriter:
         val bounds = bytesBounds(raw)
         minBytes = bounds._1
         maxBytes = bounds._2
+        offered = byteArrayOffer(raw)
       case ColumnKind.Uuid =>
         val values = gather(where, "Uuid", groupRows, column, levels) { case Cell.Uuid(msb, lsb) =>
           (msb, lsb)
@@ -194,34 +204,41 @@ object ParquetWriter:
           val bounds = intBounds(values)(v => PlainCodecs.statInt32(v.toInt))
           minBytes = bounds._1
           maxBytes = bounds._2
+          offered = intOffer(narrowInts(values))
         else
           values.foreach(value => PlainCodecs.int64(valueOut, Array(value)))
           val bounds = intBounds(values)(PlainCodecs.statInt64)
           minBytes = bounds._1
           maxBytes = bounds._2
+          offered = longOffer(values)
 
     val nullCount = levels.count(_ == 0)
-    val body = ByteArrayOutputStream()
-    // Data page v1 length-prefixes the definition-level section: a four-byte little-endian byte
-    // count, then the RLE/bit-packed hybrid runs. The bit width is not stored in the file; both
-    // readers derive it from the schema's maximum definition level, which is one for a flat
-    // optional leaf. DuckDB and the Parquet specification agree on this layout.
-    val levelsBytes = Rle.encode(levels, 1)
-    body.write(levelsBytes.length & 0xff)
-    body.write((levelsBytes.length >>> 8) & 0xff)
-    body.write((levelsBytes.length >>> 16) & 0xff)
-    body.write((levelsBytes.length >>> 24) & 0xff)
-    body.write(levelsBytes)
-    body.write(valueOut.toByteArray)
-    val uncompressedBody = body.toByteArray
+    val (valueBytes, dictionary) = selectEncoding(valueOut.toByteArray, offered)
+    val uncompressedBody = pageBody(levels, valueBytes)
     val compressedBody =
       ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
-    val header = dataPageHeader(groupRows.length, uncompressedBody.length, compressedBody.length)
+    val encoding =
+      if dictionary.isDefined then ParquetFormat.RleDictionary else ParquetFormat.Plain
+    var compressedTotal = 0L
+    var uncompressedTotal = 0L
+    val dictionaryOffset = dictionary.map { (dictPlain, entries) =>
+      val compressedDict =
+        ParquetCompressionCodecs.compress(compression.codecId, dictPlain, where)
+      val dictHeader = dictionaryPageHeader(entries, dictPlain.length, compressedDict.length)
+      val offset = file.size().toLong
+      file.write(dictHeader)
+      file.write(compressedDict)
+      compressedTotal += dictHeader.length + compressedDict.length
+      uncompressedTotal += dictHeader.length + dictPlain.length
+      offset
+    }
+    val header =
+      dataPageHeader(groupRows.length, uncompressedBody.length, compressedBody.length, encoding)
     val dataPageOffset = file.size().toLong
     file.write(header)
     file.write(compressedBody)
-    val compressedTotal = (header.length + compressedBody.length).toLong
-    val uncompressedTotal = (header.length + uncompressedBody.length).toLong
+    compressedTotal += header.length + compressedBody.length
+    uncompressedTotal += header.length + uncompressedBody.length
     (
       field.name,
       ParquetMeta.ColumnChunkMeta(
@@ -231,7 +248,7 @@ object ParquetWriter:
         uncompressedTotal,
         compressedTotal,
         dataPageOffset,
-        None,
+        dictionaryOffset,
         Some(
           ParquetMeta.ChunkStatistics(
             Some(nullCount.toLong),
@@ -242,11 +259,30 @@ object ParquetWriter:
       ),
     )
 
+  /**
+   * Data page v1 length-prefixes the definition-level section: a four-byte little-endian byte
+   * count, then the RLE/bit-packed hybrid runs. The bit width is not stored in the file; both
+   * readers derive it from the schema's maximum definition level, which is one for a flat optional
+   * leaf. DuckDB and the Parquet specification agree on this layout. Dictionary data pages put a
+   * one-byte index width and the RLE indices in the value section.
+   */
+  private def pageBody(levels: Array[Int], values: Array[Byte]): Array[Byte] =
+    val levelsBytes = Rle.encode(levels, 1)
+    val body = ByteArrayOutputStream()
+    body.write(levelsBytes.length & 0xff)
+    body.write((levelsBytes.length >>> 8) & 0xff)
+    body.write((levelsBytes.length >>> 16) & 0xff)
+    body.write((levelsBytes.length >>> 24) & 0xff)
+    body.write(levelsBytes)
+    body.write(values)
+    body.toByteArray
+
   /** The v1 data page header for the uncompressed and compressed page payload sizes. */
   private def dataPageHeader(
       numValues: Int,
       uncompressedSize: Int,
       compressedSize: Int,
+      encoding: Int,
   ): Array[Byte] =
     val header = ThriftStruct(ByteArrayOutputStream())
     header.intField(1, ParquetFormat.DataPage.toLong)
@@ -254,9 +290,26 @@ object ParquetWriter:
     header.intField(3, compressedSize.toLong)
     header.structField(5) { data =>
       data.intField(1, numValues.toLong)
-      data.intField(2, ParquetFormat.Plain.toLong)
+      data.intField(2, encoding.toLong)
       data.intField(3, ParquetFormat.Rle.toLong)
       data.intField(4, ParquetFormat.Rle.toLong)
+    }
+    header.stop()
+    header.bytes
+
+  /** A PLAIN dictionary page. `numValues` is the entry count, not the row count. */
+  private def dictionaryPageHeader(
+      numValues: Int,
+      uncompressedSize: Int,
+      compressedSize: Int,
+  ): Array[Byte] =
+    val header = ThriftStruct(ByteArrayOutputStream())
+    header.intField(1, ParquetFormat.DictionaryPage.toLong)
+    header.intField(2, uncompressedSize.toLong)
+    header.intField(3, compressedSize.toLong)
+    header.structField(7) { dict =>
+      dict.intField(1, numValues.toLong)
+      dict.intField(2, ParquetFormat.Plain.toLong)
     }
     header.stop()
     header.bytes
@@ -318,9 +371,12 @@ object ParquetWriter:
             columnChunk.longField(2, chunk.dataPageOffset) // file_offset, required by the spec
             columnChunk.structField(3) { metaData =>
               metaData.intField(1, chunk.physical.toLong)
-              metaData.listHeader(2, 2, Thrift.I32)
+              val dictionary = chunk.dictionaryPageOffset.isDefined
+              val encodingCount = if dictionary then 3 else 2
+              metaData.listHeader(2, encodingCount, Thrift.I32)
               metaData.intElement(ParquetFormat.Plain.toLong)
               metaData.intElement(ParquetFormat.Rle.toLong)
+              if dictionary then metaData.intElement(ParquetFormat.RleDictionary.toLong)
               metaData.listHeader(3, 1, Thrift.Binary)
               metaData.stringElement(nameArray(column))
               metaData.intField(4, chunk.codec.toLong)
@@ -328,6 +384,7 @@ object ParquetWriter:
               metaData.longField(6, chunk.totalUncompressedSize)
               metaData.longField(7, chunk.totalCompressedSize)
               metaData.longField(9, chunk.dataPageOffset)
+              chunk.dictionaryPageOffset.foreach(offset => metaData.longField(11, offset))
               chunk.statistics.foreach { stats =>
                 metaData.structField(12) { statistics =>
                   stats.nullCount.foreach(count => statistics.longField(3, count))
@@ -426,6 +483,147 @@ object ParquetWriter:
       result = (a(index) & 0xff) - (b(index) & 0xff)
       index += 1
     if result != 0 then result else a.length - b.length
+
+  /**
+   * Past this many distinct values the dictionary page is not worth building. A chunk still falls
+   * back to PLAIN when the dictionary plus its indices are not strictly smaller than PLAIN.
+   */
+  private val MaxDictionaryEntries: Int = 4096
+
+  /**
+   * PLAIN values, or the RLE dictionary index section plus the PLAIN dictionary body, when that
+   * pair is smaller. The index section is the one-byte bit width the format requires, then the
+   * RLE/bit-packed hybrid runs.
+   */
+  private def selectEncoding(
+      plain: Array[Byte],
+      offered: Option[(Array[Byte], Array[Int])],
+  ): (Array[Byte], Option[(Array[Byte], Int)]) =
+    offered match
+      case Some((dictPlain, indices)) if indices.nonEmpty && dictPlain.nonEmpty =>
+        val entries = maxIndex(indices) + 1
+        val width = Rle.widthFor(entries)
+        val hybrid = Rle.encode(indices, width)
+        val section = new Array[Byte](hybrid.length + 1)
+        section(0) = (width & 0xff).toByte
+        System.arraycopy(hybrid, 0, section, 1, hybrid.length)
+        if dictPlain.length.toLong + section.length.toLong < plain.length.toLong then
+          (section, Some((dictPlain, entries)))
+        else (plain, None)
+      case _ => (plain, None)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def maxIndex(indices: Array[Int]): Int =
+    var max = 0
+    var at = 0
+    while at < indices.length do
+      if indices(at) > max then max = indices(at)
+      at += 1
+    max
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def intOffer(values: Array[Int]): Option[(Array[Byte], Array[Int])] =
+    longDictionary(widenInts(values)).map { (entries, indices) =>
+      val narrow = new Array[Int](entries.length)
+      var at = 0
+      while at < entries.length do
+        narrow(at) = entries(at).toInt
+        at += 1
+      val out = ByteArrayOutputStream()
+      PlainCodecs.int32(out, narrow)
+      (out.toByteArray, indices)
+    }
+
+  private def longOffer(values: Array[Long]): Option[(Array[Byte], Array[Int])] =
+    longDictionary(values).map { (entries, indices) =>
+      val out = ByteArrayOutputStream()
+      PlainCodecs.int64(out, entries)
+      (out.toByteArray, indices)
+    }
+
+  private def byteArrayOffer(values: Array[Array[Byte]]): Option[(Array[Byte], Array[Int])] =
+    bytesDictionary(values).map { (entries, indices) =>
+      val out = ByteArrayOutputStream()
+      PlainCodecs.byteArray(out, entries)
+      (out.toByteArray, indices)
+    }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def narrowInts(values: Array[Long]): Array[Int] =
+    val narrow = new Array[Int](values.length)
+    var at = 0
+    while at < values.length do
+      narrow(at) = values(at).toInt
+      at += 1
+    narrow
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def widenInts(values: Array[Int]): Array[Long] =
+    val wide = new Array[Long](values.length)
+    var at = 0
+    while at < values.length do
+      wide(at) = values(at).toLong
+      at += 1
+    wide
+
+  /**
+   * First-seen dictionary indices, or nothing when the column is empty or wider than
+   * [[MaxDictionaryEntries]]. Nulls are already absent from `values`.
+   */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  )
+  private def longDictionary(values: Array[Long]): Option[(Array[Long], Array[Int])] =
+    val indexOf = new java.util.LinkedHashMap[java.lang.Long, Integer]()
+    val indices = new Array[Int](values.length)
+    var at = 0
+    var tooWide = false
+    while at < values.length && !tooWide do
+      val key = java.lang.Long.valueOf(values(at))
+      if indexOf.containsKey(key) then indices(at) = indexOf.get(key).intValue
+      else if indexOf.size == MaxDictionaryEntries then tooWide = true
+      else
+        val next = indexOf.size
+        val _ = indexOf.put(key, Integer.valueOf(next))
+        indices(at) = next
+      at += 1
+    if tooWide || indexOf.isEmpty then None
+    else
+      val entries = new Array[Long](indexOf.size)
+      val iterator = indexOf.entrySet.iterator
+      while iterator.hasNext do
+        val entry = iterator.next
+        entries(entry.getValue.intValue) = entry.getKey.longValue
+      Some((entries, indices))
+
+  /** Byte-array keys compare by content. ISO-8859-1 keeps every byte and round-trips. */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  )
+  private def bytesDictionary(
+      values: Array[Array[Byte]],
+  ): Option[(Array[Array[Byte]], Array[Int])] =
+    val indexOf = new java.util.LinkedHashMap[String, Integer]()
+    val indices = new Array[Int](values.length)
+    var at = 0
+    var tooWide = false
+    while at < values.length && !tooWide do
+      val key = new String(values(at), StandardCharsets.ISO_8859_1)
+      if indexOf.containsKey(key) then indices(at) = indexOf.get(key).intValue
+      else if indexOf.size == MaxDictionaryEntries then tooWide = true
+      else
+        val next = indexOf.size
+        val _ = indexOf.put(key, Integer.valueOf(next))
+        indices(at) = next
+      at += 1
+    if tooWide || indexOf.isEmpty then None
+    else
+      val entries = new Array[Array[Byte]](indexOf.size)
+      val iterator = indexOf.entrySet.iterator
+      while iterator.hasNext do
+        val entry = iterator.next
+        entries(entry.getValue.intValue) = entry.getKey.getBytes(StandardCharsets.ISO_8859_1)
+      Some((entries, indices))
 
   private def physicalOf(kind: ColumnKind): Int = kind match
     case ColumnKind.Int32 => ParquetFormat.TypeInt32
