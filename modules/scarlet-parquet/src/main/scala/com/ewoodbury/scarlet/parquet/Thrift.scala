@@ -76,6 +76,14 @@ private[parquet] final class ThriftStruct(out: ByteArrayOutputStream):
 
   def intElement(value: Long): Unit = varInt(Thrift.zigZag(value))
 
+  /** One binary list element: a varint length, then the bytes. */
+  def binaryElement(bytes: Array[Byte]): Unit =
+    varInt(bytes.length.toLong)
+    out.write(bytes)
+
+  /** One boolean list element: a single byte, not a header-only type. */
+  def byteElement(value: Int): Unit = out.write(value & 0xff)
+
   def stringElement(text: String): Unit =
     val bytes = text.getBytes(StandardCharsets.UTF_8)
     varInt(bytes.length.toLong)
@@ -192,6 +200,12 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
     val slice = java.util.Arrays.copyOfRange(bytes, pos, pos + length)
     pos += length
     slice
+
+  /** One raw byte. Boolean list elements are a byte, not a header-only type. */
+  def unsignedByte(): Int =
+    val value = bytes(pos) & 0xff
+    pos += 1
+    value
 
   def text(): String =
     val length = varInt().toInt
