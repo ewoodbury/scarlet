@@ -18,6 +18,7 @@ private[parquet] final class ParquetFileReader(
     val path: java.nio.file.Path,
     val file: RandomAccessFile,
     val meta: ParquetMeta.FileMeta,
+    onDecode: (Int, Int) => Unit = (_, _) => (),
 ):
   private val groupArray: Array[ParquetMeta.RowGroupMeta] = meta.rowGroups.toArray
   private val leafArray: Array[LeafSchema] = meta.leaves.toArray
@@ -46,6 +47,7 @@ private[parquet] final class ParquetFileReader(
         chunk.codec,
         s"row group $groupIndex, column '${leaf.name}'",
       )
+      onDecode(groupIndex, leafIndex)
       readChunk(groupIndex, chunk, leaf, buffer)
     }
 

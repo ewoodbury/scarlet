@@ -52,10 +52,14 @@ private[execution] object TableScanRun:
    * returns or fails. Close failures are suppressed on a body failure.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  def withBound[A, B](plan: Plan[A], takeRows: Option[Int] = None)(body: Plan[A] => B): B =
+  def withBound[A, B](
+      plan: Plan[A],
+      takeRows: Option[Int] = None,
+      neededOutput: Option[Set[Int]] = None,
+  )(body: Plan[A] => B): B =
     val input = InputRows(inMemoryRows(plan))
     input.scoped {
-      val bound: Plan[A] = rewrite(plan, takeRows, input) match
+      val bound: Plan[A] = rewrite(plan, takeRows, input, neededOutput) match
         case same if same eq plan => plan
         case rewritten =>
           // The rewrite replaces a wide scan with a wide column source and leaves every other
@@ -64,11 +68,17 @@ private[execution] object TableScanRun:
       body(bound)
     }
 
-  private def rewrite(plan: Plan[?], takeRows: Option[Int], input: InputRows): Plan[?] = plan match
+  private def rewrite(
+      plan: Plan[?],
+      takeRows: Option[Int],
+      input: InputRows,
+      neededOutput: Option[Set[Int]],
+  ): Plan[?] = plan match
     case scan: Plan.TableScan =>
-      readSource(scan, None, takeRows.map(_.toLong), None, input)
+      val projection = projectionFor(scan.source.schema, neededOutput)
+      readSource(scan, projection, takeRows.map(_.toLong), None, input)
     case op: Plan.RelOp[?] =>
-      val sources = rewriteSources(op.rel, op.sources, takeRows, input)
+      val sources = rewriteSources(op.rel, op.sources, takeRows, input, neededOutput)
       if samePlans(sources, op.sources) then op
       else replaceSources(op, sources)
     case op: Plan.MapOp[?, ?] =>
@@ -95,7 +105,7 @@ private[execution] object TableScanRun:
   private def unary[A](op: Plan[?], source: Plan[A], input: InputRows)(
       wrap: Plan[A] => Plan[?],
   ): Plan[?] =
-    val child = rewrite(source, None, input)
+    val child = rewrite(source, None, input, None)
     // The child keeps its element type: a scan is replaced by a wide column source of wide rows.
     if child eq source then op else wrap(child.asInstanceOf[Plan[A]])
 
@@ -115,19 +125,22 @@ private[execution] object TableScanRun:
       sources: Vector[Plan[?]],
       takeRows: Option[Int],
       input: InputRows,
+      neededOutput: Option[Set[Int]],
   ): Vector[Plan[?]] =
     val single = scanCount(rel) == 1
     val schema = sources.collectFirst { case scan: Plan.TableScan =>
       scan.source.schema
     }
-    val names =
-      if single then schema.flatMap(fields => projectedNames(rel, fields)) else None
+    val needed = sourceNeeds(rel, sources, neededOutput)
     val limit = if single then pushedLimit(rel, takeRows) else None
     val predicate =
       if single then schema.flatMap(fields => pushedPredicate(rel, fields)) else None
-    sources.map {
-      case scan: Plan.TableScan => readSource(scan, names, limit, predicate, input)
-      case other => rewrite(other, None, input)
+    sources.zipWithIndex.map { (source, index) =>
+      source match
+        case scan: Plan.TableScan =>
+          val projection = projectionFor(scan.source.schema, needed.lift(index).flatten)
+          readSource(scan, projection, limit, predicate, input)
+        case other => rewrite(other, None, input, None)
     }
 
   private def readSource(
@@ -151,14 +164,17 @@ private[execution] object TableScanRun:
     case Plan.RelOp(rel, sources) =>
       val single = scanCount(rel) == 1
       val schema = sources.collectFirst { case scan: Plan.TableScan => scan.source.schema }
-      val names = if single then schema.flatMap(fields => projectedNames(rel, fields)) else None
+      val needed = sourceNeeds(rel, sources, None)
       val limit = if single then pushedLimit(rel, None) else None
       val predicate =
         if single then schema.flatMap(fields => pushedPredicate(rel, fields)) else None
-      val scans = sources.collect { case scan: Plan.TableScan => scan }
-      scans.zipWithIndex.map { (_, index) =>
-        if single then ScanPushdown(index, names, predicate, limit)
-        else ScanPushdown(index, None, None, None)
+      val scans = sources.zipWithIndex.collect { case (scan: Plan.TableScan, sourceIndex) =>
+        (scan, sourceIndex)
+      }
+      scans.zipWithIndex.map { case ((scan, sourceIndex), index) =>
+        val projection = projectionFor(scan.source.schema, needed.lift(sourceIndex).flatten)
+        if single then ScanPushdown(index, projection, predicate, limit)
+        else ScanPushdown(index, projection, None, None)
       }
     case Plan.MapOp(source, _) => pushdowns(source)
     case Plan.FilterOp(source, _) => pushdowns(source)
@@ -478,44 +494,161 @@ private[execution] object TableScanRun:
     case _ => false
 
   /**
-   * Columns the single scan must return, in schema order. `None` means every column: the tree
-   * reads them all, or a node this walk does not name sits on the path.
+   * Columns each leaf scan must return, in leaf order. `None` for a leaf means every column: the
+   * tree reads them all, or a node this walk does not name sits on the path. A node that reads no
+   * column (a global `count(*)`) yields an empty set; [[projectionFor]] still asks for one narrow
+   * column because a table scan always yields at least one.
    */
-  private def projectedNames(
+  private def sourceNeeds(
       rel: Rel,
-      schema: Vector[ColumnField],
-  ): Option[Vector[String]] =
-    columnsNeeded(rel, None) match
-      case Some(ordinals) if ordinals.nonEmpty && ordinals.size < schema.size =>
-        Some(
-          schema.zipWithIndex.collect {
-            case (field, ordinal) if ordinals.contains(ordinal) => field.name
-          },
-        )
-      case _ => None
+      sources: Vector[Plan[?]],
+      output: Option[Set[Int]],
+  ): Vector[Option[Set[Int]]] =
+    val leaves = columnsNeededLeaves(rel, output)
+    if leaves.size == sources.size then leaves else Vector.fill(sources.size)(None)
 
-  private def columnsNeeded(rel: Rel, output: Option[Set[Int]]): Option[Set[Int]] = rel match
-    case _: Rel.Scan => output
+  private def columnsNeededLeaves(
+      rel: Rel,
+      output: Option[Set[Int]],
+  ): Vector[Option[Set[Int]]] = rel match
+    case _: Rel.Scan => Vector(output)
+    case _: Rel.ElemScan => Vector(None)
     case Rel.Project(input, spec, None) =>
       val next = output match
-        case None =>
-          Some(spec.flatMap((expr, _) => Expr.columns(expr)).toSet)
+        case None => Some(spec.flatMap((expr, _) => Expr.columns(expr)).toSet)
         case Some(ordinals) =>
+          if ordinals.exists(ordinal => ordinal < 0 || ordinal >= spec.size) then None
+          else
+            Some(
+              ordinals.flatMap { ordinal =>
+                spec.lift(ordinal).toList.flatMap((expr, _) => Expr.columns(expr))
+              },
+            )
+      columnsNeededLeaves(input, next)
+    case Rel.Project(input, _, Some(_)) =>
+      allLeaves(rel)
+    case Rel.Filter(input, column, _) =>
+      columnsNeededLeaves(input, output.map(_ + column))
+    case Rel.FilterOpaque(_, _, _) =>
+      allLeaves(rel)
+    case Rel.Aggregate(input, keys, measures, None) =>
+      val used = (keys ++ measures.map(_.source)).toSet
+      columnsNeededLeaves(input, Some(used))
+    case Rel.Aggregate(_, _, _, Some(_)) =>
+      allLeaves(rel)
+    case Rel.Sort(input, keys, None) =>
+      columnsNeededLeaves(input, output.map(_ ++ keys.map(_.ordinal)))
+    case Rel.Sort(_, _, Some(_)) =>
+      allLeaves(rel)
+    case Rel.Limit(input, _, _) =>
+      columnsNeededLeaves(input, output)
+    case Rel.Distinct(input) =>
+      columnsNeededLeaves(input, output)
+    case Rel.Union(left, right) =>
+      columnsNeededLeaves(left, output) ++ columnsNeededLeaves(right, output)
+    case Rel.Intersect(left, right, _) =>
+      allLeaves(left) ++ allLeaves(right)
+    case Rel.Except(left, right, _) =>
+      allLeaves(left) ++ allLeaves(right)
+    case Rel.Window(input, partitions, keys, calls, _) =>
+      val width = widthOf(input)
+      width match
+        case None => allLeaves(rel)
+        case Some(inputWidth) =>
+          val total = inputWidth + calls.size
+          val needed = output match
+            case None => None
+            case Some(ordinals) if ordinals.exists(ordinal => ordinal < 0 || ordinal >= total) =>
+              None
+            case Some(ordinals) =>
+              val direct = ordinals.filter(_ < inputWidth)
+              val callColumns = calls.flatMap(call => windowColumns(call.fn)).toSet
+              Some(direct ++ callColumns ++ partitions ++ keys.map(_.ordinal))
+          columnsNeededLeaves(input, needed)
+    case join: Rel.Join =>
+      joinColumns(join, output)
+    case _ => allLeaves(rel)
+
+  private def joinColumns(
+      join: Rel.Join,
+      output: Option[Set[Int]],
+  ): Vector[Option[Set[Int]]] =
+    val Rel.Join(left, right, leftKey, rightKey, _, _, place, _) = join
+    if place != JoinPlace.Wide then allLeaves(join)
+    else
+      (widthOf(left), widthOf(right)) match
+        case (Some(leftWidth), Some(rightWidth)) =>
+          output match
+            case None =>
+              columnsNeededLeaves(left, None) ++ columnsNeededLeaves(right, None)
+            case Some(ordinals)
+                if ordinals
+                  .exists(ordinal => ordinal < 0 || ordinal >= leftWidth + rightWidth - 1) =>
+              allLeaves(join)
+            case Some(ordinals) =>
+              val leftNeeded = ordinals.filter(_ < leftWidth) + leftKey.ordinal
+              val rightNeeded = ordinals.flatMap { ordinal =>
+                if ordinal < leftWidth then None
+                else
+                  val slot = ordinal - leftWidth
+                  if slot >= 0 && slot < rightWidth - 1 then
+                    Some(if slot < rightKey.ordinal then slot else slot + 1)
+                  else None
+              } + rightKey.ordinal
+              columnsNeededLeaves(left, Some(leftNeeded)) ++
+                columnsNeededLeaves(right, Some(rightNeeded))
+        case _ => allLeaves(join)
+
+  private def allLeaves(rel: Rel): Vector[Option[Set[Int]]] =
+    Vector.fill(scanCount(rel))(None)
+
+  private def widthOf(rel: Rel): Option[Int] =
+    WideFields.knownRel(rel).map(_.size)
+
+  private def windowColumns(fn: WindowFn): Set[Int] =
+    val column = fn match
+      case WindowFn.Sum(source) => Some(source)
+      case WindowFn.Count(source) => Some(source)
+      case WindowFn.Avg(source) => Some(source)
+      case WindowFn.Lag(source, _, _, _) => Some(source)
+      case WindowFn.Lead(source, _, _, _) => Some(source)
+      case WindowFn.FirstValue(source, _) => Some(source)
+      case WindowFn.LastValue(source, _) => Some(source)
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.CountStar => None
+    column.toSet
+
+  private def projectionFor(
+      schema: Vector[ColumnField],
+      needed: Option[Set[Int]],
+  ): Option[Vector[String]] =
+    needed match
+      case None => None
+      case Some(ordinals) =>
+        if ordinals.exists(ordinal => ordinal < 0 || ordinal >= schema.size) then None
+        else if ordinals.isEmpty then narrowest(schema)
+        else if ordinals.size >= schema.size then None
+        else
           Some(
-            ordinals.flatMap { ordinal =>
-              spec.lift(ordinal).toList.flatMap((expr, _) => Expr.columns(expr))
+            schema.zipWithIndex.collect {
+              case (field, ordinal) if ordinals.contains(ordinal) => field.name
             },
           )
-      columnsNeeded(input, next)
-    case Rel.Filter(input, column, _) =>
-      columnsNeeded(input, output.map(_ + column))
-    case Rel.Limit(input, _, _) =>
-      columnsNeeded(input, output)
-    case Rel.Sort(input, keys, None) =>
-      columnsNeeded(input, output.map(needed => needed ++ keys.map(_.ordinal)))
-    case Rel.Distinct(input) =>
-      columnsNeeded(input, output)
-    case _ => None
+
+  private def narrowest(schema: Vector[ColumnField]): Option[Vector[String]] =
+    schema.headOption.map { first =>
+      val best = schema.drop(1).foldLeft(first) { (found, field) =>
+        if widthRank(field.kind) < widthRank(found.kind) then field else found
+      }
+      Vector(best.name)
+    }
+
+  private def widthRank(kind: ColumnKind): Int = kind match
+    case ColumnKind.Bool => 0
+    case ColumnKind.Int32 | ColumnKind.Date | ColumnKind.Float32 => 1
+    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Float64 |
+        ColumnKind.Decimal(_, _) =>
+      2
+    case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid => 3
 
   private def scanCount(rel: Rel): Int = rel match
     case _: Rel.Scan | _: Rel.ElemScan => 1

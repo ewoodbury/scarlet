@@ -43,6 +43,7 @@ private[io] final class CsvScanner(
   /** Records completed so far. The record being parsed is `line + 1`. */
   private var line = 0
   private var fieldIndex = 0
+  private var collectingStrings = false
 
   def readRecord(): Boolean =
     fieldIndex = 0
@@ -57,9 +58,14 @@ private[io] final class CsvScanner(
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   def readRecordStrings(): Option[Vector[String]] =
     val collected = scala.collection.mutable.ArrayBuffer.empty[String]
-    val found =
-      parseRecord((length, _) => collected += new String(field, 0, length, StandardCharsets.UTF_8))
-    if found then Some(collected.toVector) else None
+    collectingStrings = true
+    try
+      val found =
+        parseRecord((length, _) =>
+          collected += new String(field, 0, length, StandardCharsets.UTF_8),
+        )
+      if found then Some(collected.toVector) else None
+    finally collectingStrings = false
 
   /** The typed record path: one converter per field, in order, with the schema width checked. */
   private def emitField(length: Int, quoted: Boolean): Unit =
@@ -185,7 +191,13 @@ private[io] final class CsvScanner(
         then pos = 3
       true
 
+  /** True when the current field's converter ignores the bytes (an unprojected column). */
+  private def skippingField: Boolean =
+    !collectingStrings && fieldIndex < converters.length &&
+      (converters(fieldIndex) eq SkipConverter)
+
   private def append(b: Int): Unit =
-    if fieldLen == field.length then field = Arrays.copyOf(field, field.length * 2)
-    field(fieldLen) = b.toByte
-    fieldLen += 1
+    if !skippingField then
+      if fieldLen == field.length then field = Arrays.copyOf(field, field.length * 2)
+      field(fieldLen) = b.toByte
+      fieldLen += 1

@@ -385,7 +385,11 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       Seq(Partition(first.toSeq))
 
   def count[A](plan: Plan[A]): Long =
-    runPublic(plan)(query => TableScanRun.withBound(plan)(bound => countBound(bound, query)))
+    runPublic(plan) { query =>
+      TableScanRun.withBound(plan, neededOutput = Some(Set.empty))(bound =>
+        countBound(bound, query),
+      )
+    }
 
   def explain(plan: Plan[?]): String =
     QueryExplain.of(plan, QueryContext.compatibility)
@@ -400,7 +404,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   def countMeasured[A](plan: Plan[A]): Measured[Long] =
     runMeasured(plan)(query =>
       val started = System.nanoTime()
-      val total = TableScanRun.withBound(plan)(bound => countBound(bound, query))
+      val total = TableScanRun.withBound(plan, neededOutput = Some(Set.empty))(bound =>
+        countBound(bound, query),
+      )
       (total, System.nanoTime() - started, None),
     )
 

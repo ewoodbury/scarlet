@@ -1,0 +1,88 @@
+package com.ewoodbury.scarlet.execution
+
+import java.util.concurrent.atomic.AtomicReference
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.Column
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
+
+/**
+ * Pins the projection pushdown across SQL shapes over a wide [[TableSource]]: select subsets,
+ * filters, grouping, joins, ordering, limits, and the narrowest-column count(*) path.
+ */
+class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
+
+  ExecutionModuleSupport.initialize()
+
+  private val schema = Vector(
+    ColumnField("a", ColumnKind.Int32),
+    ColumnField("b", ColumnKind.Utf8),
+    ColumnField("c", ColumnKind.Int32),
+    ColumnField("d", ColumnKind.Int64),
+  )
+
+  "scan projection pushdown" should "name only the columns each SQL shape reads" in {
+    val seen = new AtomicReference[Option[Seq[String]]](None)
+    val source = wideSource(seen)
+    val tables = Map("t" -> source)
+
+    Sql.explain("select b from t where a > 1", tables) should
+      include("projection: a, b")
+    Sql.explain("select b from t order by a", tables) should
+      include("projection: a, b")
+    Sql.explain("select b from t limit 2", tables) should include("projection: b")
+    Sql.explain("select c, count(*) as n from t group by c", tables) should
+      include("projection: c")
+    Sql.explain("select c, sum(a) as total from t group by c", tables) should
+      include("projection: a, c")
+  }
+
+  it should "split join output columns back to each side and keep the keys" in {
+    val left = new AtomicReference[Option[Seq[String]]](None)
+    val right = new AtomicReference[Option[Seq[String]]](None)
+    val explained = Sql.explain(
+      "select x.b, y.c from t as x join u as y on x.a = y.a",
+      Map("t" -> wideSource(left), "u" -> wideSource(right)),
+    )
+    explained should include("projection: a, b")
+    explained should include("projection: a, c")
+  }
+
+  it should "push a narrowest single column for count(*) and its filter column" in {
+    val countSeen = new AtomicReference[Option[Seq[String]]](None)
+    val countSource = wideSource(countSeen)
+    Sql.run("select count(*) from t", Map("t" -> countSource)) match
+      case QueryResult.Value(value, _) => value shouldBe 3L
+      case QueryResult.Rows(_) => fail("expected a scalar count")
+    countSeen.get() shouldBe Some(Seq("a"))
+
+    val filteredSeen = new AtomicReference[Option[Seq[String]]](None)
+    val filteredSource = wideSource(filteredSeen)
+    Sql.run("select count(*) from t where c > 10", Map("t" -> filteredSource)) match
+      case QueryResult.Value(value, _) => value shouldBe 2L
+      case QueryResult.Rows(_) => fail("expected a scalar count")
+    filteredSeen.get() shouldBe Some(Seq("c"))
+  }
+
+  private def wideSource(seen: AtomicReference[Option[Seq[String]]]): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = TestTableSourcePushdown.this.schema
+
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = seen.set(projection)
+        val names = projection.map(_.toVector).getOrElse(schema.map(_.name))
+        val rows = limit match
+          case Some(cap) if cap < 3L => cap.toInt
+          case _ => 3
+        val ids = (1 to rows).toArray
+        val columns = names.map {
+          case "a" => Column.int32("a", ids)
+          case "b" => Column.utf8("b", ids.map(id => s"v$id"))
+          case "c" => Column.int32("c", ids.map(_ * 10))
+          case "d" => Column.int64("d", ids.map(_.toLong * 100L))
+          case other => throw new IllegalArgumentException(s"column $other is not in the table")
+        }
+        ColumnarCursor.of(Vector(Column.batch(columns)))
