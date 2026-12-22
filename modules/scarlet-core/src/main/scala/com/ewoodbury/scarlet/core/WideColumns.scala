@@ -162,67 +162,48 @@ private[scarlet] object WideInput:
         val present = batch.presence(ordinal)
         if present.length != batch.length then None
         else
+          def column[A](values: Array[A])(build: Array[A] => WideInput): Option[WideInput] =
+            if values.length == batch.length then Some(build(values)) else None
+
           field.kind match
             case ColumnKind.Int32 =>
-              val values = batch.ints(ordinal)
-              if values.length == batch.length then Some(nullableInts(field.name, values, present))
-              else None
+              column(batch.ints(ordinal))(values => nullableInts(field.name, values, present))
             case ColumnKind.Int64 =>
-              val values = batch.longs(ordinal)
-              if values.length == batch.length then
-                Some(nullableLongs(field.name, values, present))
-              else None
+              column(batch.longs(ordinal))(values => nullableLongs(field.name, values, present))
             case ColumnKind.Float64 =>
-              val values = batch.doubles(ordinal)
-              if values.length == batch.length then
-                Some(nullableDoubles(field.name, values, present))
-              else None
+              column(batch.doubles(ordinal))(values =>
+                nullableDoubles(field.name, values, present),
+              )
             case ColumnKind.Float32 =>
-              val values = batch.floats(ordinal)
-              if values.length == batch.length then
-                Some(nullableFloats(field.name, values, present))
-              else None
+              column(batch.floats(ordinal))(values => nullableFloats(field.name, values, present))
             case ColumnKind.Bool =>
-              val values = batch.bools(ordinal)
-              if values.length == batch.length then
-                Some(nullableBools(field.name, values, present))
-              else None
+              column(batch.bools(ordinal))(values => nullableBools(field.name, values, present))
             case ColumnKind.Utf8 =>
-              val values = batch.strings(ordinal)
-              if values.length == batch.length then
+              column(batch.strings(ordinal)) { values =>
                 val cleaned = values.zipWithIndex.map { (value, row) =>
                   if present(row) then value else ""
                 }
-                Some(nullableStrings(field.name, cleaned, present))
-              else None
+                nullableStrings(field.name, cleaned, present)
+              }
             case ColumnKind.Decimal(precision, scale) =>
-              val values = batch.longs(ordinal)
-              if values.length == batch.length then
-                Some(nullableDecimals(field.name, precision, scale, values, present))
-              else None
+              column(batch.longs(ordinal)) { values =>
+                nullableDecimals(field.name, precision, scale, values, present)
+              }
             case ColumnKind.Date =>
-              val values = batch.dates(ordinal)
-              if values.length == batch.length then
-                Some(nullableDates(field.name, values, present))
-              else None
+              column(batch.dates(ordinal))(values => nullableDates(field.name, values, present))
             case ColumnKind.Timestamp =>
-              val values = batch.timestamps(ordinal)
-              if values.length == batch.length then
-                Some(nullableTimestamps(field.name, values, present))
-              else None
+              column(batch.timestamps(ordinal))(values =>
+                nullableTimestamps(field.name, values, present),
+              )
             case ColumnKind.Time =>
-              val values = batch.times(ordinal)
-              if values.length == batch.length then
-                Some(nullableTimes(field.name, values, present))
-              else None
+              column(batch.times(ordinal))(values => nullableTimes(field.name, values, present))
             case ColumnKind.Binary =>
-              val values = batch.binaries(ordinal)
-              if values.length == batch.length then
+              column(batch.binaries(ordinal)) { values =>
                 val cleaned = values.zipWithIndex.map { (value, row) =>
                   if present(row) then value else BinaryBytes.empty
                 }
-                Some(nullableBinaries(field.name, cleaned, present))
-              else None
+                nullableBinaries(field.name, cleaned, present)
+              }
             case ColumnKind.Uuid =>
               val msbs = batch.uuidMsbs(ordinal)
               val lssbs = batch.uuidLsbs(ordinal)
@@ -348,16 +329,14 @@ private[scarlet] object WideInput:
   def strings(name: String, values: Array[String]): WideInput =
     nullableStrings(name, values, allPresent(values.length))
 
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def nullableStrings(name: String, values: Array[String], present: Array[Boolean]): WideInput =
     requireLength(name, values.length, present.length)
-    require(values.forall(value => value != null), s"column $name stores null in the value array")
+    requireNoNull(name, values)
     new StringInput(name, values.clone(), present.clone())
 
   def decimals(name: String, precision: Int, scale: Int, values: Array[Long]): WideInput =
     nullableDecimals(name, precision, scale, values, allPresent(values.length))
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def nullableDecimals(
       name: String,
       precision: Int,
@@ -369,12 +348,8 @@ private[scarlet] object WideInput:
     DecimalRules.check(precision, scale)
     val copied = values.clone()
     val bits = present.clone()
-    var row = 0
-    while (row < copied.length) {
-      if (bits(row) && !DecimalRules.fits(copied(row), precision)) then
-        throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
-      row += 1
-    }
+    if !decimalsFit(copied, bits, precision) then
+      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
     new DecimalInput(name, precision, scale, copied, bits)
 
   def floats(name: String, values: Array[Float]): WideInput =
@@ -434,16 +409,13 @@ private[scarlet] object WideInput:
    * Nullable `Binary` column. A clear presence bit is null and stores the empty value. Copies the
    * value array; the elements are immutable. The value array must not contain null.
    */
-  /* A null element in the value array is a caller error; the check names it like the string
-   * contract. */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def nullableBinaries(
       name: String,
       values: Array[BinaryBytes],
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    require(values.forall(value => value != null), s"column $name stores null in the value array")
+    requireNoNull(name, values)
     new BinaryInput(name, values.clone(), present.clone())
 
   /** UUID columns as `(msb, lsb)` pairs. Copies both arrays. */
@@ -577,7 +549,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    requireNoNullStrings(name, values)
+    requireNoNull(name, values)
     new StringInput(name, values, present)
 
   /** Alias for [[ownedNullableStrings]]. */
@@ -654,11 +626,18 @@ private[scarlet] object WideInput:
   ): WideInput =
     ownedNullableDecimals(name, precision, scale, values, present)
 
-  private def requireNoNullStrings(name: String, values: Array[String]): Unit =
+  private def requireNoNull[A <: AnyRef](name: String, values: Array[A]): Unit =
     require(
       values.forall(value => Option(value).isDefined),
       s"column $name stores null in the value array",
     )
+
+  private def decimalsFit(
+      values: Array[Long],
+      present: Array[Boolean],
+      precision: Int,
+  ): Boolean =
+    values.indices.forall(index => !present(index) || DecimalRules.fits(values(index), precision))
 
   private def requireDecimalsFit(
       values: Array[Long],
@@ -666,9 +645,7 @@ private[scarlet] object WideInput:
       precision: Int,
   ): Unit =
     require(
-      values.indices.forall(index =>
-        !present(index) || DecimalRules.fits(values(index), precision),
-      ),
+      decimalsFit(values, present, precision),
       s"decimal value does not fit precision $precision",
     )
 
@@ -802,19 +779,10 @@ private[scarlet] final class WideInt32 private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideInt32(field.copy(name = name), values, present, fullyPresent)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Int](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    var all = true
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      else all = false
-      index += 1
-    }
+    val all = ColumnCopy.gather(values, present, rows, count, out, bits)
     new WideInt32(field, out, bits, all)
 
 private[scarlet] final class WideInt64 private[scarlet] (
@@ -832,17 +800,10 @@ private[scarlet] final class WideInt64 private[scarlet] (
         case _ => Cell.Int64(values(row))
   def renamed(name: String): WideColumn = new WideInt64(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideInt64(field, out, bits)
 
 private[scarlet] final class WideFloat64 private[scarlet] (
@@ -856,17 +817,10 @@ private[scarlet] final class WideFloat64 private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideFloat64(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Double](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideFloat64(field, out, bits)
 
 private[scarlet] final class WideBool private[scarlet] (
@@ -879,17 +833,10 @@ private[scarlet] final class WideBool private[scarlet] (
   def cell(row: Int): Cell = if (present(row)) then Cell.Bool(values(row)) else Cell.Null
   def renamed(name: String): WideColumn = new WideBool(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Boolean](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideBool(field, out, bits)
 
 private[scarlet] final class WideUtf8 private[scarlet] (
@@ -902,17 +849,10 @@ private[scarlet] final class WideUtf8 private[scarlet] (
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn = new WideUtf8(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      out(index) = if (present(row)) then values(row) else ""
-      index += 1
-    }
+    ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
     new WideUtf8(field, out, bits)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
@@ -926,17 +866,10 @@ private[scarlet] final class WideFloat32 private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideFloat32(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Float](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideFloat32(field, out, bits)
 
 /** Days since 1970-01-01. A clear presence bit stores `0` and is null. */
@@ -950,17 +883,10 @@ private[scarlet] final class WideDate private[scarlet] (
   def cell(row: Int): Cell = if (present(row)) then Cell.Date(values(row)) else Cell.Null
   def renamed(name: String): WideColumn = new WideDate(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Int](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideDate(field, out, bits)
 
 /**
@@ -979,17 +905,10 @@ private[scarlet] final class WideTimestamp private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideTimestamp(field.copy(name = name), values, present)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideTimestamp(field, out, bits)
 
 /**
@@ -1006,18 +925,10 @@ private[scarlet] final class WideTime private[scarlet] (
   def cell(row: Int): Cell = if (present(row)) then Cell.Time(values(row)) else Cell.Null
   def renamed(name: String): WideColumn = new WideTime(field.copy(name = name), values, present)
 
-  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then out(index) = values(row)
-      index += 1
-    }
+    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideTime(field, out, bits)
 
 /**
@@ -1035,18 +946,10 @@ private[scarlet] final class WideBinary private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideBinary(field.copy(name = name), values, present)
 
-  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[BinaryBytes](count)
     val bits = new Array[Boolean](count)
-    var index = 0
-    while (index < count) {
-      val row = rows(index)
-      bits(index) = present(row)
-      out(index) = if (present(row)) then values(row) else BinaryBytes.empty
-      index += 1
-    }
+    ColumnCopy.gatherOr(values, present, rows, count, out, bits, BinaryBytes.empty)
     new WideBinary(field, out, bits)
 
 /**
@@ -1065,19 +968,92 @@ private[scarlet] final class WideUuid private[scarlet] (
   def renamed(name: String): WideColumn =
     new WideUuid(field.copy(name = name), msbs, lssbs, present)
 
-  // Row copy fills the owned arrays by index; a while loop avoids an iterator allocation.
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val outMsb = new Array[Long](count)
     val outLsb = new Array[Long](count)
     val bits = new Array[Boolean](count)
+    ColumnCopy.gatherUuid(msbs, lssbs, present, rows, count, outMsb, outLsb, bits)
+    new WideUuid(field, outMsb, outLsb, bits)
+
+/**
+ * One index walk for every [[WideColumn]] row copy.
+ *
+ * An absent primitive slot stays at the array's zero value. String and binary slots are written on
+ * every row, so a null placeholder never remains. The cursor is the loop index.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private object ColumnCopy:
+
+  /** Copies selected rows. Returns whether every selected row is present. */
+  inline def gather[A](
+      values: Array[A],
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      out: Array[A],
+      bits: Array[Boolean],
+  ): Boolean =
+    var index = 0
+    var all = true
+    while (index < count) {
+      val row = rows(index)
+      val bit = present(row)
+      bits(index) = bit
+      if (bit) then out(index) = values(row)
+      else all = false
+      index += 1
+    }
+    all
+
+  /** Same copy when the caller does not store the all-present bit. */
+  inline def gatherValues[A](
+      values: Array[A],
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      out: Array[A],
+      bits: Array[Boolean],
+  ): Unit =
+    val all = gather(values, present, rows, count, out, bits)
+    // WideInt32 stores this bit. Other kinds only need the copied arrays.
+    if !all then ()
+
+  /** Writes `empty` for an absent row. Reference columns use this so the slot is never null. */
+  inline def gatherOr[A](
+      values: Array[A],
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      out: Array[A],
+      bits: Array[Boolean],
+      empty: A,
+  ): Unit =
     var index = 0
     while (index < count) {
       val row = rows(index)
-      bits(index) = present(row)
-      if (present(row)) then
+      val bit = present(row)
+      bits(index) = bit
+      out(index) = if (bit) then values(row) else empty
+      index += 1
+    }
+
+  inline def gatherUuid(
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      outMsb: Array[Long],
+      outLsb: Array[Long],
+      bits: Array[Boolean],
+  ): Unit =
+    var index = 0
+    while (index < count) {
+      val row = rows(index)
+      val bit = present(row)
+      bits(index) = bit
+      if (bit) then
         outMsb(index) = msbs(row)
         outLsb(index) = lssbs(row)
       index += 1
     }
-    new WideUuid(field, outMsb, outLsb, bits)

@@ -256,64 +256,41 @@ private[scarlet] object GroupList:
       decimalSum(index) = total
 
     def minInt(index: Int, value: Int): Unit =
-      if !seen(index) then
-        seen(index) = true
-        intMin(index) = value
-      else if value < intMin(index) then intMin(index) = value
+      keep(index, value < intMin(index))(intMin(index) = value)
 
     def maxInt(index: Int, value: Int): Unit =
-      if !seen(index) then
-        seen(index) = true
-        intMax(index) = value
-      else if value > intMax(index) then intMax(index) = value
+      keep(index, value > intMax(index))(intMax(index) = value)
 
     def minLong(index: Int, value: Long): Unit =
-      if !seen(index) then
-        seen(index) = true
-        longMin(index) = value
-      else if value < longMin(index) then longMin(index) = value
+      keep(index, value < longMin(index))(longMin(index) = value)
 
     def maxLong(index: Int, value: Long): Unit =
-      if !seen(index) then
-        seen(index) = true
-        longMax(index) = value
-      else if value > longMax(index) then longMax(index) = value
+      keep(index, value > longMax(index))(longMax(index) = value)
 
     def minDouble(index: Int, value: Double): Unit =
-      if !seen(index) then
-        seen(index) = true
-        doubleMin(index) = value
-      else if value < doubleMin(index) then doubleMin(index) = value
+      keep(index, value < doubleMin(index))(doubleMin(index) = value)
 
     def maxDouble(index: Int, value: Double): Unit =
-      if !seen(index) then
-        seen(index) = true
-        doubleMax(index) = value
-      else if value > doubleMax(index) then doubleMax(index) = value
+      keep(index, value > doubleMax(index))(doubleMax(index) = value)
 
     def minFloat(index: Int, value: Float): Unit =
-      if !seen(index) then
-        seen(index) = true
-        floatMin(index) = value
-      else if value < floatMin(index) then floatMin(index) = value
+      keep(index, value < floatMin(index))(floatMin(index) = value)
 
     def maxFloat(index: Int, value: Float): Unit =
-      if !seen(index) then
-        seen(index) = true
-        floatMax(index) = value
-      else if value > floatMax(index) then floatMax(index) = value
+      keep(index, value > floatMax(index))(floatMax(index) = value)
 
     def minText(index: Int, value: String): Unit =
-      if !seen(index) then
-        seen(index) = true
-        textMin(index) = value
-      else if TextRule.compare(value, textMin(index)) < 0 then textMin(index) = value
+      keep(index, TextRule.compare(value, textMin(index)) < 0)(textMin(index) = value)
 
     def maxText(index: Int, value: String): Unit =
+      keep(index, TextRule.compare(value, textMax(index)) > 0)(textMax(index) = value)
+
+    /** First value is stored. A later value replaces it only when `replace` is true. */
+    private inline def keep(index: Int, replace: => Boolean)(write: => Unit): Unit =
       if !seen(index) then
         seen(index) = true
-        textMax(index) = value
-      else if TextRule.compare(value, textMax(index)) > 0 then textMax(index) = value
+        write
+      else if replace then write
 
     def noteDistinct(index: Int, cell: Cell): Unit =
       val _ = distinct(index).add(cell)

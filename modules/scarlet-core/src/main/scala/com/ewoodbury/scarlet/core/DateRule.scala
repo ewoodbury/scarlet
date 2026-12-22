@@ -56,34 +56,22 @@ private[scarlet] object DateRule:
       yield seconds * MicrosPerSecond + fraction
 
   /** Calendar year of a day count. A negative day is a date before 1970. */
-  def yearOfDay(day: Int): Int =
-    civilFromDays(day.toLong) match
-      case (year, _, _) => year
+  def yearOfDay(day: Int): Int = yearNumber(day.toLong)
 
   /** Calendar month of a day count, from 1 to 12. */
-  def monthOfDay(day: Int): Int =
-    civilFromDays(day.toLong) match
-      case (_, month, _) => month
+  def monthOfDay(day: Int): Int = monthNumber(day.toLong)
 
   /** Day of the month for a day count, from 1 to 31. */
-  def dayOfMonth(day: Int): Int =
-    civilFromDays(day.toLong) match
-      case (_, _, dateDay) => dateDay
+  def dayOfMonth(day: Int): Int = dateNumber(day.toLong)
 
   /** Calendar year of an epoch second. A negative epoch is a time before 1970. */
-  def yearOfEpoch(epoch: Long): Int =
-    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
-      case (year, _, _) => year
+  def yearOfEpoch(epoch: Long): Int = yearNumber(epochDay(epoch))
 
   /** Calendar month of an epoch second, from 1 to 12. */
-  def monthOfEpoch(epoch: Long): Int =
-    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
-      case (_, month, _) => month
+  def monthOfEpoch(epoch: Long): Int = monthNumber(epochDay(epoch))
 
   /** Day of the month for an epoch second, from 1 to 31. */
-  def dayOfEpoch(epoch: Long): Int =
-    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
-      case (_, _, dateDay) => dateDay
+  def dayOfEpoch(epoch: Long): Int = dateNumber(epochDay(epoch))
 
   /** Hour of a day count. A date is midnight, so the hour is 0. */
   def hourOfDay(_day: Int): Int = 0
@@ -108,40 +96,35 @@ private[scarlet] object DateRule:
     dowOfCivilDay(day.toLong)
 
   /** Day of week of an epoch second, Sunday is 0 and Saturday is 6. */
-  def dowOfEpoch(epoch: Long): Int =
-    dowOfCivilDay(floorDiv(epoch, SecondsPerDay))
+  def dowOfEpoch(epoch: Long): Int = dowOfCivilDay(epochDay(epoch))
 
   /** Day of year of a day count, from 1 to 366. */
   def doyOfDay(day: Int): Int =
     doyOfCivilDay(day.toLong)
 
   /** Day of year of an epoch second, from 1 to 366. */
-  def doyOfEpoch(epoch: Long): Int =
-    doyOfCivilDay(floorDiv(epoch, SecondsPerDay))
+  def doyOfEpoch(epoch: Long): Int = doyOfCivilDay(epochDay(epoch))
 
   /** Calendar quarter of a day count, from 1 to 4. */
   def quarterOfDay(day: Int): Int =
     quarterOfCivilDay(day.toLong)
 
   /** Calendar quarter of an epoch second, from 1 to 4. */
-  def quarterOfEpoch(epoch: Long): Int =
-    quarterOfCivilDay(floorDiv(epoch, SecondsPerDay))
+  def quarterOfEpoch(epoch: Long): Int = quarterOfCivilDay(epochDay(epoch))
 
   /** ISO 8601 week of a day count, from 1 to 53. */
   def weekOfDay(day: Int): Int =
     weekOfCivilDay(day.toLong)
 
   /** ISO 8601 week of an epoch second, from 1 to 53. */
-  def weekOfEpoch(epoch: Long): Int =
-    weekOfCivilDay(floorDiv(epoch, SecondsPerDay))
+  def weekOfEpoch(epoch: Long): Int = weekOfCivilDay(epochDay(epoch))
 
   /** ISO day of week of a day count: Monday is 1 and Sunday is 7. */
   def isodowOfDay(day: Int): Int =
     isoDowOf(day.toLong)
 
   /** ISO day of week of an epoch second: Monday is 1 and Sunday is 7. */
-  def isodowOfEpoch(epoch: Long): Int =
-    isoDowOf(floorDiv(epoch, SecondsPerDay))
+  def isodowOfEpoch(epoch: Long): Int = isoDowOf(epochDay(epoch))
 
   /**
    * ISO 8601 year of a day count. A day near 1 January can belong to the previous or next ISO
@@ -151,8 +134,7 @@ private[scarlet] object DateRule:
     isoyearOfCivilDay(day.toLong)
 
   /** ISO 8601 year of an epoch second. */
-  def isoyearOfEpoch(epoch: Long): Int =
-    isoyearOfCivilDay(floorDiv(epoch, SecondsPerDay))
+  def isoyearOfEpoch(epoch: Long): Int = isoyearOfCivilDay(epochDay(epoch))
 
   /** `day` minus `count` days. A negative count adds days. */
   def minusDays(day: Int, count: Int): Int =
@@ -174,12 +156,10 @@ private[scarlet] object DateRule:
    * text form.
    */
   def dayText(days: Int): Option[String] =
-    val year = yearOfDay(days)
-    if !writableYear(year) then None
-    else
-      Some(
-        s"${padded(year, 4)}-${padded(monthOfDay(days), 2)}-${padded(dayOfMonth(days), 2)}",
-      )
+    civilFromDays(days.toLong) match
+      case (year, month, day) if writableYear(year) =>
+        Some(s"${padded(year, 4)}-${padded(month, 2)}-${padded(day, 2)}")
+      case _ => None
 
   /** True when `micros` is a valid time of day, 00:00:00 through 23:59:59.999999. */
   def validTime(micros: Long): Boolean = micros >= 0L && micros < MicrosPerDay
@@ -200,15 +180,8 @@ private[scarlet] object DateRule:
     val base = if dot < 0 then text else text.substring(0, dot)
     if base.length != 8 then None
     else
-      (
-        digitPair(base, 0),
-        isChar(base, 2, ':'),
-        digitPair(base, 3),
-        isChar(base, 5, ':'),
-        digitPair(base, 6),
-      ) match
-        case (Some(hour), true, Some(minute), true, Some(second))
-            if validClock(hour, minute, second) =>
+      clockAt(base, 0) match
+        case Some((hour, minute, second)) =>
           val fraction =
             if dot < 0 then Some(0L)
             else if text.indexOf('.', dot + 1) >= 0 then None
@@ -216,7 +189,7 @@ private[scarlet] object DateRule:
           fraction.map { micros =>
             (hour.toLong * 3600L + minute.toLong * 60L + second.toLong) * MicrosPerSecond + micros
           }
-        case _ => None
+        case None => None
 
   /**
    * The `HH:MM:SS[.ffffff]` text of a time of day. The fraction appears only when it is non-zero,
@@ -226,11 +199,7 @@ private[scarlet] object DateRule:
     if !validTime(micros) then None
     else
       val seconds = micros / MicrosPerSecond
-      val fraction = micros % MicrosPerSecond
-      val clock =
-        s"${padded((seconds / 3600L).toInt, 2)}:${padded(((seconds % 3600L) / 60L).toInt, 2)}:${padded((seconds % 60L).toInt, 2)}"
-      if fraction == 0L then Some(clock)
-      else Some(s"$clock.${padded(fraction.toInt, 6)}")
+      Some(withFraction(clockText(seconds), micros % MicrosPerSecond))
 
   /**
    * The `YYYY-MM-DDTHH:MM:SS[.ffffff]` text of a microsecond count. The fraction appears only when
@@ -242,14 +211,9 @@ private[scarlet] object DateRule:
     val year = yearOfEpoch(seconds)
     if !writableYear(year) then None
     else
-      val fraction = floorMod(micros, MicrosPerSecond)
       val date =
         s"${padded(year, 4)}-${padded(monthOfEpoch(seconds), 2)}-${padded(dayOfEpoch(seconds), 2)}"
-      val minute = (floorMod(seconds, 3600L) / 60L).toInt
-      val clock =
-        s"${padded(hourOfEpoch(seconds), 2)}:${padded(minute, 2)}:${padded(secondOfEpoch(seconds), 2)}"
-      if fraction == 0L then Some(date + "T" + clock)
-      else Some(s"${date}T${clock}.${padded(fraction.toInt, 6)}")
+      Some(withFraction(date + "T" + clockText(seconds), floorMod(micros, MicrosPerSecond)))
 
   /** The day count of a microsecond count, flooring toward the day before the epoch. */
   def floorDay(micros: Long): Int =
@@ -309,17 +273,32 @@ private[scarlet] object DateRule:
     isChar(text, DateLength, ' ') || isChar(text, DateLength, 'T')
 
   private def readClock(text: String): Option[(String, Int, Int, Int)] =
+    clockAt(text, 11).map { (hour, minute, second) =>
+      (text.substring(0, DateLength), hour, minute, second)
+    }
+
+  /** `HH:MM:SS` at `at`, or none when the clock is missing or out of range. */
+  private def clockAt(text: String, at: Int): Option[(Int, Int, Int)] =
     (
-      digitPair(text, 11),
-      isChar(text, 13, ':'),
-      digitPair(text, 14),
-      isChar(text, 16, ':'),
-      digitPair(text, 17),
+      digitPair(text, at),
+      isChar(text, at + 2, ':'),
+      digitPair(text, at + 3),
+      isChar(text, at + 5, ':'),
+      digitPair(text, at + 6),
     ) match
       case (Some(hour), true, Some(minute), true, Some(second))
           if validClock(hour, minute, second) =>
-        Some((text.substring(0, DateLength), hour, minute, second))
+        Some((hour, minute, second))
       case _ => None
+
+  /** `HH:MM:SS` of an epoch second. A negative second floors onto the previous day. */
+  private def clockText(seconds: Long): String =
+    val minute = (floorMod(seconds, 3600L) / 60L).toInt
+    s"${padded(hourOfEpoch(seconds), 2)}:${padded(minute, 2)}:${padded(secondOfEpoch(seconds), 2)}"
+
+  /** Appends a six-digit fraction only when it is non-zero. */
+  private def withFraction(text: String, fraction: Long): String =
+    if fraction == 0L then text else s"$text.${padded(fraction.toInt, 6)}"
 
   private def validClock(hour: Int, minute: Int, second: Int): Boolean =
     hour <= 23 && minute <= 59 && second <= 59
@@ -414,6 +393,21 @@ private[scarlet] object DateRule:
   private def isoDowOf(dayCount: Long): Int =
     val sundayZero = dowOfCivilDay(dayCount)
     if sundayZero == 0 then 7 else sundayZero
+
+  /** Day count of an epoch second, flooring toward the day before the epoch. */
+  private def epochDay(epoch: Long): Long = floorDiv(epoch, SecondsPerDay)
+
+  private def yearNumber(dayCount: Long): Int =
+    civilFromDays(dayCount) match
+      case (year, _, _) => year
+
+  private def monthNumber(dayCount: Long): Int =
+    civilFromDays(dayCount) match
+      case (_, month, _) => month
+
+  private def dateNumber(dayCount: Long): Int =
+    civilFromDays(dayCount) match
+      case (_, _, dateDay) => dateDay
 
   private def floorDiv(value: Long, divisor: Long): Long =
     val quotient = value / divisor
