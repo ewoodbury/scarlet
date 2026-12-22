@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnarBatch, ColumnarCursor, ScarletFailure}
 
 /**
  * A closeable cursor over a result's columnar batches. [[hasNext]] and [[next]] behave like an
@@ -58,48 +58,7 @@ final class Batch private[javaapi] (private val batch: ColumnarBatch):
 
   /** The row at `index`. Throws `IllegalArgumentException` when out of range. */
   def row(index: Int): Row =
-    Batch.Access.rowOf(batch, index)
-
-object Batch:
-
-  /** Builds a Java [[Row]] from one columnar batch. Does not read `Batch`'s private field. */
-  private[javaapi] object Access:
-    def rowOf(batch: ColumnarBatch, index: Int): Row =
-      if index < 0 || index >= batch.rowCount then
-        throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
-      new Row(
-        CoreRow(
-          batch.fields,
-          Vector.tabulate(batch.columnCount)(ordinal => cellAt(batch, ordinal, index)),
-        ),
-      )
-
-    private def cellAt(batch: ColumnarBatch, ordinal: Int, index: Int): Cell =
-      val present = batch.presence(ordinal)
-      if index >= present.length || !present(index) then Cell.Null
-      else
-        batch.fields.lift(ordinal) match
-          case None =>
-            throw new IllegalArgumentException(
-              s"column $ordinal outside width ${batch.columnCount}",
-            )
-          case Some(field) =>
-            field.kind match
-              case ColumnKind.Int32 => Cell.Int32(batch.ints(ordinal)(index))
-              case ColumnKind.Int64 => Cell.Int64(batch.longs(ordinal)(index))
-              case ColumnKind.Float64 => Cell.Float64(batch.doubles(ordinal)(index))
-              case ColumnKind.Float32 => Cell.Float32(batch.floats(ordinal)(index))
-              case ColumnKind.Bool => Cell.Bool(batch.bools(ordinal)(index))
-              case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(index))
-              case ColumnKind.Decimal(precision, scale) =>
-                Cell.Decimal(precision, scale, batch.longs(ordinal)(index))
-              case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(index))
-              case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(index))
-              case ColumnKind.Time => Cell.Time(batch.times(ordinal)(index))
-              case ColumnKind.Binary =>
-                Cell.Binary(BinaryBytes(batch.binaries(ordinal)(index).toArray))
-              case ColumnKind.Uuid =>
-                Cell.Uuid(batch.uuidMsbs(ordinal)(index), batch.uuidLsbs(ordinal)(index))
+    Row.fromBatch(batch, index)
 
 /**
  * A read-only view of one batch column: its name, kind, presence array, and typed value array.

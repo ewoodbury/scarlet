@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{Cell, Row as CoreRow}
+import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind, ColumnarBatch, Row as CoreRow}
 
 /**
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
@@ -8,12 +8,17 @@ import com.ewoodbury.scarlet.core.{Cell, Row as CoreRow}
  * microseconds since 1970-01-01T00:00:00, Time microseconds since midnight, and Decimal unscaled),
  * `Double` (Float64), `Float` (Float32), `Boolean` (Bool), `String` (Utf8), `byte[]` (Binary),
  * `java.util.UUID` (Uuid), and `null` for a null cell.
+ *
+ * A row built from a columnar batch reads straight from the batch's primitive arrays and presence
+ * bitmaps, so it allocates no `Cell` or row vector until a typed getter asks for one cell.
  */
-final class Row private[javaapi] (row: CoreRow):
+final class Row private[javaapi] (private val backing: Row.Backing):
 
   /** The number of columns in this row. */
   def columnCount(): Int =
-    row.cells.length
+    backing match
+      case Row.FromCore(row) => row.cells.length
+      case Row.FromBatch(batch, _) => batch.columnCount
 
   /**
    * The cells in column order, boxed as described in the class comment. A decimal value is its
@@ -22,12 +27,16 @@ final class Row private[javaapi] (row: CoreRow):
   // The Null suppression is the boundary itself: a null cell is Java null in an Object[].
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def values(): Array[Object] =
-    val cells = row.cells
-    val out = new Array[Object](cells.length)
-    cells.iterator.zipWithIndex.foreach { (cell, index) =>
-      out(index) = box(cell)
-    }
-    out
+    backing match
+      case Row.FromCore(row) =>
+        val cells = row.cells
+        val out = new Array[Object](cells.length)
+        cells.iterator.zipWithIndex.foreach { (cell, index) =>
+          out(index) = box(cell)
+        }
+        out
+      case Row.FromBatch(batch, index) =>
+        Row.valuesOf(batch, index)
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def box(cell: Cell): Object =
@@ -118,9 +127,17 @@ final class Row private[javaapi] (row: CoreRow):
     case _ => refuse(ordinal, "binary")
 
   private def at(ordinal: Int): Cell =
-    row.cells.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.length}")
-    }
+    backing match
+      case Row.FromCore(row) =>
+        row.cells.lift(ordinal).getOrElse {
+          throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.length}")
+        }
+      case Row.FromBatch(batch, index) =>
+        if ordinal < 0 || ordinal >= batch.columnCount then
+          throw new IllegalArgumentException(
+            s"column $ordinal outside width ${batch.columnCount}",
+          )
+        Row.cellAt(batch, ordinal, index)
 
   private def refuse(ordinal: Int, expected: String): Nothing =
     throw new IllegalArgumentException(s"column $ordinal is not a $expected")
@@ -136,3 +153,91 @@ final class Row private[javaapi] (row: CoreRow):
     catch
       case _: java.time.DateTimeException | _: ArithmeticException =>
         throw new IllegalArgumentException(s"column $ordinal does not fit an Instant")
+
+object Row:
+
+  /** Where a [[Row]] reads its cells from: a materialized core row, or one batch row. */
+  private[javaapi] sealed trait Backing
+
+  private[javaapi] final case class FromCore(row: CoreRow) extends Backing
+
+  private[javaapi] final case class FromBatch(batch: ColumnarBatch, index: Int) extends Backing
+
+  /** A row over an already-materialized core row. */
+  private[javaapi] def fromCore(row: CoreRow): Row =
+    new Row(FromCore(row))
+
+  /**
+   * A row over one row of a columnar batch. Throws `IllegalArgumentException` when out of range.
+   */
+  private[javaapi] def fromBatch(batch: ColumnarBatch, index: Int): Row =
+    if index < 0 || index >= batch.rowCount then
+      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+    new Row(FromBatch(batch, index))
+
+  /**
+   * The boxed values of one batch row, read directly from the primitive arrays and presence
+   * bitmaps. Throws `IllegalArgumentException` when `index` is out of range.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  private[javaapi] def valuesOf(batch: ColumnarBatch, index: Int): Array[Object] =
+    if index < 0 || index >= batch.rowCount then
+      throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")
+    val out = new Array[Object](batch.columnCount)
+    val fieldArray = batch.fields.toArray
+    var ordinal = 0
+    while ordinal < batch.columnCount do
+      val present = batch.presence(ordinal)
+      if index < present.length && present(index) then
+        fieldArray(ordinal).kind match
+          case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(batch.ints(ordinal)(index))
+          case ColumnKind.Int64 =>
+            out(ordinal) = java.lang.Long.valueOf(batch.longs(ordinal)(index))
+          case ColumnKind.Float64 =>
+            out(ordinal) = java.lang.Double.valueOf(batch.doubles(ordinal)(index))
+          case ColumnKind.Float32 =>
+            out(ordinal) = java.lang.Float.valueOf(batch.floats(ordinal)(index))
+          case ColumnKind.Bool =>
+            out(ordinal) = java.lang.Boolean.valueOf(batch.bools(ordinal)(index))
+          case ColumnKind.Utf8 => out(ordinal) = batch.strings(ordinal)(index)
+          case ColumnKind.Decimal(_, _) =>
+            out(ordinal) = java.lang.Long.valueOf(batch.longs(ordinal)(index))
+          case ColumnKind.Date => out(ordinal) = Integer.valueOf(batch.dates(ordinal)(index))
+          case ColumnKind.Timestamp =>
+            out(ordinal) = java.lang.Long.valueOf(batch.timestamps(ordinal)(index))
+          case ColumnKind.Time =>
+            out(ordinal) = java.lang.Long.valueOf(batch.times(ordinal)(index))
+          case ColumnKind.Binary => out(ordinal) = batch.binaries(ordinal)(index).toArray
+          case ColumnKind.Uuid =>
+            out(ordinal) =
+              new java.util.UUID(batch.uuidMsbs(ordinal)(index), batch.uuidLsbs(ordinal)(index))
+      ordinal += 1
+    out
+
+  /** One cell of a batch row, as a `Cell`. A clear presence bit is `Cell.Null`. */
+  private[javaapi] def cellAt(batch: ColumnarBatch, ordinal: Int, index: Int): Cell =
+    val present = batch.presence(ordinal)
+    if index >= present.length || !present(index) then Cell.Null
+    else
+      batch.fields.lift(ordinal) match
+        case None =>
+          throw new IllegalArgumentException(
+            s"column $ordinal outside width ${batch.columnCount}",
+          )
+        case Some(field) =>
+          field.kind match
+            case ColumnKind.Int32 => Cell.Int32(batch.ints(ordinal)(index))
+            case ColumnKind.Int64 => Cell.Int64(batch.longs(ordinal)(index))
+            case ColumnKind.Float64 => Cell.Float64(batch.doubles(ordinal)(index))
+            case ColumnKind.Float32 => Cell.Float32(batch.floats(ordinal)(index))
+            case ColumnKind.Bool => Cell.Bool(batch.bools(ordinal)(index))
+            case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(index))
+            case ColumnKind.Decimal(precision, scale) =>
+              Cell.Decimal(precision, scale, batch.longs(ordinal)(index))
+            case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(index))
+            case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(index))
+            case ColumnKind.Time => Cell.Time(batch.times(ordinal)(index))
+            case ColumnKind.Binary =>
+              Cell.Binary(BinaryBytes(batch.binaries(ordinal)(index).toArray))
+            case ColumnKind.Uuid =>
+              Cell.Uuid(batch.uuidMsbs(ordinal)(index), batch.uuidLsbs(ordinal)(index))

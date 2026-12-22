@@ -4,7 +4,7 @@ import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.{ColumnarBatch, ColumnarCursor}
 import com.ewoodbury.scarlet.io.Jdbc as ScalaJdbc
-import com.ewoodbury.scarlet.javaapi.{Batch, Columns, TableSource}
+import com.ewoodbury.scarlet.javaapi.{Columns, Row, TableSource}
 
 /**
  * JDBC for Java hosts: a [[com.ewoodbury.scarlet.javaapi.TableSource]] over an open
@@ -57,9 +57,9 @@ private final class RowIterator(cursor: ColumnarCursor)
     val current = batch.getOrElse(
       throw new NoSuchElementException("the result set iterator is exhausted"),
     )
-    val row = Batch.Access.rowOf(current, index)
+    val values = Row.valuesOf(current, index)
     index += 1
-    row.values()
+    values
 
   def close(): Unit =
     if !closed then

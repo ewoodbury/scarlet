@@ -44,7 +44,7 @@ final class QueryResult private[javaapi] (
     result match
       case ScalaResult.Rows(rows) =>
         val collected = engine.fold(rows.collect())(bound => bound.collect(rows))
-        collected.toArray.map(row => new Row(row))
+        collected.toArray.map(row => Row.fromCore(row))
       case ScalaResult.Value(_, _) =>
         throw new IllegalStateException("this result is a scalar; rows() needs a row result")
 
