@@ -480,9 +480,11 @@ private[execution] object TableScanRun:
             throw ScarletFailure.user(
               s"column ${field.name} is ${found.kind}, expected ${field.kind}",
             )
-          WideInput.ofCells(field, cellsOf(batch, ordinal))
+          WideInput
+            .fromBatch(field, batch, ordinal)
+            .getOrElse(WideInput.ofCells(field, cellsOf(batch, ordinal)))
         case None =>
-          WideInput.ofCells(field, Vector.fill(batch.length)(Cell.Null))
+          WideInput.allNull(field, batch.length)
     }
     WideColumns(inputs)
 
