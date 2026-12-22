@@ -24,6 +24,24 @@ enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32, Date, Timestamp, Time, Binary, Uuid
   case Decimal(precision: Int, scale: Int)
 
+  /**
+   * Kind name for mismatch text. A decimal's precision and scale sit behind a comma and a space,
+   * so a file and a schema name the same kind the same way.
+   */
+  private[scarlet] def label: String = this match
+    case Int32 => "Int32"
+    case Int64 => "Int64"
+    case Float64 => "Float64"
+    case Float32 => "Float32"
+    case Bool => "Bool"
+    case Utf8 => "Utf8"
+    case Date => "Date"
+    case Timestamp => "Timestamp"
+    case Time => "Time"
+    case Binary => "Binary"
+    case Uuid => "Uuid"
+    case Decimal(precision, scale) => s"Decimal($precision, $scale)"
+
 final case class ColumnField(name: String, kind: ColumnKind):
   require(name.nonEmpty, "column name must not be empty")
   kind match

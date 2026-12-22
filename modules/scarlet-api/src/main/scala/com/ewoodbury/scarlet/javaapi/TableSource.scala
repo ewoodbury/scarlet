@@ -193,39 +193,30 @@ private[javaapi] object TableSources:
     else
       field.kind match
         case ColumnKind.Int32 =>
-          value match
-            case number: Integer => Cell.Int32(number.intValue())
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[Integer])(number => Cell.Int32(number.intValue()))
         case ColumnKind.Int64 =>
-          value match
-            case number: java.lang.Long => Cell.Int64(number.longValue())
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[java.lang.Long])(number => Cell.Int64(number.longValue()))
         case ColumnKind.Float64 =>
-          value match
-            case number: java.lang.Double => Cell.Float64(number.doubleValue())
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[java.lang.Double])(number =>
+            Cell.Float64(number.doubleValue()),
+          )
         case ColumnKind.Float32 =>
-          value match
-            case number: java.lang.Float => Cell.Float32(number.floatValue())
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[java.lang.Float])(number =>
+            Cell.Float32(number.floatValue()),
+          )
         case ColumnKind.Bool =>
-          value match
-            case flag: java.lang.Boolean => Cell.Bool(flag.booleanValue())
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[java.lang.Boolean])(flag => Cell.Bool(flag.booleanValue()))
         case ColumnKind.Utf8 =>
-          value match
-            case text: String => Cell.Utf8(text)
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[String])(Cell.Utf8(_))
         case ColumnKind.Decimal(precision, scale) => decimal(field, precision, scale, value)
         case ColumnKind.Date => date(field, value)
         case ColumnKind.Timestamp => timestamp(field, value)
         case ColumnKind.Time => time(field, value)
         case ColumnKind.Binary => binary(field, value)
         case ColumnKind.Uuid =>
-          value match
-            case id: java.util.UUID =>
-              Cell.Uuid(id.getMostSignificantBits, id.getLeastSignificantBits)
-            case _ => refuse(field, value)
+          boxed(field, value, classOf[java.util.UUID])(id =>
+            Cell.Uuid(id.getMostSignificantBits, id.getLeastSignificantBits),
+          )
 
   private def decimal(field: ColumnField, precision: Int, scale: Int, value: Object): Cell =
     value match
@@ -284,6 +275,9 @@ private[javaapi] object TableSources:
     if value.getClass == classOf[Array[Byte]] then
       Cell.Binary(BinaryBytes(value.asInstanceOf[Array[Byte]]))
     else refuse(field, value)
+
+  private def boxed[A](field: ColumnField, value: Object, cls: Class[A])(wrap: A => Cell): Cell =
+    if cls.isInstance(value) then wrap(cls.cast(value)) else refuse(field, value)
 
   private def refuse(field: ColumnField, value: Object): Nothing =
     throw new IllegalArgumentException(
