@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import Executor.Columns
@@ -134,8 +134,12 @@ private[execution] object RunJoin:
       val (probe, build) = side match
         case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
         case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+      val filteredProbe =
+        if plainSource(leftOp) && plainSource(rightOp) then
+          filterTyped(probe, build, ColumnKind.Int32)
+        else probe
       val joined = ColumnPipeline.broadcastJoin(
-        probe,
+        filteredProbe,
         build,
         PhysicalPlanner.parallelism,
         PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
@@ -164,10 +168,14 @@ private[execution] object RunJoin:
     how match
       case JoinNode.How.Hash =>
         // A clear validity bit is a null value, not an absence bit. The matched row is kept.
+        val filteredRight =
+          if plainSource(leftOp) && plainSource(rightOp) then
+            filterTyped(rightBatches, leftBatches, ColumnKind.Int64)
+          else rightBatches
         Columns.LongTriples(
           ColumnPipeline.longInnerJoin(
             leftBatches,
-            rightBatches,
+            filteredRight,
             PhysicalPlanner.shuffleWidth,
             PhysicalPlanner.parallelism,
             PhysicalPlanner.batchSize,
@@ -192,8 +200,12 @@ private[execution] object RunJoin:
         val (probe, build) = side match
           case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
           case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+        val filteredProbe =
+          if plainSource(leftOp) && plainSource(rightOp) then
+            filterTyped(probe, build, ColumnKind.Int64)
+          else probe
         val joined =
-          if probe.isEmpty then Vector.empty[ColumnBatch]
+          if filteredProbe.isEmpty then Vector.empty[ColumnBatch]
           else
             val rows = build.iterator.map(_.length.toLong).sum
             if rows > 0L then
@@ -208,7 +220,7 @@ private[execution] object RunJoin:
                 )
             val buildBatch = ColumnBatches.concat(build)
             val table = HashJoin.JoinSide(buildBatch, key = 0, value = 1)
-            probe.map { batch =>
+            filteredProbe.map { batch =>
               LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
             }
         // innerInt64 writes (key, build, probe). Building the right child publishes
@@ -251,7 +263,12 @@ private[execution] object RunJoin:
       Columns.StringTriples(
         (leftSelected, rightSelected) match
           case (None, None) =>
-            StringHashJoin.inner(dense(leftOp), dense(rightOp), width, workers)
+            val build = dense(leftOp)
+            val probe =
+              if plainSource(leftOp) && plainSource(rightOp) then
+                filterTyped(dense(rightOp), build, ColumnKind.Utf8)
+              else dense(rightOp)
+            StringHashJoin.inner(build, probe, width, workers)
           case _ =>
             StringHashJoin.inner(
               side(leftOp, leftSelected),
@@ -291,8 +308,12 @@ private[execution] object RunJoin:
       val (probe, build) = side match
         case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
         case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+      val filteredProbe =
+        if plainSource(leftOp) && plainSource(rightOp) then
+          filterTyped(probe, build, ColumnKind.Utf8)
+        else probe
       val joined =
-        if probe.isEmpty then Vector.empty[ColumnBatch]
+        if filteredProbe.isEmpty then Vector.empty[ColumnBatch]
         else
           val buildBatch = ColumnBatches.concat(build)
           val rows = buildBatch.length
@@ -308,7 +329,7 @@ private[execution] object RunJoin:
                 s"broadcast build table retains about $estimate bytes for $rows rows, " +
                   s"above the budget of $budget bytes",
               )
-          probe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
+          filteredProbe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
       // joinBucket writes (key, build value, probe value). Building the right child publishes
       // (key, right, left), so the value columns are swapped back to (key, left, right).
       val ordered = side match
@@ -352,9 +373,13 @@ private[execution] object RunJoin:
     val batchSize = PhysicalPlanner.batchSize
     val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
     val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
-    if (build.slice && probe.slice) then
-      ColumnPipeline.innerJoin(build.batches, probe.batches, width, workers, batchSize)
-    else ColumnPipeline.innerJoin(build.input, probe.input, width, workers)
+    val filtered =
+      if plainSource(leftOp) && plainSource(rightOp) then
+        filterArmedProbe(probe, build.batches, ColumnKind.Int32)
+      else probe
+    if (build.slice && filtered.slice) then
+      ColumnPipeline.innerJoin(build.batches, filtered.batches, width, workers, batchSize)
+    else ColumnPipeline.innerJoin(build.input, filtered.input, width, workers)
 
   /**
    * Rows [[inner]] would publish. The match columns are not written.
@@ -564,6 +589,39 @@ private[execution] object RunJoin:
               ),
             )
             Armed(JoinInput.Dense(batches), batches, true)
+
+  /** Only a direct scan is filtered; a filtered or mapped side keeps its exact batch metrics. */
+  private def plainSource(op: PhysicalOp): Boolean = op match
+    case PhysicalOp.Scan(_, _) => true
+    case _ => false
+
+  /** Applies a runtime filter built from `build` to dense probe batches of `kind`. */
+  private def filterTyped(
+      probe: Vector[ColumnBatch],
+      build: Vector[ColumnBatch],
+      kind: ColumnKind,
+  ): Vector[ColumnBatch] =
+    if probe.isEmpty || build.isEmpty then probe
+    else
+      RuntimeFilter.build(build, 0, kind) match
+        case Some(found) => probe.map(batch => found.filterBatch(batch, 0))
+        case None => probe
+
+  private def filterArmedProbe(
+      probe: Armed,
+      build: Vector[ColumnBatch],
+      kind: ColumnKind,
+  ): Armed =
+    if probe.batches.isEmpty || build.isEmpty then probe
+    else
+      RuntimeFilter.build(build, 0, kind) match
+        case Some(found) =>
+          val batches = probe.batches.map(batch => found.filterBatch(batch, 0))
+          val input = probe.input match
+            case JoinInput.Dense(_) => JoinInput.Dense(batches)
+            case other => other
+          Armed(input, batches, probe.slice)
+        case None => probe
 
   /**
    * Outer joins of `(Long, Long)` and `(String, Int)` pairs.

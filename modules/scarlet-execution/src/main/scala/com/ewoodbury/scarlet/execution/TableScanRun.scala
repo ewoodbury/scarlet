@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.ArrayList
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
+import com.ewoodbury.scarlet.columnar.RuntimeFilter.JoinFilter
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -153,10 +154,25 @@ private[execution] object TableScanRun:
     val schema = scan.source.schema
     val asked = checkedProjection(schema, projection)
     CancellationToken.checkCurrent()
-    val cursor = scan.source.scan(asked, limit, predicate)
-    val stream = new ScanPartitions(schema, cursor, asked, limit, input)
+    val stream = new ScanPartitions(schema, scan.source, asked, limit, predicate, input)
     input.track(stream)
     Plan.Source(stream, Plan.SourceDescriptor.Columns)
+
+  /**
+   * Installs a runtime filter on a streamed scan before it is opened. The scan combines the
+   * filter's range hint with its static predicate and opens its cursor with both; the join still
+   * filters the probe batches with the range and bloom before probing. A non-streamed source or an
+   * already opened scan returns false and ignores the hint.
+   */
+  private[execution] def installRuntimeFilter(
+      parts: Seq[Partition[?]],
+      filter: JoinFilter,
+      columnName: String,
+  ): Boolean = parts match
+    case stream: ScanPartitions => stream.install(filter, columnName)
+    case _ => false
+
+  private final case class ScanRuntimeFilter(filter: JoinFilter, columnName: String)
 
   /** The pushed hints for every table scan in `plan`, without scanning anything. */
   def pushdowns(plan: Plan[?]): Vector[ScanPushdown] = plan match
@@ -317,9 +333,10 @@ private[execution] object TableScanRun:
    */
   private final class ScanPartitions(
       val schema: Vector[ColumnField],
-      cursor: ColumnarCursor,
+      source: TableSource,
       projection: Option[Vector[String]],
       limit: Option[Long],
+      basePredicate: Option[TablePredicate],
       input: InputRows,
   ) extends StreamedPartitions:
     private val closed = new AtomicBoolean(false)
@@ -327,9 +344,40 @@ private[execution] object TableScanRun:
     private val finished = new AtomicBoolean(false)
     private val rows = new AtomicLong(0L)
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
+    private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
+    private val runtime = new AtomicReference[Option[ScanRuntimeFilter]](None)
+
+    def install(filter: JoinFilter, columnName: String): Boolean =
+      if closed.get() || finished.get() || cursor.get().isDefined then false
+      else
+        runtime.set(Some(ScanRuntimeFilter(filter, columnName)))
+        true
 
     override def close(): Unit =
-      if closed.compareAndSet(false, true) then cursor.close()
+      if closed.compareAndSet(false, true) then cursor.getAndSet(None).foreach(_.close())
+
+    private def ensureCursor(): Option[ColumnarCursor] =
+      cursor.get() match
+        case Some(opened) => Some(opened)
+        case None =>
+          if closed.get() then None
+          else
+            val opened = source.scan(projection, limit, combinedPredicate())
+            cursor.set(Some(opened))
+            if closed.get() then
+              cursor.getAndSet(None).foreach(_.close())
+              None
+            else Some(opened)
+
+    private def combinedPredicate(): Option[TablePredicate] =
+      val runtimePredicate = runtime.get().flatMap { entry =>
+        entry.filter.tablePredicate(entry.columnName)
+      }
+      (basePredicate, runtimePredicate) match
+        case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
+        case (Some(one), None) => Some(one)
+        case (None, Some(one)) => Some(one)
+        case (None, None) => None
 
     override def knownSize: Int = -1
 
@@ -366,32 +414,38 @@ private[execution] object TableScanRun:
       else
         try
           CancellationToken.checkCurrent()
-          if !cursor.hasNext then
-            val _ = finished.set(true)
-            close()
-            None
-          else
-            val aligned = align(schema, projection, cursor.next())
-            input.add(aligned.length.toLong)
-            val room = limit match
-              case Some(cap) =>
-                val left = cap - rows.get()
-                if left <= 0L then 0
-                else if left >= aligned.length.toLong then aligned.length
-                else left.toInt
-              case None => aligned.length
-            if room <= 0 then
+          ensureCursor() match
+            case None =>
               val _ = finished.set(true)
               close()
               None
-            else
-              val kept =
-                if room < aligned.length then aligned.slice(0, room) else aligned
-              val total = rows.addAndGet(kept.length.toLong)
-              if limit.exists(total >= _) then
+            case Some(active) =>
+              if !active.hasNext then
                 val _ = finished.set(true)
                 close()
-              Some(Partition(kept))
+                None
+              else
+                val aligned = align(schema, projection, active.next())
+                input.add(aligned.length.toLong)
+                val room = limit match
+                  case Some(cap) =>
+                    val left = cap - rows.get()
+                    if left <= 0L then 0
+                    else if left >= aligned.length.toLong then aligned.length
+                    else left.toInt
+                  case None => aligned.length
+                if room <= 0 then
+                  val _ = finished.set(true)
+                  close()
+                  None
+                else
+                  val kept =
+                    if room < aligned.length then aligned.slice(0, room) else aligned
+                  val total = rows.addAndGet(kept.length.toLong)
+                  if limit.exists(total >= _) then
+                    val _ = finished.set(true)
+                    close()
+                  Some(Partition(kept))
         catch
           case error =>
             try close()

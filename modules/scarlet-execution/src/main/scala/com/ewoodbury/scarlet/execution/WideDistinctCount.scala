@@ -4,10 +4,10 @@ import com.ewoodbury.scarlet.columnar.WideDistinct
 import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
 
 /**
- * Exact distinct count of one int, long, or string column.
+ * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.
  *
- * Nulls are skipped. An empty string counts. A plan that does not lower, or a column that is not
- * an int, a long, or a string, returns [[None]] so the action reruns on rows.
+ * Nulls are skipped. An empty string counts. A plan that does not lower, or a column of an
+ * unsupported kind, returns [[None]] so the action reruns on rows.
  */
 private[execution] object WideDistinctCount:
 
