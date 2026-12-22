@@ -362,20 +362,10 @@ private[sql] object SqlSubquery:
 
   private def readHaving(expr: Expression, inner: SqlConvert.Frame, key: Int): Having =
     if nested(expr) then throw ScarletFailure.unsupported(nestedMessage)
-    SqlConvert.unwrap(expr) match
-      case node: GreaterThan =>
-        oneHaving(CompareOp.Gt, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case node: GreaterThanEquals =>
-        oneHaving(CompareOp.Ge, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case node: MinorThan =>
-        oneHaving(CompareOp.Lt, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case node: MinorThanEquals =>
-        oneHaving(CompareOp.Le, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case node: EqualsTo =>
-        oneHaving(CompareOp.Eq, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case node: NotEqualsTo =>
-        oneHaving(CompareOp.Ne, node.getLeftExpression, node.getRightExpression, inner, key, node)
-      case other => SqlConvert.unsupported(other)
+    val opened = SqlConvert.unwrap(expr)
+    SqlPred.comparison(opened) match
+      case Some((op, left, right)) => oneHaving(op, left, right, inner, key, opened)
+      case None => SqlConvert.unsupported(opened)
 
   private def oneHaving(
       op: CompareOp,
@@ -390,7 +380,7 @@ private[sql] object SqlSubquery:
       case None =>
         aggregateCall(right) match
           case Some(call) =>
-            Having(call.name, measureOrdinal(call, inner, key), SqlFrom.reflect(op), left)
+            Having(call.name, measureOrdinal(call, inner, key), CompareOp.reflect(op), left)
           case None => SqlConvert.unsupported(node)
 
   private def aggregateCall(expr: Expression): Option[Call] = SqlConvert.unwrap(expr) match

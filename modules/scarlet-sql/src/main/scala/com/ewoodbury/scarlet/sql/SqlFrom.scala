@@ -758,20 +758,6 @@ private object SqlFrom:
   private[sql] val correlationRefused: String = "a correlated subquery is not supported"
 
   /**
-   * The opposite comparison: `Gt` reads as `Lt` from the other side, and so on. Equality and
-   * inequality stay. A pattern operator is not ordered and refuses.
-   */
-  private[sql] def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case CompareOp.Eq => CompareOp.Eq
-    case CompareOp.Ne => CompareOp.Ne
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw ScarletFailure.user("a pattern is not ordered")
-
-  /**
    * Splits one correlation where-clause into its single equi-link and the predicates that stay. A
    * second link or a non-equi outer reference refuses with [[correlationRefused]].
    */

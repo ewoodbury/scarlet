@@ -75,6 +75,33 @@ private[scarlet] object CompareOp:
     case Like => LikeMatch.matches(value, constant)
     case Unlike => !LikeMatch.matches(value, constant)
 
+  /**
+   * The compare `NOT` of this operator is. Equality flips with inequality, an ordered compare
+   * flips to the other closed side, and a pattern flips between `LIKE` and `NOT LIKE`.
+   */
+  def negate(op: CompareOp): CompareOp = op match
+    case Eq => Ne
+    case Ne => Eq
+    case Gt => Le
+    case Ge => Lt
+    case Lt => Ge
+    case Le => Gt
+    case Like => Unlike
+    case Unlike => Like
+
+  /**
+   * The same compare read from the other side. Equality and inequality stay. A pattern is not
+   * ordered and refuses.
+   */
+  def reflect(op: CompareOp): CompareOp = op match
+    case Gt => Lt
+    case Ge => Le
+    case Lt => Gt
+    case Le => Ge
+    case Eq | Ne => op
+    case Like | Unlike =>
+      throw ScarletFailure.user("a pattern is not ordered")
+
 private[scarlet] enum ColumnLiteral:
   case Int32(value: Int)
   case Int64(value: Long)
@@ -210,18 +237,10 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
       catch case _: IllegalArgumentException => false
 
   private def apply(cell: Cell): Boolean = (op, literal, cell) match
-    case (CompareOp.Gt, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value > constant
-    case (CompareOp.Ge, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value >= constant
-    case (CompareOp.Lt, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value < constant
-    case (CompareOp.Le, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value <= constant
-    case (CompareOp.Eq, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value == constant
-    case (CompareOp.Ne, ColumnLiteral.Int32(constant), Cell.Int32(value)) => value != constant
-    case (CompareOp.Gt, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value > constant
-    case (CompareOp.Ge, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value >= constant
-    case (CompareOp.Lt, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value < constant
-    case (CompareOp.Le, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value <= constant
-    case (CompareOp.Eq, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value == constant
-    case (CompareOp.Ne, ColumnLiteral.Int64(constant), Cell.Int64(value)) => value != constant
+    case (operator, ColumnLiteral.Int32(constant), Cell.Int32(value)) if numeric(operator) =>
+      CompareOp.signed(operator, java.lang.Integer.compare(value, constant))
+    case (operator, ColumnLiteral.Int64(constant), Cell.Int64(value)) if numeric(operator) =>
+      CompareOp.signed(operator, java.lang.Long.compare(value, constant))
     case (CompareOp.Gt, ColumnLiteral.Float64(constant), Cell.Float64(value)) => value > constant
     case (CompareOp.Ge, ColumnLiteral.Float64(constant), Cell.Float64(value)) =>
       value >= constant
@@ -264,12 +283,12 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
         DecimalRules.compare(value, valueScale, constant, scale) == 0
       }
     case (operator, ColumnLiteral.Date(constant), Cell.Date(value)) if numeric(operator) =>
-      relateSigned(operator, java.lang.Integer.compare(value, constant))
+      CompareOp.signed(operator, java.lang.Integer.compare(value, constant))
     case (operator, ColumnLiteral.Timestamp(constant), Cell.Timestamp(value))
         if numeric(operator) =>
-      relateSigned(operator, java.lang.Long.compare(value, constant))
+      CompareOp.signed(operator, java.lang.Long.compare(value, constant))
     case (operator, ColumnLiteral.Time(constant), Cell.Time(value)) if numeric(operator) =>
-      relateSigned(operator, java.lang.Long.compare(value, constant))
+      CompareOp.signed(operator, java.lang.Long.compare(value, constant))
     case (CompareOp.Eq, ColumnLiteral.Dates(constants), Cell.Date(value)) =>
       constants.contains(value)
     case (CompareOp.Eq, ColumnLiteral.Timestamps(constants), Cell.Timestamp(value)) =>
@@ -309,17 +328,6 @@ private[scarlet] final case class ColumnCompare(op: CompareOp, literal: ColumnLi
     case CompareOp.Like | CompareOp.Unlike => false
     case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le | CompareOp.Eq | CompareOp.Ne =>
       true
-
-  /** `order` is `Integer.compare` or `Long.compare`. Like and unlike are not ordered. */
-  private def relateSigned(op: CompareOp, order: Int): Boolean = op match
-    case CompareOp.Gt => order > 0
-    case CompareOp.Ge => order >= 0
-    case CompareOp.Lt => order < 0
-    case CompareOp.Le => order <= 0
-    case CompareOp.Eq => order == 0
-    case CompareOp.Ne => order != 0
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
 
   private def sameBool(left: Boolean, right: Boolean): Boolean = (left, right) match
     case (true, true) | (false, false) => true

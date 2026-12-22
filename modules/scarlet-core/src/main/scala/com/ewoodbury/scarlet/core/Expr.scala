@@ -48,6 +48,10 @@ private[scarlet] object Expr:
     case Call(_, args) => args.flatMap(columns).toSet
     case Opaque(_, inputs, _, _) => inputs.flatMap(columns).toSet
 
+  /** Float32 or Float64. NaN fails every compare, so these kinds stay under `NOT`. */
+  def floating(kind: ColumnKind): Boolean =
+    kind == ColumnKind.Float32 || kind == ColumnKind.Float64
+
   /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
   def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
     case Col(ordinal) => fields.lift(ordinal).map(_.kind)

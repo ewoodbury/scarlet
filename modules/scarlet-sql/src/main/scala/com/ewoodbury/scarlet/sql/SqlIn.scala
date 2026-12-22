@@ -201,7 +201,7 @@ private[sql] object SqlIn:
       kind: ColumnKind,
       in: InExpression,
   ): SqlConvert.Frame =
-    val floating = kind == ColumnKind.Float32 || kind == ColumnKind.Float64
+    val floating = Expr.floating(kind)
     values.lift(0).filter(_ => values.length == 1 && !hadNull) match
       case Some(single) if floating => negatedEquality(frame, ordinal, single)
       case Some(single) => frame.filter(ordinal, ColumnCompare(CompareOp.Ne, single))
