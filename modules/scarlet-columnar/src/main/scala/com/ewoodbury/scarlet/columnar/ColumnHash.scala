@@ -22,12 +22,28 @@ private[scarlet] object ColumnHash:
       if (rows > (MaxCapacity >>> 1)) MaxCapacity
       else math.max(16, rows << 1)
     if (need >= MaxCapacity) MaxCapacity
-    else 1 << (32 - Integer.numberOfLeadingZeros(need - 1))
+    else nextPowerOfTwo(need)
+
+  /** Smallest power of two at least `value`, or `1` for a value at most one. */
+  def nextPowerOfTwo(value: Int): Int =
+    if (value <= 1) then 1
+    else 1 << (32 - Integer.numberOfLeadingZeros(value - 1))
 
   def mix(key: Int): Int =
     val first = (key ^ (key >>> 16)) * 0x7feb352d
     val second = (first ^ (first >>> 15)) * 0x846ca68b
     second ^ (second >>> 16)
+
+  /** Fold an already-mixed int hash into a slot index. */
+  def mixHash(hash: Int): Int =
+    val mixed = hash * 0x9e3779b1
+    mixed ^ (mixed >>> 16)
+
+  /** Fold a long key into an int hash. */
+  def mixLong(key: Long): Int =
+    val mixed = key * 0x9e3779b97f4a7c15L
+    val folded = mixed ^ (mixed >>> 32)
+    folded.toInt
 
   /** Every live row is present, and the bitmap has no spare capacity past `length`. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

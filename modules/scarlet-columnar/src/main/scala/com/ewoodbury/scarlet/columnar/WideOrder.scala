@@ -104,7 +104,7 @@ private[scarlet] object WideOrder:
           // An int or long lead ranks rows in the shared heap; text and others keep main's heap.
           val rows = lead match
             case number: SortKey.Number => rankedTop(batch.length, count, number, before)
-            case _ => heapTop(batch.length, count, lead, before)
+            case _ => heapTop(batch.length, count, before)
           rows.map(_ + startOffset)
         }
         .flatten
@@ -118,60 +118,18 @@ private[scarlet] object WideOrder:
   private def heapTop(
       until: Int,
       count: Int,
-      lead: SortKey,
       before: (Int, Int) => Boolean,
   ): Array[Int] =
-    // An int or long first key settles most rows against the root without the full compare.
-    val (values, present, descending) = lead match
-      case SortKey.Number(values, present, descending) => (values, present, descending)
-      case _ => (Array.emptyLongArray, Array.emptyBooleanArray, false)
-    val fast = values.length == until
-    def beats(row: Int, root: Int): Boolean =
-      if !fast then before(row, root)
-      else if present(row) != present(root) then present(row)
-      else if !present(row) then before(row, root)
-      else
-        val cmp = java.lang.Long.compare(values(row), values(root))
-        if cmp == 0 then before(row, root) else (cmp < 0) != descending
-    // A max-heap on `before`: the root is the worst row kept.
-    val heap = new Array[Int](count)
-    var size = 0
-    def down(start: Int): Unit =
-      var at = start
-      var done = false
-      while !done do
-        val left = at * 2 + 1
-        val right = left + 1
-        var worst = at
-        if left < size && before(heap(worst), heap(left)) then worst = left
-        if right < size && before(heap(worst), heap(right)) then worst = right
-        if worst == at then done = true
-        else
-          val swap = heap(at)
-          heap(at) = heap(worst)
-          heap(worst) = swap
-          at = worst
+    val heap = new RowHeap(count, before)
     var row = 0
     while row < until do
-      if size < count then
-        heap(size) = row
-        size += 1
-        var at = size - 1
-        while at > 0 && before(heap((at - 1) / 2), heap(at)) do
-          val parent = (at - 1) / 2
-          val swap = heap(at)
-          heap(at) = heap(parent)
-          heap(parent) = swap
-          at = parent
-      else if count > 0 && beats(row, heap(0)) then
-        heap(0) = row
-        down(0)
+      heap.offer(row)
       row += 1
-    java.util.Arrays.copyOf(heap, size)
+    heap.kept
 
   /**
-   * [[heapTop]] for an int or long lead: each row's rank is its lead value in the key's direction,
-   * nulls last, so most rows lose to the root on that alone and sift compares read no column.
+   * Each row's rank is its lead value in the key's direction, nulls last, so most rows lose to the
+   * root on that alone and sift compares read no column.
    */
   private def rankedTop(
       until: Int,
@@ -213,30 +171,40 @@ private[scarlet] object WideOrder:
     def offer(row: Int, rank: Long): Unit =
       if size < count || count > 0 && rank <= ranks(0) then place(row, rank)
 
+    /** Offer a row with no rank; `before` alone decides its place. */
+    def offer(row: Int): Unit =
+      if size < count || count > 0 && before(row, rows(0)) then
+        if size < count then insert(row, 0L)
+        else replaceRoot(row, 0L)
+
     private def place(row: Int, rank: Long): Unit =
-      if size < count then
-        rows(size) = row
-        ranks(size) = rank
-        size += 1
-        var at = size - 1
-        while at > 0 && worse(at, (at - 1) / 2) do
-          swap(at, (at - 1) / 2)
-          at = (at - 1) / 2
-      else if rank < ranks(0) || before(row, rows(0)) then
-        rows(0) = row
-        ranks(0) = rank
-        var at = 0
-        var done = false
-        while !done do
-          val left = at * 2 + 1
-          val right = left + 1
-          var worst = at
-          if left < size && worse(left, worst) then worst = left
-          if right < size && worse(right, worst) then worst = right
-          if worst == at then done = true
-          else
-            swap(at, worst)
-            at = worst
+      if size < count then insert(row, rank)
+      else if rank < ranks(0) || before(row, rows(0)) then replaceRoot(row, rank)
+
+    private def insert(row: Int, rank: Long): Unit =
+      rows(size) = row
+      ranks(size) = rank
+      size += 1
+      var at = size - 1
+      while at > 0 && worse(at, (at - 1) / 2) do
+        swap(at, (at - 1) / 2)
+        at = (at - 1) / 2
+
+    private def replaceRoot(row: Int, rank: Long): Unit =
+      rows(0) = row
+      ranks(0) = rank
+      var at = 0
+      var done = false
+      while !done do
+        val left = at * 2 + 1
+        val right = left + 1
+        var worst = at
+        if left < size && worse(left, worst) then worst = left
+        if right < size && worse(right, worst) then worst = right
+        if worst == at then done = true
+        else
+          swap(at, worst)
+          at = worst
 
     def kept: Array[Int] = java.util.Arrays.copyOf(rows, size)
 

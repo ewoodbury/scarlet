@@ -75,7 +75,7 @@ private[scarlet] object DistinctKernel:
     )
 
   /** Scatters each batch, then dedupes each bucket's batches as one, or `empty` for none. */
-  private def bucketed(
+  private[columnar] def bucketed(
       batches: Vector[ColumnBatch],
       partitions: Int,
       empty: => ColumnBatch,
@@ -176,14 +176,16 @@ private[scarlet] object DistinctKernel:
       }
 
   /** Open-addressed int set. A parallel `used` word keeps every int value legal, including 0. */
-  private final class IntSet(rows: Int):
-    private var keys = new Array[Int](nextPowerOfTwo(math.max(4, rows)))
+  private[columnar] final class IntSet(rows: Int):
+    private var keys = new Array[Int](ColumnHash.nextPowerOfTwo(math.max(4, rows)))
     private var used = new Array[Boolean](keys.length)
     private var size = 0
 
+    def count: Long = size.toLong
+
     def add(value: Int): Boolean =
       if (size * 2 >= keys.length) then grow()
-      var slot = mix(value) & (keys.length - 1)
+      var slot = ColumnHash.mixHash(value) & (keys.length - 1)
       while (used(slot)) do
         if (keys(slot) == value) then return false
         slot = (slot + 1) & (keys.length - 1)
@@ -200,20 +202,15 @@ private[scarlet] object DistinctKernel:
       var index = 0
       while (index < oldKeys.length) do
         if (oldUsed(index)) then
-          var slot = mix(oldKeys(index)) & (keys.length - 1)
+          var slot = ColumnHash.mixHash(oldKeys(index)) & (keys.length - 1)
           while (used(slot)) do slot = (slot + 1) & (keys.length - 1)
           used(slot) = true
           keys(slot) = oldKeys(index)
         index += 1
 
-    private def mix(value: Int): Int =
-      val hash = value * 0x9e3779b1
-      hash ^ (hash >>> 16)
-
-  /** Open-addressed long set. A parallel `used` word keeps every long legal, including `0L`. */
   /** Open-addressing long set; [[WideDistinct]] counts with it too. */
   private[columnar] final class LongSet(rows: Int):
-    private var keys = new Array[Long](nextPowerOfTwo(math.max(4, rows)))
+    private var keys = new Array[Long](ColumnHash.nextPowerOfTwo(math.max(4, rows)))
     private var used = new Array[Boolean](keys.length)
     private var size = 0
 
@@ -221,7 +218,7 @@ private[scarlet] object DistinctKernel:
 
     def add(value: Long): Boolean =
       if (size * 2 >= keys.length) then grow()
-      var slot = mix(value) & (keys.length - 1)
+      var slot = ColumnHash.mixLong(value) & (keys.length - 1)
       while (used(slot)) do
         if (keys(slot) == value) then return false
         slot = (slot + 1) & (keys.length - 1)
@@ -238,16 +235,11 @@ private[scarlet] object DistinctKernel:
       var index = 0
       while (index < oldKeys.length) do
         if (oldUsed(index)) then
-          var slot = mix(oldKeys(index)) & (keys.length - 1)
+          var slot = ColumnHash.mixLong(oldKeys(index)) & (keys.length - 1)
           while (used(slot)) do slot = (slot + 1) & (keys.length - 1)
           used(slot) = true
           keys(slot) = oldKeys(index)
         index += 1
-
-    private def mix(value: Long): Int =
-      val hash = value * 0x9e3779b97f4a7c15L
-      val mixed = hash ^ (hash >>> 32)
-      mixed.toInt
 
   /**
    * Canonical ids for binary values, compared by bytes. Id 0 is reserved for a null slot; equal
@@ -302,7 +294,7 @@ private[scarlet] object DistinctKernel:
         sourceStart: Int,
         length: Int,
     ): Int =
-      var slot = mix(hash) & (cap - 1)
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
       var found = 0
       while found == 0 && slots(slot) != 0 do
         val id = slots(slot)
@@ -311,7 +303,7 @@ private[scarlet] object DistinctKernel:
       found
 
     private def emptySlot(hash: Int): Int =
-      var slot = mix(hash) & (cap - 1)
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
       while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
       slot
 
@@ -339,10 +331,6 @@ private[scarlet] object DistinctKernel:
         index += 1
       hash
 
-    private def mix(hash: Int): Int =
-      val mixed = hash * 0x9e3779b1
-      mixed ^ (mixed >>> 16)
-
     private def grow(): Unit =
       cap *= 2
       slots = new Array[Int](cap)
@@ -351,7 +339,7 @@ private[scarlet] object DistinctKernel:
       lengths = java.util.Arrays.copyOf(lengths, cap)
       var id = 0
       while id < size do
-        var slot = mix(hashes(id)) & (cap - 1)
+        var slot = ColumnHash.mixHash(hashes(id)) & (cap - 1)
         while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
         slots(slot) = id + 1
         id += 1
@@ -394,7 +382,7 @@ private[scarlet] object DistinctKernel:
       findWithHash(hashPair(msb, lsb), msb, lsb)
 
     private def findWithHash(hash: Int, msb: Long, lsb: Long): Int =
-      var slot = mix(hash) & (cap - 1)
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
       var found = 0
       while found == 0 && slots(slot) != 0 do
         val id = slots(slot)
@@ -403,7 +391,7 @@ private[scarlet] object DistinctKernel:
       found
 
     private def emptySlot(hash: Int): Int =
-      var slot = mix(hash) & (cap - 1)
+      var slot = ColumnHash.mixHash(hash) & (cap - 1)
       while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
       slot
 
@@ -413,10 +401,6 @@ private[scarlet] object DistinctKernel:
       val mixed = (first ^ (first >>> 32)) * 31L + (second ^ (second >>> 32))
       (mixed ^ (mixed >>> 32)).toInt
 
-    private def mix(hash: Int): Int =
-      val mixed = hash * 0x9e3779b1
-      mixed ^ (mixed >>> 16)
-
     private def grow(): Unit =
       cap *= 2
       slots = new Array[Int](cap)
@@ -425,12 +409,7 @@ private[scarlet] object DistinctKernel:
       lssbs = java.util.Arrays.copyOf(lssbs, cap)
       var id = 0
       while id < size do
-        var slot = mix(hashes(id)) & (cap - 1)
+        var slot = ColumnHash.mixHash(hashes(id)) & (cap - 1)
         while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
         slots(slot) = id + 1
         id += 1
-
-  private def nextPowerOfTwo(value: Int): Int =
-    var size = 1
-    while (size < value) do size <<= 1
-    size

@@ -197,10 +197,7 @@ private[execution] object RunKeyedReduce:
       binOp: HashReduce.IntBinOp,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(child).collect {
-      case PhysicalOp.Project(under, fn) if KeyedPeel.intPairs(child) =>
-        (under, fn)
-    }
+    val matched = KeyedPeel.intProjectUnderSlot(child)
     matched.flatMap { (under, fn) =>
       if (KeyedPeel.deeperMap(under)) then None
       else
@@ -242,10 +239,7 @@ private[execution] object RunKeyedReduce:
       binOp: LongHashReduce.LongBinOp,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(child).collect {
-      case PhysicalOp.Project(under, fn) if KeyedPeel.longPairs(child) =>
-        (under, fn)
-    }
+    val matched = KeyedPeel.longProjectUnderSlot(child)
     matched.flatMap { (under, fn) =>
       if (KeyedPeel.deeperMap(under)) then None
       else
@@ -439,10 +433,7 @@ private[execution] object RunKeyedReduce:
       op: (Int, Int) => Int,
   ): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(child).collect {
-      case project @ PhysicalOp.Project(under, fn) if StringPairSlot.oneProject(project) =>
-        (under, fn)
-    }
+    val matched = KeyedPeel.stringProjectUnderSlot(child)
     matched.flatMap { (under, fn) =>
       if (KeyedPeel.deeperMap(under)) then None
       else

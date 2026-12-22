@@ -88,6 +88,25 @@ private[execution] object KeyedPeel:
       case PhysicalOp.Filter(op, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) => Some(op)
       case _ => None
 
+  /** The int-pair project under one key or value slot, with its mapper. */
+  def intProjectUnderSlot(child: PhysicalOp): Option[(PhysicalOp, AnyRef)] =
+    underSlot(child).collect {
+      case PhysicalOp.Project(under, fn) if intPairs(child) => (under, fn)
+    }
+
+  /** The long-pair project under one key or value slot, with its mapper. */
+  def longProjectUnderSlot(child: PhysicalOp): Option[(PhysicalOp, AnyRef)] =
+    underSlot(child).collect {
+      case PhysicalOp.Project(under, fn) if longPairs(child) => (under, fn)
+    }
+
+  /** The string-pair project under one key or value slot, with its mapper. */
+  def stringProjectUnderSlot(child: PhysicalOp): Option[(PhysicalOp, AnyRef)] =
+    underSlot(child).collect {
+      case project @ PhysicalOp.Project(under, fn) if StringPairSlot.oneProject(project) =>
+        (under, fn)
+    }
+
   /** Runs body. A null pair component becomes a row-path fallback named for the action. */
   inline def nullPairs[A](inline action: String)(inline body: A): A =
     try body

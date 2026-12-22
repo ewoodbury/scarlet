@@ -128,7 +128,7 @@ private[scarlet] object WideGroupText:
             val one =
               if !Validity.isSet(words, row) then
                 absent(row) = true
-                mixLong(0L)
+                ColumnHash.mixLong(0L)
               else intern.hashOf(ids(codes(row)))
             // 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd
             // multiply; keys 0..2 keep the two-key and one-key hashes.
@@ -143,10 +143,10 @@ private[scarlet] object WideGroupText:
             val one =
               if !side.present(row) then
                 absent(row) = true
-                mixLong(0L)
-              else if binary(k) then mixLong(side.binaries(row).hashCode.toLong)
+                ColumnHash.mixLong(0L)
+              else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
               else if uuid(k) then mixUuid(side.values(row), side.seconds(row))
-              else mixLong(side.values(row))
+              else ColumnHash.mixLong(side.values(row))
             val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
             rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
             row += 1
@@ -299,13 +299,8 @@ private[scarlet] object WideGroupText:
         code += 1
       rowSlots.reindex(mapping, oldCap, cap)
 
-  private def mixLong(key: Long): Int =
-    val mixed = key * 0x9e3779b97f4a7c15L
-    val folded = mixed ^ (mixed >>> 32)
-    folded.toInt
-
   private def mixUuid(msb: Long, lsb: Long): Int =
-    mixLong(msb) ^ Integer.rotateLeft(mixLong(lsb), 13)
+    ColumnHash.mixLong(msb) ^ Integer.rotateLeft(ColumnHash.mixLong(lsb), 13)
 
   private[columnar] def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     columnAt(batch, ordinal) match

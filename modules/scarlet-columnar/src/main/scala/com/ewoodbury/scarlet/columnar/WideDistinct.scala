@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
-import DistinctKernel.{BinaryIntern, LongSet, UuidIntern}
+import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
 
 /**
  * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.
@@ -27,7 +27,7 @@ private[scarlet] object WideDistinct:
         batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
         seen.count
       case ColumnKind.Utf8 =>
-        val seen = new IdSet
+        val seen = new IntSet(16)
         val intern = new DictIntern
         batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
         seen.count
@@ -124,8 +124,11 @@ private[scarlet] object WideDistinct:
         val _ = seen.add(value)
       row += 1
 
+  private def addId(table: IntSet, id: Int): Unit =
+    val _ = table.add(id)
+
   private def addTexts(
-      seen: IdSet,
+      seen: IntSet,
       intern: DictIntern,
       batch: ColumnBatch,
       ordinal: Int,
@@ -136,7 +139,7 @@ private[scarlet] object WideDistinct:
     val words = column.validity.words
     var row = 0
     while row < column.length do
-      if Validity.isSet(words, row) then seen.addId(mapped(codes(row)))
+      if Validity.isSet(words, row) then addId(seen, mapped(codes(row)))
       row += 1
 
   private def append(batch: ColumnBatch, values: Array[Long]): ColumnBatch =
@@ -163,45 +166,6 @@ private[scarlet] object WideDistinct:
       case column: DictUtf8Column => column
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Utf8")
-
-  /** Open-addressed set of canonical positive int ids; 0 is never inserted. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class IdSet:
-    private var cap = 16
-    private var size = 0
-    private var ids = new Array[Int](cap)
-    private var used = new Array[Boolean](cap)
-
-    def count: Long = size.toLong
-
-    def addId(id: Int): Unit =
-      if (size + 1) * 10 > cap * 7 then grow()
-      place(id)
-
-    private def place(id: Int): Unit =
-      var index = mix(id.toLong) & (cap - 1)
-      var steps = 0
-      while steps < cap && used(index) && ids(index) != id do
-        index = (index + 1) & (cap - 1)
-        steps += 1
-      if steps >= cap then throw new IllegalStateException("distinct table is full")
-      if !used(index) then
-        used(index) = true
-        ids(index) = id
-        size += 1
-
-    private def grow(): Unit =
-      val oldCap = cap
-      val oldIds = ids
-      val oldUsed = used
-      cap *= 2
-      ids = new Array[Int](cap)
-      used = new Array[Boolean](cap)
-      size = 0
-      var row = 0
-      while row < oldCap do
-        if oldUsed(row) then place(oldIds(row))
-        row += 1
 
   /** One set per group key. A missing distinct value leaves the key's count at zero. */
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
@@ -238,7 +202,7 @@ private[scarlet] object WideDistinct:
     private var leftNum = new Array[Long](cap)
     private var rightNum = new Array[Long](cap)
     private var longs = new Array[LongSet](cap)
-    private var texts = new Array[IdSet](cap)
+    private var texts = new Array[IntSet](cap)
 
     def observe(
         batch: ColumnBatch,
@@ -332,21 +296,21 @@ private[scarlet] object WideDistinct:
     ): Unit =
       if textual then
         column match
-          case text: DictUtf8Column => texts(slot).addId(valueIds(text.codes(row)))
+          case text: DictUtf8Column => addId(texts(slot), valueIds(text.codes(row)))
           case other =>
             throw new IllegalStateException(
               s"column $distinct is ${other.logicalType}, expected Utf8",
             )
       else if binaryValue then
         column match
-          case _: BinaryColumn => texts(slot).addId(valueIds(row))
+          case _: BinaryColumn => addId(texts(slot), valueIds(row))
           case other =>
             throw new IllegalStateException(
               s"column $distinct is ${other.logicalType}, expected Binary",
             )
       else if uuidValue then
         column match
-          case _: UuidColumn => texts(slot).addId(valueIds(row))
+          case _: UuidColumn => addId(texts(slot), valueIds(row))
           case other =>
             throw new IllegalStateException(
               s"column $distinct is ${other.logicalType}, expected Uuid",
@@ -474,7 +438,7 @@ private[scarlet] object WideDistinct:
         rightNum(index) = right
         leftNulls(index) = leftAbsent
         rightNulls(index) = rightAbsent
-        if textual || binaryValue || uuidValue then texts(index) = new IdSet
+        if textual || binaryValue || uuidValue then texts(index) = new IntSet(16)
         else longs(index) = new LongSet(4)
         size += 1
         index
@@ -508,7 +472,7 @@ private[scarlet] object WideDistinct:
       leftNum = new Array[Long](cap)
       rightNum = new Array[Long](cap)
       longs = new Array[LongSet](cap)
-      texts = new Array[IdSet](cap)
+      texts = new Array[IntSet](cap)
       var row = 0
       while row < oldCap do
         if oldUsed(row) then
@@ -529,11 +493,11 @@ private[scarlet] object WideDistinct:
         right: Long,
         rightAbsent: Boolean,
     ): Int =
-      val leftHash = if leftAbsent then 0x51ed270b else mix(left)
+      val leftHash = if leftAbsent then 0x51ed270b else ColumnHash.mixLong(left)
       val rightHash =
         if !two then 0
         else if rightAbsent then 0x51ed270b
-        else mix(right)
+        else ColumnHash.mixLong(right)
       leftHash ^ Integer.rotateLeft(rightHash, 13)
 
   private def asUtf8(column: Column): DictUtf8Column = column match
@@ -559,8 +523,3 @@ private[scarlet] object WideDistinct:
     case found: TimeColumn => found.values(row)
     case other =>
       throw new IllegalStateException(s"${other.logicalType} is not a numeric key")
-
-  private def mix(key: Long): Int =
-    val mixed = key * 0x9e3779b97f4a7c15L
-    val folded = mixed ^ (mixed >>> 32)
-    folded.toInt

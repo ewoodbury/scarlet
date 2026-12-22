@@ -53,7 +53,7 @@ private[scarlet] object RuntimeFilter:
       val _ = skippedCount.incrementAndGet()
       None
     else
-      val blocks = nextPowerOfTwo(math.max(16, total.toInt))
+      val blocks = ColumnHash.nextPowerOfTwo(math.max(16, total.toInt))
       if blocks > MaxBloomBlocks then
         val _ = skippedCount.incrementAndGet()
         None
@@ -91,19 +91,19 @@ private[scarlet] object RuntimeFilter:
         case Some(column) =>
           (kind, column) match
             case (ColumnKind.Int32, typed: Int32Column) =>
-              absorbInt32(typed, builder)
+              absorbInts(typed.values, typed.validity.words, typed.length, builder)
               true
             case (ColumnKind.Date, typed: DateColumn) =>
-              absorbDate(typed, builder)
+              absorbInts(typed.values, typed.validity.words, typed.length, builder)
               true
             case (ColumnKind.Int64, typed: Int64Column) =>
-              absorbInt64(typed, builder)
+              absorbLongs(typed.values, typed.validity.words, typed.length, builder)
               true
             case (ColumnKind.Timestamp, typed: TimestampColumn) =>
-              absorbTimestamp(typed, builder)
+              absorbLongs(typed.values, typed.validity.words, typed.length, builder)
               true
             case (ColumnKind.Time, typed: TimeColumn) =>
-              absorbTime(typed, builder)
+              absorbLongs(typed.values, typed.validity.words, typed.length, builder)
               true
             case (ColumnKind.Utf8, typed: DictUtf8Column) =>
               absorbUtf8(typed, builder)
@@ -118,34 +118,28 @@ private[scarlet] object RuntimeFilter:
         case None => false
 
   @tailrec
-  private def absorbInt32(column: Int32Column, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then builder.addLong(column.values(row).toLong)
-      absorbInt32(column, builder, row + 1)
+  private def absorbInts(
+      values: Array[Int],
+      words: Array[Long],
+      length: Int,
+      builder: Builder,
+      row: Int = 0,
+  ): Unit =
+    if row < length then
+      if Validity.isSet(words, row) then builder.addLong(values(row).toLong)
+      absorbInts(values, words, length, builder, row + 1)
 
   @tailrec
-  private def absorbDate(column: DateColumn, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then builder.addLong(column.values(row).toLong)
-      absorbDate(column, builder, row + 1)
-
-  @tailrec
-  private def absorbInt64(column: Int64Column, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then builder.addLong(column.values(row))
-      absorbInt64(column, builder, row + 1)
-
-  @tailrec
-  private def absorbTimestamp(column: TimestampColumn, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then builder.addLong(column.values(row))
-      absorbTimestamp(column, builder, row + 1)
-
-  @tailrec
-  private def absorbTime(column: TimeColumn, builder: Builder, row: Int = 0): Unit =
-    if row < column.length then
-      if Validity.isSet(column.validity.words, row) then builder.addLong(column.values(row))
-      absorbTime(column, builder, row + 1)
+  private def absorbLongs(
+      values: Array[Long],
+      words: Array[Long],
+      length: Int,
+      builder: Builder,
+      row: Int = 0,
+  ): Unit =
+    if row < length then
+      if Validity.isSet(words, row) then builder.addLong(values(row))
+      absorbLongs(values, words, length, builder, row + 1)
 
   @tailrec
   private def absorbUtf8(column: DictUtf8Column, builder: Builder, row: Int = 0): Unit =
@@ -292,12 +286,16 @@ private[scarlet] object RuntimeFilter:
 
     private def collect(column: Column, rows: Array[Int]): Int =
       (kind, column) match
-        case (ColumnKind.Int32, typed: Int32Column) => collectInt32(typed, rows, 0, 0)
-        case (ColumnKind.Int64, typed: Int64Column) => collectInt64(typed, rows, 0, 0)
-        case (ColumnKind.Date, typed: DateColumn) => collectDate(typed, rows, 0, 0)
+        case (ColumnKind.Int32, typed: Int32Column) =>
+          collectInts(typed.values, typed.validity.words, typed.length, rows, 0, 0)
+        case (ColumnKind.Int64, typed: Int64Column) =>
+          collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
+        case (ColumnKind.Date, typed: DateColumn) =>
+          collectInts(typed.values, typed.validity.words, typed.length, rows, 0, 0)
         case (ColumnKind.Timestamp, typed: TimestampColumn) =>
-          collectTimestamp(typed, rows, 0, 0)
-        case (ColumnKind.Time, typed: TimeColumn) => collectTime(typed, rows, 0, 0)
+          collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
+        case (ColumnKind.Time, typed: TimeColumn) =>
+          collectLongs(typed.values, typed.validity.words, typed.length, rows, 0, 0)
         case (ColumnKind.Utf8, typed: DictUtf8Column) => collectUtf8(typed, rows)
         case (ColumnKind.Binary, typed: BinaryColumn) => collectBinary(typed, rows, 0, 0)
         case (ColumnKind.Uuid, typed: UuidColumn) => collectUuid(typed, rows, 0, 0)
@@ -311,84 +309,44 @@ private[scarlet] object RuntimeFilter:
         copyAll(rows, row + 1, length)
 
     @tailrec
-    private def collectInt32(
-        column: Int32Column,
+    private def collectInts(
+        values: Array[Int],
+        words: Array[Long],
+        length: Int,
         rows: Array[Int],
         row: Int,
         written: Int,
     ): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
+      if row >= length then written
+      else if !Validity.isSet(words, row) then
         rows(written) = row
-        collectInt32(column, rows, row + 1, written + 1)
-      else if keepLong(column.values(row).toLong) then
+        collectInts(values, words, length, rows, row + 1, written + 1)
+      else if keepLong(values(row).toLong) then
         rows(written) = row
-        collectInt32(column, rows, row + 1, written + 1)
+        collectInts(values, words, length, rows, row + 1, written + 1)
       else
         val _ = droppedRows.incrementAndGet()
-        collectInt32(column, rows, row + 1, written)
+        collectInts(values, words, length, rows, row + 1, written)
 
     @tailrec
-    private def collectInt64(
-        column: Int64Column,
+    private def collectLongs(
+        values: Array[Long],
+        words: Array[Long],
+        length: Int,
         rows: Array[Int],
         row: Int,
         written: Int,
     ): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
+      if row >= length then written
+      else if !Validity.isSet(words, row) then
         rows(written) = row
-        collectInt64(column, rows, row + 1, written + 1)
-      else if keepLong(column.values(row)) then
+        collectLongs(values, words, length, rows, row + 1, written + 1)
+      else if keepLong(values(row)) then
         rows(written) = row
-        collectInt64(column, rows, row + 1, written + 1)
+        collectLongs(values, words, length, rows, row + 1, written + 1)
       else
         val _ = droppedRows.incrementAndGet()
-        collectInt64(column, rows, row + 1, written)
-
-    @tailrec
-    private def collectDate(column: DateColumn, rows: Array[Int], row: Int, written: Int): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
-        rows(written) = row
-        collectDate(column, rows, row + 1, written + 1)
-      else if keepLong(column.values(row).toLong) then
-        rows(written) = row
-        collectDate(column, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectDate(column, rows, row + 1, written)
-
-    @tailrec
-    private def collectTimestamp(
-        column: TimestampColumn,
-        rows: Array[Int],
-        row: Int,
-        written: Int,
-    ): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
-        rows(written) = row
-        collectTimestamp(column, rows, row + 1, written + 1)
-      else if keepLong(column.values(row)) then
-        rows(written) = row
-        collectTimestamp(column, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectTimestamp(column, rows, row + 1, written)
-
-    @tailrec
-    private def collectTime(column: TimeColumn, rows: Array[Int], row: Int, written: Int): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
-        rows(written) = row
-        collectTime(column, rows, row + 1, written + 1)
-      else if keepLong(column.values(row)) then
-        rows(written) = row
-        collectTime(column, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectTime(column, rows, row + 1, written)
+        collectLongs(values, words, length, rows, row + 1, written)
 
     private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
       val dictionary = column.dictionary
@@ -472,10 +430,13 @@ private[scarlet] object RuntimeFilter:
   private def hashUuid(msb: Long, lsb: Long): Long =
     mix64(msb ^ mix64(lsb))
 
+  private val FnvOffset: Long = 0xcbf29ce484222325L
+  private val FnvPrime: Long = 0x100000001b3L
+
   @tailrec
-  private def hashString(text: String, index: Int = 0, hash: Long = 0xcbf29ce484222325L): Long =
+  private def hashString(text: String, index: Int = 0, hash: Long = FnvOffset): Long =
     if index >= text.length then mix64(hash)
-    else hashString(text, index + 1, (hash ^ text.charAt(index).toLong) * 0x100000001b3L)
+    else hashString(text, index + 1, (hash ^ text.charAt(index).toLong) * FnvPrime)
 
   @tailrec
   private def hashBytes(
@@ -483,7 +444,7 @@ private[scarlet] object RuntimeFilter:
       start: Int,
       length: Int,
       index: Int = 0,
-      hash: Long = 0xcbf29ce484222325L,
+      hash: Long = FnvOffset,
   ): Long =
     if index >= length then mix64(hash)
     else
@@ -492,12 +453,7 @@ private[scarlet] object RuntimeFilter:
         start,
         length,
         index + 1,
-        (hash ^ bytes(start + index).toLong) * 0x100000001b3L,
+        (hash ^ bytes(start + index).toLong) * FnvPrime,
       )
-
-  private def nextPowerOfTwo(value: Int): Int =
-    @tailrec def loop(size: Int): Int =
-      if size >= value then size else loop(size << 1)
-    loop(1)
 
 end RuntimeFilter
