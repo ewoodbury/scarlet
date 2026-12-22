@@ -7,6 +7,8 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
 
+import DistinctKernel.LongSet
+
 /**
  * Groups one int, long, string, date, timestamp, time, binary, or uuid key. A numeric measure
  * emits count, sum, min, and max. A string measure emits count, min, and max, and has no sum.
@@ -142,6 +144,41 @@ private[scarlet] object WideGroup:
         WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
       case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks)
 
+  private def numericKeyKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time =>
+      true
+    case _ => false
+
+  /** One numeric key, one measure, and a numeric distinct count in a single slot pass. */
+  private def tableWithDistinct(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keyOrdinal: Int,
+      columns: Vector[Int],
+      present: Boolean,
+      picks: Vector[(Int, Int)],
+      distinctOrdinal: Int,
+  ): ColumnBatch =
+    val kinds = columns.map(fieldKind(fields, _))
+    val keyKind = fieldKind(fields, keyOrdinal)
+    val minOnly = picks.size == 1 && picks.headOption.exists((_, at) => at == 2)
+    val table = new Keys(
+      keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
+      kinds,
+      present,
+      temporalKey(keyKind),
+      minOnly = minOnly,
+    )
+    table.absorbWithDistinct(
+      batches,
+      keyOrdinal,
+      columns,
+      distinctOrdinal,
+      fieldKind(fields, distinctOrdinal),
+    )
+    table.emit(picks)
+
   /**
    * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
    * on the same table as the one-measure kernel: one accumulator per measure column, filled column
@@ -216,16 +253,33 @@ private[scarlet] object WideGroup:
           (out, laid(Vector.empty, sides, Array(0), chosen))
         case Some(at) =>
           val second = key.lift(1)
-          val full = table(batches, fields, key, counted, present, chosen)
+          val combined = distinct.exists { ordinal =>
+            key.size == 1 && columns.size == 1 && body.size == 1 && picks.size == 1 &&
+            numericKeyKind(fieldKind(fields, at)) &&
+            numericKeyKind(fieldKind(fields, ordinal))
+          }
+          val full =
+            if combined then
+              tableWithDistinct(
+                batches,
+                fields,
+                at,
+                counted,
+                present,
+                chosen,
+                distinct.getOrElse(-1),
+              )
+            else table(batches, fields, key, counted, present, chosen)
           val grouped =
             if columns.nonEmpty then full
             else
               val kept = full.columns.toVector.take(key.size + 1)
               new ColumnBatch(kept.map(_.logicalType), kept, full.length)
-          (
-            out,
-            distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _)),
-          )
+          val attached =
+            if combined then grouped
+            else
+              distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _))
+          (out, attached)
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an
@@ -265,7 +319,11 @@ private[scarlet] object WideGroup:
    * The other families stay empty, so a grow copies only the arrays that family notes.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Measures(kind: ColumnKind, keepPresent: Boolean = false):
+  private[columnar] final class Measures(
+      kind: ColumnKind,
+      keepPresent: Boolean = false,
+      minOnly: Boolean = false,
+  ):
     private val familyKind = family(kind)
     private val keepInt = familyKind == Family.Ints
     private val keepLong = familyKind == Family.Longs
@@ -456,8 +514,11 @@ private[scarlet] object WideGroup:
       if (!seen(slot)) then
         seen(slot) = true
         intMin(slot) = value
-        intMax(slot) = value
-        longSums(slot) = value.toLong
+        if (!minOnly) then
+          intMax(slot) = value
+          longSums(slot) = value.toLong
+      else if (minOnly) then
+        if (value < intMin(slot)) then intMin(slot) = value
       else
         if (value < intMin(slot)) then intMin(slot) = value
         if (value > intMax(slot)) then intMax(slot) = value
@@ -467,8 +528,11 @@ private[scarlet] object WideGroup:
       if (!seen(slot)) then
         seen(slot) = true
         longMin(slot) = value
-        longMax(slot) = value
-        longSums(slot) = value
+        if (!minOnly) then
+          longMax(slot) = value
+          longSums(slot) = value
+      else if (minOnly) then
+        if (value < longMin(slot)) then longMin(slot) = value
       else
         if (value < longMin(slot)) then longMin(slot) = value
         if (value > longMax(slot)) then longMax(slot) = value
@@ -707,10 +771,11 @@ private[scarlet] object WideGroup:
       measureKinds: Vector[ColumnKind],
       keepPresent: Boolean,
       temporalKey: Option[ColumnKind] = None,
+      minOnly: Boolean = false,
   ) extends NarrowPipeline.RowSink:
     def this(intKey: Boolean, measureKind: ColumnKind) =
       this(intKey, Vector(measureKind), false, None)
-    private val sides = measureKinds.map(new Measures(_, keepPresent))
+    private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
     private val measures = sides.headOption.getOrElse(
       throw new IllegalArgumentException("Keys requires at least one measure"),
     )
@@ -720,6 +785,10 @@ private[scarlet] object WideGroup:
     private var size = 0
     private var dense = false
     private var base = 0L
+    private var lastKey = 0L
+    private var lastSlot = -1
+    private var hasDistinct = false
+    private var distinctSets = new Array[LongSet](0)
 
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
@@ -740,7 +809,106 @@ private[scarlet] object WideGroup:
         }
       }
 
-    /** Key, then the columns [[laid]] writes. */
+    /**
+     * One numeric measure and a numeric distinct count in one slot pass. A null key is dropped, a
+     * null distinct value is not added, and every group keeps its exact distinct count.
+     */
+    def absorbWithDistinct(
+        batches: Seq[ColumnBatch],
+        key: Int,
+        ordinals: Vector[Int],
+        distinct: Int,
+        distinctKind: ColumnKind,
+    ): Unit =
+      hasDistinct = true
+      distinctSets = new Array[LongSet](cap)
+      val distinctInt = distinctKind == ColumnKind.Int32 || distinctKind == ColumnKind.Date
+      val side = measures
+      val ordinal = ordinals.headOption.getOrElse(
+        throw new IllegalArgumentException("a distinct table needs one measure"),
+      )
+      batches.foreach { batch =>
+        val keyWords = columnAt(batch, key).validity.words
+        val distinctColumn = columnAt(batch, distinct)
+        val distinctWords = distinctColumn.validity.words
+        if (intKey) then
+          val keyValues = intColumn(batch, key).values
+          if distinctInt then
+            val distinctValues = distinctColumn match
+              case found: Int32Column => found.values
+              case found: DateColumn => found.values
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected an int or date distinct",
+                )
+            side.rows(batch, ordinal) { row =>
+              if Validity.isSet(keyWords, row) then
+                val slot = slotOf(keyValues(row).toLong)
+                if Validity.isSet(distinctWords, row) then
+                  addDistinct(slot, distinctValues(row).toLong)
+                slot
+              else -1
+            }
+          else
+            val distinctValues = distinctColumn match
+              case found: Int64Column => found.values
+              case found: TimestampColumn => found.values
+              case found: TimeColumn => found.values
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected a long distinct",
+                )
+            side.rows(batch, ordinal) { row =>
+              if Validity.isSet(keyWords, row) then
+                val slot = slotOf(keyValues(row).toLong)
+                if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
+                slot
+              else -1
+            }
+        else
+          val keyValues = longColumn(batch, key).values
+          if distinctInt then
+            val distinctValues = distinctColumn match
+              case found: Int32Column => found.values
+              case found: DateColumn => found.values
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected an int or date distinct",
+                )
+            side.rows(batch, ordinal) { row =>
+              if Validity.isSet(keyWords, row) then
+                val slot = slotOf(keyValues(row))
+                if Validity.isSet(distinctWords, row) then
+                  addDistinct(slot, distinctValues(row).toLong)
+                slot
+              else -1
+            }
+          else
+            val distinctValues = distinctColumn match
+              case found: Int64Column => found.values
+              case found: TimestampColumn => found.values
+              case found: TimeColumn => found.values
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected a long distinct",
+                )
+            side.rows(batch, ordinal) { row =>
+              if Validity.isSet(keyWords, row) then
+                val slot = slotOf(keyValues(row))
+                if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
+                slot
+              else -1
+            }
+      }
+
+    private def addDistinct(slot: Int, value: Long): Unit =
+      var set = distinctSets(slot)
+      if set == null then
+        set = new LongSet(8)
+        distinctSets(slot) = set
+      val _ = set.add(value)
+
+    /** Key, then the columns [[laid]] writes, then the distinct count when one is attached. */
     def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
       val _ = emits.incrementAndGet()
       val rows = size
@@ -759,7 +927,22 @@ private[scarlet] object WideGroup:
         case Some(ColumnKind.Time) => TimeColumn.of(wide, presentKeys, rows)
         case _ if intKey => Int32Column.of(narrow, presentKeys, rows)
         case _ => Int64Column.of(wide, presentKeys, rows)
-      laid(Vector(keyColumn), sides, slots, picks)
+      val base = laid(Vector(keyColumn), sides, slots, picks)
+      if !hasDistinct then base
+      else
+        val counts = new Array[Long](rows)
+        var index = 0
+        while (index < rows) {
+          val set = distinctSets(slots(index))
+          counts(index) = if set == null then 0L else set.count
+          index += 1
+        }
+        val distinctColumn = Int64Column.of(counts, Validity.allValid(rows), rows)
+        new ColumnBatch(
+          base.schema :+ distinctColumn.logicalType,
+          base.columns :+ distinctColumn,
+          rows,
+        )
 
     /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
     def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit =
@@ -802,6 +985,7 @@ private[scarlet] object WideGroup:
       }
       val span = high - low
       if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
+        lastSlot = -1
         val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
         sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
@@ -811,19 +995,27 @@ private[scarlet] object WideGroup:
         dense = true
 
     private def slotOf(key: Long): Int =
-      if (dense && (key - base < 0L || key - base >= cap)) then
-        dense = false
-        grow()
-      if (dense) then
-        val at = (key - base).toInt
-        if (!used(at)) then
-          used(at) = true
-          keys(at) = key
-          size += 1
-        at
+      if (lastSlot >= 0 && key == lastKey) then lastSlot
       else
-        if ((size + 1) * 10 > cap * 7) then grow()
-        place(key)
+        val found =
+          if (dense && (key - base < 0L || key - base >= cap)) then
+            dense = false
+            grow()
+            if ((size + 1) * 10 > cap * 7) then grow()
+            place(key)
+          else if (dense) then
+            val at = (key - base).toInt
+            if (!used(at)) then
+              used(at) = true
+              keys(at) = key
+              size += 1
+            at
+          else
+            if ((size + 1) * 10 > cap * 7) then grow()
+            place(key)
+        lastKey = key
+        lastSlot = found
+        found
 
     private def place(key: Long): Int =
       var index = ColumnHash.mixLong(key) & (cap - 1)
@@ -837,18 +1029,24 @@ private[scarlet] object WideGroup:
       index
 
     private def grow(): Unit =
+      lastSlot = -1
       val oldCap = cap
       val oldKeys = keys
       val oldUsed = used
+      val oldDistinct = distinctSets
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
       keys = new Array[Long](cap)
       used = new Array[Boolean](cap)
+      if hasDistinct then distinctSets = new Array[LongSet](cap)
       size = 0
       var row = 0
       while (row < oldCap) {
-        if (oldUsed(row)) then mapping(row) = place(oldKeys(row))
+        if (oldUsed(row)) then
+          val mapped = place(oldKeys(row))
+          mapping(row) = mapped
+          if hasDistinct && oldDistinct(row) != null then distinctSets(mapped) = oldDistinct(row)
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))

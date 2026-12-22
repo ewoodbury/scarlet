@@ -550,7 +550,13 @@ private[scarlet] object ColumnBatches:
       offset + length
     }
     require(written == total, s"copied $written rows into $total")
-    DecimalColumn.of(first.precision, first.scale, values, Validity.fromWords(words, total), total)
+    DecimalColumn.trusted(
+      first.precision,
+      first.scale,
+      values,
+      Validity.fromWords(words, total),
+      total,
+    )
 
   private def appendDate(columns: Vector[DateColumn], total: Int): DateColumn =
     val values = new Array[Int](total)

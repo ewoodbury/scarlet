@@ -217,7 +217,7 @@ private[scarlet] object DistinctKernel:
     def count: Long = size.toLong
 
     def add(value: Long): Boolean =
-      if (size * 2 >= keys.length) then grow()
+      if (size * 4 >= keys.length * 3) then grow()
       var slot = ColumnHash.mixLong(value) & (keys.length - 1)
       while (used(slot)) do
         if (keys(slot) == value) then return false

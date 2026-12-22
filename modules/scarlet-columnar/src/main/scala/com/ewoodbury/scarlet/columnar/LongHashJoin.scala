@@ -110,26 +110,36 @@ private[scarlet] object LongHashJoin:
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
       var row = 0
+      var haveLast = false
+      var lastKey = 0L
+      var lastSlot = -1
       while (row < probeRows) do
         if (Validity.isSet(probeKeyWords, row)) then
           val key = probeKeyValues(row)
-          var slot = slotOf(key)
-          var resolved = false
-          while (!resolved) do
-            if (head(slot) == -1) then resolved = true
-            else if (slotKey(slot) == key) then
-              var buildRow = head(slot)
-              while (buildRow != -1) do
-                if (filled == outCapacity) then
-                  outCapacity = ColumnHash.doubled(outCapacity)
-                  outBuild = Arrays.copyOf(outBuild, outCapacity)
-                  outProbe = Arrays.copyOf(outProbe, outCapacity)
-                outBuild(filled) = buildRow
-                outProbe(filled) = row
-                filled += 1
-                buildRow = next(buildRow)
-              resolved = true
-            else slot = (slot + 1) & mask
+          val slot =
+            if haveLast && key == lastKey then lastSlot
+            else
+              var found = slotOf(key)
+              var resolved = false
+              while (!resolved) do
+                if (head(found) == -1) then resolved = true
+                else if (slotKey(found) == key) then resolved = true
+                else found = (found + 1) & mask
+              haveLast = true
+              lastKey = key
+              lastSlot = if (head(found) == -1) then -1 else found
+              lastSlot
+          if (slot >= 0) then
+            var buildRow = head(slot)
+            while (buildRow != -1) do
+              if (filled == outCapacity) then
+                outCapacity = ColumnHash.doubled(outCapacity)
+                outBuild = Arrays.copyOf(outBuild, outCapacity)
+                outProbe = Arrays.copyOf(outProbe, outCapacity)
+              outBuild(filled) = buildRow
+              outProbe(filled) = row
+              filled += 1
+              buildRow = next(buildRow)
         row += 1
       if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)

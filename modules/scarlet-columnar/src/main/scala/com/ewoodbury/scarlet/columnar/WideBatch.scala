@@ -115,7 +115,7 @@ private[scarlet] object WideBatch:
     case int64: WideInt64 =>
       int64.field.kind match
         case ColumnKind.Decimal(precision, scale) =>
-          DecimalColumn.of(precision, scale, int64.values, bits(int64), int64.length)
+          DecimalColumn.trusted(precision, scale, int64.values, bits(int64), int64.length)
         case _ =>
           Int64Column.of(int64.values, bits(int64), int64.length)
     case float64: WideFloat64 =>
