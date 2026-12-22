@@ -610,13 +610,28 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   def countWideDistinct(plan: Plan[Row], ordinal: Int): Long =
     runPublic(plan) { query =>
-      WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
+      // A bare table scan counts the one column from its cursor. Binding the whole plan first
+      // would pad every other column with nulls, and the row fold would box each cell. Columnar
+      // execution off keeps that fold, so the row path stays the oracle.
+      val projected =
+        if query.conf.columnarExecution then TableScanRun.countProjected(plan, ordinal) else None
+      // The row fold binds the plan itself. Folding a plan this method already bound would open
+      // that scan a second time.
+      projected
+        .orElse {
+          if query.conf.columnarExecution then
+            TableScanRun.withBound(plan, neededOutput = Some(Set(ordinal))) { bound =>
+              WideDistinctCount.count(bound, ordinal, query)
+            }
+          else None
+        }
+        .getOrElse(foldDistinct(plan, ordinal, query))
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def foldDistinct(plan: Plan[Row], ordinal: Int, query: QueryContext): Long =
     val seen = mutable.HashSet.empty[Cell]
-    rowPartitions(plan, query).foreach { partition =>
+    rowPartitions(plan, query, Some(Set(ordinal))).foreach { partition =>
       partition.data.foreach { row =>
         if (ordinal < 0 || ordinal >= row.cells.size) then
           throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
@@ -777,8 +792,12 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
   private def rowKernel(error: UnsupportedOperationException): Boolean =
     Option(error.getMessage).exists(text => text.contains("executed by"))
 
-  private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
-    TableScanRun.withBound(plan) { bound =>
+  private def rowPartitions[A](
+      plan: Plan[A],
+      query: QueryContext,
+      neededOutput: Option[Set[Int]] = None,
+  ): Seq[Partition[A]] =
+    TableScanRun.withBound(plan, neededOutput = neededOutput) { bound =>
       rowPartitionsBound(bound, query) match
         case stream: StreamedPartitions => drainStream[A](stream)
         case parts => parts

@@ -5,6 +5,7 @@ import java.util.ArrayList
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import com.ewoodbury.scarlet.columnar.RuntimeFilter.JoinFilter
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideDistinct}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -48,6 +49,60 @@ private[execution] object TableScanRun:
     case Plan.SortByOp(source, _, _) => inMemoryRows(source)
     case Plan.CoGroupOp(left, right) => inMemoryRows(left) + inMemoryRows(right)
     case Plan.RelOp(_, sources) => sources.iterator.map(inMemoryRows).sum
+
+  /**
+   * Distinct count of one column of a bare [[Plan.TableScan]], read from that column alone.
+   *
+   * [[None]] when `plan` is not a bare scan, the ordinal is outside the schema, or the kind has no
+   * unboxed set. The cursor is the source's projected scan, so unread columns are not decoded and
+   * are not padded into null columns. Nulls are skipped. An empty scan counts as zero.
+   */
+  private[execution] def countProjected(plan: Plan[Row], ordinal: Int): Option[Long] =
+    plan match
+      case scan: Plan.TableScan =>
+        scan.source.schema.lift(ordinal).flatMap { field =>
+          if projectedDistinct(field.kind) then Some(countColumn(scan.source, field)) else None
+        }
+      case _ => None
+
+  private def projectedDistinct(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+        ColumnKind.Binary | ColumnKind.Uuid =>
+      true
+    case _ => false
+
+  private def countColumn(source: TableSource, field: ColumnField): Long =
+    val cursor = source.scan(Some(Vector(field.name)), None, None)
+    val input = InputRows(0L)
+    val encoded = new ArrayList[ColumnBatch]()
+    try
+      while cursor.hasNext do
+        CancellationToken.checkCurrent()
+        val batch = cursor.next()
+        val names = batch.fields.map(_.name)
+        if names != Vector(field.name) then
+          throw ScarletFailure.user(
+            s"scan returned columns ${names.mkString(", ")}, expected ${field.name}",
+          )
+        input.add(batch.rowCount.toLong)
+        val column = WideInput
+          .fromBatch(field, batch, 0)
+          .getOrElse(WideInput.ofCells(field, cellsOf(batch, 0)))
+        val _ = encoded.add(WideBatch.encode(WideColumns(Vector(column))))
+      val _ = cursor.close()
+      // Float count stays off [[WideDistinct.count]], which still refuses those kinds.
+      if field.kind == ColumnKind.Float64 || field.kind == ColumnKind.Float32 then
+        WideDistinct.countByBits(copied(encoded), 0, field.kind)
+      else WideDistinct.count(copied(encoded), 0, field.kind)
+    catch
+      case error =>
+        try cursor.close()
+        catch case closing => error.addSuppressed(closing)
+        throw error
+
+  private def copied(encoded: ArrayList[ColumnBatch]): Vector[ColumnBatch] =
+    Vector.tabulate(encoded.size)(index => encoded.get(index))
 
   /**
    * Binds `plan` and runs `body` with every scan stream open, closing every cursor when `body`
@@ -606,8 +661,11 @@ private[execution] object TableScanRun:
       allLeaves(rel)
     case Rel.Limit(input, _, _) =>
       columnsNeededLeaves(input, output)
-    case Rel.Distinct(_) =>
-      allLeaves(rel)
+    case Rel.Distinct(input) =>
+      // Distinctness uses every output column, so a parent that keeps one of them still reads
+      // the whole distinct input. No output set lets a projection under the distinct name only
+      // the columns that projection reads.
+      columnsNeededLeaves(input, None)
     case Rel.Union(left, right) =>
       columnsNeededLeaves(left, output) ++ columnsNeededLeaves(right, output)
     case Rel.Intersect(left, right, _) =>
