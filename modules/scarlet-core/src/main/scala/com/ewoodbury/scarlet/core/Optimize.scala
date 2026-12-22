@@ -2,19 +2,22 @@ package com.ewoodbury.scarlet.core
 
 /**
  * Small rewrites on [[Rel]]. A project over a project is one project: the outer expressions read
- * the inner ones, so an unread inner column is gone. A literal-only subtree folds to a literal. A
- * filter moves under a project when that output column is one input column; a filter on a computed
- * column stays above. A filter on a join output moves to the side that owns the column; a
- * right-side filter stays above a left join. A filter on an aggregate key moves under the group; a
- * filter on a measure stays above. A limit moves under a project, including a skip; a limit stays
- * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. Adjacent
- * sorts with the same keys fuse into one sort. Adjacent distincts fuse into one distinct. A filter
- * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
- * under it; a filter stays above a limit. A project over a join keeps only the used columns and
- * the join keys on each side. A computed project column that reads one join side and cannot throw
- * (see [[Pushable]]) moves into that side, so a filter on it can follow; the right side only for
- * an inner join. A project drops unread trailing columns under a sort, a limit, or a filter,
- * without moving below the sort. A filter that is always true is dropped.
+ * the inner ones, so an unread inner column is gone. A literal-only subtree folds to a literal.
+ * `TRUE AND p`, `FALSE OR p`, a flipped `NOT` of a non-float compare, `NOT NOT p`, an identity
+ * cast, and a one-element membership compare simplify first ([[ExprFold]]); a side that can raise
+ * stays. A filter moves under a project when that output column is one input column, or when it is
+ * a quiet column-versus-literal compare; a filter on any other computed column stays above. A
+ * filter on a join output moves to the side that owns the column; a right-side filter stays above
+ * a left join. A filter on an aggregate key moves under the group; a filter on a measure stays
+ * above. A limit moves under a project, including a skip; a limit stays above a filter, a sort, or
+ * a join. Adjacent limits fuse into one skip and one count. Adjacent sorts with the same keys fuse
+ * into one sort. Adjacent distincts fuse into one distinct. A filter moves under a sort, and a
+ * filter of a union moves to both arms; a filter of a distinct moves under it; a filter stays
+ * above a limit. A project over a join keeps only the used columns and the join keys on each side.
+ * A computed project column that reads one join side and cannot throw (see [[Pushable]]) moves
+ * into that side, so a filter on it can follow; the right side only for an inner join. A project
+ * drops unread trailing columns under a sort, a limit, or a filter, without moving below the sort.
+ * A filter that is always true is dropped.
  *
  * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
@@ -34,7 +37,8 @@ private[scarlet] object Optimize:
     case Rel.Project(input, outer, None) if barrier(outer) =>
       Rel.Project(simplify(input), outer)
     case Rel.Project(input, outer, None) =>
-      val spec = outer.map((expr, name) => folded(expr) -> name)
+      val known = WideFields.knownRel(input).getOrElse(Vector.empty[ColumnField])
+      val spec = distinctColumns(outer, known)
       simplify(input) match
         case same if identity(same, spec) => same
         case kept @ Rel.Project(_, inner, None) if barrier(inner) => Rel.Project(kept, spec)
@@ -64,7 +68,8 @@ private[scarlet] object Optimize:
           dropUnreadUnder(other, spec.flatMap(o => Expr.columns(o._1)).toSet) match
             case Some(pruned) => simplify(Rel.Project(pruned, spec))
             case None => Rel.Project(other, spec)
-    case Rel.Filter(input, column, compare) =>
+    case Rel.Filter(input, column, raw) =>
+      val compare = ExprFold.tighten(raw)
       simplify(input) match
         case kept @ Rel.Project(_, spec, None) if barrier(spec) =>
           Rel.Filter(kept, column, compare)
@@ -72,7 +77,15 @@ private[scarlet] object Optimize:
           spec.lift(column) match
             case Some((Expr.Col(source), _)) =>
               simplify(Rel.Project(Rel.Filter(inner, source, compare), spec))
-            case _ => dropTrueFilter(Rel.Project(inner, spec), column, compare)
+            case Some((expr, _)) =>
+              val known = WideFields.knownRel(inner).getOrElse(Vector.empty[ColumnField])
+              ExprFold.columnFilters(expr, compare, known) match
+                case Some(found) =>
+                  val filtered =
+                    found.foldLeft(inner)((acc, one) => Rel.Filter(acc, one._1, one._2))
+                  simplify(Rel.Project(filtered, spec))
+                case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
+            case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
         case join: Rel.Join =>
           pushedJoin(join, column, compare)
         case Rel.Aggregate(inner, keys, measures, None) =>
@@ -165,21 +178,42 @@ private[scarlet] object Optimize:
   private def readsWithin(expr: Expr, size: Int): Boolean =
     Expr.columns(expr).forall(o => o >= 0 && o < size)
 
-  /** `expr` with every subtree whose leaves are literals folded to one literal. */
-  private def folded(expr: Expr): Expr = expr match
-    case Expr.Call(op, args) if args.nonEmpty =>
-      val done = args.map(folded)
-      val values = done.map(Expr.literal)
-      if values.forall(_.isDefined) then
-        LiteralFold.expr(op, values).map(Expr.lit).getOrElse(Expr.Call(op, done))
-      else Expr.Call(op, done)
-    case other => other
+  /** `expr` with constant booleans, flipped compares, identity casts, and literals folded. */
+  private def folded(expr: Expr, fields: Vector[ColumnField]): Expr = ExprFold(expr, fields)
 
-  /** The literal `expr` always yields over input literals `cols`. */
+  /**
+   * Fold each output, but keep a compute whose fold is a column this project already emits. A pure
+   * column project cannot repeat an ordinal, and a mixed project cannot select one twice.
+   */
+  private def distinctColumns(
+      spec: Vector[(Expr, String)],
+      fields: Vector[ColumnField],
+  ): Vector[(Expr, String)] =
+    val foldedSpec = spec.map((expr, name) => folded(expr, fields) -> name)
+    val (_, kept) =
+      foldedSpec.zip(spec).foldLeft((Set.empty[Int], Vector.empty[(Expr, String)])) {
+        case ((seen, acc), ((Expr.Col(ordinal), name), (original, _)))
+            if seen.contains(ordinal) && original != Expr.Col(ordinal) =>
+          (seen, acc :+ (original -> name))
+        case ((seen, acc), ((Expr.Col(ordinal), name), _)) =>
+          (seen + ordinal, acc :+ (Expr.Col(ordinal) -> name))
+        case ((seen, acc), ((expr, name), _)) => (seen, acc :+ (expr -> name))
+      }
+    kept
+
+  /**
+   * The literal `expr` always yields over input literals `cols`.
+   *
+   * A side that does not fold is left unknown. [[LiteralFold]] would still decide `TRUE OR _` and
+   * `FALSE AND _`, and [[dropTrueFilter]] would then delete the filter. That skips a divide by
+   * zero on the unknown side, so an unknown side stays unknown.
+   */
   private def valueOf(expr: Expr, cols: Vector[Option[ColumnLiteral]]): Option[ColumnLiteral] =
     expr match
       case Expr.Col(o) => cols.lift(o).flatten
-      case Expr.Call(op, args) => LiteralFold.expr(op, args.map(valueOf(_, cols)))
+      case Expr.Call(op, args) =>
+        val parts = args.map(valueOf(_, cols))
+        if parts.exists(_.isEmpty) then None else LiteralFold.expr(op, parts)
       case _: Expr.Opaque => None
 
   private def pushedJoin(join: Rel.Join, column: Int, compare: ColumnCompare): Rel =
