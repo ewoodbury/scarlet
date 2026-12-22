@@ -35,14 +35,14 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * deterministic row order. Fails with `IllegalStateException` after [[close]].
    */
   def collect(table: Table): Array[Row] =
-    engine.collect(Table.Access.collection(table)).toArray.map(row => new Row(row))
+    engine.collect(Table.Access.collection(table)).toArray.map(row => Row.fromCore(row))
 
   /** Like [[collect]], with per-query `options` applied to this action only. */
   def collect(table: Table, options: QueryOptions): Array[Row] =
     engine
       .collect(Table.Access.collection(table), QueryOptions.Access.options(options))
       .toArray
-      .map(row => new Row(row))
+      .map(row => Row.fromCore(row))
 
   /**
    * Action: opens a closeable [[Cursor]] over `table`'s result partitions as columnar [[Batch]]
@@ -70,7 +70,7 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
     new Measured(java.lang.Long.valueOf(measured.result), new ExecutionMetrics(measured.metrics))
 
   private def rowsOf(rows: Iterable[CoreRow]): Array[Row] =
-    rows.toArray.map(row => new Row(row))
+    rows.toArray.map(row => Row.fromCore(row))
 
   /**
    * Introspection: the stable description of what `table` will run. Executes nothing. Fails with

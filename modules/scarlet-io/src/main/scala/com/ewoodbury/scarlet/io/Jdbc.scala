@@ -156,11 +156,46 @@ private[io] object JdbcReaders:
     val field = column.field
     val ordinal = column.ordinal
     field.kind match
-      case ColumnKind.Int32 => cells(new Int32Builder(field), ordinal, _.getInt, identity)
-      case ColumnKind.Int64 => cells(new Int64Builder(field), ordinal, _.getLong, identity)
-      case ColumnKind.Float64 => cells(new Float64Builder(field), ordinal, _.getDouble, identity)
-      case ColumnKind.Float32 => cells(new Float32Builder(field), ordinal, _.getFloat, identity)
-      case ColumnKind.Bool => cells(new BoolBuilder(field), ordinal, _.getBoolean, identity)
+      case ColumnKind.Int32 =>
+        val builder = new Int32Builder(field)
+        (
+          builder,
+          rs =>
+            val value = rs.getInt(ordinal)
+            if rs.wasNull then builder.addAbsent() else builder.add(value),
+        )
+      case ColumnKind.Int64 =>
+        val builder = new Int64Builder(field)
+        (
+          builder,
+          rs =>
+            val value = rs.getLong(ordinal)
+            if rs.wasNull then builder.addAbsent() else builder.add(value),
+        )
+      case ColumnKind.Float64 =>
+        val builder = new Float64Builder(field)
+        (
+          builder,
+          rs =>
+            val value = rs.getDouble(ordinal)
+            if rs.wasNull then builder.addAbsent() else builder.add(value),
+        )
+      case ColumnKind.Float32 =>
+        val builder = new Float32Builder(field)
+        (
+          builder,
+          rs =>
+            val value = rs.getFloat(ordinal)
+            if rs.wasNull then builder.addAbsent() else builder.add(value),
+        )
+      case ColumnKind.Bool =>
+        val builder = new BoolBuilder(field)
+        (
+          builder,
+          rs =>
+            val value = rs.getBoolean(ordinal)
+            if rs.wasNull then builder.addAbsent() else builder.add(value),
+        )
       case ColumnKind.Utf8 => cells(new Utf8Builder(field), ordinal, _.getString, identity)
       case ColumnKind.Decimal(precision, scale) =>
         val builder = new DecimalBuilder(field, precision, scale)

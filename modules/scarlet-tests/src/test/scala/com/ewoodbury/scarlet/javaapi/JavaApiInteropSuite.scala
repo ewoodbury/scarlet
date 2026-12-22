@@ -122,3 +122,92 @@ class JavaApiInteropSuite extends AnyFunSuite with Matchers:
       finally cursor.close()
     finally engine.close()
   }
+
+  test("batch rows read every kind and null without materializing cells") {
+    ExecutionModuleSupport.initialize()
+    val uuid = java.util.UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val present = Array(true, false, true)
+    val fields = Vector(
+      ColumnField("i", ColumnKind.Int32),
+      ColumnField("l", ColumnKind.Int64),
+      ColumnField("d", ColumnKind.Float64),
+      ColumnField("f", ColumnKind.Float32),
+      ColumnField("b", ColumnKind.Bool),
+      ColumnField("s", ColumnKind.Utf8),
+      ColumnField("dec", ColumnKind.Decimal(10, 2)),
+      ColumnField("dt", ColumnKind.Date),
+      ColumnField("ts", ColumnKind.Timestamp),
+      ColumnField("t", ColumnKind.Time),
+      ColumnField("bin", ColumnKind.Binary),
+      ColumnField("u", ColumnKind.Uuid),
+    )
+    val table = new Table(
+      Dataset.ofColumns(
+        Vector(
+          WideInput.nullableInts("i", Array(7, 0, -3), present),
+          WideInput.nullableLongs("l", Array(9_000_000_000L, 0L, -5L), present),
+          WideInput.nullableDoubles("d", Array(1.5, 0.0, Double.NaN), present),
+          WideInput.nullableFloats("f", Array(2.5f, 0f, -1.25f), present),
+          WideInput.nullableBools("b", Array(true, false, false), present),
+          WideInput.nullableStrings("s", Array("red", "", "blue"), present),
+          WideInput.nullableDecimals("dec", 10, 2, Array(12345L, 0L, -99L), present),
+          WideInput.nullableDates("dt", Array(19723, 0, 0), present),
+          WideInput.nullableTimestamps("ts", Array(86_400_000_000L, 0L, -1L), present),
+          WideInput.nullableTimes("t", Array(3_723_500_000L, 0L, 0L), present),
+          WideInput.nullableBinaries(
+            "bin",
+            Array(BinaryBytes(Array[Byte](1, 2)), BinaryBytes.empty, BinaryBytes(Array[Byte](3))),
+            present,
+          ),
+          WideInput.nullableUuids(
+            "u",
+            Array(uuid.getMostSignificantBits, 0L, uuid.getMostSignificantBits),
+            Array(uuid.getLeastSignificantBits, 0L, uuid.getLeastSignificantBits),
+            present,
+          ),
+        ),
+        1,
+      ),
+      fields,
+    )
+    val engine = ScarletEngine.create()
+    try
+      val collected = engine.collect(table)
+      val cursor = engine.openCursor(table)
+      try
+        val batch = cursor.next()
+        (0 until 3).foreach { index =>
+          java.util.Arrays.deepToString(batch.row(index).values()) shouldBe
+            java.util.Arrays.deepToString(collected(index).values())
+          batch.row(index).columnCount() shouldBe 12
+        }
+        val first = batch.row(0)
+        first.isNull(0) shouldBe false
+        first.decimal(6) shouldBe java.math.BigDecimal.valueOf(12345L, 2)
+        first.localDate(7) shouldBe java.time.LocalDate.ofEpochDay(19723L)
+        first.localDateTime(8) shouldBe java.time.LocalDateTime.of(1970, 1, 2, 0, 0)
+        first.instant(8) shouldBe java.time.Instant.parse("1970-01-02T00:00:00Z")
+        first.localTime(9) shouldBe java.time.LocalTime.ofNanoOfDay(3_723_500_000_000L)
+        first.uuid(11) shouldBe uuid
+        first.bytes(10).toVector shouldBe Vector[Byte](1, 2)
+        val nullRow = batch.row(1)
+        (0 until 12).foreach { ordinal => nullRow.isNull(ordinal) shouldBe true }
+        Option(nullRow.decimal(6)).isEmpty shouldBe true
+        Option(nullRow.localDate(7)).isEmpty shouldBe true
+        Option(nullRow.localDateTime(8)).isEmpty shouldBe true
+        Option(nullRow.instant(8)).isEmpty shouldBe true
+        Option(nullRow.localTime(9)).isEmpty shouldBe true
+        Option(nullRow.uuid(11)).isEmpty shouldBe true
+        Option(nullRow.bytes(10)).isEmpty shouldBe true
+        batch.row(2).values()(2) match
+          case number: java.lang.Double =>
+            java.lang.Double.isNaN(number.doubleValue()) shouldBe true
+          case other => fail(s"expected a Double, found $other")
+        intercept[IllegalArgumentException] { batch.row(3) }
+        intercept[IllegalArgumentException] { batch.row(-1) }
+        intercept[IllegalArgumentException] { first.decimal(0) }
+        intercept[IllegalArgumentException] { first.isNull(99) }
+        intercept[IllegalArgumentException] { first.localDate(99) }
+      finally cursor.close()
+    finally engine.close()
+  }
