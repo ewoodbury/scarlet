@@ -176,6 +176,27 @@ class TestLongHashJoin
     }
   }
 
+  "indexed join" should "return build and probe row pairs with null keys and duplicates" in {
+    val buildKeys = Int64Column.fromNullable(Seq(Some(1L), None, Some(1L), Some(wide), Some(2L)))
+    val probeKeys = Int64Column.fromNullable(
+      Seq(Some(1L), Some(3L), None, Some(2L), Some(wide), Some(1L)),
+    )
+    val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
+    count shouldBe 6
+    buildAt.toSeq shouldBe Seq(2, 0, 4, 3, 2, 0)
+    probeAt.toSeq shouldBe Seq(0, 0, 3, 4, 5, 5)
+    val (emptyBuild, emptyProbe, emptyCount) =
+      LongHashJoin.innerIndices(Int64Column(Seq.empty), probeKeys)
+    emptyCount shouldBe 0
+    emptyBuild.length shouldBe 0
+    emptyProbe.length shouldBe 0
+    val (noProbeBuild, noProbeProbe, noProbeCount) =
+      LongHashJoin.innerIndices(buildKeys, Int64Column(Seq.empty))
+    noProbeCount shouldBe 0
+    noProbeBuild.length shouldBe 0
+    noProbeProbe.length shouldBe 0
+  }
+
   it should "join co-partitioned buckets across four partitions" in {
     val build = BatchCodec.longPairs(Seq((1L, 10L), (wide, 11L), (-4L, 20L), (Long.MinValue, 7L)))
     val probe = BatchCodec.longPairs(Seq((1L, 100L), (wide, 200L), (-4L, 30L), (5L, 40L)))
