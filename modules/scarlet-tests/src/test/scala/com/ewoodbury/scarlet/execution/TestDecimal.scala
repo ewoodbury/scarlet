@@ -589,6 +589,75 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     longThrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
+  it should "compare a decimal with int columns and keep nulls" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableDecimals(
+          "a",
+          5,
+          2,
+          Array(150L, 0L, 250L, 100L),
+          Array(true, false, true, true),
+        ),
+        WideInput.ints("n", Array(1, 2, 2, 1)),
+        WideInput.nullableLongs(
+          "l",
+          Array(1L, 0L, 3L, 1L),
+          Array(true, true, false, true),
+        ),
+      ),
+    )
+    val ints = computed(table, ColumnExpr.Compare(CompareOp.Gt, 0, 1), "gt_int")
+    ints.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Null,
+      Cell.Bool(true),
+      Cell.Bool(false),
+    )
+    val longs = computed(table, ColumnExpr.Compare(CompareOp.Ge, 0, 2), "ge_long")
+    longs.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Null,
+      Cell.Null,
+      Cell.Bool(true),
+    )
+  }
+
+  it should "cast int and long columns to decimal and refuse a 19th digit" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableInts("n", Array(5, 0, -2), Array(true, false, true)),
+        WideInput.nullableLongs(
+          "l",
+          Array(7L, 0L, -3L),
+          Array(true, true, true),
+        ),
+      ),
+    )
+    val ints = computed(table, ColumnExpr.Cast(0, ColumnKind.Decimal(10, 0)), "d")
+    ints.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Decimal(10, 0, 5L),
+      Cell.Null,
+      Cell.Decimal(10, 0, -2L),
+    )
+    val longs = computed(table, ColumnExpr.Cast(1, ColumnKind.Decimal(18, 0)), "d")
+    longs.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Decimal(18, 0, 7L),
+      Cell.Decimal(18, 0, 0L),
+      Cell.Decimal(18, 0, -3L),
+    )
+    val huge = WideColumns(
+      Vector(
+        WideInput.decimals("a", 18, 0, Array(1L)),
+        WideInput.longs("l", Array(1_000_000_000_000_000_000L)),
+      ),
+    )
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = computed(huge, ColumnExpr.Compare(CompareOp.Eq, 0, 1), "eq")
+    }
+    thrown.getMessage should include("decimal value does not fit precision 18")
+  }
+
   private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     WideBatch.decode(batch, fields)

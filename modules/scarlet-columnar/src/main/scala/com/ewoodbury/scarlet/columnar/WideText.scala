@@ -446,16 +446,64 @@ private[scarlet] object WideText:
       count: Int,
   ): BoolColumn =
     val values = new Array[Byte](count)
-    val present = new Array[Boolean](count)
+    val leftWhole = Validity.livePresent(left.validity, left.length)
+    val rightWhole = Validity.livePresent(right.validity, right.length)
+    val bothWhole = leftWhole && rightWhole
+    val words = if bothWhole then Array.emptyLongArray else Validity.allocate(count)
+    val leftWords = left.validity.words
+    val rightWords = right.validity.words
+    val leftCodes = left.codes
+    val rightCodes = right.codes
+    val leftDict = left.dictionary
+    val rightDict = right.dictionary
+    val rightSize = rightDict.length
+    val product = leftDict.length.toLong * rightSize.toLong
     var row = 0
-    while row < count do
-      if left.isValid(row) && right.isValid(row) then
-        present(row) = true
-        val hit = CompareOp.text(
-          op,
-          left.dictionary(left.codes(row)),
-          right.dictionary(right.codes(row)),
-        )
-        if hit then values(row) = 1.toByte
-      row += 1
-    BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
+    if product > 0L && product <= 4096L then
+      val matches = new Array[Boolean](product.toInt)
+      var leftCode = 0
+      while leftCode < leftDict.length do
+        var rightCode = 0
+        while rightCode < rightSize do
+          matches(leftCode * rightSize + rightCode) =
+            CompareOp.text(op, leftDict(leftCode), rightDict(rightCode))
+          rightCode += 1
+        leftCode += 1
+      if bothWhole then
+        while row < count do
+          if matches(leftCodes(row) * rightSize + rightCodes(row)) then values(row) = 1.toByte
+          row += 1
+      else
+        while row < count do
+          if (leftWhole || Validity.isSet(leftWords, row)) &&
+            (rightWhole || Validity.isSet(rightWords, row))
+          then
+            if matches(leftCodes(row) * rightSize + rightCodes(row)) then values(row) = 1.toByte
+            Validity.setBit(words, row)
+          row += 1
+    else if bothWhole then
+      while row < count do
+        if CompareOp.text(
+            op,
+            leftDict(leftCodes(row)),
+            rightDict(rightCodes(row)),
+          )
+        then values(row) = 1.toByte
+        row += 1
+    else
+      while row < count do
+        if (leftWhole || Validity.isSet(leftWords, row)) &&
+          (rightWhole || Validity.isSet(rightWords, row))
+        then
+          Validity.setBit(words, row)
+          if CompareOp.text(
+              op,
+              leftDict(leftCodes(row)),
+              rightDict(rightCodes(row)),
+            )
+          then values(row) = 1.toByte
+        row += 1
+    val validity =
+      if bothWhole then Validity.prefixValid(count, count)
+      else Validity.fromWords(words, count)
+    BoolColumn.of(values, validity, count)

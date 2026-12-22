@@ -206,27 +206,46 @@ private[scarlet] object WideExpr:
     val present = Validity.allValid(length)
     value match
       case ColumnLiteral.Int32(number) =>
-        Int32Column.of(Array.tabulate(length)(_ => number), present, length)
+        val values = new Array[Int](length)
+        java.util.Arrays.fill(values, number)
+        Int32Column.of(values, present, length)
       case ColumnLiteral.Int64(number) =>
-        Int64Column.of(Array.tabulate(length)(_ => number), present, length)
+        val values = new Array[Long](length)
+        java.util.Arrays.fill(values, number)
+        Int64Column.of(values, present, length)
       case ColumnLiteral.Float64(number) =>
-        Float64Column.of(Array.tabulate(length)(_ => number), present, length)
+        val values = new Array[Double](length)
+        java.util.Arrays.fill(values, number)
+        Float64Column.of(values, present, length)
       case ColumnLiteral.Float32(number) =>
-        Float32Column.of(Array.tabulate(length)(_ => number), present, length)
+        val values = new Array[Float](length)
+        java.util.Arrays.fill(values, number)
+        Float32Column.of(values, present, length)
       case ColumnLiteral.Bool(flag) =>
         val byte: Byte = if (flag) then 1.toByte else 0.toByte
-        BoolColumn.of(Array.tabulate(length)(_ => byte), present, length)
+        val values = new Array[Byte](length)
+        java.util.Arrays.fill(values, byte)
+        BoolColumn.of(values, present, length)
       case ColumnLiteral.Decimal(precision, scale, number) =>
-        DecimalColumn.of(precision, scale, Array.tabulate(length)(_ => number), present, length)
+        val values = new Array[Long](length)
+        java.util.Arrays.fill(values, number)
+        DecimalColumn.of(precision, scale, values, present, length)
       case ColumnLiteral.Utf8(text) =>
         require(text != null, "a string literal must not be null")
-        DictUtf8Column.allValid(Array.fill(length)(text))
+        if length == 0 then DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, present, 0)
+        else DictUtf8Column.of(Array(text), new Array[Int](length), present, length)
       case ColumnLiteral.Date(days) =>
-        DateColumn.of(Array.tabulate(length)(_ => days), present, length)
+        val values = new Array[Int](length)
+        java.util.Arrays.fill(values, days)
+        DateColumn.of(values, present, length)
       case ColumnLiteral.Timestamp(micros) =>
-        TimestampColumn.of(Array.tabulate(length)(_ => micros), present, length)
+        val values = new Array[Long](length)
+        java.util.Arrays.fill(values, micros)
+        TimestampColumn.of(values, present, length)
       case ColumnLiteral.Time(micros) =>
-        TimeColumn.of(Array.tabulate(length)(_ => micros), present, length)
+        val values = new Array[Long](length)
+        java.util.Arrays.fill(values, micros)
+        TimeColumn.of(values, present, length)
       case ColumnLiteral.Binary(value) =>
         val bytes = value.toArray
         val size = bytes.length
