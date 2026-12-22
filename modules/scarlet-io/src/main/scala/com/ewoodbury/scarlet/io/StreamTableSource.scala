@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.io
 
 import java.io.InputStream
 
+import com.ewoodbury.scarlet.api.SchemaProjection
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnarCursor, TableSource}
 
 /**
@@ -18,28 +19,10 @@ private[io] final class StreamTableSource(
 ) extends TableSource:
 
   def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
-    val names = StreamTableSource.names(schema, projection)
+    val names = SchemaProjection.names(schema, projection)
     limit.foreach { rows =>
       require(rows >= 0L, s"limit $rows must not be negative")
     }
     val in = open()
     try read(in, names, limit)
-    catch
-      case error =>
-        try in.close()
-        catch case closing => error.addSuppressed(closing)
-        throw error
-
-private[io] object StreamTableSource:
-
-  def names(schema: Vector[ColumnField], projection: Option[Seq[String]]): Option[Vector[String]] =
-    projection.map { columns =>
-      val listed = columns.toVector
-      require(listed.nonEmpty, "projection must name a column")
-      require(listed.distinct.size == listed.size, "projection names must be unique")
-      listed.foreach { name =>
-        if !schema.exists(field => field.name == name) then
-          throw new IllegalArgumentException(s"column $name is not in the table")
-      }
-      listed
-    }
+    catch case error => Closeables.closeAfterFailure(in, error)

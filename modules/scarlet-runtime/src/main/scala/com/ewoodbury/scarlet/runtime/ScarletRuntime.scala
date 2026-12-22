@@ -45,11 +45,13 @@ private[scarlet] object ScarletRuntime:
         case Some(components: RuntimeComponents) => threadLocal.set(components)
         case _ => threadLocal.remove()
       try body()
-      finally
-        if previous == null then threadLocal.remove()
-        else threadLocal.set(previous)
+      finally restore(previous)
     },
   )
+
+  private def restore(previous: RuntimeComponents | Null): Unit =
+    if previous == null then threadLocal.remove()
+    else threadLocal.set(previous)
 
   final case class RuntimeComponents(
       scheduler: TaskScheduler,
@@ -94,6 +96,4 @@ private[scarlet] object ScarletRuntime:
     val previous = threadLocal.get()
     threadLocal.set(components)
     try body
-    finally
-      if previous == null then threadLocal.remove()
-      else threadLocal.set(previous)
+    finally restore(previous)

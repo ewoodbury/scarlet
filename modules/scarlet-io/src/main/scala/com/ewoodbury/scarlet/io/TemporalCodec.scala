@@ -70,11 +70,11 @@ private[io] object TemporalCodec:
    * it is non-zero, as exactly six digits. A year outside 0001..9999 is a refusal.
    */
   def microsText(micros: Long): String =
-    val seconds = floorDiv(micros, microsPerSecond)
-    val fraction = floorMod(micros, microsPerSecond)
+    val seconds = java.lang.Math.floorDiv(micros, microsPerSecond)
+    val fraction = java.lang.Math.floorMod(micros, microsPerSecond)
     val year = DateRule.yearOfEpoch(seconds)
     requireYear(year)
-    val secondOfDay = floorMod(seconds, secondsPerDay)
+    val secondOfDay = java.lang.Math.floorMod(seconds, secondsPerDay)
     val hour = (secondOfDay / 3600L).toInt
     val minute = ((secondOfDay % 3600L) / 60L).toInt
     val second = (secondOfDay % 60L).toInt
@@ -91,8 +91,8 @@ private[io] object TemporalCodec:
     if text.length >= width then text else "0" * (width - text.length) + text
 
   private def fractionMicros(digits: String): Long =
-    if digits.isEmpty || digits.length > 6 || !digits.forall(isDigit) then
-      throw new IllegalArgumentException("a TIMESTAMP fraction must be 1 to 6 digits")
+    if digits.isEmpty || digits.length > 6 || !digits.forall(char => NumberCodecs.isDigit(char))
+    then throw new IllegalArgumentException("a TIMESTAMP fraction must be 1 to 6 digits")
     val significant = digits.foldLeft(0L)((acc, digit) => acc * 10L + (digit - '0'))
     significant * fractionPowers(6 - digits.length)
 
@@ -101,13 +101,3 @@ private[io] object TemporalCodec:
       throw new IllegalArgumentException(
         s"the year $year is outside the writable range 0001..9999",
       )
-
-  private def isDigit(c: Char): Boolean = c >= '0' && c <= '9'
-
-  private def floorDiv(value: Long, divisor: Long): Long =
-    val quotient = value / divisor
-    if value % divisor < 0L then quotient - 1L else quotient
-
-  private def floorMod(value: Long, divisor: Long): Long =
-    val remainder = value % divisor
-    if remainder < 0L then remainder + divisor else remainder
