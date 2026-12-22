@@ -27,6 +27,7 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   private val scan = Rel.Scan(
     Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("m", ColumnKind.Int32))),
   )
+  private val floatScan = Rel.Scan(Schema(Vector(ColumnField("f", ColumnKind.Float64))))
   private val ints = Vector(
     ColumnField("n", ColumnKind.Int32),
     ColumnField("m", ColumnKind.Int32),
@@ -89,6 +90,59 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
     val once = Expr.Call(ColumnExpr.Not(0), Vector(Expr.Col(0)))
     folded(Expr.Call(ColumnExpr.Not(0), Vector(once))) shouldBe Expr.Col(0)
+  }
+
+  "not" should "leave a float compare unflipped" in {
+    val fields = Vector(ColumnField("f", ColumnKind.Float64))
+    val compare = Expr.Call(
+      ColumnExpr.Compare(CompareOp.Eq, 0, 1),
+      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
+    )
+    val expr = Expr.Call(ColumnExpr.Not(0), Vector(compare))
+    ExprFold(expr, fields) shouldBe expr
+    val project = Rel.Project(floatScan, Vector(Expr.Col(0) -> "f", expr -> "flag"))
+    val filtered = Rel.Filter(
+      project,
+      1,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+    scanCompare(Optimize.simplify(filtered), CompareOp.Ne) shouldBe false
+    val notEqual = Expr.Call(
+      ColumnExpr.Compare(CompareOp.Ne, 0, 1),
+      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
+    )
+    val below = Expr.Call(
+      ColumnExpr.Compare(CompareOp.Lt, 0, 1),
+      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
+    )
+    val above = Expr.Call(
+      ColumnExpr.Compare(CompareOp.Gt, 0, 1),
+      Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Float64(1.0))),
+    )
+    val either = Expr.Call(ColumnExpr.Or(0, 1), Vector(below, above))
+    ExprFold(Expr.Call(ColumnExpr.Not(0), Vector(notEqual)), fields) shouldBe
+      Expr.Call(ColumnExpr.Not(0), Vector(either))
+  }
+
+  "a NaN compare" should "keep the same rows with optimize on and off" in {
+    val queries = Vector(
+      "select count(*) from t where not (f = 1.0)",
+      "select count(*) from t where not (f <> 1.0)",
+      "select count(*) from t where not (f > 1.0)",
+      "select count(*) from t where not (f <= 1.0)",
+      "select count(*) from t where f not in (1.0)",
+    )
+    Vector(doubles, floats).foreach { table =>
+      val tables = Map("t" -> table)
+      queries.foreach { sql =>
+        val off = longValue(run(sql, tables, optimize = false))
+        val on = longValue(run(sql, tables, optimize = true))
+        withClue(sql) {
+          on shouldBe off
+          on shouldBe 2L
+        }
+      }
+    }
   }
 
   "an identity cast" should "drop only when precision and scale stay" in {
@@ -264,6 +318,10 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     EngineConfig.set(base.copy(optimize = optimize))
     Sql.run(sql, tables)
 
+  private def longValue(result: QueryResult): Long = result match
+    case QueryResult.Value(found, _) => found
+    case QueryResult.Rows(_) => fail("expected a value")
+
   private def cells(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
     case QueryResult.Value(_, _) => fail("expected rows")
@@ -307,6 +365,12 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     case Rel.Filter(input, _, _) => underLeft(input)
     case Rel.Sort(input, _, _) => underLeft(input)
     case _ => false
+
+  private def doubles: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.doubles("f", Array(Double.NaN, 1.0, 2.0))), 2)
+
+  private def floats: Dataset[Row] =
+    Dataset.ofColumns(Vector(WideInput.floats("f", Array(Float.NaN, 1.0f, 2.0f))), 2)
 
   private def numbers: Dataset[Row] =
     Dataset.ofColumns(

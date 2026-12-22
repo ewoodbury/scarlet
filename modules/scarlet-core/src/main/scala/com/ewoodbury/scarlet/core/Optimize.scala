@@ -3,21 +3,21 @@ package com.ewoodbury.scarlet.core
 /**
  * Small rewrites on [[Rel]]. A project over a project is one project: the outer expressions read
  * the inner ones, so an unread inner column is gone. A literal-only subtree folds to a literal.
- * `TRUE AND p`, `FALSE OR p`, a flipped `NOT` of a compare, `NOT NOT p`, an identity cast, and a
- * one-element membership compare simplify first ([[ExprFold]]); a side that can raise stays. A
- * filter moves under a project when that output column is one input column, or when it is a quiet
- * column-versus-literal compare; a filter on any other computed column stays above. A filter on a
- * join output moves to the side that owns the column; a right-side filter stays above a left join.
- * A filter on an aggregate key moves under the group; a filter on a measure stays above. A limit
- * moves under a project, including a skip; a limit stays above a filter, a sort, or a join.
- * Adjacent limits fuse into one skip and one count. Adjacent sorts with the same keys fuse into
- * one sort. Adjacent distincts fuse into one distinct. A filter moves under a sort, and a filter
- * of a union moves to both arms; a filter of a distinct moves under it; a filter stays above a
- * limit. A project over a join keeps only the used columns and the join keys on each side. A
- * computed project column that reads one join side and cannot throw (see [[Pushable]]) moves into
- * that side, so a filter on it can follow; the right side only for an inner join. A project drops
- * unread trailing columns under a sort, a limit, or a filter, without moving below the sort. A
- * filter that is always true is dropped.
+ * `TRUE AND p`, `FALSE OR p`, a flipped `NOT` of a non-float compare, `NOT NOT p`, an identity
+ * cast, and a one-element membership compare simplify first ([[ExprFold]]); a side that can raise
+ * stays. A filter moves under a project when that output column is one input column, or when it is
+ * a quiet column-versus-literal compare; a filter on any other computed column stays above. A
+ * filter on a join output moves to the side that owns the column; a right-side filter stays above
+ * a left join. A filter on an aggregate key moves under the group; a filter on a measure stays
+ * above. A limit moves under a project, including a skip; a limit stays above a filter, a sort, or
+ * a join. Adjacent limits fuse into one skip and one count. Adjacent sorts with the same keys fuse
+ * into one sort. Adjacent distincts fuse into one distinct. A filter moves under a sort, and a
+ * filter of a union moves to both arms; a filter of a distinct moves under it; a filter stays
+ * above a limit. A project over a join keeps only the used columns and the join keys on each side.
+ * A computed project column that reads one join side and cannot throw (see [[Pushable]]) moves
+ * into that side, so a filter on it can follow; the right side only for an inner join. A project
+ * drops unread trailing columns under a sort, a limit, or a filter, without moving below the sort.
+ * A filter that is always true is dropped.
  *
  * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
