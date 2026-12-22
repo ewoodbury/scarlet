@@ -356,6 +356,149 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
+  "footer min and max projections" should "match in-memory rows for exact kinds" in {
+    withFile { path =>
+      val columns = Vector(
+        Column.nullableInt32("id", Array(-5, 10, 0, 0, -1, 3), gaps),
+        Column.nullableInt64("big", Array(-9L, 7L, 0L, 0L, 4L, -2L), gaps),
+        Column.nullableUtf8("name", Array("cafe", "café", "", "", "b", ""), gaps),
+        Column.nullableDate("day", Array(-1, 0, 0, 0, 5, 2), gaps),
+        Column.nullableTimestamp("moment", Array(-1000L, 0L, 0L, 0L, 50L, 7L), gaps),
+        Column.nullableDecimal("amount", 6, 2, Array(-150L, 20L, 0L, 0L, 250L, 0L), gaps),
+      )
+      val schema = Vector(
+        ColumnField("id", ColumnKind.Int32),
+        ColumnField("big", ColumnKind.Int64),
+        ColumnField("name", ColumnKind.Utf8),
+        ColumnField("day", ColumnKind.Date),
+        ColumnField("moment", ColumnKind.Timestamp),
+        ColumnField("amount", ColumnKind.Decimal(6, 2)),
+      )
+      write(columns, path, 2)
+      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val memory = Map("t" -> Dataset.fromColumns(columns))
+      List(
+        "select min(id), max(id) from t",
+        "select min(id) as lo, max(id) as hi from t",
+        "select min(big), max(big), count(*) from t",
+        "select count(*), min(big), max(big) from t",
+        "select min(name), max(name) from t",
+        "select min(day), max(day), count(*) from t",
+        "select max(moment), min(moment), count(*) from t",
+        "select min(amount), max(amount) from t",
+        "select count(*), max(day), min(day), max(moment), min(moment) from t",
+      ).foreach { sql =>
+        ParquetPages.reset()
+        val actual = Sql.run(sql, tables)
+        val pages = ParquetPages.count
+        val expected = Sql.run(sql, memory)
+        cellsOf(actual) shouldBe cellsOf(expected)
+        fieldsOf(actual) shouldBe fieldsOf(expected)
+        pages shouldBe 0
+      }
+      List("select min(id) from t", "select max(big) from t").foreach { sql =>
+        ParquetPages.reset()
+        scalar(Sql.run(sql, tables)) shouldBe scalar(Sql.run(sql, memory))
+        ParquetPages.count shouldBe 0
+      }
+    }
+  }
+
+  it should "handle empty files and all-null columns" in {
+    withFile { path =>
+      writeEmpty(path)
+      val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
+      ParquetPages.reset()
+      cellsOf(Sql.run("select min(id), max(id), count(*) from t", Map("t" -> source))) shouldBe
+        Vector(Vector(Cell.Null, Cell.Null, Cell.Int64(0L)))
+      ParquetPages.count shouldBe 0
+    }
+    withFile { path =>
+      val columns = Vector(
+        Column.nullableInt32("id", Array(0, 0, 0), Array(false, false, false)),
+        Column.nullableUtf8("name", Array("", "", ""), Array(false, false, false)),
+      )
+      val schema = Vector(
+        ColumnField("id", ColumnKind.Int32),
+        ColumnField("name", ColumnKind.Utf8),
+      )
+      write(columns, path, 2)
+      val tables = Map("t" -> ParquetReader.source(path, schema))
+      ParquetPages.reset()
+      cellsOf(
+        Sql.run("select min(id), max(id), count(*) from t", tables),
+      ) shouldBe Vector(Vector(Cell.Null, Cell.Null, Cell.Int64(3L)))
+      cellsOf(
+        Sql.run("select min(name), max(name), count(name) from t", tables),
+      ) shouldBe Vector(Vector(Cell.Null, Cell.Null, Cell.Int64(0L)))
+      ParquetPages.count shouldBe 0
+    }
+  }
+
+  it should "decline filters, groups, having, input limits, and non-exact stats" in {
+    withFile { path =>
+      val columns = sample()
+      write(columns, path, 2)
+      val tables = Map("t" -> ParquetReader.source(path, sampleSchema))
+      val memory = Map("t" -> Dataset.fromColumns(columns))
+      List(
+        "select min(id), max(id) from t where id > 0",
+        "select min(id), max(id), count(*) from t where id > 0",
+      ).foreach { sql =>
+        ParquetPages.reset()
+        val actual = cellsOf(Sql.run(sql, tables))
+        ParquetPages.count should be > 0
+        actual shouldBe cellsOf(Sql.run(sql, memory))
+      }
+      List(
+        "select name, min(id), max(id) from t group by name order by name",
+        "select name, min(id), max(id) from t group by name having count(*) > 0 order by name",
+      ).foreach { sql =>
+        ParquetPages.reset()
+        cellsOf(Sql.run(sql, tables)) shouldBe cellsOf(Sql.run(sql, memory))
+        ParquetPages.count should be > 0
+      }
+      val high = QueryOptions(maxInputRows = Some(100L))
+      ParquetPages.reset()
+      val limitedSql = "select min(id), max(id) from t"
+      cellsOf(Sql.run(limitedSql, tables, high)) shouldBe cellsOf(
+        Sql.run(limitedSql, memory, high),
+      )
+      ParquetPages.count should be > 0
+      val low = QueryOptions(maxInputRows = Some(2L))
+      intercept[RowLimitExceededException] {
+        val _ = cellsOf(Sql.run(limitedSql, tables, low))
+      }
+    }
+    withFile { path =>
+      writeParquet(path, Vector(Vector(dictValues(Vector(Some("b"), Some("a"), None)))))
+      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val memory = Map(
+        "t" -> Dataset.fromColumns(
+          Vector(Column.nullableUtf8("s", Array("b", "a", ""), Array(true, true, false))),
+        ),
+      )
+      ParquetPages.reset()
+      cellsOf(Sql.run("select min(s), max(s) from t", tables)) shouldBe
+        cellsOf(Sql.run("select min(s), max(s) from t", memory))
+      ParquetPages.count should be > 0
+    }
+    withFile { path =>
+      val raw = "a".getBytes(StandardCharsets.UTF_8)
+      val inexact = stats(Some(0L), Some(raw), Some(raw), minExact = false, maxExact = false)
+      writeParquet(
+        path,
+        Vector(Vector(dictValues(Vector(Some("a"), Some("b"))))),
+        Some(inexact),
+      )
+      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      ParquetPages.reset()
+      cellsOf(Sql.run("select min(s), max(s) from t", tables)) shouldBe
+        Vector(Vector(Cell.Utf8("a"), Cell.Utf8("b")))
+      ParquetPages.count should be > 0
+    }
+  }
+
   private def sample(): Vector[Column] =
     val ids = Array(-5, 10, 0, 0, -1, 3)
     val names = Array("cafe", "café", "", "", "b", "")
@@ -432,6 +575,10 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   private def cellsOf(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
     case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+
+  private def fieldsOf(result: QueryResult): Option[Vector[ColumnField]] = result match
+    case QueryResult.Rows(rows) => WideFields.known(rows.plan)
+    case QueryResult.Value(_, plan) => WideFields.known(plan)
 
   private def withFile(body: Path => Unit): Unit =
     val path = Files.createTempFile("scarlet-meta-agg", ".parquet")
@@ -597,7 +744,11 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       indices.length,
     )
 
-  private def writeParquet(path: Path, groups: Vector[Vector[RawChunk]]): Unit =
+  private def writeParquet(
+      path: Path,
+      groups: Vector[Vector[RawChunk]],
+      statistics: Option[ParquetMeta.ChunkStatistics] = None,
+  ): Unit =
     val out = ByteArrayOutputStream()
     out.write("PAR1".getBytes(StandardCharsets.US_ASCII))
     val written = groups.map { chunks =>
@@ -615,7 +766,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         )
       }
     }
-    val footer = footerOf(written)
+    val footer = footerOf(written, statistics)
     out.write(footer)
     out.write(littleEndianInt(footer.length))
     out.write("PAR1".getBytes(StandardCharsets.US_ASCII))
@@ -628,7 +779,10 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       totalSize: Int,
   )
 
-  private def footerOf(groups: Vector[Vector[WrittenChunk]]): Array[Byte] =
+  private def footerOf(
+      groups: Vector[Vector[WrittenChunk]],
+      statistics: Option[ParquetMeta.ChunkStatistics],
+  ): Array[Byte] =
     val first = groups.lift(0).getOrElse(throw new IllegalArgumentException("no row group"))
     val metaOut = ByteArrayOutputStream()
     val meta = ThriftStruct(metaOut)
@@ -671,6 +825,15 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
               metaData.longField(7, written.totalSize.toLong)
               metaData.longField(9, written.dataOffset)
               written.dictionaryOffset.foreach(offset => metaData.longField(11, offset))
+              statistics.foreach { stats =>
+                metaData.structField(12) { found =>
+                  stats.nullCount.foreach(count => found.longField(3, count))
+                  stats.maxBytes.foreach(bytes => found.binaryField(5, bytes))
+                  stats.minBytes.foreach(bytes => found.binaryField(6, bytes))
+                  found.boolField(7, stats.maxExact)
+                  found.boolField(8, stats.minExact)
+                }
+              }
             }
           }
         }

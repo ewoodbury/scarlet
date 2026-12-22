@@ -1,11 +1,14 @@
 package com.ewoodbury.scarlet.sql
 
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
+
 import scala.annotation.targetName
 
 import net.sf.jsqlparser.statement.Statement
 
 import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
-import com.ewoodbury.scarlet.core.{QueryOptions, Row, ScarletFailure, TableSource}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * One SQL statement, parsed once.
@@ -20,6 +23,10 @@ final class PreparedQuery private (
     private val slots: Vector[(Int, Boolean)],
     private val engine: Option[ScarletEngine],
 ):
+
+  /** Last converted result, keyed by table identity, parameters, and engine configuration. */
+  private val cache =
+    new AtomicReference[Option[(PreparedQuery.CacheKey, QueryResult)]](None)
 
   /** Runs this statement over `tables`. */
   def run(tables: Map[String, Dataset[Row]]): QueryResult =
@@ -106,7 +113,21 @@ final class PreparedQuery private (
     scoped {
       SqlParams.bind(slots, params) {
         options match
-          case None => SqlBind(SqlConvert.runParsed(parsed, tables))
+          case None =>
+            val key = PreparedQuery.cacheKey(tables, params)
+            val cached =
+              if key.isDefined && QueryOptions.current == QueryOptions.default then
+                cache.get().flatMap { (stored, result) =>
+                  Option.when(stored.matches(key.get))(result)
+                }
+              else None
+            cached match
+              case Some(result) => result
+              case None =>
+                val result = SqlBind(SqlConvert.runParsed(parsed, tables))
+                if key.isDefined && QueryOptions.current == QueryOptions.default then
+                  cache.set(Some((key.get, result)))
+                result
           case Some(opts) =>
             val result = QueryOptions.using(opts)(SqlBind(SqlConvert.runParsed(parsed, tables)))
             result match
@@ -129,6 +150,44 @@ final class PreparedQuery private (
     case Some(owned) => owned.scoped(body)
 
 object PreparedQuery:
+
+  private final class CacheKey(
+      val tables: Vector[(String, Dataset[Row])],
+      val params: Vector[SqlParam],
+      val config: EngineConfig,
+  ):
+    def matches(other: CacheKey): Boolean =
+      config == other.config && params == other.params && tables.length == other.tables.length &&
+        tables.zip(other.tables).forall { case ((name, rows), (otherName, otherRows)) =>
+          name == otherName && (rows eq otherRows)
+        }
+
+  private def cacheKey(
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): Option[CacheKey] =
+    val normalized = tables.toVector
+      .map((name, rows) => (name.toLowerCase(Locale.ROOT), rows))
+      .sortBy(_._1)
+    Option.when(normalized.forall((_, rows) => materialized(rows.plan)))(
+      new CacheKey(normalized, params.toVector, EngineConfig.get),
+    )
+
+  /** True when the table plan has no lazy table scan, so a cached scalar result stays valid. */
+  private def materialized(plan: Plan[?]): Boolean = plan match
+    case _: Plan.TableScan => false
+    case Plan.Source(_, _) => true
+    case Plan.RelOp(_, sources) => sources.forall(materialized)
+    case Plan.MapPartitionsOp(source, _) => materialized(source)
+    case Plan.RepartitionOp(source, _) => materialized(source)
+    case Plan.CoalesceOp(source, _) => materialized(source)
+    case Plan.PartitionByOp(source, _) => materialized(source)
+    case Plan.MapOp(source, _) => materialized(source)
+    case Plan.FilterOp(source, _) => materialized(source)
+    case Plan.FlatMapOp(source, _) => materialized(source)
+    case Plan.FlatMapValuesOp(source, _) => materialized(source)
+    case Plan.SortByOp(source, _, _) => materialized(source)
+    case Plan.CoGroupOp(left, right) => materialized(left) && materialized(right)
 
   /** Parses `statement` once. An empty statement or a syntax error is a user failure. */
   def prepare(statement: String): PreparedQuery =
