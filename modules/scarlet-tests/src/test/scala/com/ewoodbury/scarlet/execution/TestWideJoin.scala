@@ -213,8 +213,8 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     val emptyIntLeft =
       side(WideInput.ints("k", Array.emptyIntArray), WideInput.ints("d", Array.emptyIntArray))
     val intRight = side(WideInput.ints("k", Array(1)), WideInput.ints("r", Array(9)))
-    cells(both(emptyIntLeft.hashJoinColumns(intRight, 0, 0))) shouldBe Nil
-    cells(both(emptyIntLeft.hashLeftJoinColumns(intRight, 0, 0))) shouldBe Nil
+    cells(both(emptyIntLeft.hashJoinColumns(intRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    cells(both(emptyIntLeft.hashLeftJoinColumns(intRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
     val intLeft = side(WideInput.ints("k", Array(1)), WideInput.ints("d", Array(4)))
     cells(both(intLeft.hashLeftJoinColumns(emptyIntLeft, 0, 0))) shouldBe cellsOf(
       List(Vector(Cell.Int32(1), Cell.Int32(4), Cell.Null)),
@@ -225,11 +225,13 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
     val longRight =
       side(WideInput.longs("k", Array(1L)), WideInput.decimals("r", 10, 2, Array(9L)))
-    cells(both(emptyLongLeft.hashJoinColumns(longRight, 0, 0))) shouldBe Nil
-    cells(both(emptyLongLeft.broadcastJoinColumns(longRight, 0, 0))) shouldBe Nil
-    cells(both(emptyLongLeft.hashLeftJoinColumns(longRight, 0, 0))) shouldBe Nil
+    cells(both(emptyLongLeft.hashJoinColumns(longRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    cells(both(emptyLongLeft.broadcastJoinColumns(longRight, 0, 0))) shouldBe List
+      .empty[Vector[Cell]]
+    cells(both(emptyLongLeft.hashLeftJoinColumns(longRight, 0, 0))) shouldBe List
+      .empty[Vector[Cell]]
     val longLeft = side(WideInput.longs("k", Array(1L)), WideInput.decimals("d", 10, 2, Array(4L)))
-    cells(both(longLeft.hashJoinColumns(emptyLongLeft, 0, 0))) shouldBe Nil
+    cells(both(longLeft.hashJoinColumns(emptyLongLeft, 0, 0))) shouldBe List.empty[Vector[Cell]]
     cells(both(longLeft.broadcastLeftJoinColumns(emptyLongLeft, 0, 0))) shouldBe cellsOf(
       List(Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 4L), Cell.Null)),
     )
