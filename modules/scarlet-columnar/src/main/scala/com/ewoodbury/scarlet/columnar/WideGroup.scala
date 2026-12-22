@@ -826,7 +826,7 @@ private[scarlet] object WideGroup:
         place(key)
 
     private def place(key: Long): Int =
-      var index = mix(key) & (cap - 1)
+      var index = ColumnHash.mixLong(key) & (cap - 1)
       while (used(index) && keys(index) != key) {
         index = (index + 1) & (cap - 1)
       }
@@ -852,11 +852,6 @@ private[scarlet] object WideGroup:
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))
-
-    private def mix(key: Long): Int =
-      val mixed = key * 0x9e3779b97f4a7c15L
-      val folded = mixed ^ (mixed >>> 32)
-      folded.toInt
 
   private[columnar] def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
     columnAt(batch, ordinal) match

@@ -10,18 +10,9 @@ package com.ewoodbury.scarlet.columnar
 private[scarlet] object Float32Distinct:
 
   def apply(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      scatter(batch, partitions).zipWithIndex.foreach { (chunk, part) =>
-        buckets(part) = buckets(part) :+ chunk
-      }
-    }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then Float32Codec.empty
-      else dedupe(ColumnBatches.concat(parts))
-    }
+    DistinctKernel.bucketed(batches, partitions, Float32Codec.empty, dedupe)(
+      scatter(_, partitions),
+    )
 
   private def dedupe(batch: ColumnBatch): ColumnBatch =
     val keys = float32(batch)
@@ -30,7 +21,7 @@ private[scarlet] object Float32Distinct:
     val rows = batch.length
     val out = new Array[Float](rows)
     val outWords = new Array[Long]((rows + 63) >>> 6)
-    val table = new IntSet(math.max(4, rows))
+    val table = new DistinctKernel.IntSet(rows)
     var hasNull = false
     var written = 0
     var row = 0
@@ -113,43 +104,3 @@ private[scarlet] object Float32Distinct:
         throw new IllegalArgumentException(
           s"column 0 is ${other.logicalType}, expected Float32",
         )
-
-  /** Open-addressed int set. A parallel `used` word keeps every int legal, including 0. */
-  private final class IntSet(rows: Int):
-    private var keys = new Array[Int](nextPowerOfTwo(math.max(4, rows)))
-    private var used = new Array[Boolean](keys.length)
-    private var size = 0
-
-    def add(value: Int): Boolean =
-      if (size * 2 >= keys.length) then grow()
-      var slot = mix(value) & (keys.length - 1)
-      while (used(slot)) do
-        if (keys(slot) == value) then return false
-        slot = (slot + 1) & (keys.length - 1)
-      used(slot) = true
-      keys(slot) = value
-      size += 1
-      true
-
-    private def grow(): Unit =
-      val oldKeys = keys
-      val oldUsed = used
-      keys = new Array[Int](oldKeys.length * 2)
-      used = new Array[Boolean](keys.length)
-      var index = 0
-      while (index < oldKeys.length) do
-        if (oldUsed(index)) then
-          var slot = mix(oldKeys(index)) & (keys.length - 1)
-          while (used(slot)) do slot = (slot + 1) & (keys.length - 1)
-          used(slot) = true
-          keys(slot) = oldKeys(index)
-        index += 1
-
-    private def mix(value: Int): Int =
-      val hash = value * 0x9e3779b1
-      hash ^ (hash >>> 16)
-
-  private def nextPowerOfTwo(value: Int): Int =
-    var size = 1
-    while (size < value) do size <<= 1
-    size

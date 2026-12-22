@@ -423,16 +423,7 @@ private[execution] object PlanAggregate:
       FunctionWitness.declaredElement(PhysicalOp.Kind.Ints, function)
     case PhysicalOp.Kind.LongPairs =>
       FunctionWitness.declaredElement(PhysicalOp.Kind.Longs, function)
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.Strings |
-        PhysicalOp.Kind.Bools | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.LongCounts |
-        PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
-        PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
-        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
-        PhysicalOp.Kind.Columns =>
-      false
+    case _ => false
 
   private def mappedAlready(op: PhysicalOp): Boolean =
     MapIntKey.inTree(op) || mapValueInTree(op)
