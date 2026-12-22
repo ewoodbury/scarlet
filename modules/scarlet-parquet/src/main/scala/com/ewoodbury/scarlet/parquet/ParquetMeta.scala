@@ -9,9 +9,9 @@ import java.io.{ByteArrayOutputStream, RandomAccessFile}
  * integer is a zigzag varint; nested structs restore the caller's field-id delta state when they
  * end, so a struct's fields keep their ids.
  *
- * The parse loops accumulate one struct's fields into `var`s: the compact protocol allows only a
- * single forward pass per struct, so there is no other way to collect a field's value where its
- * header sits. The suppression is scoped to this parser object.
+ * Each struct is one forward pass (`ThriftReader.eachField`). The compact protocol gives a field's
+ * value only where its header sits, so the parser accumulates that struct's fields into `var`s.
+ * The suppression is scoped to this parser object.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] object ParquetMeta:
@@ -97,7 +97,7 @@ private[parquet] object ParquetMeta:
     file.seek(length - 8)
     val tail = readFully(file, 8)
     requireMagic(tail.takeRight(4), "the file does not end with the Parquet magic")
-    val footerLength = littleEndianInt(tail, 0)
+    val footerLength = Cursor(tail, 0).littleEndian(4).toInt
     if footerLength <= 0 || footerLength > length - 12 then
       throw new IllegalArgumentException(s"the Parquet footer length $footerLength is implausible")
     file.seek(0)
@@ -114,12 +114,6 @@ private[parquet] object ParquetMeta:
   private def requireMagic(bytes: Array[Byte], reason: String): Unit =
     if !bytes.sameElements(Magic) then throw new IllegalArgumentException(reason)
 
-  private def littleEndianInt(bytes: Array[Byte], from: Int): Int =
-    (bytes(from) & 0xff) |
-      ((bytes(from + 1) & 0xff) << 8) |
-      ((bytes(from + 2) & 0xff) << 16) |
-      ((bytes(from + 3) & 0xff) << 24)
-
   /** Parses one FileMetaData struct from its compact-protocol bytes. */
   def parse(bytes: Array[Byte]): FileMeta =
     val reader = ThriftReader(bytes)
@@ -127,19 +121,15 @@ private[parquet] object ParquetMeta:
     var leaves = Vector.empty[LeafSchema]
     var groups = Vector.empty[RowGroupMeta]
     var orders = Vector.empty[Boolean]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => reader.skip(Thrift.I32) // version
-          case 2 => leaves = leavesOf(nested(reader)(parseSchemaElements))
-          case 3 => numRows = reader.zigZagLong()
-          case 4 => groups = nested(reader)(parseRowGroups)
-          case 7 => orders = nested(reader)(parseColumnOrders)
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => reader.skip(Thrift.I32) // version
+        case 2 => leaves = leavesOf(nested(reader)(parseSchemaElements))
+        case 3 => numRows = reader.zigZagLong()
+        case 4 => groups = nested(reader)(parseRowGroups)
+        case 7 => orders = nested(reader)(parseColumnOrders)
+        case _ => reader.skip(header & 0x0f)
+    }
     FileMeta(numRows, leaves, groups, alignOrders(orders, leaves.length))
 
   /** Runs `body` as a nested struct, restoring this struct's delta state afterwards. */
@@ -187,9 +177,7 @@ private[parquet] object ParquetMeta:
     }
 
   private def parseSchemaElements(reader: ThriftReader): Vector[SchemaEle] =
-    val (size, kind) = ParquetMeta.listHeader(reader)
-    require(kind == Thrift.StructType, "the Parquet schema is not a list of structs")
-    (0 until size).map { _ => nested(reader)(parseSchemaElement) }.toVector
+    structList(reader, "the Parquet schema is not a list of structs")(parseSchemaElement)
 
   private def parseSchemaElement(reader: ThriftReader): SchemaEle =
     var physical = -1
@@ -202,26 +190,22 @@ private[parquet] object ParquetMeta:
     var precision = Option.empty[Int]
     var logical = Option.empty[Int]
     var timestampUnit = Option.empty[Int]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => physical = reader.zigZagInt()
-          case 2 => typeLength = Some(reader.zigZagInt())
-          case 3 => repetition = Some(reader.zigZagInt())
-          case 4 => name = reader.text()
-          case 5 => numChildren = reader.zigZagInt()
-          case 6 => converted = Some(reader.zigZagInt())
-          case 7 => scale = Some(reader.zigZagInt())
-          case 8 => precision = Some(reader.zigZagInt())
-          case 10 =>
-            val (member, unit) = parseLogicalType(reader)
-            logical = Some(member)
-            timestampUnit = unit
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => physical = reader.zigZagInt()
+        case 2 => typeLength = Some(reader.zigZagInt())
+        case 3 => repetition = Some(reader.zigZagInt())
+        case 4 => name = reader.text()
+        case 5 => numChildren = reader.zigZagInt()
+        case 6 => converted = Some(reader.zigZagInt())
+        case 7 => scale = Some(reader.zigZagInt())
+        case 8 => precision = Some(reader.zigZagInt())
+        case 10 =>
+          val (member, unit) = parseLogicalType(reader)
+          logical = Some(member)
+          timestampUnit = unit
+        case _ => reader.skip(header & 0x0f)
+    }
     SchemaEle(
       name,
       physical,
@@ -256,64 +240,48 @@ private[parquet] object ParquetMeta:
       (-1, None)
     else if reader.peekKind() == Thrift.StructType then
       val saved = reader.lastFieldId
-      reader.beginStruct()
       var member = -1
-      var done = false
-      while !done do
-        val b = reader.fieldHeader()
-        if b == 0 then done = true
-        else
-          val id = reader.fieldId(b)
-          if member < 0 then member = id
-          reader.skip(b & 0x0f)
+      reader.eachField { b =>
+        val id = reader.fieldId(b)
+        if member < 0 then member = id
+        reader.skip(b & 0x0f)
+      }
       reader.restoreFieldId(saved)
       (member, None)
     else
       val member = (header >>> 4) & 0x0f
       val saved = reader.lastFieldId
-      reader.beginStruct()
       var unit = Option.empty[Int]
-      var done = false
-      while !done do
-        val b = reader.fieldHeader()
-        if b == 0 then done = true
-        else
-          val kind = b & 0x0f
-          val id = reader.fieldId(b)
-          val integer = kind == Thrift.I16 || kind == Thrift.I32 || kind == Thrift.I64
-          if member == ParquetFormat.LogicalTimestamp && id == 1 && integer then
-            unit = Some(reader.zigZagInt())
-          else reader.skip(kind)
+      reader.eachField { b =>
+        val kind = b & 0x0f
+        val id = reader.fieldId(b)
+        val integer = kind == Thrift.I16 || kind == Thrift.I32 || kind == Thrift.I64
+        if member == ParquetFormat.LogicalTimestamp && id == 1 && integer then
+          unit = Some(reader.zigZagInt())
+        else reader.skip(kind)
+      }
       reader.restoreFieldId(saved)
       // The member's value struct ended at the stop above; the union struct ends at the next one.
       val _ = reader.fieldHeader()
       (member, unit)
 
   private def parseRowGroups(reader: ThriftReader): Vector[RowGroupMeta] =
-    val (size, kind) = ParquetMeta.listHeader(reader)
-    require(kind == Thrift.StructType, "the Parquet row groups are not a list of structs")
-    (0 until size).map { _ => nested(reader)(parseRowGroup) }.toVector
+    structList(reader, "the Parquet row groups are not a list of structs")(parseRowGroup)
 
   private def parseRowGroup(reader: ThriftReader): RowGroupMeta =
     var numRows = 0L
     var chunks = Vector.empty[ColumnChunkMeta]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => chunks = nested(reader)(parseColumnChunks)
-          case 2 => val _ = reader.zigZagInt() // total_byte_size
-          case 3 => numRows = reader.zigZagLong()
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => chunks = nested(reader)(parseColumnChunks)
+        case 2 => val _ = reader.zigZagInt() // total_byte_size
+        case 3 => numRows = reader.zigZagLong()
+        case _ => reader.skip(header & 0x0f)
+    }
     RowGroupMeta(numRows, chunks)
 
   private def parseColumnChunks(reader: ThriftReader): Vector[ColumnChunkMeta] =
-    val (size, kind) = ParquetMeta.listHeader(reader)
-    require(kind == Thrift.StructType, "the Parquet column chunks are not a list of structs")
-    (0 until size).map { _ => nested(reader)(parseColumnChunk) }.toVector
+    structList(reader, "the Parquet column chunks are not a list of structs")(parseColumnChunk)
 
   private def parseColumnChunk(reader: ThriftReader): ColumnChunkMeta =
     var meta = ColumnChunkMeta(-1, ParquetFormat.Uncompressed, 0L, 0L, 0L, 0L, None, None)
@@ -321,20 +289,16 @@ private[parquet] object ParquetMeta:
     var columnLength = Option.empty[Int]
     var offsetOffset = Option.empty[Long]
     var offsetLength = Option.empty[Int]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 2 => val _ = reader.zigZagLong() // file_offset, deprecated
-          case 3 => meta = nested(reader)(parseColumnMetaData)
-          case 4 => offsetOffset = Some(reader.zigZagLong())
-          case 5 => offsetLength = Some(reader.zigZagInt())
-          case 6 => columnOffset = Some(reader.zigZagLong())
-          case 7 => columnLength = Some(reader.zigZagInt())
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 2 => val _ = reader.zigZagLong() // file_offset, deprecated
+        case 3 => meta = nested(reader)(parseColumnMetaData)
+        case 4 => offsetOffset = Some(reader.zigZagLong())
+        case 5 => offsetLength = Some(reader.zigZagInt())
+        case 6 => columnOffset = Some(reader.zigZagLong())
+        case 7 => columnLength = Some(reader.zigZagInt())
+        case _ => reader.skip(header & 0x0f)
+    }
     val pageIndex =
       for
         columnsAt <- columnOffset
@@ -353,24 +317,20 @@ private[parquet] object ParquetMeta:
     var dataPageOffset = 0L
     var dictionaryPageOffset = Option.empty[Long]
     var statistics = Option.empty[ChunkStatistics]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => physical = reader.zigZagInt()
-          case 2 => skipWholeList(reader)
-          case 3 => skipWholeList(reader)
-          case 4 => codec = reader.zigZagInt()
-          case 5 => numValues = reader.zigZagLong()
-          case 6 => totalUncompressedSize = reader.zigZagLong()
-          case 7 => totalCompressedSize = reader.zigZagLong()
-          case 9 => dataPageOffset = reader.zigZagLong()
-          case 11 => dictionaryPageOffset = Some(reader.zigZagLong())
-          case 12 => statistics = Some(nested(reader)(parseStatistics))
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => physical = reader.zigZagInt()
+        case 2 => skipWholeList(reader)
+        case 3 => skipWholeList(reader)
+        case 4 => codec = reader.zigZagInt()
+        case 5 => numValues = reader.zigZagLong()
+        case 6 => totalUncompressedSize = reader.zigZagLong()
+        case 7 => totalCompressedSize = reader.zigZagLong()
+        case 9 => dataPageOffset = reader.zigZagLong()
+        case 11 => dictionaryPageOffset = Some(reader.zigZagLong())
+        case 12 => statistics = Some(nested(reader)(parseStatistics))
+        case _ => reader.skip(header & 0x0f)
+    }
     ColumnChunkMeta(
       physical,
       codec,
@@ -390,21 +350,17 @@ private[parquet] object ParquetMeta:
     var valueMin = Option.empty[Array[Byte]]
     var minExact = true
     var maxExact = true
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => deprecatedMax = Some(reader.binary())
-          case 2 => deprecatedMin = Some(reader.binary())
-          case 3 => nullCount = Some(reader.zigZagLong())
-          case 5 => valueMax = Some(reader.binary())
-          case 6 => valueMin = Some(reader.binary())
-          case 7 => maxExact = exactFlag(header, reader)
-          case 8 => minExact = exactFlag(header, reader)
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => deprecatedMax = Some(reader.binary())
+        case 2 => deprecatedMin = Some(reader.binary())
+        case 3 => nullCount = Some(reader.zigZagLong())
+        case 5 => valueMax = Some(reader.binary())
+        case 6 => valueMin = Some(reader.binary())
+        case 7 => maxExact = exactFlag(header, reader)
+        case 8 => minExact = exactFlag(header, reader)
+        case _ => reader.skip(header & 0x0f)
+    }
     // min_value / max_value win. Deprecated min / max are kept only as a fallback, and they are
     // not type-ordered unless the file says the column order is the type order.
     ChunkStatistics(
@@ -436,36 +392,38 @@ private[parquet] object ParquetMeta:
     else Vector.empty
 
   private def parseColumnOrders(reader: ThriftReader): Vector[Boolean] =
-    val (size, kind) = ParquetMeta.listHeader(reader)
-    require(kind == Thrift.StructType, "Parquet column orders are not a list of structs")
-    (0 until size).map { _ => nested(reader)(parseColumnOrder) }.toVector
+    structList(reader, "Parquet column orders are not a list of structs")(parseColumnOrder)
 
   /** True when the column order is the empty TYPE_ORDER member. Anything else is undefined. */
   private def parseColumnOrder(reader: ThriftReader): Boolean =
     var defined = false
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 =>
-            defined = true
-            reader.skip(header & 0x0f)
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 =>
+          defined = true
+          reader.skip(header & 0x0f)
+        case _ => reader.skip(header & 0x0f)
+    }
     defined
 
   private def skipWholeList(reader: ThriftReader): Unit =
     val (size, kind) = ParquetMeta.listHeader(reader)
     (0 until size).foreach { _ => reader.skipElement(kind) }
 
+  /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
+  private def structList[A](reader: ThriftReader, reason: String)(
+      element: ThriftReader => A,
+  ): Vector[A] =
+    val (size, kind) = listHeader(reader)
+    require(kind == Thrift.StructType, reason)
+    (0 until size).map { _ => nested(reader)(element) }.toVector
+
   /** A compact list header: the size nibble (or a raw varint past 14) and the element kind. */
   def listHeader(reader: ThriftReader): (Int, Int) =
     val b = reader.fieldHeader()
     require(b != 0, "a Parquet metadata list header is missing")
-    var size = (b >>> 4) & 0x0f
-    if size == 15 then size = reader.varInt().toInt
+    val nibble = (b >>> 4) & 0x0f
+    val size = if nibble == 15 then reader.varInt().toInt else nibble
     (size, b & 0x0f)
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
@@ -475,24 +433,20 @@ private[parquet] object ParquetMeta:
     var uncompressedSize = 0
     var numValues = 0
     var encoding = ParquetFormat.Plain
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => pageType = reader.zigZagInt()
-          case 2 => uncompressedSize = reader.zigZagInt()
-          case 3 => compressedSize = reader.zigZagInt()
-          case 5 =>
-            val (values, enc) = nested(reader)(parseDataPageHeaderFields)
-            numValues = values
-            encoding = enc
-          case 7 =>
-            // DictionaryPageHeader: num_values; the dictionary itself is PLAIN.
-            numValues = nested(reader)(parseDataPageHeaderFields)._1
-          case other => reader.skip(other & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => pageType = reader.zigZagInt()
+        case 2 => uncompressedSize = reader.zigZagInt()
+        case 3 => compressedSize = reader.zigZagInt()
+        case 5 =>
+          val (values, enc) = nested(reader)(parseDataPageHeaderFields)
+          numValues = values
+          encoding = enc
+        case 7 =>
+          // DictionaryPageHeader: num_values; the dictionary itself is PLAIN.
+          numValues = nested(reader)(parseDataPageHeaderFields)._1
+        case other => reader.skip(other & 0x0f)
+    }
     PageHeaderInfo(
       pageType,
       compressedSize,
@@ -506,33 +460,22 @@ private[parquet] object ParquetMeta:
   private def parseDataPageHeaderFields(reader: ThriftReader): (Int, Int) =
     var numValues = 0
     var encoding = ParquetFormat.Plain
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => numValues = reader.zigZagInt()
-          case 2 => encoding = reader.zigZagInt()
-          case other => reader.skip(other & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => numValues = reader.zigZagInt()
+        case 2 => encoding = reader.zigZagInt()
+        case other => reader.skip(other & 0x0f)
+    }
     (numValues, encoding)
 
   /** The integer statistics bound, or none when the bytes are not that physical type. */
   def statLong(physical: Int, bytes: Array[Byte]): Option[Long] = physical match
     case ParquetFormat.TypeInt32 =>
       if bytes.length < 4 then None
-      else
-        Some(
-          ((bytes(0) & 0xff) | ((bytes(1) & 0xff) << 8) | ((bytes(2) & 0xff) << 16) |
-            ((bytes(3) & 0xff) << 24)).toLong,
-        )
+      else Some(Cursor(bytes, 0).littleEndian(4).toInt.toLong)
     case ParquetFormat.TypeInt64 =>
       if bytes.isEmpty then None
-      else
-        Some(bytes.take(8).zipWithIndex.foldLeft(0L) { (acc, pair) =>
-          acc | ((pair._1 & 0xff).toLong << (8 * pair._2))
-        })
+      else Some(Cursor(bytes, 0).littleEndian(math.min(bytes.length, 8)))
     case ParquetFormat.TypeFixed =>
       if bytes.isEmpty || bytes.length > 8 then None
       else Some(PlainCodecs.readFixedLong(Cursor(bytes, 0), bytes.length))
@@ -580,19 +523,15 @@ private[parquet] object ParquetMeta:
     var mins = Vector.empty[Array[Byte]]
     var maxs = Vector.empty[Array[Byte]]
     var nullCounts = Option.empty[Vector[Long]]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => nullPages = readBoolList(reader)
-          case 2 => mins = readBinaryList(reader)
-          case 3 => maxs = readBinaryList(reader)
-          case 4 => val _ = reader.zigZagInt()
-          case 5 => nullCounts = Some(readLongList(reader))
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => nullPages = readBoolList(reader)
+        case 2 => mins = readBinaryList(reader)
+        case 3 => maxs = readBinaryList(reader)
+        case 4 => val _ = reader.zigZagInt()
+        case 5 => nullCounts = Some(readLongList(reader))
+        case _ => reader.skip(header & 0x0f)
+    }
     if mins.length != nullPages.length || maxs.length != nullPages.length then
       throw new IllegalArgumentException("the column index pages disagree on their length")
     nullCounts.foreach { counts =>
@@ -606,15 +545,11 @@ private[parquet] object ParquetMeta:
   def parseOffsetIndex(bytes: Array[Byte]): Vector[PageLocation] =
     val reader = ThriftReader(bytes)
     var pages = Vector.empty[PageLocation]
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => pages = readPageLocations(reader)
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => pages = readPageLocations(reader)
+        case _ => reader.skip(header & 0x0f)
+    }
     pages
 
   private def readBoolList(reader: ThriftReader): Vector[Boolean] =
@@ -639,24 +574,18 @@ private[parquet] object ParquetMeta:
     (0 until size).map { _ => reader.zigZagLong() }.toVector
 
   private def readPageLocations(reader: ThriftReader): Vector[PageLocation] =
-    val (size, kind) = listHeader(reader)
-    require(kind == Thrift.StructType, "an offset index is not a list of page locations")
-    (0 until size).map { _ => nested(reader)(parsePageLocation) }.toVector
+    structList(reader, "an offset index is not a list of page locations")(parsePageLocation)
 
   private def parsePageLocation(reader: ThriftReader): PageLocation =
     var offset = 0L
     var compressed = 0
     var firstRow = 0L
-    reader.beginStruct()
-    var done = false
-    while !done do
-      val header = reader.fieldHeader()
-      if header == 0 then done = true
-      else
-        reader.fieldId(header) match
-          case 1 => offset = reader.zigZagLong()
-          case 2 => compressed = reader.zigZagInt()
-          case 3 => firstRow = reader.zigZagLong()
-          case _ => reader.skip(header & 0x0f)
+    reader.eachField { header =>
+      reader.fieldId(header) match
+        case 1 => offset = reader.zigZagLong()
+        case 2 => compressed = reader.zigZagInt()
+        case 3 => firstRow = reader.zigZagLong()
+        case _ => reader.skip(header & 0x0f)
+    }
     PageLocation(offset, compressed, firstRow)
 end ParquetMeta
