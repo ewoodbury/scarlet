@@ -244,9 +244,62 @@ private[scarlet] object WideDistinct:
     private var leftNum = new Array[Long](cap)
     private var rightNum = new Array[Long](cap)
     private var longs = new Array[LongSet](cap)
-    private var texts = new Array[IntSet](cap)
+    private var texts =
+      if !two && numericKind(leftKind) && numericKind(distinctKind) then new Array[IntSet](0)
+      else new Array[IntSet](cap)
+    private val numericOne = !two && numericKind(leftKind) && numericKind(distinctKind)
+    private var lastKey = 0L
+    private var lastSlot = -1
+
+    private def numericKind(kind: ColumnKind): Boolean = kind match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+          ColumnKind.Time =>
+        true
+      case _ => false
 
     def observe(
+        batch: ColumnBatch,
+        key: Int,
+        key2: Option[Int],
+        distinct: Int,
+    ): Unit =
+      if numericOne then observeNumeric(batch, key, distinct)
+      else observeGeneral(batch, key, key2, distinct)
+
+    private def numericArrays(column: Column): (Array[Long], Array[Int], Array[Long]) =
+      column match
+        case found: Int64Column => (found.values, null, found.validity.words)
+        case found: TimestampColumn => (found.values, null, found.validity.words)
+        case found: TimeColumn => (found.values, null, found.validity.words)
+        case found: Int32Column => (null, found.values, found.validity.words)
+        case found: DateColumn => (null, found.values, found.validity.words)
+        case other =>
+          throw new IllegalStateException(s"${other.logicalType} is not a numeric column")
+
+    private def observeNumeric(batch: ColumnBatch, key: Int, distinct: Int): Unit =
+      val keyCol = WideGroup.columnAt(batch, key)
+      val valueCol = WideGroup.columnAt(batch, distinct)
+      val (keyLongs, keyInts, keyWords) = numericArrays(keyCol)
+      val (valueLongs, valueInts, valueWords) = numericArrays(valueCol)
+      val rows = batch.length
+      var row = 0
+      while row < rows do
+        if Validity.isSet(keyWords, row) then
+          val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
+          val slot =
+            if lastSlot >= 0 && left == lastKey then lastSlot
+            else
+              if (size + 1) * 10 > cap * 7 then grow()
+              val found = locateNumeric(left, create = true)
+              lastKey = left
+              lastSlot = found
+              found
+          if Validity.isSet(valueWords, row) then
+            val value = if valueInts != null then valueInts(row).toLong else valueLongs(row)
+            val _ = longs(slot).add(value)
+        row += 1
+
+    private def observeGeneral(
         batch: ColumnBatch,
         key: Int,
         key2: Option[Int],
@@ -290,6 +343,26 @@ private[scarlet] object WideDistinct:
         row += 1
 
     def counts(grouped: ColumnBatch): Array[Long] =
+      if numericOne then countsNumeric(grouped)
+      else countsGeneral(grouped)
+
+    private def countsNumeric(grouped: ColumnBatch): Array[Long] =
+      val rows = grouped.length
+      val out = new Array[Long](rows)
+      if size == 0 then out
+      else
+        val keyCol = WideGroup.columnAt(grouped, 0)
+        val (keyLongs, keyInts, keyWords) = numericArrays(keyCol)
+        var row = 0
+        while row < rows do
+          if Validity.isSet(keyWords, row) then
+            val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
+            val slot = locateNumeric(left, create = false)
+            out(row) = if slot < 0 then 0L else longs(slot).count
+          row += 1
+        out
+
+    private def countsGeneral(grouped: ColumnBatch): Array[Long] =
       val rows = grouped.length
       val out = new Array[Long](rows)
       if size == 0 then out
@@ -455,6 +528,20 @@ private[scarlet] object WideDistinct:
       if (size + 1) * 10 > cap * 7 then grow()
       locate(left, leftAbsent, right, rightAbsent, create = true)
 
+    private def locateNumeric(left: Long, create: Boolean): Int =
+      var index = ColumnHash.mixLong(left) & (cap - 1)
+      while used(index) && leftNum(index) != left do index = (index + 1) & (cap - 1)
+      if used(index) then index
+      else if !create then -1
+      else
+        used(index) = true
+        leftNum(index) = left
+        leftNulls(index) = false
+        rightNulls(index) = false
+        longs(index) = new LongSet(8)
+        size += 1
+        index
+
     private def locate(
         left: Long,
         leftAbsent: Boolean,
@@ -481,7 +568,7 @@ private[scarlet] object WideDistinct:
         leftNulls(index) = leftAbsent
         rightNulls(index) = rightAbsent
         if textual || binaryValue || uuidValue then texts(index) = new IntSet(16)
-        else longs(index) = new LongSet(4)
+        else longs(index) = new LongSet(8)
         size += 1
         index
 
@@ -498,6 +585,7 @@ private[scarlet] object WideDistinct:
         (!two || rightAbsent || rightNum(index) == right)
 
     private def grow(): Unit =
+      lastSlot = -1
       val oldCap = cap
       val oldUsed = used
       val oldLeftNulls = leftNulls
@@ -514,19 +602,23 @@ private[scarlet] object WideDistinct:
       leftNum = new Array[Long](cap)
       rightNum = new Array[Long](cap)
       longs = new Array[LongSet](cap)
-      texts = new Array[IntSet](cap)
+      texts = if numericOne then new Array[IntSet](0) else new Array[IntSet](cap)
       var row = 0
       while row < oldCap do
         if oldUsed(row) then
-          val slot = locate(
-            oldLeftNum(row),
-            oldLeftNulls(row),
-            oldRightNum(row),
-            oldRightNulls(row),
-            create = true,
-          )
-          if textual || binaryValue || uuidValue then texts(slot) = oldTexts(row)
-          else longs(slot) = oldLongs(row)
+          if numericOne then
+            val slot = locateNumeric(oldLeftNum(row), create = true)
+            longs(slot) = oldLongs(row)
+          else
+            val slot = locate(
+              oldLeftNum(row),
+              oldLeftNulls(row),
+              oldRightNum(row),
+              oldRightNulls(row),
+              create = true,
+            )
+            if textual || binaryValue || uuidValue then texts(slot) = oldTexts(row)
+            else longs(slot) = oldLongs(row)
         row += 1
 
     private def mixKey(

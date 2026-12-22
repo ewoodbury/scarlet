@@ -79,6 +79,51 @@ final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:
     countsOf(out) shouldBe expected
   }
 
+  it should "keep long group counts with null keys, null values, and empty input" in {
+    val keyValues = Array(1L, 1L, 2L, 2L, 0L, 3L)
+    val keyPresent = Array(true, true, true, true, false, true)
+    val distinctValues = Array(10L, 10L, 20L, 0L, 5L, 0L)
+    val distinctPresent = Array(true, true, true, false, true, false)
+    val input = new ColumnBatch(
+      Vector(LogicalType.Int64, LogicalType.Int64),
+      Vector(
+        Int64Column.fromNullable(
+          keyValues.indices.map(index =>
+            if keyPresent(index) then Some(keyValues(index)) else None,
+          ),
+        ),
+        Int64Column.fromNullable(
+          distinctValues.indices.map(index =>
+            if distinctPresent(index) then Some(distinctValues(index)) else None,
+          ),
+        ),
+      ),
+      keyValues.length,
+    )
+    val grouped = new ColumnBatch(
+      Vector(LogicalType.Int64),
+      Vector(Int64Column.of(Array(1L, 2L, 3L, 4L), Validity.allValid(4), 4)),
+      4,
+    )
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int64),
+      ColumnField("d", ColumnKind.Int64),
+    )
+    val out = WideDistinct.attach(grouped, Seq(input), fields, key = 0, key2 = None, distinct = 1)
+    countsOf(out) shouldBe Vector(1L, 1L, 0L, 0L)
+    val empty = new ColumnBatch(
+      Vector(LogicalType.Int64, LogicalType.Int64),
+      Vector(
+        Int64Column.of(Array.emptyLongArray, Validity.allValid(0), 0),
+        Int64Column.of(Array.emptyLongArray, Validity.allValid(0), 0),
+      ),
+      0,
+    )
+    val emptyOut =
+      WideDistinct.attach(grouped, Seq(empty), fields, key = 0, key2 = None, distinct = 1)
+    countsOf(emptyOut) shouldBe Vector(0L, 0L, 0L, 0L)
+  }
+
   it should "keep text group counts across the same rehashes" in {
     val rows: Seq[(String, Option[String])] = numericInput.map { case (key, value) =>
       (s"group-$key", value.map(number => s"value-$number"))

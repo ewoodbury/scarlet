@@ -197,6 +197,18 @@ class TestLongHashJoin
     noProbeProbe.length shouldBe 0
   }
 
+  it should "reuse probe slots for repeated and missing keys" in {
+    val buildKeys = Int64Column.fromNullable(Seq(Some(1L), Some(2L), Some(1L)))
+    val probeKeys =
+      Int64Column.fromNullable(
+        Seq(Some(1L), Some(1L), Some(5L), Some(5L), None, Some(2L), Some(2L)),
+      )
+    val (buildAt, probeAt, count) = LongHashJoin.innerIndices(buildKeys, probeKeys)
+    count shouldBe 6
+    buildAt.toSeq shouldBe Seq(2, 0, 2, 0, 1, 1)
+    probeAt.toSeq shouldBe Seq(0, 0, 1, 1, 5, 6)
+  }
+
   it should "join co-partitioned buckets across four partitions" in {
     val build = BatchCodec.longPairs(Seq((1L, 10L), (wide, 11L), (-4L, 20L), (Long.MinValue, 7L)))
     val probe = BatchCodec.longPairs(Seq((1L, 100L), (wide, 200L), (-4L, 30L), (5L, 40L)))

@@ -95,6 +95,71 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
     failed.getMessage should include("exists inequality")
   }
 
+  "empty sides" should "keep exists false and not exists true" in {
+    val outer = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2)),
+        WideInput.ints("orderkey", Array(1, 2)),
+        WideInput.ints("suppkey", Array(10, 10)),
+      ),
+      1,
+    )
+    val emptyInner = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("orderkey", Array.emptyIntArray),
+        WideInput.ints("suppkey", Array.emptyIntArray),
+      ),
+      1,
+    )
+    val emptyOuter = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("id", Array.emptyIntArray),
+        WideInput.ints("orderkey", Array.emptyIntArray),
+        WideInput.ints("suppkey", Array.emptyIntArray),
+      ),
+      1,
+    )
+    val empty = List.empty[Vector[Cell]]
+    run(existsSql, Map("outerline" -> outer, "lineitem" -> emptyInner)) shouldBe empty
+    run(notExistsSql, Map("outerline" -> outer, "lineitem" -> emptyInner)) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+    )
+    run(existsSql, Map("outerline" -> emptyOuter, "lineitem" -> tables("lineitem"))) shouldBe empty
+    run(notExistsSql, Map("outerline" -> emptyOuter, "lineitem" -> tables("lineitem"))) shouldBe
+      empty
+  }
+
+  "grouped distinct over join output" should "count per key with nulls and duplicates" in {
+    val orders = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 2, 3, 4)),
+        WideInput.ints("id", Array(10, 11, 12, 13, 14)),
+      ),
+      1,
+    )
+    val lines = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 2, 2, 3)),
+        WideInput.nullableInts(
+          "v",
+          Array(10, 10, 20, 0, 0),
+          Array(true, true, true, false, false),
+        ),
+      ),
+      1,
+    )
+    val sql =
+      """select orders.k, count(distinct lines.v) as c
+        |from orders join lines on orders.k = lines.k
+        |group by orders.k order by orders.k""".stripMargin
+    run(sql, Map("orders" -> orders, "lines" -> lines)) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(1L)),
+      Vector(Cell.Int32(2), Cell.Int64(1L)),
+      Vector(Cell.Int32(3), Cell.Int64(0L)),
+    )
+  }
+
   private val existsSql: String =
     """select id from outerline
       |where exists (select * from lineitem
