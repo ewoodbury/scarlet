@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.sql
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.Division
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
-import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
@@ -659,7 +658,7 @@ private[sql] object SqlGroup:
       pre: SqlConvert.Frame,
       at: AggAt,
   ): (SqlConvert.Frame, Int) =
-    relation(expr) match
+    SqlPred.comparison(expr) match
       case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
       case None =>
         SqlConvert.unwrap(expr) match
@@ -680,7 +679,8 @@ private[sql] object SqlGroup:
       case Some(ordinal) => comparedBool(op, ordinal, right, frame, pre, node)
       case None =>
         resolveAgg(right, pre, frame, at) match
-          case Some(ordinal) => comparedBool(SqlFrom.reflect(op), ordinal, left, frame, pre, node)
+          case Some(ordinal) =>
+            comparedBool(CompareOp.reflect(op), ordinal, left, frame, pre, node)
           case None => SqlConvert.unsupported(node)
 
   /** A literal compare. A null scalar stays unsupported here, rather than becoming false. */
@@ -715,29 +715,13 @@ private[sql] object SqlGroup:
       pre: SqlConvert.Frame,
       at: AggAt,
   ): SqlConvert.Frame =
-    relation(expr) match
+    SqlPred.comparison(expr) match
       case Some((op, left, right)) => oneCompare(op, left, right, frame, pre, at, expr)
       case None =>
         SqlConvert.unwrap(expr) match
           case _: net.sf.jsqlparser.expression.JdbcParameter =>
             throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
           case other => SqlConvert.unsupported(other)
-
-  private def relation(expr: Expression): Option[(CompareOp, Expression, Expression)] =
-    SqlConvert.unwrap(expr) match
-      case node: GreaterThan =>
-        Some((CompareOp.Gt, node.getLeftExpression, node.getRightExpression))
-      case node: GreaterThanEquals =>
-        Some((CompareOp.Ge, node.getLeftExpression, node.getRightExpression))
-      case node: MinorThan =>
-        Some((CompareOp.Lt, node.getLeftExpression, node.getRightExpression))
-      case node: MinorThanEquals =>
-        Some((CompareOp.Le, node.getLeftExpression, node.getRightExpression))
-      case node: EqualsTo =>
-        Some((CompareOp.Eq, node.getLeftExpression, node.getRightExpression))
-      case node: NotEqualsTo =>
-        Some((CompareOp.Ne, node.getLeftExpression, node.getRightExpression))
-      case _ => None
 
   private def oneCompare(
       op: CompareOp,
@@ -754,7 +738,7 @@ private[sql] object SqlGroup:
       case None =>
         resolveAgg(right, pre, frame, at) match
           case Some(ordinal) =>
-            compared(SqlFrom.reflect(op), ordinal, left, frame, pre)
+            compared(CompareOp.reflect(op), ordinal, left, frame, pre)
           case None => SqlConvert.unsupported(node)
 
   /**

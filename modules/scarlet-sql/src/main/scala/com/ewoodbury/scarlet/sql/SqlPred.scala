@@ -44,7 +44,7 @@ private object SqlPred:
             val (built, column) = orderedNotEqual(left, right, frame)
             built.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
           case Some((op, left, right)) if !floatingCompare(left, right, frame) =>
-            wideOrBool(negatedOp(op), left, right, frame)
+            wideOrBool(CompareOp.negate(op), left, right, frame)
           case _ =>
             val (built, ordinal) = boolExpr(other, frame)
             val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
@@ -70,7 +70,7 @@ private object SqlPred:
           case Some((op, left, right)) => wideOrBool(op, left, right, frame)
           case None => SqlConvert.unsupported(other)
 
-  private def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
+  private[sql] def comparison(expr: Expression): Option[(CompareOp, Expression, Expression)] =
     SqlConvert.unwrap(expr) match
       case node: EqualsTo =>
         Some((CompareOp.Eq, node.getLeftExpression, node.getRightExpression))
@@ -110,18 +110,8 @@ private object SqlPred:
 
   private def floatingColumn(expr: Expression, frame: SqlConvert.Frame): Boolean =
     SqlConvert.plainColumn(expr, frame).exists { ordinal =>
-      val kind = SqlConvert.kindAt(frame, ordinal)
-      kind == ColumnKind.Float32 || kind == ColumnKind.Float64
+      Expr.floating(SqlConvert.kindAt(frame, ordinal))
     }
-
-  private def negatedOp(op: CompareOp): CompareOp = op match
-    case CompareOp.Eq => CompareOp.Ne
-    case CompareOp.Ne => CompareOp.Eq
-    case CompareOp.Gt => CompareOp.Le
-    case CompareOp.Ge => CompareOp.Lt
-    case CompareOp.Lt => CompareOp.Ge
-    case CompareOp.Le => CompareOp.Gt
-    case CompareOp.Like | CompareOp.Unlike => op
 
   private def likeFrame(
       op: CompareOp,
@@ -198,8 +188,8 @@ private object SqlPred:
         }
       case None =>
         SqlConvert.plainColumn(right, frame).flatMap { ordinal =>
-          minOn(SqlFrom.reflect(op), left, frame, ordinal).orElse {
-            literalFrame(SqlFrom.reflect(op), left, frame, ordinal)
+          minOn(CompareOp.reflect(op), left, frame, ordinal).orElse {
+            literalFrame(CompareOp.reflect(op), left, frame, ordinal)
           }
         }
 

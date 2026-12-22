@@ -93,7 +93,7 @@ private[scarlet] object ExprFold:
       Some(orderedInequality(args, left, right))
     case Expr.Call(ColumnExpr.Compare(op, left, right), args)
         if !floatOperands(args, left, right, fields) =>
-      Some(Expr.Call(ColumnExpr.Compare(flip(op), left, right), args))
+      Some(Expr.Call(ColumnExpr.Compare(CompareOp.negate(op), left, right), args))
     case _ => None
 
   /**
@@ -116,9 +116,7 @@ private[scarlet] object ExprFold:
     at(args, left).exists(floating(_, fields)) || at(args, right).exists(floating(_, fields))
 
   private def floating(expr: Expr, fields: Vector[ColumnField]): Boolean =
-    Expr
-      .kind(expr, fields)
-      .exists(kind => kind == ColumnKind.Float32 || kind == ColumnKind.Float64)
+    Expr.kind(expr, fields).exists(Expr.floating)
 
   /** A cast that does not change kind, precision, or scale. */
   private def identityCast(expr: Expr, to: ColumnKind, fields: Vector[ColumnField]): Option[Expr] =
@@ -174,13 +172,13 @@ private[scarlet] object ExprFold:
     val floatColumn =
       fields
         .lift(column)
-        .exists(field => field.kind == ColumnKind.Float32 || field.kind == ColumnKind.Float64)
+        .exists(field => Expr.floating(field.kind))
     if swapped && (op == CompareOp.Like || op == CompareOp.Unlike) then None
     else if !positive && (floatColumn || floating(literal, fields)) then None
     else
       Expr.literal(literal).flatMap { value =>
-        val directedOp = if swapped then reflect(op) else op
-        val finalOp = if positive then directedOp else flip(directedOp)
+        val directedOp = if swapped then CompareOp.reflect(op) else op
+        val finalOp = if positive then directedOp else CompareOp.negate(directedOp)
         val compare = ColumnCompare(finalOp, value)
         fields.lift(column).filter(field => compare.allows(field.kind)).map { _ =>
           Vector(column -> compare)
@@ -205,23 +203,6 @@ private[scarlet] object ExprFold:
     Expr.literal(expr).collect { case ColumnLiteral.Bool(value) => value }
 
   private def at(args: Vector[Expr], index: Int): Option[Expr] = args.lift(index)
-
-  private def flip(op: CompareOp): CompareOp = op match
-    case CompareOp.Eq => CompareOp.Ne
-    case CompareOp.Ne => CompareOp.Eq
-    case CompareOp.Gt => CompareOp.Le
-    case CompareOp.Ge => CompareOp.Lt
-    case CompareOp.Lt => CompareOp.Ge
-    case CompareOp.Le => CompareOp.Gt
-    case CompareOp.Like => CompareOp.Unlike
-    case CompareOp.Unlike => CompareOp.Like
-
-  private def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case other => other
 
   private def scalar(literal: ColumnLiteral): Option[ColumnLiteral] = literal match
     case ColumnLiteral.Int32s(values) => one(values).map(ColumnLiteral.Int32(_))
