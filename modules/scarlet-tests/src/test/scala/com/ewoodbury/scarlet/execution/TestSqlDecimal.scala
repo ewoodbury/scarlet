@@ -11,9 +11,9 @@ import com.ewoodbury.scarlet.support.Check
 /**
  * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
  * digit are refused. A decimal quotient rounds half away from zero. A decimal average divides the
- * sum by the present count at that quotient scale and is null when nothing was present. A decimal
- * min or max keeps the source precision and scale and is null when nothing was present. The two
- * paths agree.
+ * exact sum by the present count as a float and is null when nothing was present. A decimal min or
+ * max keeps the source precision and scale and is null when nothing was present. The two paths
+ * agree.
  */
 class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
@@ -290,7 +290,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     val (columnar, plain, shape) = both(sql, nullablePrices())
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
-    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 20000L)))
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Float64(2.0)))
   }
 
   it should "stay null when nothing was present" in {
@@ -304,7 +304,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     absent._1.map(_.cells) shouldBe List(Vector(Cell.Null))
   }
 
-  it should "average each group at the quotient scale" in {
+  it should "average each group as a float" in {
     val sql = "select id, avg(price) as average from t group by id"
     val (columnar, plain, shape) = both(sql, groupedPrices())
     shape should not be "none"
@@ -315,7 +315,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       }
     ordered(columnar) shouldBe ordered(plain)
     ordered(columnar) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(18, 4, 10000L)),
+      Vector(Cell.Int32(1), Cell.Float64(1.0)),
       Vector(Cell.Int32(2), Cell.Null),
     )
   }

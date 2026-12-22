@@ -35,11 +35,14 @@ package com.ewoodbury.scarlet.core
  * stays with its base, and a null string is null. `lpad` and `rpad` use a Unicode code-point
  * width; a non-positive width is empty, a longer string is truncated to that many leading code
  * points, an empty pad is an error only when padding is needed, and a null side is null. The one
- * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
- * to a minute read an int64 epoch in seconds. `year` of an int32 day uses `DateRule.yearOfDay`,
- * and `year` of an int64 epoch uses `DateRule.yearOfEpoch`. `month`, `day`, `hour`, `second`,
- * `dow`, `doy`, `quarter`, and `week` use the matching `DateRule` readers on the same kinds.
- * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
+ * host replace keeps the captured host, and any other pattern stays out. `minute` reads an int64
+ * epoch in seconds, a timestamp's whole seconds, a time of day, or a date, which is midnight so
+ * the minute is 0. A truncation to a minute still reads only an int64 epoch in seconds. `year` of
+ * an int32 day or a date uses `DateRule.yearOfDay`. `year` of an int64 epoch, or of a timestamp
+ * after whole seconds, uses `DateRule.yearOfEpoch`. `month`, `day`, `dow`, `doy`, `quarter`,
+ * `week`, `isodow`, and `isoyear` use the matching readers on an int32 day, an int64 epoch, a
+ * date, or a timestamp. `hour` and `second` also read a time of day. `hour` and `second` of a day
+ * or a date are 0. Year of a time is refused. `dow` is Sunday=0 through Saturday=6. `isodow` is
  * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
  * week. A date literal compared with an int is the day count, and compared with a long is midnight
  * seconds. A searched case has one condition and two arms of one kind: a null condition yields
@@ -213,7 +216,7 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Rpad(input, width, pad) => padKind(fields, input, width, pad)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
-        .filter(column => column.kind == ColumnKind.Int64)
+        .filter(column => minuteKind(column.kind))
         .map(_ => ColumnKind.Int32)
     case ColumnExpr.TruncMinute(input) =>
       field(fields, input)
@@ -222,8 +225,8 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Year(input) => datePartKind(fields, input)
     case ColumnExpr.Month(input) => datePartKind(fields, input)
     case ColumnExpr.Day(input) => datePartKind(fields, input)
-    case ColumnExpr.Hour(input) => datePartKind(fields, input)
-    case ColumnExpr.Second(input) => datePartKind(fields, input)
+    case ColumnExpr.Hour(input) => datePartKind(fields, input, clock = true)
+    case ColumnExpr.Second(input) => datePartKind(fields, input, clock = true)
     case ColumnExpr.Dow(input) => datePartKind(fields, input)
     case ColumnExpr.Doy(input) => datePartKind(fields, input)
     case ColumnExpr.Quarter(input) => datePartKind(fields, input)
@@ -559,12 +562,27 @@ private[scarlet] object ColumnExpr:
       if boolKind(leftField.kind) && boolKind(rightField.kind)
     yield ColumnKind.Bool
 
-  private def datePartKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+  private def datePartKind(
+      fields: Vector[ColumnField],
+      input: Int,
+      clock: Boolean = false,
+  ): Option[ColumnKind] =
     field(fields, input)
-      .filter { column =>
-        column.kind == ColumnKind.Int32 || column.kind == ColumnKind.Int64
-      }
+      .filter(column => dateKind(column.kind, clock))
       .map(_ => ColumnKind.Int32)
+
+  private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
+    case ColumnKind.Time => clock
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
+        ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
+      false
+
+  private def minuteKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+    case ColumnKind.Int32 | ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool |
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
+      false
 
   private def field(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     fields.lift(ordinal)

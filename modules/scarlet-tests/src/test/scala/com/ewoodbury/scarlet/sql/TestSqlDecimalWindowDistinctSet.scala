@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
  * decimal semantics match Scarlet's. Expected rows pin exact values, precision, and scale. Ties on
  * equal decimal values share `rank` and `dense_rank`; null partition keys form one group and null
  * order keys sort last in both directions. `sum` returns Decimal(18, scale), `avg` returns
- * Decimal(18, 4), and `lag`, `lead`, `first_value`, and `last_value` keep the source kind.
+ * Float64, and `lag`, `lead`, `first_value`, and `last_value` keep the source kind.
  */
 class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -33,9 +33,6 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
     def src(unscaled: Long): Cell = Cell.Decimal(precision, scale, unscaled)
 
     def sumCell(unscaled: Long): Cell = Cell.Decimal(18, scale, unscaled)
-
-    def avgCell(unscaled: Long): Cell =
-      Cell.Decimal(18, math.min(8, math.max(scale, 4)), unscaled)
 
     def tables: Map[String, Dataset[Row]] =
       Map("d" -> table, "more" -> moreTable)
@@ -252,15 +249,13 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
   }
 
   private def avgCell(f: DecimalFixture, values: Long*): Cell =
-    val scale = math.min(8, math.max(f.scale, 4))
     val quotient = java.math.BigDecimal
       .valueOf(values.sum, f.scale)
       .divide(
         java.math.BigDecimal.valueOf(values.size.toLong),
-        scale,
-        java.math.RoundingMode.HALF_UP,
+        java.math.MathContext.DECIMAL128,
       )
-    f.avgCell(quotient.unscaledValue.longValueExact())
+    Cell.Float64(quotient.doubleValue())
 
   "decimal window offsets" should "read lag, lead, first, and last with nulls and ignore nulls" in {
     fixtures.foreach { f =>

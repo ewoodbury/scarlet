@@ -37,7 +37,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.regionHits()),
     )
     shape shouldBe
-      "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(Scan)))))"
+      "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(WideCompute(Scan))))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 5
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)

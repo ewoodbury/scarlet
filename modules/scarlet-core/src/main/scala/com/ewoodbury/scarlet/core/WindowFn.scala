@@ -72,10 +72,7 @@ private[scarlet] object WindowFn:
   private def averaged(kind: ColumnKind): ColumnKind = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 =>
       ColumnKind.Float64
-    case ColumnKind.Decimal(precision, scale) =>
-      DecimalRules
-        .divKind(precision, scale, DecimalRules.MaxPrecision, 0)
-        .getOrElse(throw new IllegalArgumentException("avg of that decimal is not supported"))
+    case ColumnKind.Decimal(_, _) => ColumnKind.Float64
     case other => throw new IllegalArgumentException(s"avg of $other is not supported")
 
 /** One window result appended after the input columns. `name` is the output field. */

@@ -15,7 +15,7 @@ class TestSqlQ17 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 17" should "divide the small brand price by seven" in {
     val (columnar, plain, shape) = both(sql, tables)
-    val expected = List(Vector(Cell.Decimal(18, 4, 100000L)))
+    val expected = List(Vector(Cell.Float64(10.0)))
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
     shape should not be "none"

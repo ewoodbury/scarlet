@@ -798,7 +798,8 @@ private[scarlet] object WideWindow:
         if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
       case decimals: DecimalColumn =>
         val read = (row: Int) => if decimals.isValid(row) then Some(decimals.values(row)) else None
-        DecimalWriter(length, decimals.precision, decimals.scale, read, average)
+        if average then DecimalAvgWriter(length, decimals.scale, read)
+        else DecimalWriter(length, decimals.scale, read)
       case other =>
         val name = if average then "avg" else "sum"
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
@@ -969,68 +970,64 @@ private[scarlet] object WideWindow:
     def column: Option[Column] =
       Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
 
-  private final class DecimalWriter(
-      length: Int,
-      precision: Int,
-      scale: Int,
-      read: Int => Option[Long],
-      average: Boolean,
-  ) extends Writer:
+  private final class DecimalWriter(length: Int, scale: Int, read: Int => Option[Long])
+      extends Writer:
     private val values = new Array[Long](length)
     private val present = new Array[Boolean](length)
     private var total = 0L
     private var seen = 0
-    private val stored: ColumnKind =
-      if average then
-        DecimalRules
-          .divKind(precision, scale, DecimalRules.MaxPrecision, 0)
-          .getOrElse(
-            throw new IllegalArgumentException("avg of that decimal is not supported"),
-          )
-      else ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
     def reset(): Unit =
       total = 0L
       seen = 0
     def add(row: Int): Unit =
       read(row).foreach { value =>
-        total =
-          try Math.addExact(total, value)
-          catch
-            case _: ArithmeticException =>
-              throw new IllegalArgumentException(
-                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-              )
+        total = exactTotal(total, value)
         seen += 1
       }
     def write(row: Int): Unit =
       if seen > 0 then
-        if average then
-          val (unscaled, _) =
-            DecimalRules.divide(
-              total,
-              DecimalRules.MaxPrecision,
-              scale,
-              seen.toLong,
-              DecimalRules.MaxPrecision,
-              0,
-            )
-          values(row) = unscaled
-          present(row) = true
-        else
-          values(row) = total
-          present(row) = true
+        values(row) = total
+        present(row) = true
     def column: Option[Column] =
-      val kind = stored
-      kind match
-        case ColumnKind.Decimal(outPrecision, outScale) =>
-          Some(
-            DecimalColumn.of(
-              outPrecision,
-              outScale,
-              values,
-              Validity.pack(length, row => present(row)),
-              length,
-            ),
-          )
-        case other =>
-          throw new IllegalStateException(s"decimal window produced $other")
+      Some(
+        DecimalColumn.of(
+          DecimalRules.MaxPrecision,
+          scale,
+          values,
+          Validity.pack(length, row => present(row)),
+          length,
+        ),
+      )
+
+  /** Exact unscaled sum, then one double quotient. The 19th digit is still refused. */
+  private final class DecimalAvgWriter(length: Int, scale: Int, read: Int => Option[Long])
+      extends Writer:
+    private val values = new Array[Double](length)
+    private val present = new Array[Boolean](length)
+    private var total = 0L
+    private var seen = 0
+    def reset(): Unit =
+      total = 0L
+      seen = 0
+    def add(row: Int): Unit =
+      read(row).foreach { value =>
+        total = exactTotal(total, value)
+        seen += 1
+      }
+    def write(row: Int): Unit =
+      if seen > 0 then
+        values(row) = java.math.BigDecimal
+          .valueOf(total, scale)
+          .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
+          .doubleValue()
+        present(row) = true
+    def column: Option[Column] =
+      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+
+  private def exactTotal(total: Long, value: Long): Long =
+    try Math.addExact(total, value)
+    catch
+      case _: ArithmeticException =>
+        throw new IllegalArgumentException(
+          s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+        )

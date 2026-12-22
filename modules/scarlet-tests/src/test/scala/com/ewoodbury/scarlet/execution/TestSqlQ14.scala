@@ -17,7 +17,7 @@ class TestSqlQ14 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 14" should "report the September promo share" in {
     val (columnar, plain, shape) = both(sql, tables)
-    val expected = List(Vector(Cell.Decimal(18, 6, 50000000L)))
+    val expected = List(Vector(Cell.Float64(50.0)))
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
     shape should not be "none"

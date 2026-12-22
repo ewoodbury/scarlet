@@ -104,7 +104,13 @@ private[execution] object DuckConformance:
       case Cell.Utf8(value) => statement.setString(index, value)
       case Cell.Decimal(_, scale, unscaled) =>
         statement.setBigDecimal(index, java.math.BigDecimal.valueOf(unscaled, scale))
-      case Cell.Date(_) | Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _) =>
+      case Cell.Date(days) =>
+        statement.setObject(index, java.time.LocalDate.ofEpochDay(days.toLong))
+      case Cell.Timestamp(micros) =>
+        statement.setObject(index, localTimestamp(micros))
+      case Cell.Time(micros) =>
+        statement.setObject(index, java.time.LocalTime.ofNanoOfDay(micros * 1000L))
+      case Cell.Binary(_) | Cell.Uuid(_, _) =>
         throw new IllegalArgumentException(s"$cell is not supported")
 
   private def typeSql(kind: ColumnKind): String = kind match
@@ -115,8 +121,10 @@ private[execution] object DuckConformance:
     case ColumnKind.Bool => "BOOLEAN"
     case ColumnKind.Utf8 => "VARCHAR"
     case ColumnKind.Decimal(precision, scale) => s"DECIMAL($precision, $scale)"
-    case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-        ColumnKind.Uuid =>
+    case ColumnKind.Date => "DATE"
+    case ColumnKind.Timestamp => "TIMESTAMP"
+    case ColumnKind.Time => "TIME"
+    case ColumnKind.Binary | ColumnKind.Uuid =>
       throw new IllegalArgumentException(s"$kind is not supported")
 
   private def read(results: ResultSet): List[Vector[Cell]] =
@@ -155,6 +163,10 @@ private[execution] object DuckConformance:
           decimalCell(results.getBigDecimal(ordinal))
         case java.sql.Types.DATE =>
           Cell.Int32(results.getDate(ordinal).toLocalDate.toEpochDay.toInt)
+        case java.sql.Types.TIMESTAMP | java.sql.Types.TIMESTAMP_WITH_TIMEZONE =>
+          timestampCell(raw)
+        case java.sql.Types.TIME | java.sql.Types.TIME_WITH_TIMEZONE =>
+          timeCell(raw)
         case _ =>
           raw match
             case value: java.lang.Integer => Cell.Int32(value.intValue())
@@ -163,8 +175,34 @@ private[execution] object DuckConformance:
             case value: java.math.BigDecimal => decimalCell(value)
             case value: java.math.BigInteger => Cell.Int64(value.longValueExact())
             case value: String => Cell.Utf8(value)
+            case value: java.time.LocalDateTime => timestampCell(value)
+            case value: java.time.LocalTime => timeCell(value)
+            case value: java.time.LocalDate => Cell.Date(value.toEpochDay.toInt)
             case other =>
               throw new IllegalArgumentException(s"unsupported duckdb type ${other.getClass}")
+
+  private def localTimestamp(micros: Long): java.time.LocalDateTime =
+    val seconds = Math.floorDiv(micros, 1_000_000L)
+    val nanos = Math.floorMod(micros, 1_000_000L).toInt * 1000
+    java.time.LocalDateTime.ofEpochSecond(seconds, nanos, java.time.ZoneOffset.UTC)
+
+  private def timestampCell(raw: AnyRef): Cell = raw match
+    case value: java.time.LocalDateTime =>
+      val seconds = value.toEpochSecond(java.time.ZoneOffset.UTC)
+      val extra = (value.getNano / 1000).toLong
+      Cell.Timestamp(Math.addExact(Math.multiplyExact(seconds, 1_000_000L), extra))
+    case value: java.sql.Timestamp =>
+      val instant = value.toInstant
+      val extra = (instant.getNano / 1000).toLong
+      Cell.Timestamp(Math.addExact(Math.multiplyExact(instant.getEpochSecond, 1_000_000L), extra))
+    case other =>
+      throw new IllegalArgumentException(s"unsupported duckdb timestamp ${other.getClass}")
+
+  private def timeCell(raw: AnyRef): Cell = raw match
+    case value: java.time.LocalTime => Cell.Time(value.toNanoOfDay / 1000L)
+    case value: java.sql.Time => Cell.Time(value.toLocalTime.toNanoOfDay / 1000L)
+    case other =>
+      throw new IllegalArgumentException(s"unsupported duckdb time ${other.getClass}")
 
   private def decimalCell(value: java.math.BigDecimal): Cell =
     val scaled = value.stripTrailingZeros()
