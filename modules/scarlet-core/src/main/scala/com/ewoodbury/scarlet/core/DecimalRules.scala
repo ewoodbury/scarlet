@@ -8,7 +8,6 @@ package com.ewoodbury.scarlet.core
  * 19th digit refuses. Multiply uses a 128-bit product and stores at most 18 digits. Divide stores
  * 18 digits, keeps a scale from 4 through 8, and rounds half away from zero.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object DecimalRules:
 
   val MaxPrecision: Int = 18
@@ -259,12 +258,5 @@ private[scarlet] object DecimalRules:
   private def refuse(precision: Int): Nothing =
     throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
 
-  private val powers: Array[Long] = Array.tabulate(MaxPrecision + 1) { scale =>
-    var value = 1L
-    var index = 0
-    while (index < scale) {
-      value = Math.multiplyExact(value, 10L)
-      index += 1
-    }
-    value
-  }
+  private val powers: Array[Long] =
+    Array.iterate(1L, MaxPrecision + 1)(value => Math.multiplyExact(value, 10L))
