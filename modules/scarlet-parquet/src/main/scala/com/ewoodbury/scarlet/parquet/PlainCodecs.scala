@@ -15,39 +15,31 @@ private[parquet] object PlainCodecs:
 
   // ----- encoding (writer side) -----
 
+  /** Four little-endian bytes. Page lengths, the footer length, and INT32 values share this. */
+  def writeLittleEndianInt(out: ByteArrayOutputStream, value: Int): Unit =
+    out.write(value & 0xff)
+    out.write((value >>> 8) & 0xff)
+    out.write((value >>> 16) & 0xff)
+    out.write((value >>> 24) & 0xff)
+
+  /** Eight little-endian bytes. INT64 values and FLOAT64 bit patterns share this. */
+  def writeLittleEndianLong(out: ByteArrayOutputStream, value: Long): Unit =
+    var b = 0
+    while b < 8 do
+      out.write(((value >>> (8 * b)) & 0xff).toInt)
+      b += 1
+
   def int32(out: ByteArrayOutputStream, values: Array[Int]): Unit =
-    values.foreach { value =>
-      out.write(value & 0xff)
-      out.write((value >>> 8) & 0xff)
-      out.write((value >>> 16) & 0xff)
-      out.write((value >>> 24) & 0xff)
-    }
+    values.foreach(value => writeLittleEndianInt(out, value))
 
   def int64(out: ByteArrayOutputStream, values: Array[Long]): Unit =
-    values.foreach { value =>
-      var b = 0
-      while b < 8 do
-        out.write(((value >>> (8 * b)) & 0xff).toInt)
-        b += 1
-    }
+    values.foreach(value => writeLittleEndianLong(out, value))
 
   def double(out: ByteArrayOutputStream, values: Array[Double]): Unit =
-    values.foreach { value =>
-      val bits = java.lang.Double.doubleToLongBits(value)
-      var b = 0
-      while b < 8 do
-        out.write(((bits >>> (8 * b)) & 0xff).toInt)
-        b += 1
-    }
+    values.foreach(value => writeLittleEndianLong(out, java.lang.Double.doubleToLongBits(value)))
 
   def float(out: ByteArrayOutputStream, values: Array[Float]): Unit =
-    values.foreach { value =>
-      val bits = java.lang.Float.floatToIntBits(value)
-      out.write(bits & 0xff)
-      out.write((bits >>> 8) & 0xff)
-      out.write((bits >>> 16) & 0xff)
-      out.write((bits >>> 24) & 0xff)
-    }
+    values.foreach(value => writeLittleEndianInt(out, java.lang.Float.floatToIntBits(value)))
 
   /** BOOLEAN PLAIN: one bit per value, least significant bit first in each byte. */
   def bool(out: ByteArrayOutputStream, values: Array[Boolean]): Unit =

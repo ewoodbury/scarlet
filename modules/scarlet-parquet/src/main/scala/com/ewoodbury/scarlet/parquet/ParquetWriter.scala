@@ -96,11 +96,7 @@ object ParquetWriter:
     }
     val footer = footerOf(schema, rows.length.toLong, rowGroups)
     file.write(footer)
-    val length = footer.length
-    file.write(length & 0xff)
-    file.write((length >>> 8) & 0xff)
-    file.write((length >>> 16) & 0xff)
-    file.write((length >>> 24) & 0xff)
+    PlainCodecs.writeLittleEndianInt(file, footer.length)
     file.write(Array[Byte]('P', 'A', 'R', '1'))
     out.write(file.toByteArray)
     out.flush()
@@ -344,10 +340,7 @@ object ParquetWriter:
   private def pageBody(levels: Array[Int], values: Array[Byte]): Array[Byte] =
     val levelsBytes = Rle.encode(levels, 1)
     val body = ByteArrayOutputStream()
-    body.write(levelsBytes.length & 0xff)
-    body.write((levelsBytes.length >>> 8) & 0xff)
-    body.write((levelsBytes.length >>> 16) & 0xff)
-    body.write((levelsBytes.length >>> 24) & 0xff)
+    PlainCodecs.writeLittleEndianInt(body, levelsBytes.length)
     body.write(levelsBytes)
     body.write(values)
     body.toByteArray
@@ -542,15 +535,13 @@ object ParquetWriter:
       bytesBounds(encoded)
 
   /** Raw byte bounds compare unsigned, the way the format orders byte arrays. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def bytesBounds(values: Array[Array[Byte]]): (Option[Array[Byte]], Option[Array[Byte]]) =
     if values.isEmpty then (None, None)
     else
-      var min = values(0)
-      var max = values(0)
-      values.foreach { bytes =>
-        if compareBytes(bytes, min) < 0 then min = bytes
-        if compareBytes(bytes, max) > 0 then max = bytes
+      val (min, max) = values.foldLeft((values(0), values(0))) { case ((lo, hi), bytes) =>
+        val nextLo = if java.util.Arrays.compareUnsigned(bytes, lo) < 0 then bytes else lo
+        val nextHi = if java.util.Arrays.compareUnsigned(bytes, hi) > 0 then bytes else hi
+        (nextLo, nextHi)
       }
       (Some(min), Some(max))
 
@@ -569,25 +560,17 @@ object ParquetWriter:
       Some(if firstWins then first else second)
 
   private def boundBefore(kind: ColumnKind, left: Array[Byte], right: Array[Byte]): Boolean =
+    def before(physical: Int): Boolean = signed(physical, left) < signed(physical, right)
     kind match
-      case ColumnKind.Int32 | ColumnKind.Date => signedInt(left) < signedInt(right)
-      case ColumnKind.Int64 | ColumnKind.Timestamp => signedLong(left) < signedLong(right)
+      case ColumnKind.Int32 | ColumnKind.Date => before(ParquetFormat.TypeInt32)
+      case ColumnKind.Int64 | ColumnKind.Timestamp => before(ParquetFormat.TypeInt64)
       case ColumnKind.Decimal(precision, _) =>
-        if ParquetFormat.decimalPhysical(precision) == ParquetFormat.TypeInt32 then
-          signedInt(left) < signedInt(right)
-        else signedLong(left) < signedLong(right)
-      case _ => compareBytes(left, right) < 0
+        before(ParquetFormat.decimalPhysical(precision))
+      case _ => java.util.Arrays.compareUnsigned(left, right) < 0
 
-  private def signedInt(bytes: Array[Byte]): Int =
-    if bytes.length < 4 then 0
-    else
-      (bytes(0) & 0xff) | ((bytes(1) & 0xff) << 8) | ((bytes(2) & 0xff) << 16) |
-        ((bytes(3) & 0xff) << 24)
-
-  private def signedLong(bytes: Array[Byte]): Long =
-    bytes.take(8).zipWithIndex.foldLeft(0L) { (acc, pair) =>
-      acc | ((pair._1 & 0xff).toLong << (8 * pair._2))
-    }
+  /** A bound shorter than its physical width compares as zero. */
+  private def signed(physical: Int, bytes: Array[Byte]): Long =
+    ParquetMeta.statLong(physical, bytes).getOrElse(0L)
 
   /** The FIXED(16) form of a uuid: the most-significant long, then the least-significant. */
   private def uuidBytes(uuid: (Long, Long)): Array[Byte] =
@@ -595,17 +578,6 @@ object ParquetWriter:
     PlainCodecs.fixed(out, uuid._1, 8)
     PlainCodecs.fixed(out, uuid._2, 8)
     out.toByteArray
-
-  /** One forward pass with running comparison state; the `var`s are the scan itself. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def compareBytes(a: Array[Byte], b: Array[Byte]): Int =
-    val limit = math.min(a.length, b.length)
-    var index = 0
-    var result = 0
-    while index < limit && result == 0 do
-      result = (a(index) & 0xff) - (b(index) & 0xff)
-      index += 1
-    if result != 0 then result else a.length - b.length
 
   /**
    * Past this many distinct values the dictionary page is not worth building. A chunk still falls
@@ -635,25 +607,13 @@ object ParquetWriter:
         else (plain, None)
       case _ => (plain, None)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def maxIndex(indices: Array[Int]): Int =
-    var max = 0
-    var at = 0
-    while at < indices.length do
-      if indices(at) > max then max = indices(at)
-      at += 1
-    max
+    indices.foldLeft(0)(math.max)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def intOffer(values: Array[Int]): Option[(Array[Byte], Array[Int])] =
     longDictionary(widenInts(values)).map { (entries, indices) =>
-      val narrow = new Array[Int](entries.length)
-      var at = 0
-      while at < entries.length do
-        narrow(at) = entries(at).toInt
-        at += 1
       val out = ByteArrayOutputStream()
-      PlainCodecs.int32(out, narrow)
+      PlainCodecs.int32(out, narrowInts(entries))
       (out.toByteArray, indices)
     }
 
@@ -671,82 +631,47 @@ object ParquetWriter:
       (out.toByteArray, indices)
     }
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def narrowInts(values: Array[Long]): Array[Int] =
-    val narrow = new Array[Int](values.length)
-    var at = 0
-    while at < values.length do
-      narrow(at) = values(at).toInt
-      at += 1
-    narrow
+  private def narrowInts(values: Array[Long]): Array[Int] = values.map(_.toInt)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def widenInts(values: Array[Int]): Array[Long] =
-    val wide = new Array[Long](values.length)
-    var at = 0
-    while at < values.length do
-      wide(at) = values(at).toLong
-      at += 1
-    wide
+  private def widenInts(values: Array[Int]): Array[Long] = values.map(_.toLong)
 
   /**
    * First-seen dictionary indices, or nothing when the column is empty or wider than
    * [[MaxDictionaryEntries]]. Nulls are already absent from `values`.
    */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
-  )
   private def longDictionary(values: Array[Long]): Option[(Array[Long], Array[Int])] =
-    val indexOf = new java.util.LinkedHashMap[java.lang.Long, Integer]()
-    val indices = new Array[Int](values.length)
-    var at = 0
-    var tooWide = false
-    while at < values.length && !tooWide do
-      val key = java.lang.Long.valueOf(values(at))
-      if indexOf.containsKey(key) then indices(at) = indexOf.get(key).intValue
-      else if indexOf.size == MaxDictionaryEntries then tooWide = true
-      else
-        val next = indexOf.size
-        val _ = indexOf.put(key, Integer.valueOf(next))
-        indices(at) = next
-      at += 1
-    if tooWide || indexOf.isEmpty then None
-    else
-      val entries = new Array[Long](indexOf.size)
-      val iterator = indexOf.entrySet.iterator
-      while iterator.hasNext do
-        val entry = iterator.next
-        entries(entry.getValue.intValue) = entry.getKey.longValue
-      Some((entries, indices))
+    dictionaryOf(values, value => java.lang.Long.valueOf(value))
 
-  /** Byte-array keys compare by content. ISO-8859-1 keeps every byte and round-trips. */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
-  )
+  /** Byte-array keys compare by content. ISO-8859-1 keeps every byte. */
   private def bytesDictionary(
       values: Array[Array[Byte]],
   ): Option[(Array[Array[Byte]], Array[Int])] =
-    val indexOf = new java.util.LinkedHashMap[String, Integer]()
+    dictionaryOf(values, bytes => new String(bytes, StandardCharsets.ISO_8859_1))
+
+  /** `keyOf` decides equality. The stored entry is the first original value for that key. */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  )
+  private def dictionaryOf[A: ClassTag](
+      values: Array[A],
+      keyOf: A => Object,
+  ): Option[(Array[A], Array[Int])] =
+    val indexOf = new java.util.LinkedHashMap[Object, Integer]()
+    val entries = ArrayBuffer.empty[A]
     val indices = new Array[Int](values.length)
     var at = 0
     var tooWide = false
     while at < values.length && !tooWide do
-      val key = new String(values(at), StandardCharsets.ISO_8859_1)
+      val key = keyOf(values(at))
       if indexOf.containsKey(key) then indices(at) = indexOf.get(key).intValue
       else if indexOf.size == MaxDictionaryEntries then tooWide = true
       else
         val next = indexOf.size
         val _ = indexOf.put(key, Integer.valueOf(next))
+        entries += values(at)
         indices(at) = next
       at += 1
-    if tooWide || indexOf.isEmpty then None
-    else
-      val entries = new Array[Array[Byte]](indexOf.size)
-      val iterator = indexOf.entrySet.iterator
-      while iterator.hasNext do
-        val entry = iterator.next
-        entries(entry.getValue.intValue) = entry.getKey.getBytes(StandardCharsets.ISO_8859_1)
-      Some((entries, indices))
+    if tooWide || entries.isEmpty then None else Some((entries.toArray, indices))
 
   private def physicalOf(kind: ColumnKind): Int = kind match
     case ColumnKind.Int32 => ParquetFormat.TypeInt32

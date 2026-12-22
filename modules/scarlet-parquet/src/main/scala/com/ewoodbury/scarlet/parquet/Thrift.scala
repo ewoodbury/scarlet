@@ -36,6 +36,18 @@ private[parquet] object Thrift:
 
   def unZigZag(value: Long): Long = (value >>> 1) ^ -(value & 1)
 
+  /**
+   * One unsigned varint. A zero value is a single zero byte, the same encoding the writers share.
+   */
+  @scala.annotation.tailrec
+  def writeUnsignedVarInt(out: ByteArrayOutputStream, value: Long): Unit =
+    val piece = (value & 0x7f).toInt
+    val rest = value >>> 7
+    if rest == 0L then out.write(piece)
+    else
+      out.write(piece | 0x80)
+      writeUnsignedVarInt(out, rest)
+
 /**
  * Writes one struct's worth of compact-protocol bytes. Field ids must be written in increasing
  * order within a struct, the way the Parquet metadata writers do; each `field` call emits the
@@ -130,16 +142,7 @@ private[parquet] final class ThriftStruct(out: ByteArrayOutputStream):
       varInt(Thrift.zigZag(id.toLong))
     lastId = id
 
-  private def varInt(value: Long): Unit =
-    var remaining = value
-    var done = false
-    while !done do
-      val piece = remaining & 0x7f
-      remaining >>>= 7
-      if remaining == 0 then
-        out.write(piece.toInt)
-        done = true
-      else out.write((piece | 0x80).toInt)
+  private def varInt(value: Long): Unit = Thrift.writeUnsignedVarInt(out, value)
 
 /**
  * Reads compact-protocol structs from one byte array. `fieldHeader` returns the next field's
@@ -160,6 +163,18 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
 
   /** Resets the struct field-id delta state; call before parsing each struct. */
   def beginStruct(): Unit = lastId = 0
+
+  /**
+   * One struct, from the next byte through its stop byte. `body` sees each field's raw header and
+   * must read or skip that field before it returns. The stop byte is not passed.
+   */
+  def eachField(body: Int => Unit): Unit =
+    beginStruct()
+    var done = false
+    while !done do
+      val header = fieldHeader()
+      if header == 0 then done = true
+      else body(header)
 
   def fieldHeader(): Int =
     val b = bytes(pos) & 0xff
@@ -261,11 +276,6 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
 
   private def skipStruct(): Unit =
     val saved = lastId
-    beginStruct()
-    var done = false
-    while !done do
-      val b = fieldHeader()
-      if b == 0 then done = true
-      else skip(b & 0x0f)
+    eachField { header => skip(header & 0x0f) }
     lastId = saved
 end ThriftReader

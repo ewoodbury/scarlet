@@ -23,7 +23,7 @@ private[parquet] object Rle:
       val value = values(at)
       var runLength = 1
       while at + runLength < values.length && values(at + runLength) == value do runLength += 1
-      writeVarInt(out, runLength.toLong << 1)
+      Thrift.writeUnsignedVarInt(out, runLength.toLong << 1)
       val widthBytes = (bitWidth + 7) / 8
       var b = 0
       while b < widthBytes do
@@ -73,17 +73,6 @@ private[parquet] object Rle:
       width += 1
       values >>>= 1
     math.max(width, 1)
-
-  private def writeVarInt(out: ByteArrayOutputStream, value: Long): Unit =
-    var remaining = value
-    var done = false
-    while !done do
-      val piece = remaining & 0x7f
-      remaining >>>= 7
-      if remaining == 0 then
-        out.write(piece.toInt)
-        done = true
-      else out.write((piece | 0x80).toInt)
 
 /** A cursor over one byte array for the RLE decoder. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
