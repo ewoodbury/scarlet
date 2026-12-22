@@ -5,6 +5,8 @@ import java.sql.{Connection, DriverManager, ResultSet}
 import java.time.{LocalDate, LocalDateTime, ZoneOffset}
 import java.util.Locale
 
+import jdk.jfr.{Configuration, Recording}
+
 import scala.util.Try
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -54,6 +56,8 @@ object DuckDbProfile:
       hits: Int,
       scale: Double,
       part: String,
+      query: String,
+      jfrDir: String,
       dir: Path,
   )
 
@@ -90,6 +94,8 @@ object DuckDbProfile:
         execute(connection, s"SET threads TO ${settings.threads}")
         execute(connection, "SET enable_progress_bar = false")
         println(banner(connection, settings))
+        if settings.jfrDir.nonEmpty && settings.query.isEmpty then
+          System.err.println("PROFILE_JFR_DIR is set but PROFILE_QUERY is empty; not recording")
         runSuite(settings, "embedded")(embedded(connection, settings))
         runSuite(settings, "tpch")(tpch(connection, settings))
         runSuite(settings, "click")(click(connection, settings))
@@ -111,20 +117,37 @@ object DuckDbProfile:
       hits = math.max(1, envInt("PROFILE_HITS", 100000)),
       scale = envDouble("PROFILE_SF", 1.0),
       part = envText("PROFILE_PART", "all"),
+      query = envText("PROFILE_QUERY", ""),
+      jfrDir = envText("PROFILE_JFR_DIR", ""),
       dir = dir,
     )
 
   private def banner(connection: Connection, settings: Settings): String =
     val version = scalar(connection, "SELECT version()")
     val heap = Runtime.getRuntime.maxMemory / (1024L * 1024L)
+    val queryNote = if settings.query.isEmpty then "" else s" query=${settings.query}"
+    val jfrNote = if settings.jfrDir.isEmpty then "" else s" jfr=${settings.jfrDir}"
     s"PROFILE threads=${settings.threads} warmup=${settings.warmup} rounds=${settings.rounds} " +
-      s"hits=${settings.hits} sf=${settings.scale} part=${settings.part} " +
+      s"hits=${settings.hits} sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
       s"duckdb=$version jdk=${System.getProperty("java.version")} " +
       s"os=${System.getProperty("os.name")} ${System.getProperty("os.arch")} heapMiB=$heap " +
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
   private def wanted(settings: Settings, name: String): Boolean =
     settings.part == "all" || settings.part == name
+
+  /** `PROFILE_QUERY` is empty or a comma-separated list of query names (`Q7`, `Q05`). */
+  private def queryNames(settings: Settings): Set[String] =
+    settings.query.split(',').iterator.map(_.trim).filter(_.nonEmpty).toSet
+
+  private def selected(settings: Settings, queries: Vector[NamedSql]): Vector[NamedSql] =
+    val names = queryNames(settings)
+    if names.isEmpty then queries
+    else
+      val picked = queries.filter(query => names.contains(query.name))
+      if picked.isEmpty then
+        System.err.println(s"PROFILE_QUERY ${settings.query} matched no query")
+      picked
 
   private def runSuite(settings: Settings, name: String)(body: => Unit): Unit =
     if wanted(settings, name) then
@@ -293,7 +316,7 @@ object DuckDbProfile:
         .map { row =>
           NamedSql(s"Q${row.lift(0).getOrElse("?")}", row.lift(1).getOrElse(""))
         }
-    report("TPC-H", runQueries(connection, queries, sources, settings))
+    report("TPC-H", runQueries(connection, selected(settings, queries), sources, settings))
 
   private def click(connection: Connection, settings: Settings): Unit =
     println("SUITE click")
@@ -320,7 +343,7 @@ object DuckDbProfile:
     val queries = clickSql.zipWithIndex.map { (sql, index) =>
       NamedSql("Q" + twoDigits(index), sql)
     }
-    report("ClickBench", runQueries(connection, queries, sources, settings))
+    report("ClickBench", runQueries(connection, selected(settings, queries), sources, settings))
 
   private def hitsSchema: Vector[ColumnField] =
     HitsLoad.fields.map { field =>
@@ -399,7 +422,7 @@ object DuckDbProfile:
                   consume(Sql.run(query.sql, sources))
                   consumeDuck(connection, query.sql)
                 }
-                val scarletMs = time(0, settings.rounds) { () =>
+                val scarletMs = timeScarlet(settings, query.name) { () =>
                   consume(Sql.run(query.sql, sources))
                 }
                 val duckMs = time(0, settings.rounds) { () =>
@@ -763,6 +786,29 @@ object DuckDbProfile:
       val parsedPrecision = parts.lift(0).flatMap(_.toIntOption).getOrElse(0)
       val parsedScale = parts.lift(1).flatMap(_.toIntOption).getOrElse(0)
       (parsedPrecision, parsedScale)
+
+  /** Record the timed Scarlet rounds when this query was named and `PROFILE_JFR_DIR` is set. */
+  private def timeScarlet(settings: Settings, name: String)(action: () => Unit): Double =
+    jfrDestination(settings, name) match
+      case None => time(0, settings.rounds)(action)
+      case Some(destination) =>
+        val recording = new Recording(Configuration.getConfiguration("profile"))
+        try
+          recording.setName(name)
+          recording.setDestination(destination)
+          recording.start()
+          System.err.println(s"JFR $name -> $destination")
+          val elapsed = time(0, settings.rounds)(action)
+          recording.stop()
+          elapsed
+        finally recording.close()
+
+  private def jfrDestination(settings: Settings, name: String): Option[Path] =
+    if settings.jfrDir.isEmpty || !queryNames(settings).contains(name) then None
+    else
+      val dir = Paths.get(settings.jfrDir)
+      Files.createDirectories(dir)
+      Some(dir.resolve(s"$name.jfr"))
 
   private def time(warmup: Int, rounds: Int)(action: () => Unit): Double =
     val _ = Vector.fill(warmup)(action())
