@@ -11,6 +11,10 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnDistinct:
 
   def run(parts: Seq[Partition[?]]): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val fields = ColumnSlices.fields(parts, "wide distinct child has no schema")
-    val input = ColumnSlices.batchesOrEmpty(parts, fields)
-    ColumnSlices.one(fields, WideUnique(input))
+    // An empty cursor publishes no partition, so there is no schema to copy. Distinct of nothing
+    // is nothing; a child that did publish its schema still takes the first-seen path.
+    ColumnSlices.fieldsOption(parts) match
+      case None => Seq.empty[Partition[WideColumnExchange.ColumnSlice]]
+      case Some(fields) =>
+        val input = ColumnSlices.batchesOrEmpty(parts, fields)
+        ColumnSlices.one(fields, WideUnique(input))

@@ -124,6 +124,48 @@ private[scarlet] object WideDistinct:
         val _ = seen.add(value)
       row += 1
 
+  /**
+   * Float distinct for a projected scan. One canonical NaN, and `-0.0` stays apart from `0.0`,
+   * matching wide `SELECT DISTINCT`. [[count]] still refuses these kinds.
+   */
+  private[scarlet] def countByBits(
+      batches: Seq[ColumnBatch],
+      ordinal: Int,
+      kind: ColumnKind,
+  ): Long =
+    kind match
+      case ColumnKind.Float64 | ColumnKind.Float32 =>
+        val seen = new LongSet(4)
+        batches.foreach(batch => addFloats(seen, batch, ordinal, kind))
+        seen.count
+      case other =>
+        throw new IllegalArgumentException(s"distinct of $other is not supported")
+
+  private def addFloats(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
+    val column = WideGroup.columnAt(batch, ordinal)
+    var row = 0
+    while row < batch.length do
+      if column.isValid(row) then
+        val bits = kind match
+          case ColumnKind.Float32 =>
+            column match
+              case floats: Float32Column =>
+                java.lang.Float.floatToIntBits(floats.values(row)).toLong
+              case other =>
+                throw new IllegalStateException(
+                  s"column $ordinal is ${other.logicalType}, expected Float32",
+                )
+          case _ =>
+            column match
+              case doubles: Float64Column =>
+                java.lang.Double.doubleToLongBits(doubles.values(row))
+              case other =>
+                throw new IllegalStateException(
+                  s"column $ordinal is ${other.logicalType}, expected Float64",
+                )
+        val _ = seen.add(bits)
+      row += 1
+
   private def addId(table: IntSet, id: Int): Unit =
     val _ = table.add(id)
 
