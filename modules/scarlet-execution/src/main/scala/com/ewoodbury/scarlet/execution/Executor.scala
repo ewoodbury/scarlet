@@ -716,12 +716,41 @@ private[execution] object Executor:
               )
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
-        val leftParts = eval(left, query)
-        val rightParts = eval(right, query)
-        query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
+        val (probeParts, buildParts) =
+          if outer then
+            val leftParts = eval(left, query)
+            val rightParts = eval(right, query)
+            (leftParts, rightParts)
+          else
+            val buildParts = eval(right, query)
+            val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
+            val buildFields = slices.headOption.map(_.fields)
+            val built = buildFields.flatMap(fields =>
+              fields.lift(rightKey).flatMap { field =>
+                RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
+              },
+            )
+            val probeScan = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+            probeScan.foreach { (parts, field) =>
+              built.foreach { found =>
+                val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
+              }
+            }
+            val leftParts = eval(left, query)
+            val probeKind =
+              probeScan
+                .map(_._2.kind)
+                .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
+            val filtered =
+              (built, probeKind) match
+                case (Some(found), Some(kind)) =>
+                  JoinRuntimePushdown.filterProbeParts(leftParts, leftKey, kind, found)
+                case _ => leftParts
+            (filtered, buildParts)
+        query.memory.withReservation(liveBytes(probeParts) + liveBytes(buildParts)) {
           ColumnJoin.run(
-            leftParts,
-            rightParts,
+            probeParts,
+            buildParts,
             leftKey,
             rightKey,
             broadcast,
