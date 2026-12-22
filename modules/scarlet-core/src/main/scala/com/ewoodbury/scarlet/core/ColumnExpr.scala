@@ -219,9 +219,12 @@ private[scarlet] object ColumnExpr:
         .filter(column => minuteKind(column.kind))
         .map(_ => ColumnKind.Int32)
     case ColumnExpr.TruncMinute(input) =>
-      field(fields, input)
-        .filter(column => column.kind == ColumnKind.Int64)
-        .map(_ => ColumnKind.Int64)
+      field(fields, input).flatMap { column =>
+        column.kind match
+          case ColumnKind.Int64 => Some(ColumnKind.Int64)
+          case ColumnKind.Timestamp => Some(ColumnKind.Timestamp)
+          case _ => None
+      }
     case ColumnExpr.Year(input) => datePartKind(fields, input)
     case ColumnExpr.Month(input) => datePartKind(fields, input)
     case ColumnExpr.Day(input) => datePartKind(fields, input)

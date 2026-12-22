@@ -182,7 +182,8 @@ private object SqlExpr:
     val column = args.drop(1).headOption.getOrElse(SqlConvert.unsupported(function))
     val (placed, ordinal) = side(column, frame)
     SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int64 => placed.bind(ColumnExpr.TruncMinute(ordinal))
+      case ColumnKind.Int64 | ColumnKind.Timestamp =>
+        placed.bind(ColumnExpr.TruncMinute(ordinal))
       case other => throw ScarletFailure.unsupported(s"minute of $other is not supported")
 
   private[sql] def exactHost(function: Function): Boolean =
