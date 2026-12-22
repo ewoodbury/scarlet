@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.parquet
 import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.note.DictPageNote
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 
 /**
@@ -103,19 +102,14 @@ private[parquet] final class BoolBuffer(name: String) extends ValueBuffer[Boolea
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
  * dictionary-encoded, so a predicate can test codes and every row shares its dictionary's String
- * instance. A fully coded chunk also notes that dictionary, so a later `DictCode` encode interns
- * each entry once. A PLAIN page or a second dictionary drops the note and keeps the shared String
- * references; a dictionary page decoded once is never decoded again per row.
+ * instance. A PLAIN page or a second dictionary falls back to the shared String references, which
+ * still allocate nothing per row; a dictionary page decoded once is never decoded again per row.
  */
 private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = false)
     extends ValueBuffer[String](name, ""):
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
   private val hasDictionary = Array(false)
-  // A plain scan does not evaluate code predicates, but it still notes one dictionary.
-  private val codedStore: Array[Boolean] =
-    val store = Array(trackCodes)
-    if !trackCodes then store(0) = true
-    store
+  private val codedStore = Array(trackCodes)
   private val codeStore = Array(new Array[Int](16))
   private val codeCount = Array(0)
 
@@ -154,7 +148,6 @@ private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = fals
     codeCount(0) = count + 1
 
   protected def build(values: Array[String], present: Array[Boolean]): WideInput =
-    if codedStore(0) && hasDictionary(0) then DictPageNote.note(dictionaryStore(0))
     WideInput.nullableStrings(name, values, present)
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
