@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.core
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Marker for failures that [[RetryPolicy]] must never retry, even when the exception type is
- * listed in `retryableExceptions`.
+ * Marker for failures that `RetryPolicy` must never retry, even when the exception type is listed
+ * in `retryableExceptions`.
  */
 trait NonRetryable
 

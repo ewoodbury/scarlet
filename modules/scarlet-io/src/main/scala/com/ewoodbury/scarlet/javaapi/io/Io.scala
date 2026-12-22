@@ -16,27 +16,27 @@ object Io:
 
   /** Reads a CSV file with a header row and a comma delimiter. */
   def readCsv(path: Path, columns: Columns): Table =
-    table(CsvReader.read(path, columns.fields), columns)
+    table(CsvReader.read(path, Columns.Access.fields(columns)), columns)
 
   /** Like [[readCsv]], with `delimiter` instead of a comma. The file still has a header row. */
   def readCsv(path: Path, columns: Columns, delimiter: Char): Table =
-    table(CsvReader.read(path, columns.fields, delimiter = delimiter), columns)
+    table(CsvReader.read(path, Columns.Access.fields(columns), delimiter = delimiter), columns)
 
   /** Reads an NDJSON file. The schema is `columns`; there is no header. */
   def readNdjson(path: Path, columns: Columns): Table =
-    table(NdjsonReader.read(path, columns.fields), columns)
+    table(NdjsonReader.read(path, Columns.Access.fields(columns)), columns)
 
   /** Writes `table` as CSV with a header row and a comma delimiter. */
   def writeCsv(table: Table, path: Path): Unit =
-    CsvWriter.write(table.collection, path)
+    CsvWriter.write(Table.Access.collection(table), path)
 
   /** Like [[writeCsv]], with `delimiter` instead of a comma. */
   def writeCsv(table: Table, path: Path, delimiter: Char): Unit =
-    CsvWriter.write(table.collection, path, delimiter)
+    CsvWriter.write(Table.Access.collection(table), path, delimiter)
 
   /** Writes `table` as NDJSON, one object per line. */
   def writeNdjson(table: Table, path: Path): Unit =
-    NdjsonWriter.write(table.collection, path)
+    NdjsonWriter.write(Table.Access.collection(table), path)
 
   private def table(rows: Dataset[CoreRow], columns: Columns): Table =
-    new Table(rows, columns.fields)
+    new Table(rows, Columns.Access.fields(columns))

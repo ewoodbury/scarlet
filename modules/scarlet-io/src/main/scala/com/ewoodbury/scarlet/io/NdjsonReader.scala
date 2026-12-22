@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, W
  * Streaming NDJSON reader: one JSON object per line, parsed straight into typed column arrays, no
  * dependency beyond the JDK.
  *
- *   - `read` materializes the file's rows into a `Dataset[Row]`, split into the requested
- *     contiguous partitions; a projection keeps its own column order.
+ *   - `read` materializes the file's rows into a `Dataset[Row]` in one partition; a projection
+ *     keeps its own column order.
  *   - `batches` is the larger-than-heap path: an `AutoCloseable` iterator of column chunks holding
  *     at most `chunkRows` records each.
  *
@@ -27,17 +27,33 @@ object NdjsonReader:
   def read(
       path: Path,
       schema: Vector[ColumnField],
-      numPartitions: Int = 1,
       projection: Option[Vector[String]] = None,
   ): Dataset[Row] =
-    read(Files.newInputStream(path), schema, numPartitions, projection)
+    readPartitioned(path, schema, 1, projection)
 
   /** Like the path [[read]] for a stream: one partition and every column. Closes `in`. */
   def read(in: InputStream, schema: Vector[ColumnField]): Dataset[Row] =
-    read(in, schema, 1, None)
+    read(in, schema, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
   def read(
+      in: InputStream,
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
+  ): Dataset[Row] =
+    readPartitioned(in, schema, 1, projection)
+
+  /** Internal multi-partition path read; public reads always produce one partition. */
+  private[io] def readPartitioned(
+      path: Path,
+      schema: Vector[ColumnField],
+      numPartitions: Int,
+      projection: Option[Vector[String]] = None,
+  ): Dataset[Row] =
+    readPartitioned(Files.newInputStream(path), schema, numPartitions, projection)
+
+  /** Internal multi-partition stream read; public reads always produce one partition. */
+  private[io] def readPartitioned(
       in: InputStream,
       schema: Vector[ColumnField],
       numPartitions: Int,

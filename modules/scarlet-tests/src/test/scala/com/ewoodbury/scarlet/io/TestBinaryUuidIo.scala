@@ -72,7 +72,7 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       "3,,\n" +
       s"4,/wA=,$uuid1\n"
     val read = CsvReader
-      .read(new ByteArrayInputStream(out.toByteArray), schema, 1, ',', true, None)
+      .read(new ByteArrayInputStream(out.toByteArray), schema, ',', true, None)
       .collect()
       .map(_.cells)
       .toVector
@@ -86,7 +86,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       .read(
         new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)),
         schema,
-        1,
         ',',
         true,
         None,
@@ -122,7 +121,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       .read(
         new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)),
         schema,
-        1,
         ',',
         true,
         None,
@@ -141,7 +139,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
           .read(
             new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)),
             schema,
-            1,
             ',',
             true,
             None,
@@ -165,7 +162,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
             "id,b,u\n1,AQI,00000000-0000-0000-0000-000000000001\n".getBytes(StandardCharsets.UTF_8),
           ),
           schema,
-          1,
           ',',
           true,
           None,
@@ -186,7 +182,7 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
          |{"id":4,"b":"/wA=","u":"$uuid1"}
          |""".stripMargin
     val read = NdjsonReader
-      .read(new ByteArrayInputStream(out.toByteArray), schema, 1, None)
+      .read(new ByteArrayInputStream(out.toByteArray), schema, None)
       .collect()
       .map(_.cells)
       .toVector
@@ -201,7 +197,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       .read(
         new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)),
         schema,
-        1,
         None,
       )
       .collect()
@@ -225,7 +220,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         .read(
           new ByteArrayInputStream(badBinary.getBytes(StandardCharsets.UTF_8)),
           schema,
-          1,
           None,
         )
         .collect()
@@ -241,7 +235,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         .read(
           new ByteArrayInputStream(badUuid.getBytes(StandardCharsets.UTF_8)),
           schema,
-          1,
           None,
         )
         .collect()
@@ -259,7 +252,6 @@ class TestBinaryUuidIo extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         .read(
           new ByteArrayInputStream(badJson.getBytes(StandardCharsets.UTF_8)),
           schema,
-          1,
           None,
         )
         .collect()

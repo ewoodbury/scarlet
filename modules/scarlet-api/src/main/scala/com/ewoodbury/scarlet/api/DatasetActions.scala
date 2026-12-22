@@ -169,6 +169,10 @@ private[scarlet] trait DatasetActions[A]:
   def take(n: Int): List[A] =
     withRetainedOptions(DatasetService.get.take(this.plan, n)).toList
 
+  /** Action: like [[take]], but the action runs under per-query `options`. */
+  def take(n: Int, options: QueryOptions): List[A] =
+    QueryOptions.using(options)(DatasetService.get.take(this.plan, n)).toList
+
   /**
    * Action: Executes the plan and returns the first element. This triggers computation.
    */
@@ -181,30 +185,3 @@ private[scarlet] trait DatasetActions[A]:
    */
   def reduce(op: (A, A) => A): A =
     collect().reduceOption(op).getOrElse(throw new NoSuchElementException("Collection is empty"))
-
-  /**
-   * Action: Executes the plan and folds all elements using the given initial value and function.
-   * This triggers computation.
-   */
-  def fold(initial: A)(op: (A, A) => A): A = collect().fold(initial)(op)
-
-  /**
-   * Action: Executes the plan and aggregates the elements using the given functions. This triggers
-   * computation. `seqOp` is applied per partition starting from `zero`; `combOp` combines the
-   * per-partition accumulators. Empty input returns `zero` without invoking either function.
-   */
-  def aggregate[B](zero: B)(seqOp: (B, A) => B, combOp: (B, B) => B): B = {
-    val partitions = withRetainedOptions(DatasetService.get.executePartitions(this.plan))
-    if (partitions.forall(_.data.isEmpty)) zero
-    else
-      partitions
-        .map(partition => partition.data.foldLeft(zero)(seqOp))
-        .reduceOption(combOp)
-        .getOrElse(zero)
-  }
-
-  /**
-   * Action: Executes the plan and applies the given function to each element. This triggers
-   * computation.
-   */
-  def foreach(f: A => Unit): Unit = collect().foreach(f)

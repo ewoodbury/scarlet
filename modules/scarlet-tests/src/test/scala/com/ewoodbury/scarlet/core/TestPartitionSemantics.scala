@@ -5,7 +5,7 @@ import java.util.concurrent.CountDownLatch
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.execution.{Stage, Task}
 
 class TestPartitionSemantics extends AnyFlatSpec with Matchers {
@@ -32,7 +32,7 @@ class TestPartitionSemantics extends AnyFlatSpec with Matchers {
 
     dc.count() shouldEqual 100L
     dc.collect().toSeq shouldEqual (1 to 100)
-    dc.aggregate(0)(_ + _, _ + _) shouldEqual 5050
+    TestDatasetSupport.aggregate(dc, 0)(_ + _, _ + _) shouldEqual 5050
   }
 
   it should "produce identical results when traversed concurrently" in {

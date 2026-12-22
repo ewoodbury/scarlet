@@ -1,5 +1,9 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
+
+import scala.annotation.unused
+
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, WideInput}
 
@@ -10,8 +14,8 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, Wi
  * `com.ewoodbury.scarlet.javaapi.sql.Sql`, or any engine action.
  */
 final class Table private[javaapi] (
-    private[javaapi] val collection: Dataset[Row],
-    private[javaapi] val fields: Vector[ColumnField],
+    @unused private val collection: Dataset[Row],
+    private val fields: Vector[ColumnField],
 ):
 
   /** The number of columns, in build order. */
@@ -25,6 +29,20 @@ final class Table private[javaapi] (
 /** Builds a [[Table]] from named columns. */
 object Table:
 
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `collection` from this companion
+   * would emit a public accessor, so this uses a `MethodHandles` getter.
+   */
+  private[javaapi] object Access:
+    private val collectionGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[Table], MethodHandles.lookup())
+      lookup.findGetter(classOf[Table], "collection", classOf[Dataset[?]])
+
+    def collection(table: Table): Dataset[Row] =
+      collectionGetter.invoke(table) match
+        case found: Dataset[Row] @unchecked => found
+        case _ => throw new IllegalStateException("a Table is missing its data")
+
   /** Starts an empty builder. */
   def builder(): Builder =
     new Builder(Vector.empty, Vector.empty)
@@ -33,7 +51,7 @@ object Table:
    * A lazy table over `source`. Rows are read when an action runs. The engine closes each scan.
    */
   def from(source: TableSource): Table =
-    new Table(TableSources.dataset(source), source.columns().fields)
+    new Table(TableSources.dataset(source), Columns.Access.fields(source.columns()))
 
   /**
    * A table whose columns are the components of `recordClass`, in declaration order. `rows` is

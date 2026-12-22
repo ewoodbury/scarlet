@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Partition}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -121,7 +121,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   "cogroup" should "emit one output partition per shuffle partition" in {
     val left = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2)
     val right = Dataset(Seq("a" -> 10, "c" -> 30), 2)
-    val cogrouped = left.cogroup(right)
+    val cogrouped = TestDatasetSupport.cogroup(left, right)
     val partitions = partitionsOf(cogrouped)
 
     partitions.size shouldBe shuffleN
@@ -140,7 +140,7 @@ class TestWideOutputPartitioning extends AnyFlatSpec with Matchers with BeforeAn
   it should "preserve empty partitions when both sides are empty" in {
     val left = Dataset(Seq.empty[(String, Int)], 2)
     val right = Dataset(Seq.empty[(String, Int)], 2)
-    val cogrouped = left.cogroup(right)
+    val cogrouped = TestDatasetSupport.cogroup(left, right)
     val partitions = partitionsOf(cogrouped)
 
     partitions.size shouldBe shuffleN

@@ -13,15 +13,18 @@ object Parquet:
 
   /** Reads a Parquet file whose columns match `columns` in order. */
   def read(path: Path, columns: Columns): Table =
-    new Table(ParquetReader.read(path, columns.fields), columns.fields)
+    new Table(
+      ParquetReader.read(path, Columns.Access.fields(columns)),
+      Columns.Access.fields(columns),
+    )
 
   /** Writes `table` uncompressed. */
   def write(table: Table, path: Path): Unit =
-    ParquetWriter.write(table.collection, path)
+    ParquetWriter.write(Table.Access.collection(table), path)
 
   /** Writes `table` with `compression` on each data page. */
   def write(table: Table, path: Path, compression: Compression): Unit =
-    ParquetWriter.write(table.collection, path, compression = codec(compression))
+    ParquetWriter.write(Table.Access.collection(table), path, compression = codec(compression))
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def codec(compression: Compression): ParquetCompression =

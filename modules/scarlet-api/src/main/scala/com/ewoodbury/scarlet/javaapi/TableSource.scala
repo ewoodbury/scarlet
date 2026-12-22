@@ -40,7 +40,7 @@ private[javaapi] object TableSources:
 
   private final class Adapter(source: TableSource) extends CoreSource:
 
-    def schema: Vector[ColumnField] = source.columns().fields
+    def schema: Vector[ColumnField] = Columns.Access.fields(source.columns())
 
     @SuppressWarnings(Array("org.wartremover.warts.Null"))
     override def estimatedRows: Option[Long] =

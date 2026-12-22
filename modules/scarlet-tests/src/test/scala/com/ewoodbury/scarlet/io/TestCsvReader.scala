@@ -325,7 +325,6 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     the[IllegalArgumentException] thrownBy CsvReader.read(
       stream,
       schema,
-      1,
       ',',
       hasHeader = true,
       None,
@@ -336,7 +335,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "close the stream when the arguments are refused before the read starts" in {
     val stream = tracking(basic)
     the[IllegalArgumentException] thrownBy
-      CsvReader.read(stream, schema, 1, ',', hasHeader = true, Some(Vector("missing")))
+      CsvReader.read(stream, schema, ',', hasHeader = true, Some(Vector("missing")))
     stream.closes.get() shouldBe 1
     val inferStream = tracking(basic)
     the[IllegalArgumentException] thrownBy CsvReader.infer(inferStream, '"', 10)
@@ -412,17 +411,12 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       hasHeader: Boolean = true,
       projection: Option[Vector[String]] = None,
   ): Dataset[Row] =
-    CsvReader.read(
-      new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
-      table,
-      numPartitions,
-      delimiter,
-      hasHeader,
-      projection,
-    )
+    val in = new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))
+    if numPartitions == 1 then CsvReader.read(in, table, delimiter, hasHeader, projection)
+    else CsvReader.readPartitioned(in, table, numPartitions, delimiter, hasHeader, projection)
 
   private def readBytes(bytes: Array[Byte], table: Vector[ColumnField]) =
-    CsvReader.read(new ByteArrayInputStream(bytes), table, 1, ',', hasHeader = true, None)
+    CsvReader.read(new ByteArrayInputStream(bytes), table, ',', hasHeader = true, None)
 
   private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector

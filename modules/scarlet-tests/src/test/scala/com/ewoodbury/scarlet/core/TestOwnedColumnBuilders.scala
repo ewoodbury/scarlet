@@ -166,7 +166,7 @@ class TestOwnedColumnBuilders extends AnyFunSuite with Matchers:
             }
           case ColumnKind.Uuid =>
             val msbs = batch.uuidMsbs(ordinal)
-            val lssbs = batch.uuidLssbs(ordinal)
+            val lssbs = batch.uuidLsbs(ordinal)
             Array.tabulate[Cell](batch.length) { row =>
               if present(row) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
             }

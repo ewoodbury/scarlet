@@ -28,7 +28,24 @@ object Sql:
       tables: java.util.Map[String, Table],
       options: QueryOptions,
   ): QueryResult =
-    new QueryResult(ScalaSql.run(sql, toScala(tables), options.options), None)
+    new QueryResult(ScalaSql.run(sql, toScala(tables), QueryOptions.Access.options(options)), None)
+
+  /** Like [[run]] with `params`, with per-query `options` applied to the bind and row actions. */
+  def run(
+      sql: String,
+      tables: java.util.Map[String, Table],
+      params: java.util.List[?],
+      options: QueryOptions,
+  ): QueryResult =
+    new QueryResult(
+      ScalaSql.run(
+        sql,
+        toScala(tables),
+        decodeAll(params),
+        QueryOptions.Access.options(options),
+      ),
+      None,
+    )
 
   /**
    * Runs `sql` over `tables` under `engine`'s conf and runtime; row actions on the returned
@@ -39,7 +56,10 @@ object Sql:
       sql: String,
       tables: java.util.Map[String, Table],
   ): QueryResult =
-    new QueryResult(ScalaSql.run(engine.engine, sql, toScala(tables)), Some(engine.engine))
+    new QueryResult(
+      ScalaSql.run(ScarletEngine.Access.engine(engine), sql, toScala(tables)),
+      Some(ScarletEngine.Access.engine(engine)),
+    )
 
   /**
    * Like [[run]], binding each `?` from `params` in order. A value is data, not SQL text. Null,
@@ -62,8 +82,8 @@ object Sql:
       params: java.util.List[?],
   ): QueryResult =
     new QueryResult(
-      ScalaSql.run(engine.engine, sql, toScala(tables), decodeAll(params)),
-      Some(engine.engine),
+      ScalaSql.run(ScarletEngine.Access.engine(engine), sql, toScala(tables), decodeAll(params)),
+      Some(ScarletEngine.Access.engine(engine)),
     )
 
   /** Like [[run(engine, sql, tables)]], with per-query `options` applied like [[run]]. */
@@ -73,9 +93,30 @@ object Sql:
       tables: java.util.Map[String, Table],
       options: QueryOptions,
   ): QueryResult =
+    val bound = ScarletEngine.Access.engine(engine)
     new QueryResult(
-      ScalaSql.run(engine.engine, sql, toScala(tables), options.options),
-      Some(engine.engine),
+      ScalaSql.run(bound, sql, toScala(tables), QueryOptions.Access.options(options)),
+      Some(bound),
+    )
+
+  /** Like [[run(engine, sql, tables)]], binding `params` with per-query `options`. */
+  def run(
+      engine: ScarletEngine,
+      sql: String,
+      tables: java.util.Map[String, Table],
+      params: java.util.List[?],
+      options: QueryOptions,
+  ): QueryResult =
+    val bound = ScarletEngine.Access.engine(engine)
+    new QueryResult(
+      ScalaSql.run(
+        bound,
+        sql,
+        toScala(tables),
+        decodeAll(params),
+        QueryOptions.Access.options(options),
+      ),
+      Some(bound),
     )
 
   /** Returns the stable description of what `sql` will run. Executes nothing. */
@@ -84,7 +125,7 @@ object Sql:
 
   /** Like [[explain]], planned under `engine`'s conf. Executes nothing. */
   def explain(engine: ScarletEngine, sql: String, tables: java.util.Map[String, Table]): String =
-    ScalaSql.explain(engine.engine, sql, toScala(tables))
+    ScalaSql.explain(ScarletEngine.Access.engine(engine), sql, toScala(tables))
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(
@@ -101,7 +142,7 @@ object Sql:
       tables: java.util.Map[String, Table],
       params: java.util.List[?],
   ): String =
-    ScalaSql.explain(engine.engine, sql, toScala(tables), decodeAll(params))
+    ScalaSql.explain(ScarletEngine.Access.engine(engine), sql, toScala(tables), decodeAll(params))
 
   // The wildcard list is a reference list. Naming that erasure keeps the decoder off `Any`.
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
@@ -169,5 +210,5 @@ object Sql:
       if !iterator.hasNext then acc
       else
         val entry = iterator.next()
-        convert(iterator, acc + (entry.getKey -> entry.getValue.collection))
+        convert(iterator, acc + (entry.getKey -> Table.Access.collection(entry.getValue)))
     convert(tables.entrySet().iterator(), Map.empty)

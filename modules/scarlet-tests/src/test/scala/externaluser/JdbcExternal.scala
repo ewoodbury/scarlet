@@ -304,7 +304,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
     batches should have size 2
     batches.foreach(batch => batch.fields.map(_.name) shouldBe Vector("b"))
     val values = batches.flatMap { batch =>
-      (0 until batch.length).map(index => batch.strings(0)(index))
+      (0 until batch.rowCount).map(index => batch.strings(0)(index))
     }
     values shouldBe Vector("v0", "v1", "v2", "v3")
     source.columnReads(0) shouldBe 0
@@ -320,7 +320,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
     )
     val cursor = Jdbc.source(source.resultSet(), chunkRows = 2).scan(None, Some(5))
     val rows = cursor.toVector.flatMap { batch =>
-      (0 until batch.length).map(index => batch.ints(0)(index))
+      (0 until batch.rowCount).map(index => batch.ints(0)(index))
     }
     rows shouldBe Vector(0, 1, 2, 3, 4)
     source.nextCalls shouldBe 5
@@ -350,7 +350,7 @@ class JdbcExternal extends AnyFunSuite with Matchers:
     )
     val cursor = Jdbc.source(early.resultSet(), chunkRows = 2).scan(None, None)
     val first = cursor.next()
-    first.length shouldBe 2
+    first.rowCount shouldBe 2
     early.nextCalls shouldBe 2
     cursor.close()
     early.closes shouldBe 1

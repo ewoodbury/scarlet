@@ -428,14 +428,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val csv = new ByteArrayOutputStream
     CsvWriter.write(table, csv, ',', false)
     CsvReader
-      .read(new ByteArrayInputStream(csv.toByteArray), schema, 1, ',', false, None)
+      .read(new ByteArrayInputStream(csv.toByteArray), schema, ',', false, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
     val json = new ByteArrayOutputStream
     NdjsonWriter.write(table, json)
     NdjsonReader
-      .read(new ByteArrayInputStream(json.toByteArray), schema, 1, None)
+      .read(new ByteArrayInputStream(json.toByteArray), schema, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
@@ -480,14 +480,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val csv = new ByteArrayOutputStream
     CsvWriter.write(table, csv, ',', false)
     CsvReader
-      .read(new ByteArrayInputStream(csv.toByteArray), schema, 1, ',', false, None)
+      .read(new ByteArrayInputStream(csv.toByteArray), schema, ',', false, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
     val json = new ByteArrayOutputStream
     NdjsonWriter.write(table, json)
     NdjsonReader
-      .read(new ByteArrayInputStream(json.toByteArray), schema, 1, None)
+      .read(new ByteArrayInputStream(json.toByteArray), schema, None)
       .collect()
       .map(_.cells)
       .toVector shouldBe expected
@@ -546,7 +546,6 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       .read(
         new ByteArrayInputStream("1970-01-02\n1969-12-31\n".getBytes(StandardCharsets.UTF_8)),
         Vector(ColumnField("d", ColumnKind.Date)),
-        1,
         ',',
         false,
         None,

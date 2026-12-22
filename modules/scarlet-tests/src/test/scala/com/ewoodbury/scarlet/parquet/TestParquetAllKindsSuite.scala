@@ -329,7 +329,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
         )
       finally batchIterator.close()
 
-      val partitioned = ParquetReader.read(boundaryPath, parquetSchema, numPartitions = 3)
+      val partitioned = ParquetReader.readPartitioned(boundaryPath, parquetSchema, 3)
       partitioned.plan match
         case Plan.Source(partitions, _) => partitions.size shouldBe 3
         case other => throw new AssertionError(s"expected a source plan, got $other")

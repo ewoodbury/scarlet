@@ -10,7 +10,7 @@ import scala.concurrent.duration.FiniteDuration
  * at its next checkpoint — a task attempt or a morsel dispatch — with
  * [[java.util.concurrent.CancellationException]]. A [[QueryOptions.timeout]] that elapses fires
  * the same token with [[java.util.concurrent.TimeoutException]]. Both failures are permanent for
- * [[RetryPolicy]], so a cancelled or timed-out task is never retried.
+ * `RetryPolicy`, so a cancelled or timed-out task is never retried.
  *
  * Cancellation is cooperative: a single long user function cannot be preempted. A token that fires
  * after the query's last checkpoint does not stop anything already past it, and one that fires

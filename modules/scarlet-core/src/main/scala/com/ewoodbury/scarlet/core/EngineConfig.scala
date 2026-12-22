@@ -166,7 +166,7 @@ final case class EngineConfig(
   require(spillBudgetBytes >= 0, s"spillBudgetBytes must be >= 0, got $spillBudgetBytes")
 
   /** Builds the task retry policy from this configuration. */
-  def retryPolicy: RetryPolicy = RetryPolicy.ExponentialBackoff(
+  private[scarlet] def retryPolicy: RetryPolicy = RetryPolicy.ExponentialBackoff(
     maxRetries = maxTaskRetries,
     baseDelay = FiniteDuration(baseRetryDelayMs, MILLISECONDS),
     maxDelay = FiniteDuration(maxRetryDelayMs, MILLISECONDS),
