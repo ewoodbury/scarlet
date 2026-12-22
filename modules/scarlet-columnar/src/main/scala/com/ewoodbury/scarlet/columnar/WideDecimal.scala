@@ -48,29 +48,103 @@ private[scarlet] object WideDecimal:
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =
     val leftColumn = decimal(left)
     val rightColumn = decimal(right)
+    val leftValues = leftColumn.values
+    val rightValues = rightColumn.values
+    val leftWhole = Validity.livePresent(leftColumn.validity, leftColumn.length)
+    val rightWhole = Validity.livePresent(rightColumn.validity, rightColumn.length)
+    val bothWhole = leftWhole && rightWhole
+    val leftWords = leftColumn.validity.words
+    val rightWords = rightColumn.validity.words
+    val scale = math.max(leftColumn.scale, rightColumn.scale)
+    val leftFactor = DecimalRules.pow10(scale - leftColumn.scale)
+    val rightFactor = DecimalRules.pow10(scale - rightColumn.scale)
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
+    val words = if bothWhole then Array.emptyLongArray else Validity.allocate(length)
     var row = 0
-    while (row < length) {
-      if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        present(row) = true
-        val order = DecimalRules.compare(
-          leftColumn.values(row),
-          leftColumn.scale,
-          rightColumn.values(row),
-          rightColumn.scale,
-        )
-        if (keep(op, order)) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+    if bothWhole then
+      while row < length do
+        val leftValue = scaled(leftValues(row), leftFactor)
+        val rightValue = scaled(rightValues(row), rightFactor)
+        if keep(op, java.lang.Long.compare(leftValue, rightValue)) then out(row) = 1.toByte
+        row += 1
+    else
+      while row < length do
+        if (leftWhole || Validity.isSet(leftWords, row)) &&
+          (rightWhole || Validity.isSet(rightWords, row))
+        then
+          val leftValue = scaled(leftValues(row), leftFactor)
+          val rightValue = scaled(rightValues(row), rightFactor)
+          if keep(op, java.lang.Long.compare(leftValue, rightValue)) then out(row) = 1.toByte
+          Validity.setBit(words, row)
+        row += 1
+    val validity =
+      if bothWhole then Validity.prefixValid(length, length)
+      else Validity.fromWords(words, length)
+    BoolColumn.of(out, validity, length)
+
+  private def scaled(value: Long, factor: Long): Long =
+    if factor == 1L then value
+    else
+      try Math.multiplyExact(value, factor)
+      catch
+        case _: ArithmeticException =>
+          throw new IllegalArgumentException(
+            s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+          )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def castFrom(column: Column, precision: Int, scale: Int, length: Int): Column =
     val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
     column match
+      case source: Int32Column if scale == 0 && precision >= DecimalRules.Int32Precision =>
+        val whole = Validity.livePresent(source.validity, source.length)
+        if whole then
+          var row = 0
+          while (row < length) do
+            out(row) = source.values(row).toLong
+            row += 1
+          DecimalColumn.trusted(precision, 0, out, Validity.prefixValid(length, length), length)
+        else
+          val words = Validity.allocate(length)
+          val sourceWords = source.validity.words
+          var row = 0
+          while (row < length) do
+            if Validity.isSet(sourceWords, row) then
+              out(row) = source.values(row).toLong
+              Validity.setBit(words, row)
+            row += 1
+          DecimalColumn.trusted(precision, 0, out, Validity.fromWords(words, length), length)
+      case source: Int64Column if scale == 0 && precision == DecimalRules.MaxPrecision =>
+        val limit = 1_000_000_000_000_000_000L
+        val whole = Validity.livePresent(source.validity, source.length)
+        if whole then
+          var row = 0
+          while (row < length) do
+            val value = source.values(row)
+            if value >= limit || value <= -limit then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision $precision",
+              )
+            out(row) = value
+            row += 1
+          DecimalColumn.trusted(precision, 0, out, Validity.prefixValid(length, length), length)
+        else
+          val words = Validity.allocate(length)
+          val sourceWords = source.validity.words
+          var row = 0
+          while (row < length) do
+            if Validity.isSet(sourceWords, row) then
+              val value = source.values(row)
+              if value >= limit || value <= -limit then
+                throw new IllegalArgumentException(
+                  s"decimal value does not fit precision $precision",
+                )
+              out(row) = value
+              Validity.setBit(words, row)
+            row += 1
+          DecimalColumn.trusted(precision, 0, out, Validity.fromWords(words, length), length)
       case source: Int32Column =>
+        val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
           if (source.isValid(row)) then
@@ -78,7 +152,9 @@ private[scarlet] object WideDecimal:
             out(row) = DecimalRules.fromLong(source.values(row).toLong, precision, scale)
           row += 1
         }
+        DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
       case source: Int64Column =>
+        val present = new Array[Boolean](length)
         var row = 0
         while (row < length) {
           if (source.isValid(row)) then
@@ -86,11 +162,11 @@ private[scarlet] object WideDecimal:
             out(row) = DecimalRules.fromLong(source.values(row), precision, scale)
           row += 1
         }
+        DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
       case other =>
         throw new IllegalArgumentException(
           s"cannot cast ${other.logicalType} to decimal($precision, $scale)",
         )
-    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   /**
    * Keeps rows whose decimal column passes `op` against `constant`. A null does not pass. Other

@@ -445,6 +445,21 @@ private[scarlet] object DecimalColumn:
     requireFits(precision, values, validity, length)
     new DecimalColumn(precision, scale, values, validity, length)
 
+  /**
+   * Retains `values` when every present value already fits `precision`. Internal callers that
+   * copied a checked decimal column or validated each value use this to avoid a second full scan.
+   */
+  private[columnar] def trusted(
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      validity: Validity,
+      length: Int,
+  ): DecimalColumn =
+    DecimalRules.check(precision, scale)
+    Column.check(length, values.length, validity)
+    new DecimalColumn(precision, scale, values, validity, length)
+
   /** One contiguous range. `start` is a row of `column` and `length` is the copied live count. */
   def slice(column: DecimalColumn, start: Int, length: Int): DecimalColumn =
     val values = new Array[Long](length)

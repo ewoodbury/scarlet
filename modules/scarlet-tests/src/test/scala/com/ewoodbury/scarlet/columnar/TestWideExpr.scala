@@ -295,6 +295,95 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "compare dictionary strings against a literal with nulls and LIKE" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableStrings(
+          "s",
+          Array("alpha", "beta", "", "alphabet", "gamma"),
+          Array(true, true, false, true, true),
+        ),
+      ),
+    )
+    val (litFields, withLit) =
+      WideExpr.append(
+        WideBatch.encode(table),
+        table.fields,
+        ColumnExpr.Lit(ColumnLiteral.Utf8("alpha")),
+        "lit",
+      )
+    def flags(op: CompareOp): Vector[Cell] =
+      val (fields, batch) =
+        WideExpr.append(withLit, litFields, ColumnExpr.Compare(op, 0, 1), "flag")
+      WideBatch.decode(batch, fields).map(row => Check.last(row.cells))
+    flags(CompareOp.Eq) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Bool(false),
+      Cell.Null,
+      Cell.Bool(false),
+      Cell.Bool(false),
+    )
+    flags(CompareOp.Ne) shouldBe Vector(
+      Cell.Bool(false),
+      Cell.Bool(true),
+      Cell.Null,
+      Cell.Bool(true),
+      Cell.Bool(true),
+    )
+    flags(CompareOp.Lt) shouldBe Vector(
+      Cell.Bool(false),
+      Cell.Bool(false),
+      Cell.Null,
+      Cell.Bool(false),
+      Cell.Bool(false),
+    )
+    flags(CompareOp.Like) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Bool(false),
+      Cell.Null,
+      Cell.Bool(false),
+      Cell.Bool(false),
+    )
+    flags(CompareOp.Unlike) shouldBe Vector(
+      Cell.Bool(false),
+      Cell.Bool(true),
+      Cell.Null,
+      Cell.Bool(true),
+      Cell.Bool(true),
+    )
+  }
+
+  it should "compare larger dictionaries without a match table" in {
+    val leftValues = Array.tabulate(80)(index => s"left-${index % 70}")
+    val rightValues = Array.tabulate(80)(index => s"right-${(index + 7) % 70}")
+    val table = WideColumns(
+      Vector(
+        WideInput.strings("a", leftValues),
+        WideInput.strings("b", rightValues),
+      ),
+    )
+    val (fields, batch) =
+      WideExpr.append(
+        WideBatch.encode(table),
+        table.fields,
+        ColumnExpr.Compare(CompareOp.Eq, 0, 1),
+        "eq",
+      )
+    val decoded = WideBatch.decode(batch, fields).map(row => Check.last(row.cells))
+    decoded.length shouldBe 80
+    decoded.foreach(cell => cell shouldBe Cell.Bool(false))
+    val (likeFields, likeBatch) =
+      WideExpr.append(
+        WideBatch.encode(table),
+        table.fields,
+        ColumnExpr.Compare(CompareOp.Like, 0, 1),
+        "like",
+      )
+    val liked = WideBatch.decode(likeBatch, likeFields).map(row => Check.last(row.cells))
+    liked.length shouldBe 80
+    liked.foreach(cell => cell shouldBe Cell.Bool(false))
+  }
+
   private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     val rows = WideBatch.decode(batch, fields)

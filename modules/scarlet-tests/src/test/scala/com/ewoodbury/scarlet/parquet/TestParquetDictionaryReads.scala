@@ -288,6 +288,73 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
     }
   }
 
+  it should "join dictionary and plain Parquet chunks, filter strings, and project literals" in {
+    withTempPath { leftPath =>
+      withTempPath { rightPath =>
+        writeParquet(
+          leftPath,
+          Vector(
+            Vector(
+              int32Chunk("id", Array(1, 2, 3)),
+              dictUtf8Chunk("s", Vector("alpha", "beta"), Array(0, 1, -1)),
+              plainUtf8Chunk("p", Array(Some("x"), None, Some("x"))),
+            ),
+            Vector(
+              int32Chunk("id", Array(4, 5)),
+              dictUtf8Chunk("s", Vector("alpine", "beta"), Array(0, 1)),
+              plainUtf8Chunk("p", Array(Some("y"), Some("x"))),
+            ),
+          ),
+        )
+        writeParquet(
+          rightPath,
+          Vector(
+            Vector(
+              int32Chunk("id", Array(1, 2, 3, 4, 5)),
+              dictUtf8Chunk("tag", Vector("keep", "drop"), Array(0, 0, 1, 0, 1)),
+            ),
+          ),
+        )
+        val leftSchema = Vector(
+          ColumnField("id", ColumnKind.Int32),
+          ColumnField("s", ColumnKind.Utf8),
+          ColumnField("p", ColumnKind.Utf8),
+        )
+        val rightSchema = Vector(
+          ColumnField("id", ColumnKind.Int32),
+          ColumnField("tag", ColumnKind.Utf8),
+        )
+        val lazyTables: Map[String, TableSource] = Map(
+          "l" -> ParquetReader.source(leftPath, leftSchema),
+          "r" -> ParquetReader.source(rightPath, rightSchema),
+        )
+        val eagerTables: Map[String, Dataset[Row]] = Map(
+          "l" -> ParquetReader.read(leftPath, leftSchema),
+          "r" -> ParquetReader.read(rightPath, rightSchema),
+        )
+        List(
+          "select l.id, l.s, l.p, 1 as one from l join r on l.id = r.id where l.s like 'al%' order by l.id",
+          "select l.id, l.s, l.p, 1 as one from l join r on l.id = r.id where l.s = 'beta' order by l.id",
+          "select l.id, l.p, 1 as one from l join r on l.id = r.id where l.p = 'x' order by l.id",
+          "select l.id, l.s, l.p from l join r on l.id = r.id where l.s is null order by l.id",
+        ).foreach { sql =>
+          withClue(sql) {
+            comparable(Sql.run(sql, lazyTables)) shouldBe comparable(Sql.run(sql, eagerTables))
+          }
+        }
+        comparable(
+          Sql.run(
+            "select l.id, l.s, l.p, 1 as one from l join r on l.id = r.id where l.s like 'al%' order by l.id",
+            lazyTables,
+          ),
+        ) shouldBe Vector(
+          Vector(Cell.Int32(1), Cell.Utf8("alpha"), Cell.Utf8("x"), Cell.Int32(1)),
+          Vector(Cell.Int32(4), Cell.Utf8("alpine"), Cell.Utf8("y"), Cell.Int32(1)),
+        )
+      }
+    }
+  }
+
   it should "return the same cells for eager and batched dictionary reads" in {
     withTempPath { path =>
       writeParquet(path, textGroups())
