@@ -56,26 +56,14 @@ final class Batch private[javaapi] (private val batch: ColumnarBatch):
     if ordinal < 0 then throw new IllegalArgumentException(s"batch has no column named $name")
     new ColumnView(batch, ordinal)
 
+  /** The row at `index`. Throws `IllegalArgumentException` when out of range. */
+  def row(index: Int): Row =
+    Batch.Access.rowOf(batch, index)
+
 object Batch:
 
-  /**
-   * Internal bridge for javaapi subpackages. A Scala read of `batch` from this companion would
-   * emit a public accessor, so this reads the private field directly.
-   */
+  /** Builds a Java [[Row]] from one columnar batch. Does not read `Batch`'s private field. */
   private[javaapi] object Access:
-    private val batchField: java.lang.reflect.Field =
-      val found = classOf[Batch].getDeclaredField("batch")
-      found.setAccessible(true)
-      found
-
-    def row(handle: Batch, index: Int): Row =
-      rowOf(batchOf(handle), index)
-
-    private def batchOf(handle: Batch): ColumnarBatch =
-      batchField.get(handle) match
-        case found: ColumnarBatch => found
-        case _ => throw new IllegalStateException("a Batch is missing its data")
-
     def rowOf(batch: ColumnarBatch, index: Int): Row =
       if index < 0 || index >= batch.rowCount then
         throw new IllegalArgumentException(s"row $index outside length ${batch.rowCount}")

@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
@@ -22,16 +23,15 @@ object QueryOptions:
 
   /**
    * Internal bridge for javaapi subpackages. A Scala read of `options` from this companion would
-   * emit a public accessor, so this reads the private field directly.
+   * emit a public accessor, so this uses a `MethodHandles` getter.
    */
   private[javaapi] object Access:
-    private val optionsField: java.lang.reflect.Field =
-      val found = classOf[QueryOptions].getDeclaredField("options")
-      found.setAccessible(true)
-      found
+    private val optionsGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
+      lookup.findGetter(classOf[QueryOptions], "options", classOf[CoreQueryOptions])
 
     def options(query: QueryOptions): CoreQueryOptions =
-      optionsField.get(query) match
+      optionsGetter.invoke(query) match
         case found: CoreQueryOptions => found
         case _ => throw new IllegalStateException("QueryOptions is missing its options")
 

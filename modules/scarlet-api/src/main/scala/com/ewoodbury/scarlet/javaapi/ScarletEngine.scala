@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.api.ScarletEngine as Engine
@@ -93,16 +94,15 @@ object ScarletEngine:
 
   /**
    * Internal bridge for javaapi subpackages. A Scala read of `engine` from this companion would
-   * emit a public accessor, so this reads the private field directly.
+   * emit a public accessor, so this uses a `MethodHandles` getter.
    */
   private[javaapi] object Access:
-    private val engineField: java.lang.reflect.Field =
-      val found = classOf[ScarletEngine].getDeclaredField("engine")
-      found.setAccessible(true)
-      found
+    private val engineGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[ScarletEngine], MethodHandles.lookup())
+      lookup.findGetter(classOf[ScarletEngine], "engine", classOf[Engine])
 
     def engine(handle: ScarletEngine): Engine =
-      engineField.get(handle) match
+      engineGetter.invoke(handle) match
         case found: Engine => found
         case _ => throw new IllegalStateException("a ScarletEngine is missing its engine")
 

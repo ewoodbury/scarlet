@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
+
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -29,16 +31,15 @@ object Table:
 
   /**
    * Internal bridge for javaapi subpackages. A Scala read of `collection` from this companion
-   * would emit a public accessor, so this reads the private field directly.
+   * would emit a public accessor, so this uses a `MethodHandles` getter.
    */
   private[javaapi] object Access:
-    private val collectionField: java.lang.reflect.Field =
-      val found = classOf[Table].getDeclaredField("collection")
-      found.setAccessible(true)
-      found
+    private val collectionGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[Table], MethodHandles.lookup())
+      lookup.findGetter(classOf[Table], "collection", classOf[Dataset[?]])
 
     def collection(table: Table): Dataset[Row] =
-      collectionField.get(table) match
+      collectionGetter.invoke(table) match
         case found: Dataset[Row] @unchecked => found
         case _ => throw new IllegalStateException("a Table is missing its data")
 

@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
+
 import com.ewoodbury.scarlet.core.CancellationToken
 
 /**
@@ -22,16 +24,15 @@ object Cancellation:
 
   /**
    * Internal bridge for javaapi subpackages. A Scala read of `token` from this companion would
-   * emit a public accessor, so this reads the private field directly.
+   * emit a public accessor, so this uses a `MethodHandles` getter.
    */
   private[javaapi] object Access:
-    private val tokenField: java.lang.reflect.Field =
-      val found = classOf[Cancellation].getDeclaredField("token")
-      found.setAccessible(true)
-      found
+    private val tokenGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[Cancellation], MethodHandles.lookup())
+      lookup.findGetter(classOf[Cancellation], "token", classOf[CancellationToken])
 
     def token(handle: Cancellation): CancellationToken =
-      tokenField.get(handle) match
+      tokenGetter.invoke(handle) match
         case found: CancellationToken => found
         case _ => throw new IllegalStateException("a Cancellation is missing its token")
 

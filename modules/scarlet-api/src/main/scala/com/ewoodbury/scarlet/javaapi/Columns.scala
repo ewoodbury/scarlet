@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
+
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -19,16 +21,15 @@ object Columns:
 
   /**
    * Internal bridge for javaapi subpackages. A Scala read of `fields` from this companion would
-   * emit a public accessor, so this reads the private field directly.
+   * emit a public accessor, so this uses a `MethodHandles` getter.
    */
   private[javaapi] object Access:
-    private val fieldsField: java.lang.reflect.Field =
-      val found = classOf[Columns].getDeclaredField("fields")
-      found.setAccessible(true)
-      found
+    private val fieldsGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[Columns], MethodHandles.lookup())
+      lookup.findGetter(classOf[Columns], "fields", classOf[Vector[?]])
 
     def fields(columns: Columns): Vector[ColumnField] =
-      fieldsField.get(columns) match
+      fieldsGetter.invoke(columns) match
         case found: Vector[ColumnField] @unchecked => found
         case _ => throw new IllegalStateException("a Columns is missing its schema")
 
