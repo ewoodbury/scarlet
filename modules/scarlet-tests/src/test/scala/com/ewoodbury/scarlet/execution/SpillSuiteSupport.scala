@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path}
 
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
@@ -35,3 +36,32 @@ trait SpillSuiteSupport extends BeforeAndAfterEach:
 
   protected def utf8Length(text: String): Long =
     text.getBytes(StandardCharsets.UTF_8).length.toLong
+
+  /**
+   * Run `body` in a fresh spill directory with spill enablement, budget, and directory set from
+   * the snapshot and `extra` applied on top. The spill registry is reset before the conf is set
+   * and again on restore, and the directory tree is deleted afterwards.
+   */
+  protected def withSpillConf[A](
+      prefix: String,
+      reset: () => Unit,
+      enabled: Boolean,
+      budget: Long,
+      extra: EngineConfig => EngineConfig = identity,
+  )(body: Path => A): A =
+    val dir = Files.createTempDirectory(prefix)
+    reset()
+    EngineConfig.set(
+      extra(
+        originalConf.copy(
+          spillEnabled = enabled,
+          spillBudgetBytes = budget,
+          spillDirectory = dir.toString,
+        ),
+      ),
+    )
+    try body(dir)
+    finally
+      EngineConfig.set(originalConf)
+      reset()
+      SuiteFixtures.deleteTree(dir)

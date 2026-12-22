@@ -23,11 +23,8 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
   private val valued = Array.tabulate(rows)(row => row % 13 != 0)
   private val keyed = Array.tabulate(rows)(row => row % 17 != 0)
 
-  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
-    Map("t" -> Dataset.ofColumns(columns.toVector, 3))
-
   "an int-pair sort on the first column" should "keep ties in input order through the rank split" in {
-    val source = table(WideInput.ints("k", keys), WideInput.ints("v", values))
+    val source = table(3)(WideInput.ints("k", keys), WideInput.ints("v", values))
     val expected = values.indices
       .sortBy(keys(_))
       .map(row => Vector(Cell.Int32(keys(row)), Cell.Int32(values(row))))
@@ -37,7 +34,7 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   it should "keep a null value and sort rows a filter keeps" in {
-    val source = table(WideInput.ints("k", keys), WideInput.nullableInts("v", values, valued))
+    val source = table(3)(WideInput.ints("k", keys), WideInput.nullableInts("v", values, valued))
     routed("select k, v from t order by k", source) shouldBe true
     run("select k, v from t order by k", source).map(_.headOption).map {
       case Some(Cell.Int32(key)) => key
@@ -52,24 +49,24 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a null key, a descending key, or a third column" should "keep the wide radix" in {
-    val nulls = table(WideInput.nullableInts("k", keys, keyed), WideInput.ints("v", values))
+    val nulls = table(3)(WideInput.nullableInts("k", keys, keyed), WideInput.ints("v", values))
     routed("select k, v from t order by k", nulls) shouldBe false
     run("select k, v from t order by k", nulls).lastOption shouldBe
       values.indices.filterNot(keyed).lastOption.map(row => Vector(Cell.Null, Cell.Int32(row)))
-    val dense = table(WideInput.ints("k", keys), WideInput.ints("v", values))
+    val dense = table(3)(WideInput.ints("k", keys), WideInput.ints("v", values))
     routed("select k, v from t order by k desc", dense) shouldBe false
     run("select k, v from t order by k desc", dense)
     routed("select k, v from t order by v", dense) shouldBe false
     run("select k, v from t order by v", dense)
     val wide =
-      table(WideInput.ints("k", keys), WideInput.ints("v", values), WideInput.ints("w", values))
+      table(3)(WideInput.ints("k", keys), WideInput.ints("v", values), WideInput.ints("w", values))
     routed("select k, v, w from t order by k", wide) shouldBe false
     run("select k, v, w from t order by k", wide)
   }
 
   "a select of two int columns over a filtered sort" should "drop the third column before the sort" in {
     val wide =
-      table(WideInput.ints("k", keys), WideInput.ints("v", values), WideInput.ints("w", values))
+      table(3)(WideInput.ints("k", keys), WideInput.ints("v", values), WideInput.ints("w", values))
     routed("select v, k from t where w >= 10 order by k", wide) shouldBe true
     run("select v, k from t where w >= 10 order by k", wide).size shouldBe rows - 10
     routed("select w from t where k - k / 3 * 3 <> 0 order by w desc", wide) shouldBe false

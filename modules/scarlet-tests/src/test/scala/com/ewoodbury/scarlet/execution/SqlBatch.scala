@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{EngineConfig, Row}
+import com.ewoodbury.scarlet.core.{EngineConfig, Row, WideInput}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Batch 4, two threads, spill off. Suites that vary one flag call `base.copy`. */
@@ -28,6 +28,10 @@ trait SqlBatch extends BeforeAndAfterEach:
   override def afterEach(): Unit =
     EngineConfig.set(original)
     ()
+
+  /** One named table `t` over `columns`, split into `partitions` partitions. */
+  protected def table(partitions: Int)(columns: WideInput*): Map[String, Dataset[Row]] =
+    Map("t" -> Dataset.ofColumns(columns.toVector, partitions))
 
   /**
    * Run a statement columnar and plain; the plain rerun is the row oracle, the shape is what the

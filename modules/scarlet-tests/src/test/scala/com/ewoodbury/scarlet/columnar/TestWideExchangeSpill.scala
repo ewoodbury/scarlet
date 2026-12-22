@@ -428,21 +428,10 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSup
     }
 
   private def withConf[A](budget: Long, enabled: Boolean)(body: Path => A): A =
-    val dir = Files.createTempDirectory("scarlet-wide-spill")
-    EngineConfig.set(
-      originalConf.copy(
-        spillEnabled = enabled,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        defaultPartitions = 2,
-      ),
-    )
-    WideExchange.resetForTest()
-    try body(dir)
-    finally
-      EngineConfig.set(originalConf)
-      WideExchange.resetForTest()
-      SpillStore.listForTest(dir).foreach { path =>
-        val _ = Files.deleteIfExists(path)
-      }
-      val _ = Files.deleteIfExists(dir)
+    withSpillConf(
+      "scarlet-wide-spill",
+      () => WideExchange.resetForTest(),
+      enabled,
+      budget,
+      _.copy(defaultPartitions = 2),
+    )(body)

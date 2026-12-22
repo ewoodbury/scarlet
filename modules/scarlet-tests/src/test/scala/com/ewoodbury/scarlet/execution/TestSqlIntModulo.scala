@@ -20,14 +20,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  */
 class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
 
-  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
-    Map("t" -> Dataset.ofColumns(columns.toVector, 2))
-
   "a negative remainder" should "match plain Scala, truncating toward zero" in {
     val keys =
       (Array(Int.MinValue, -1000003, -24, -17, -10, -3, -1, 0, 1, 3, 10, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 31 - 4650)).distinct
-    val source = table(WideInput.ints("k", keys))
+    val source = table(2)(WideInput.ints("k", keys))
     val sql = "select k from t where k - k / 7 * 7 = -3 order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted
@@ -40,7 +37,7 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
     val keys =
       (Array(Int.MinValue, -1000003, -7, -1, 0, 1, 7, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 37 - 7400)).distinct
-    val source = table(WideInput.ints("k", keys))
+    val source = table(2)(WideInput.ints("k", keys))
     columnarRows("select k from t where k - k / 1 * 1 <> 0 order by k", source) shouldBe
       keys.sorted.filter(key => key - key / 1 * 1 != 0).map(key => Vector(Cell.Int32(key))).toList
     columnarRows("select k from t where k - k / (-1) * (-1) <> 0 order by k", source) shouldBe
@@ -53,11 +50,11 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
   "a per-row divide by zero" should "still fail, while a zero-free divisor does not" in {
     val keys = Array(10, 20, 30, 40)
     val sql = "select k, k / v as r from t order by k"
-    val zeroed = table(WideInput.ints("k", keys), WideInput.ints("v", Array(2, 0, 5, 10)))
+    val zeroed = table(2)(WideInput.ints("k", keys), WideInput.ints("v", Array(2, 0, 5, 10)))
     the[IllegalArgumentException] thrownBy columnarRows(sql, zeroed) should
       have message "divide by zero"
     val values = Array(2, 5, 10, 20)
-    val clean = table(WideInput.ints("k", keys), WideInput.ints("v", values))
+    val clean = table(2)(WideInput.ints("k", keys), WideInput.ints("v", values))
     columnarRows(sql, clean) shouldBe
       keys.indices
         .map(row => Vector(Cell.Int32(keys(row)), Cell.Int32(keys(row) / values(row))))
@@ -68,7 +65,7 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
     val keys =
       (Array(Int.MinValue, -9, -4, -1, 0, 1, 4, 6, 9, 11, Int.MaxValue)
         ++ Array.tabulate(300)(row => row * 29 - 4350)).distinct
-    val source = table(WideInput.ints("k", keys))
+    val source = table(2)(WideInput.ints("k", keys))
     val sql = "select k from t where k - k / 5 * 5 = 1 or k - k / 5 * 5 = 4 order by k"
     columnarRows(sql, source) shouldBe
       keys.sorted

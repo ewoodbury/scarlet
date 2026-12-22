@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.ColumnKernel.{Int64Map, Int64Predicate}
 import com.ewoodbury.scarlet.columnar.Int64Pipeline.Step
+import com.ewoodbury.scarlet.execution.BatchColumns.single
 
 class TestColumnReduce extends AnyFlatSpec with Matchers:
 
@@ -23,9 +24,9 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
     val values = Array(5, 7, 99)
     val survivors = Int32Column.of(values, Validity.prefixValid(values.length, 2), 2)
 
-    ColumnReduce.sumInt32(Vector(batch(sparse))) shouldBe Int.MaxValue.toLong + 1L
+    ColumnReduce.sumInt32(Vector(single(sparse))) shouldBe Int.MaxValue.toLong + 1L
     ColumnReduce.sumInt32(Vector(dense)) shouldBe Int.MaxValue.toLong + 1L
-    ColumnReduce.sumInt32(Vector(batch(survivors))) shouldBe 12L
+    ColumnReduce.sumInt32(Vector(single(survivors))) shouldBe 12L
     ColumnReduce.sumInt32(Vector.empty) shouldBe 0L
   }
 
@@ -48,9 +49,9 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
     val hole = Array(1.5, 8.0, 2.5)
     val sparse = Float64Column.of(hole, Validity.pack(hole.length, row => row != 1), hole.length)
 
-    ColumnReduce.sumFloat64(Vector(batch(sparse))) shouldBe 4.0
+    ColumnReduce.sumFloat64(Vector(single(sparse))) shouldBe 4.0
     ColumnReduce.sumFloat64(Vector(BatchCodec.float64s(Seq(1.5, 2.5)))) shouldBe 4.0
-    ColumnReduce.count(Vector(batch(sparse))) shouldBe 3L
+    ColumnReduce.count(Vector(single(sparse))) shouldBe 3L
   }
 
   "nullable longs" should "skip null slots in the fused sum and count" in {
@@ -156,9 +157,6 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
           if kept then sum + value else sum
     }
     (total, counts.toSeq)
-
-  private def batch(column: Column): ColumnBatch =
-    new ColumnBatch(Vector(column.logicalType), Vector(column), column.length)
 
   /** Writes a non-zero payload into null slots so adding those slots would change the sum. */
   private def withNullPayload(batch: ColumnBatch, holes: Seq[(Int, Long)]): ColumnBatch =

@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideColumns, WideInput}
+import com.ewoodbury.scarlet.execution.BatchColumns.*
 
 /**
  * Fast grouped and ungrouped `COUNT(DISTINCT)`: primitive and dictionary-code sets, canonical ids
@@ -307,26 +308,6 @@ final class TestFastCountDistinct extends AnyFlatSpec with Matchers:
       case Some(column: Int64Column) =>
         (0 until result.length).toVector.map(row => column.values(row))
       case other => fail(s"distinct count column $other")
-
-  private def batch(columns: Vector[Column]): ColumnBatch =
-    val width = columns.headOption.map(_.length).getOrElse(0)
-    new ColumnBatch(columns.map(_.logicalType), columns, width)
-
-  private def int32(values: Array[Int], present: Array[Boolean] = Array.empty): Int32Column =
-    val flags = if present.isEmpty then Array.fill(values.length)(true) else present
-    Int32Column.of(values, Validity.pack(values.length, row => flags(row)), values.length)
-
-  private def int64(values: Array[Long], present: Array[Boolean]): Int64Column =
-    Int64Column.of(values, Validity.pack(values.length, row => present(row)), values.length)
-
-  private def dates(values: Array[Int], present: Array[Boolean]): DateColumn =
-    DateColumn.of(values, Validity.pack(values.length, row => present(row)), values.length)
-
-  private def timestamps(values: Array[Long], present: Array[Boolean]): TimestampColumn =
-    TimestampColumn.of(values, Validity.pack(values.length, row => present(row)), values.length)
-
-  private def times(values: Array[Long], present: Array[Boolean]): TimeColumn =
-    TimeColumn.of(values, Validity.pack(values.length, row => present(row)), values.length)
 
   private def float64(values: Array[Double]): Float64Column =
     Float64Column.of(values, Validity.allValid(values.length), values.length)
