@@ -58,12 +58,16 @@ private[parquet] object ParquetPredicateEval:
       value match
         case Cell.Utf8(constant) =>
           columns.get(column).map { coded =>
-            val table = Array.tabulate(coded.dictionary.length) { code =>
-              if textMatches(op, coded.dictionary(code), constant) then True else False
-            }
-            new CodedEval:
-              def eval(row: Int): Byte =
-                if coded.present(row) then table(coded.codes(row)) else False
+            substringNeedle(constant) match
+              case Some(needle) if op == TableCompareOp.Like || op == TableCompareOp.Unlike =>
+                substringEval(coded, needle, op == TableCompareOp.Unlike)
+              case _ =>
+                val table = Array.tabulate(coded.dictionary.length) { code =>
+                  if textMatches(op, coded.dictionary(code), constant) then True else False
+                }
+                new CodedEval:
+                  def eval(row: Int): Byte =
+                    if coded.present(row) then table(coded.codes(row)) else False
           }
         case _ => None
     case TablePredicate.IsNull(column) =>
@@ -114,8 +118,33 @@ private[parquet] object ParquetPredicateEval:
   ): Boolean =
     dictionary.exists(entry => textMatches(op, entry, constant))
 
+  /** The literal inside `%...%` when that middle contains no other `%` or `_`. */
+  private def substringNeedle(pattern: String): Option[String] =
+    val last = pattern.length - 1
+    if pattern.length >= 2 && pattern.charAt(0) == '%' && pattern.charAt(last) == '%' then
+      val middle = pattern.substring(1, last)
+      if middle.indexOf('%') < 0 && middle.indexOf('_') < 0 then Some(middle) else None
+    else None
+
+  /**
+   * One boolean per dictionary code. A null row is not a match: `NULL LIKE p` stays unknown and a
+   * filter drops it. `NOT LIKE` flips the bit.
+   */
+  private def substringEval(coded: CodedUtf8, needle: String, unlike: Boolean): CodedEval =
+    val hits = Array.tabulate(coded.dictionary.length) { code =>
+      coded.dictionary(code).contains(needle)
+    }
+    new CodedEval:
+      def eval(row: Int): Byte =
+        if !coded.present(row) then False
+        else if hits(coded.codes(row)) != unlike then True
+        else False
+
   private def textMatches(op: TableCompareOp, value: String, constant: String): Boolean =
-    textCompare(op, value, constant).getOrElse(false)
+    substringNeedle(constant) match
+      case Some(needle) if op == TableCompareOp.Like => value.contains(needle)
+      case Some(needle) if op == TableCompareOp.Unlike => !value.contains(needle)
+      case _ => textCompare(op, value, constant).getOrElse(false)
 
   def eval(
       predicate: TablePredicate,
