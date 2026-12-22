@@ -1,12 +1,14 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
+
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Column names and kinds for a Java host, in ordinal order. Build one with `Columns.builder`.
  * Readers and a [[TableSource]] take a `Columns` value instead of a Scala schema.
  */
-final class Columns private[javaapi] (private[javaapi] val fields: Vector[ColumnField]):
+final class Columns private[javaapi] (private val fields: Vector[ColumnField]):
 
   /** The number of columns. */
   def size(): Int = fields.length
@@ -16,6 +18,20 @@ final class Columns private[javaapi] (private[javaapi] val fields: Vector[Column
 
 /** Builds a [[Columns]] value one column at a time. Names must be unique and non-empty. */
 object Columns:
+
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `fields` from this companion would
+   * emit a public accessor, so this uses a `MethodHandles` getter.
+   */
+  private[javaapi] object Access:
+    private val fieldsGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[Columns], MethodHandles.lookup())
+      lookup.findGetter(classOf[Columns], "fields", classOf[Vector[?]])
+
+    def fields(columns: Columns): Vector[ColumnField] =
+      fieldsGetter.invoke(columns) match
+        case found: Vector[ColumnField] @unchecked => found
+        case _ => throw new IllegalStateException("a Columns is missing its schema")
 
   /** Starts an empty builder. */
   def builder(): Builder = new Builder(Vector.empty)

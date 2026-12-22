@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -105,7 +105,7 @@ object FoundationSplit:
       case "cogroup" =>
         val left = intPairs(rows)
         val right = intPairs(rows)
-        val data = left.cogroup(right)
+        val data = TestDatasetSupport.cogroup(left, right)
         watched(
           name,
           sumGroups(collect(columnar = true, data)),

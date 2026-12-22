@@ -26,7 +26,7 @@ final class PreparedQuery private[javaapi] (
 
   /** Like [[run]], under per-query `options`. */
   def run(tables: java.util.Map[String, Table], options: QueryOptions): QueryResult =
-    result(prepared.run(Sql.scalaTables(tables), options.options))
+    result(prepared.run(Sql.scalaTables(tables), QueryOptions.Access.options(options)))
 
   /** Like [[run]] with `params` and per-query `options`. */
   def run(
@@ -34,7 +34,13 @@ final class PreparedQuery private[javaapi] (
       params: java.util.List[?],
       options: QueryOptions,
   ): QueryResult =
-    result(prepared.run(Sql.scalaTables(tables), Sql.scalaParams(params), options.options))
+    result(
+      prepared.run(
+        Sql.scalaTables(tables),
+        Sql.scalaParams(params),
+        QueryOptions.Access.options(options),
+      ),
+    )
 
   /** The stable description of this statement. Executes nothing. */
   def explain(tables: java.util.Map[String, Table]): String =

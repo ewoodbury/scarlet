@@ -11,12 +11,11 @@ import com.ewoodbury.scarlet.core.*
  * engines with different settings run concurrently in one JVM without racing on the process
  * globals.
  *
- * The factories build the same collections the [[Dataset]] companion builds — creating a
- * collection runs nothing. The actions run a collection under this engine's conf and runtime on
- * the calling thread, without writing the process `EngineConfig`, the process `ScarletRuntime`, or
- * the `ExecutionService` registry; the action's pool workers inherit both through the worker
- * snapshot. A collection created here also runs through the static facade at any time — the facade
- * keeps its process-wide behavior.
+ * Build collections with the [[Dataset]] companion. The actions run a collection under this
+ * engine's conf and runtime on the calling thread, without writing the process `EngineConfig`, the
+ * process `ScarletRuntime`, or the `ExecutionService` registry; the action's pool workers inherit
+ * both through the worker snapshot. A collection built with [[Dataset]] also runs through the
+ * static facade at any time — the facade keeps its process-wide behavior.
  *
  * [[close]] stops admitting actions and is idempotent. A pool the host supplied at construction
  * keeps running. An action already inside [[scoped]] finishes on the pools; [[close]] does not
@@ -38,98 +37,6 @@ final class ScarletEngine private[api] (
 
   /** True once [[close]] has run; actions after that fail. */
   def isClosed: Boolean = closed.get()
-
-  // --- factories, equivalent to the Dataset companion ---
-
-  /** Like [[Dataset.from]]: one partition, the same default the readers use. */
-  def dataset[A](data: Iterable[A]): Dataset[A] =
-    apply(data, 1)
-
-  /** Splits `data` into exactly `numPartitions` partitions. */
-  private[scarlet] def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
-    Dataset(data, numPartitions)
-
-  /** Like [[Dataset.ofInts]] with one partition. */
-  def ofInts(values: Array[Int]): Dataset[Int] =
-    Dataset.ofInts(values)
-
-  private[scarlet] def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
-    Dataset.ofInts(values, numPartitions)
-
-  /** Like [[Dataset.ofLongs]] with one partition. */
-  def ofLongs(values: Array[Long]): Dataset[Long] =
-    Dataset.ofLongs(values)
-
-  private[scarlet] def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
-    Dataset.ofLongs(values, numPartitions)
-
-  /** Like [[Dataset.ofBools]] with one partition. */
-  def ofBools(values: Array[Boolean]): Dataset[Boolean] =
-    Dataset.ofBools(values)
-
-  private[scarlet] def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
-    Dataset.ofBools(values, numPartitions)
-
-  /** Like [[Dataset.ofStrings]] with one partition. */
-  def ofStrings(values: Array[String]): Dataset[String] =
-    Dataset.ofStrings(values)
-
-  private[scarlet] def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
-    Dataset.ofStrings(values, numPartitions)
-
-  /** Like [[Dataset.ofDoubles]] with one partition. */
-  def ofDoubles(values: Array[Double]): Dataset[Double] =
-    Dataset.ofDoubles(values)
-
-  private[scarlet] def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
-    Dataset.ofDoubles(values, numPartitions)
-
-  /** Like [[Dataset.ofFloats]] with one partition. */
-  def ofFloats(values: Array[Float]): Dataset[Float] =
-    Dataset.ofFloats(values)
-
-  private[scarlet] def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
-    Dataset.ofFloats(values, numPartitions)
-
-  /** Like [[Dataset.ofIntPairs]] with one partition. */
-  def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values)
-
-  private[scarlet] def ofIntPairs(
-      keys: Array[Int],
-      values: Array[Int],
-      numPartitions: Int,
-  ): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, numPartitions)
-
-  /** Like [[Dataset.fromColumns]] with one partition. */
-  def fromColumns(columns: Vector[Column]): Dataset[Row] =
-    Dataset.fromColumns(columns)
-
-  private[scarlet] def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
-    Dataset.fromColumns(columns, numPartitions)
-
-  /** Like [[Dataset.ofColumns]] with one partition. */
-  private[scarlet] def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
-    Dataset.ofColumns(inputs)
-
-  /** Like [[Dataset.ofColumns]]. */
-  private[scarlet] def ofColumns(
-      inputs: Vector[WideInput],
-      numPartitions: Int,
-  ): Dataset[Row] =
-    Dataset.ofColumns(inputs, numPartitions)
-
-  /** Like [[Dataset.ofLongPairs]] with one partition. */
-  def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(keys, values)
-
-  private[scarlet] def ofLongPairs(
-      keys: Array[Long],
-      values: Array[Long],
-      numPartitions: Int,
-  ): Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(keys, values, numPartitions)
 
   // --- actions bound to this engine ---
 
@@ -236,7 +143,7 @@ object ScarletEngine:
    * calling thread's runtime for the duration of an action, and closed with the engine. Opaque to
    * scarlet-api, which cannot see scarlet-runtime.
    */
-  trait EngineRuntime extends AutoCloseable:
+  private[scarlet] trait EngineRuntime extends AutoCloseable:
     /** Runs `body` with this runtime as the calling thread's Scarlet runtime. */
     def scoped[A](body: => A): A
 

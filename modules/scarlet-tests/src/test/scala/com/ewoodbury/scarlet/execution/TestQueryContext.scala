@@ -12,7 +12,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, PartitionId, Plan, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -196,7 +196,7 @@ class TestQueryContext
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
     PhysicalPlanner.lower(right.plan).isDefined shouldBe false
     val joinPlan = left.join(right).plan
-    val cogroupPlan = left.cogroup(right).plan
+    val cogroupPlan = TestDatasetSupport.cogroup(left, right).plan
     RowBoundary
       .joinOneSide(joinPlan, QueryContext.of(EngineConfig.get, ScarletRuntime.get))
       .isDefined shouldBe true

@@ -27,7 +27,16 @@ object ParquetReader:
   def read(
       path: Path,
       schema: Vector[ColumnField],
-      numPartitions: Int = 1,
+      projection: Option[Vector[String]] = None,
+      filter: Option[RowGroupFilter] = None,
+  ): Dataset[Row] =
+    readPartitioned(path, schema, 1, projection, filter)
+
+  /** Internal multi-partition read; public reads always produce one partition. */
+  private[parquet] def readPartitioned(
+      path: Path,
+      schema: Vector[ColumnField],
+      numPartitions: Int,
       projection: Option[Vector[String]] = None,
       filter: Option[RowGroupFilter] = None,
   ): Dataset[Row] =

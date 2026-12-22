@@ -241,13 +241,3 @@ private[scarlet] trait DatasetJoins[A]:
         Dataset(
           TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
         )
-
-  /**
-   * Transformation: Co-groups this collection with another collection by key, requiring a shuffle
-   * operation. A null key is dropped on either side and does not form a group. Returns a new
-   * Dataset representing the co-grouped data. Does not trigger computation.
-   */
-  def cogroup[K, V, W](other: Dataset[(K, W)])(using
-      ev: A =:= (K, V),
-  ): Dataset[(K, (Iterable[V], Iterable[W]))] =
-    Dataset(Plan.CoGroupOp(DatasetErasure.kvPlan(plan), other.plan))

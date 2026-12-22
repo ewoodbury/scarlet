@@ -1,8 +1,10 @@
 package com.ewoodbury.scarlet.javaapi
 
+import java.lang.invoke.MethodHandles
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
+import scala.annotation.unused
 import scala.concurrent.duration.FiniteDuration
 
 import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
@@ -14,10 +16,24 @@ import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
  * limit, the process spill caps, no timeout, no cancellation). The options apply to the action
  * that takes them only and never mutate the process conf.
  */
-final class QueryOptions private[javaapi] (private[javaapi] val options: CoreQueryOptions)
+final class QueryOptions private[javaapi] (@unused private val options: CoreQueryOptions)
 
 /** Builds [[QueryOptions]] values. */
 object QueryOptions:
+
+  /**
+   * Internal bridge for javaapi subpackages. A Scala read of `options` from this companion would
+   * emit a public accessor, so this uses a `MethodHandles` getter.
+   */
+  private[javaapi] object Access:
+    private val optionsGetter =
+      val lookup = MethodHandles.privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
+      lookup.findGetter(classOf[QueryOptions], "options", classOf[CoreQueryOptions])
+
+    def options(query: QueryOptions): CoreQueryOptions =
+      optionsGetter.invoke(query) match
+        case found: CoreQueryOptions => found
+        case _ => throw new IllegalStateException("QueryOptions is missing its options")
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
@@ -93,7 +109,7 @@ object QueryOptions:
           spillMaxFiles = spillMaxFiles,
           spillMaxBytes = spillMaxBytes,
           timeout = timeout,
-          cancellation = cancellation.map(handle => handle.token),
+          cancellation = cancellation.map(handle => Cancellation.Access.token(handle)),
         ),
       )
 

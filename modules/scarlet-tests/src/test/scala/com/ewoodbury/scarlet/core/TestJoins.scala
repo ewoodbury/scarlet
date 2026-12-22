@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 import com.ewoodbury.scarlet.execution.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -136,8 +136,11 @@ class TestJoins extends AnyFlatSpec with Matchers {
     bypassed.flatMap(_._2) should contain theSameElementsAs Seq(2, 5)
 
     ScarletRuntime.get.shuffle.clear()
-    val cogrouped = toDataset(Seq(nullKey(1), "a" -> 2))
-      .cogroup(toDataset(Seq(nullKey(9), "b" -> 3, "a" -> 4)))
+    val cogrouped = TestDatasetSupport
+      .cogroup(
+        toDataset(Seq(nullKey(1), "a" -> 2)),
+        toDataset(Seq(nullKey(9), "b" -> 3, "a" -> 4)),
+      )
       .collect()
       .toSeq
     cogrouped.map(_._1) should contain theSameElementsAs Seq("a", "b")

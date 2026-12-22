@@ -220,18 +220,18 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     EngineConfig.get.threadPoolSize shouldBe base.threadPoolSize
   }
 
-  "the engine factories" should "build collections the engine and the facade both run" in {
+  "the Dataset factories" should "build collections the engine and the facade both run" in {
     val engine = ScarletEngine(base)
     try
-      val ints = engine.ofInts(Array(3, 1, 2), 2)
+      val ints = Dataset.ofInts(Array(3, 1, 2), 2)
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
       ints.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
       engine.count(ints) shouldBe 3L
-      val strings = engine.ofStrings(Array("a", "b"), 2)
+      val strings = Dataset.ofStrings(Array("a", "b"), 2)
       engine.collect(strings).toSeq shouldBe Seq("a", "b")
-      val pairs = engine.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+      val pairs = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2)
       engine.count(pairs) shouldBe 2L
-      val wide = engine.ofColumns(Vector(WideInput.ints("n", Array(1, 2))), 1)
+      val wide = Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 2))), 1)
       engine.count(wide) shouldBe 2L
       engine.countMeasured(ints).result shouldBe 3L
     finally engine.close()

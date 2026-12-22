@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
 
 class TestLocalActions extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
@@ -54,7 +54,7 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
 
   it should "execute a simple fold operation" in {
     val source = toDataset(Seq(1, 2, 3, 4, 5))
-    val folded = source.fold(0)(_ + _)
+    val folded = source.collect().fold(0)(_ + _)
     val result = folded
     val expected = 15
 
@@ -63,7 +63,7 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
 
   it should "execute a simple aggregate operation" in {
     val source = toDataset(Seq(1, 2, 3, 4, 5))
-    val aggregated = source.aggregate(0)(_ + _, _ + _)
+    val aggregated = TestDatasetSupport.aggregate(source, 0)(_ + _, _ + _)
     val result = aggregated
     val expected = 15
 
@@ -72,7 +72,7 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
 
   it should "execute a complex aggregate operation for sum and count" in {
     val source = toDataset(Seq(1, 2, 3, 4, 5))
-    val aggregated = source.aggregate((0, 0))(
+    val aggregated = TestDatasetSupport.aggregate(source, (0, 0))(
       (x, y) => (x._1 + y, x._2 + 1),
       (x, y) => (x._1 + y._1, x._2 + y._2),
     )
@@ -88,7 +88,7 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
     @SuppressWarnings(Array("org.wartremover.warts.Var"))
     var sum = 0
 
-    val _ = source.foreach(sum += _)
+    val _ = source.collect().foreach(sum += _)
     val result = sum
     val expected = 15
 

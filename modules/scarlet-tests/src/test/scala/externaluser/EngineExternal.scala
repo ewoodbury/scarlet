@@ -137,7 +137,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     try
       an[CancellationException] should be thrownBy
         engine.collectColumns(rows, QueryOptions(cancellation = Some(token)))
-      engine.collectColumns(rows, QueryOptions()).map(_.length).sum shouldBe 3
+      engine.collectColumns(rows, QueryOptions()).map(_.rowCount).sum shouldBe 3
     finally engine.close()
   }
 
@@ -216,17 +216,17 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     executor.shutdownNow()
   }
 
-  test("engine-built collections run through the engine and through the static facade") {
+  test("Dataset-built collections run through the engine and through the static facade") {
     val engine = ScarletEngine(base)
     try
-      val ints = engine.ofInts(Array(3, 1, 2))
+      val ints = Dataset.ofInts(Array(3, 1, 2))
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
       ints.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
-      val pairs = engine.ofIntPairs(Array(1, 2), Array(10, 20))
+      val pairs = Dataset.ofIntPairs(Array(1, 2), Array(10, 20))
       engine.count(pairs) shouldBe 2L
-      val strings = engine.ofStrings(Array("a", "b"))
+      val strings = Dataset.ofStrings(Array("a", "b"))
       engine.collect(strings).toSeq shouldBe Seq("a", "b")
-      val wide = engine.fromColumns(Vector(Column.int32("n", Array(1, 2))))
+      val wide = Dataset.fromColumns(Vector(Column.int32("n", Array(1, 2))))
       engine.count(wide) shouldBe 2L
       engine.countMeasured(ints).result shouldBe 3L
     finally engine.close()

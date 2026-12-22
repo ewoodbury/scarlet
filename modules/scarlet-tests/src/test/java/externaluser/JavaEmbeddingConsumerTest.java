@@ -495,6 +495,19 @@ public final class JavaEmbeddingConsumerTest {
             checkEquals(Long.valueOf(55L), rows[0].values()[1], "ada total");
             checkEquals("grace", rows[1].values()[0], "second customer");
             checkEquals(Long.valueOf(20L), rows[1].values()[1], "grace total");
+            QueryResult bound = engine.sql(
+                    "select customer, amount from orders where amount >= ? "
+                            + "order by customer, amount",
+                    tables,
+                    java.util.Arrays.asList(20L),
+                    QueryOptions.builder().maxResultRows(10L).build());
+            check(!bound.isScalar(), "bound result is rows");
+            Row[] boundRows = bound.rows();
+            checkEquals(2, boundRows.length, "bound row count");
+            checkEquals("ada", boundRows[0].values()[0], "bound first customer");
+            checkEquals(Long.valueOf(40L), boundRows[0].values()[1], "bound first amount");
+            checkEquals("grace", boundRows[1].values()[0], "bound second customer");
+            checkEquals(Long.valueOf(20L), boundRows[1].values()[1], "bound second amount");
             String plan = engine.explain("select customer from orders", tables);
             check(!plan.isEmpty(), "explain returns the plan description");
         }

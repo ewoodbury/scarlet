@@ -15,7 +15,7 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
  * refusal, a user [[ClassCastException]], a closed or inaccessible file or channel, and
  * interrupts) are never retried, even when listed in `retryableExceptions`.
  */
-sealed trait RetryPolicy {
+private[scarlet] sealed trait RetryPolicy {
 
   /**
    * Determines if a failed operation should be retried based on attempt count and exception type
@@ -29,7 +29,7 @@ sealed trait RetryPolicy {
   def maxRetries: Int
 }
 
-object RetryPolicy {
+private[scarlet] object RetryPolicy {
 
   /**
    * Implements exponential backoff retry policy with configurable retryable exceptions.

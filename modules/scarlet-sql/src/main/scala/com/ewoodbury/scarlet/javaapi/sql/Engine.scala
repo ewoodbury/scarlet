@@ -24,9 +24,10 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
    * Row actions on a result use this engine.
    */
   def prepare(sql: String): PreparedQuery =
+    val bound = ScarletEngine.Access.engine(engine)
     new PreparedQuery(
-      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(engine.engine, sql),
-      Some(engine.engine),
+      com.ewoodbury.scarlet.sql.PreparedQuery.prepare(bound, sql),
+      Some(bound),
     )
 
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
@@ -48,6 +49,15 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
       options: QueryOptions,
   ): QueryResult =
     Sql.run(engine, sql, tables, options)
+
+  /** Like [[sql]], binding each `?` from `params` with per-query `options`. */
+  def sql(
+      sql: String,
+      tables: java.util.Map[String, Table],
+      params: java.util.List[?],
+      options: QueryOptions,
+  ): QueryResult =
+    Sql.run(engine, sql, tables, params, options)
 
   /** The stable description of what `sql` will run. Executes nothing. */
   def explain(sql: String, tables: java.util.Map[String, Table]): String =

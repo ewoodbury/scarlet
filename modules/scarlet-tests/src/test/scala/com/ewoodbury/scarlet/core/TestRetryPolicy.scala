@@ -204,4 +204,26 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
     delay should be > Duration.Zero
     delay should be <= largePolicy.maxDelay
   }
+
+  it should "not retry classified failures while a plain timeout still is" in {
+    val listed = RetryPolicy.ExponentialBackoff(
+      maxRetries = 3,
+      baseDelay = FiniteDuration(1L, MILLISECONDS),
+      maxDelay = FiniteDuration(1L, MILLISECONDS),
+      retryableExceptions = Set(classOf[IllegalArgumentException]),
+    )
+    listed.shouldRetry(
+      1,
+      new ScarletUserFailure("requirement failed: sql must not be empty"),
+    ) shouldBe false
+    listed.shouldRetry(1, new IllegalArgumentException("plain")) shouldBe true
+    listed.shouldRetry(1, new ScarletCancellationException("query cancelled")) shouldBe false
+    val open = RetryPolicy.ExponentialBackoff(
+      maxRetries = 3,
+      baseDelay = FiniteDuration(1L, MILLISECONDS),
+      maxDelay = FiniteDuration(1L, MILLISECONDS),
+    )
+    open.shouldRetry(1, new TimeoutException("test")) shouldBe true
+    open.shouldRetry(1, new ScarletUnsupportedFailure("Delete is not supported")) shouldBe false
+  }
 }
