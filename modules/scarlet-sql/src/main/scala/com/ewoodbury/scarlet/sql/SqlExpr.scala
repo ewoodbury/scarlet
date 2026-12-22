@@ -68,6 +68,7 @@ private object SqlExpr:
     (Vector("day"), ColumnExpr.Day.apply, "day"),
     (Vector("hour"), ColumnExpr.Hour.apply, "hour"),
     (Vector("second"), ColumnExpr.Second.apply, "second"),
+    (Vector("minute"), ColumnExpr.Minute.apply, "minute"),
     (Vector("dow", "dayofweek"), ColumnExpr.Dow.apply, "dow"),
     (Vector("doy", "dayofyear"), ColumnExpr.Doy.apply, "doy"),
     (Vector("quarter"), ColumnExpr.Quarter.apply, "quarter"),
@@ -86,7 +87,7 @@ private object SqlExpr:
         case (names, part, label) if names.exists(SqlString.named(name, _)) => (part, label)
       } match
       case Some((part, label)) => datePart(extract, frame, part, label)
-      case None => minuteOf(extract, frame)
+      case None => SqlConvert.unsupported(extract)
 
   private def datePart(
       extract: ExtractExpression,
@@ -98,22 +99,16 @@ private object SqlExpr:
     if inner == null then SqlConvert.unsupported(extract)
     val (placed, ordinal) = side(inner, frame)
     val kind = SqlConvert.kindAt(placed, ordinal)
-    if dateKind(kind, name == "hour" || name == "second") then placed.bind(part(ordinal))
+    if partKind(kind, name) then placed.bind(part(ordinal))
     else throw ScarletFailure.unsupported(s"$name of $kind is not supported")
 
-  private[sql] def minuteOf(
-      extract: ExtractExpression,
-      frame: SqlConvert.Frame,
-  ): (SqlConvert.Frame, Int) =
-    val name = extract.getName
-    if name == null || !name.equalsIgnoreCase("minute") then SqlConvert.unsupported(extract)
-    val inner = extract.getExpression
-    if inner == null then SqlConvert.unsupported(extract)
-    val (placed, ordinal) = side(inner, frame)
-    SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
-        placed.bind(ColumnExpr.Minute(ordinal))
-      case other => throw ScarletFailure.unsupported(s"minute of $other is not supported")
+  /** Minute keeps an int64 epoch and a time. The other parts use [[dateKind]]. */
+  private def partKind(kind: ColumnKind, name: String): Boolean =
+    if name == "minute" then
+      kind match
+        case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+        case _ => false
+    else dateKind(kind, name == "hour" || name == "second")
 
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
@@ -132,37 +127,27 @@ private object SqlExpr:
    * Scalar functions in match order. The first binder that claims the name wins. Length is last so
    * a more specific name is not classified as `length`.
    */
-  private val functions: Vector[Function => Option[SqlConvert.Frame => (SqlConvert.Frame, Int)]] =
+  private val functions: Vector[
+    (Function => Boolean, (Function, SqlConvert.Frame) => (SqlConvert.Frame, Int)),
+  ] =
     Vector(
-      function =>
-        if dateTrunc(function) then Some(frame => truncMinute(function, frame)) else None,
-      function =>
-        if exactHost(function) then Some(frame => replaceHost(function, frame)) else None,
-      function =>
-        if SqlSubstring.mentioned(function) then Some(frame => SqlSubstring.bind(function, frame))
-        else None,
-      function =>
-        if SqlCoalesce.mentioned(function) then Some(frame => SqlCoalesce.bind(function, frame))
-        else None,
-      function =>
-        if SqlString.mentioned(function) then Some(frame => SqlString.bind(function, frame))
-        else None,
-      function =>
-        if SqlTextCall.mentioned(function) then Some(frame => SqlTextCall.bind(function, frame))
-        else None,
-      function =>
-        if SqlPosition.mentioned(function) then Some(frame => SqlPosition.bind(function, frame))
-        else None,
-      function =>
-        if SqlConcatWs.mentioned(function) then Some(frame => SqlConcatWs.bind(function, frame))
-        else None,
-      function => if length(function) then Some(frame => lengthOf(function, frame)) else None,
+      (dateTrunc, truncMinute),
+      (exactHost, replaceHost),
+      (SqlSubstring.mentioned, SqlSubstring.bind),
+      (SqlCoalesce.mentioned, SqlCoalesce.bind),
+      (SqlString.mentioned, SqlString.bind),
+      (SqlTextCall.mentioned, SqlTextCall.bind),
+      (SqlPosition.mentioned, SqlPosition.bind),
+      (SqlConcatWs.mentioned, SqlConcatWs.bind),
+      (length, lengthOf),
     )
 
   private def binder(
       function: Function,
   ): Option[SqlConvert.Frame => (SqlConvert.Frame, Int)] =
-    functions.iterator.map(entry => entry(function)).collectFirst { case Some(bind) => bind }
+    functions.collectFirst {
+      case (claims, bind) if claims(function) => frame => bind(function, frame)
+    }
 
   private[sql] def dateTrunc(function: Function): Boolean =
     val name = function.getName
@@ -172,7 +157,7 @@ private object SqlExpr:
       function: Function,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique then SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
     val args = SqlConvert.arguments(function)
     if args.size != 2 then SqlConvert.unsupported(function)
     args.headOption match

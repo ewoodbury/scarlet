@@ -22,8 +22,8 @@ private[sql] object SqlPosition:
     name != null && (SqlString.named(name, "position") || search(name))
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique || !mentioned(function) then
-      SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
+    if !mentioned(function) then SqlConvert.unsupported(function)
     val name = function.getName
     if SqlString.named(name, "position") then bindPosition(function, frame)
     else bindSearch(function, frame)

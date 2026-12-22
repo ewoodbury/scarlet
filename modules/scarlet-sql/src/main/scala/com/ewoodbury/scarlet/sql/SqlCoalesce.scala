@@ -20,7 +20,7 @@ private[sql] object SqlCoalesce:
     name != null && (SqlString.named(name, "coalesce") || SqlString.named(name, "nullif"))
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique then SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
     val name = function.getName
     if SqlString.named(name, "coalesce") then coalesce(function, frame)
     else if SqlString.named(name, "nullif") then nullIf(function, frame)

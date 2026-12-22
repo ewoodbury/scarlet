@@ -310,42 +310,41 @@ private[sql] object SqlIn:
     case many => membership(many, kind)
 
   private def membership(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral =
-    def cast[A](expected: String)(read: PartialFunction[ColumnLiteral, A]): Vector[A] =
+    val phrase = kindPhrase(kind)
+    def cast[A](read: PartialFunction[ColumnLiteral, A]): Vector[A] =
       values.map(literal =>
         read.applyOrElse(
           literal,
-          (other: ColumnLiteral) => throw ScarletFailure.user(s"$other is not $expected"),
+          (other: ColumnLiteral) => throw ScarletFailure.user(s"$other is not $phrase"),
         ),
       )
     kind match
       case ColumnKind.Int32 =>
-        ColumnLiteral.Int32s(cast("an int") { case ColumnLiteral.Int32(value) => value })
+        ColumnLiteral.Int32s(cast { case ColumnLiteral.Int32(value) => value })
       case ColumnKind.Int64 =>
-        ColumnLiteral.Int64s(cast("a long") { case ColumnLiteral.Int64(value) => value })
+        ColumnLiteral.Int64s(cast { case ColumnLiteral.Int64(value) => value })
       case ColumnKind.Float64 =>
-        ColumnLiteral.Float64s(cast("a double") { case ColumnLiteral.Float64(value) => value })
+        ColumnLiteral.Float64s(cast { case ColumnLiteral.Float64(value) => value })
       case ColumnKind.Float32 =>
-        ColumnLiteral.Float32s(cast("a float32") { case ColumnLiteral.Float32(value) => value })
+        ColumnLiteral.Float32s(cast { case ColumnLiteral.Float32(value) => value })
       case ColumnKind.Bool =>
-        ColumnLiteral.Bools(cast("a bool") { case ColumnLiteral.Bool(value) => value })
+        ColumnLiteral.Bools(cast { case ColumnLiteral.Bool(value) => value })
       case ColumnKind.Utf8 =>
-        ColumnLiteral.Utf8s(cast("a string") { case ColumnLiteral.Utf8(value) => value })
+        ColumnLiteral.Utf8s(cast { case ColumnLiteral.Utf8(value) => value })
       case ColumnKind.Decimal(precision, scale) =>
         ColumnLiteral.Decimals(
           precision,
           scale,
-          cast("a decimal") { case ColumnLiteral.Decimal(_, _, value) => value },
+          cast { case ColumnLiteral.Decimal(_, _, value) => value },
         )
       case ColumnKind.Date =>
-        ColumnLiteral.Dates(cast("a date") { case ColumnLiteral.Date(value) => value })
+        ColumnLiteral.Dates(cast { case ColumnLiteral.Date(value) => value })
       case ColumnKind.Timestamp =>
-        ColumnLiteral.Timestamps(cast("a timestamp") { case ColumnLiteral.Timestamp(value) =>
-          value
-        })
+        ColumnLiteral.Timestamps(cast { case ColumnLiteral.Timestamp(value) => value })
       case ColumnKind.Time =>
-        ColumnLiteral.Times(cast("a time") { case ColumnLiteral.Time(value) => value })
+        ColumnLiteral.Times(cast { case ColumnLiteral.Time(value) => value })
       case ColumnKind.Binary =>
-        ColumnLiteral.Binaries(cast("a binary") { case ColumnLiteral.Binary(value) => value })
+        ColumnLiteral.Binaries(cast { case ColumnLiteral.Binary(value) => value })
       case ColumnKind.Uuid =>
-        val pairs = cast("a uuid") { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
+        val pairs = cast { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
         ColumnLiteral.Uuids(pairs.map(_._1), pairs.map(_._2))

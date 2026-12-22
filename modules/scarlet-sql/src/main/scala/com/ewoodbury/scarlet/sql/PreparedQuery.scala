@@ -113,23 +113,9 @@ final class PreparedQuery private (
     scoped {
       SqlParams.bind(slots, params) {
         options match
-          case None =>
-            val key = PreparedQuery.cacheKey(tables, params)
-            val cached =
-              if key.isDefined && QueryOptions.current == QueryOptions.default then
-                cache.get().flatMap { (stored, result) =>
-                  Option.when(stored.matches(key.get))(result)
-                }
-              else None
-            cached match
-              case Some(result) => result
-              case None =>
-                val result = SqlBind(SqlConvert.runParsed(parsed, tables))
-                if key.isDefined && QueryOptions.current == QueryOptions.default then
-                  cache.set(Some((key.get, result)))
-                result
+          case None => recall(tables, params)
           case Some(opts) =>
-            val result = QueryOptions.using(opts)(SqlBind(SqlConvert.runParsed(parsed, tables)))
+            val result = QueryOptions.using(opts)(converted(tables))
             result match
               case QueryResult.Rows(rows) =>
                 RetainedQueryOptions.attach(rows.plan, opts)
@@ -137,6 +123,29 @@ final class PreparedQuery private (
               case scalar => scalar
       }
     }
+
+  private def converted(tables: Map[String, Dataset[Row]]): QueryResult =
+    SqlBind(SqlConvert.runParsed(parsed, tables))
+
+  /**
+   * The cached result when the key is still the default configuration. The check runs again after
+   * conversion, so a call that changes the current options does not store.
+   */
+  private def recall(
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): QueryResult =
+    def reusable =
+      if QueryOptions.current == QueryOptions.default then PreparedQuery.cacheKey(tables, params)
+      else None
+    reusable.flatMap { found =>
+      cache.get().collect { case (stored, result) if stored.matches(found) => result }
+    } match
+      case Some(result) => result
+      case None =>
+        val result = converted(tables)
+        reusable.foreach(found => cache.set(Some((found, result))))
+        result
 
   private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
     scoped {

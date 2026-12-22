@@ -26,7 +26,7 @@ private[sql] object SqlString:
     )
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique then SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
     val name = function.getName
     if named(name, "upper") then unary(function, frame, ColumnExpr.Upper.apply, "upper")
     else if named(name, "lower") then unary(function, frame, ColumnExpr.Lower.apply, "lower")
