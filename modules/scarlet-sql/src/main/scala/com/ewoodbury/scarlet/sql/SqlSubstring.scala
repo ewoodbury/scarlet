@@ -28,8 +28,8 @@ private[sql] object SqlSubstring:
     if named == null then SqlConvert.arguments(function) else expressionsOf(named)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique || !mentioned(function) then
-      SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
+    if !mentioned(function) then SqlConvert.unsupported(function)
     val named = function.getNamedParameters
     if named == null then bindArgs(function, frame) else bindNamed(function, named, frame)
 

@@ -774,6 +774,10 @@ private object SqlConvert:
       }
       .getOrElse(throw ScarletFailure.user(s"table $name is not registered"))
 
+  /** A scalar call. `DISTINCT` and `UNIQUE` are refused with the function's own message. */
+  private[sql] def scalarFunction(function: Function): Unit =
+    if function.isDistinct || function.isUnique then unsupported(function)
+
   private[sql] def unsupported(node: AnyRef): Nothing =
     node match
       case _: JdbcParameter =>

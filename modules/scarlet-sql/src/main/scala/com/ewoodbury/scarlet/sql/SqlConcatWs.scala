@@ -19,8 +19,8 @@ private[sql] object SqlConcatWs:
     name != null && name.equalsIgnoreCase("concat_ws")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    if function.isDistinct || function.isUnique || !mentioned(function) then
-      SqlConvert.unsupported(function)
+    SqlConvert.scalarFunction(function)
+    if !mentioned(function) then SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
       case sep :: values if values.nonEmpty =>
         if SqlString.isNull(sep) then SqlString.nullText(frame)
