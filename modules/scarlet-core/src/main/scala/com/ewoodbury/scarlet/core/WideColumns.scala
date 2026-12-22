@@ -143,6 +143,115 @@ private[scarlet] object WideInput:
         }
         WideInput.nullableUuids(field.name, msbs, lssbs, present)
 
+  /**
+   * Builds `field`'s column straight from a batch's typed arrays and presence array, with no
+   * per-cell `Cell` allocation. Returns `None` when the ordinal is outside the batch, the kind
+   * differs, or any array length differs from the batch length, so the caller can fall back to the
+   * `ofCells` path. The `nullable*` builders copy the arrays, so the batch keeps ownership of its
+   * storage. Absent rows keep the batch's placeholder values, which downstream readers ignore;
+   * string and binary placeholders are replaced so the builders' non-null contract holds exactly
+   * as the cell path's empty placeholders did.
+   */
+  private[scarlet] def fromBatch(
+      field: ColumnField,
+      batch: ColumnarBatch,
+      ordinal: Int,
+  ): Option[WideInput] =
+    batch.fields.lift(ordinal) match
+      case Some(found) if found.kind == field.kind =>
+        val present = batch.presence(ordinal)
+        if present.length != batch.length then None
+        else
+          field.kind match
+            case ColumnKind.Int32 =>
+              val values = batch.ints(ordinal)
+              if values.length == batch.length then Some(nullableInts(field.name, values, present))
+              else None
+            case ColumnKind.Int64 =>
+              val values = batch.longs(ordinal)
+              if values.length == batch.length then
+                Some(nullableLongs(field.name, values, present))
+              else None
+            case ColumnKind.Float64 =>
+              val values = batch.doubles(ordinal)
+              if values.length == batch.length then
+                Some(nullableDoubles(field.name, values, present))
+              else None
+            case ColumnKind.Float32 =>
+              val values = batch.floats(ordinal)
+              if values.length == batch.length then
+                Some(nullableFloats(field.name, values, present))
+              else None
+            case ColumnKind.Bool =>
+              val values = batch.bools(ordinal)
+              if values.length == batch.length then
+                Some(nullableBools(field.name, values, present))
+              else None
+            case ColumnKind.Utf8 =>
+              val values = batch.strings(ordinal)
+              if values.length == batch.length then
+                val cleaned = values.zipWithIndex.map { (value, row) =>
+                  if present(row) then value else ""
+                }
+                Some(nullableStrings(field.name, cleaned, present))
+              else None
+            case ColumnKind.Decimal(precision, scale) =>
+              val values = batch.longs(ordinal)
+              if values.length == batch.length then
+                Some(nullableDecimals(field.name, precision, scale, values, present))
+              else None
+            case ColumnKind.Date =>
+              val values = batch.dates(ordinal)
+              if values.length == batch.length then
+                Some(nullableDates(field.name, values, present))
+              else None
+            case ColumnKind.Timestamp =>
+              val values = batch.timestamps(ordinal)
+              if values.length == batch.length then
+                Some(nullableTimestamps(field.name, values, present))
+              else None
+            case ColumnKind.Time =>
+              val values = batch.times(ordinal)
+              if values.length == batch.length then
+                Some(nullableTimes(field.name, values, present))
+              else None
+            case ColumnKind.Binary =>
+              val values = batch.binaries(ordinal)
+              if values.length == batch.length then
+                val cleaned = values.zipWithIndex.map { (value, row) =>
+                  if present(row) then value else BinaryBytes.empty
+                }
+                Some(nullableBinaries(field.name, cleaned, present))
+              else None
+            case ColumnKind.Uuid =>
+              val msbs = batch.uuidMsbs(ordinal)
+              val lssbs = batch.uuidLsbs(ordinal)
+              if msbs.length == batch.length && lssbs.length == batch.length then
+                Some(nullableUuids(field.name, msbs, lssbs, present))
+              else None
+      case _ => None
+
+  /** An all-null column of `field`'s kind with `length` rows. */
+  private[scarlet] def allNull(field: ColumnField, length: Int): WideInput =
+    val present = Array.fill(length)(false)
+    field.kind match
+      case ColumnKind.Int32 => nullableInts(field.name, Array.ofDim[Int](length), present)
+      case ColumnKind.Int64 => nullableLongs(field.name, Array.ofDim[Long](length), present)
+      case ColumnKind.Float64 => nullableDoubles(field.name, Array.ofDim[Double](length), present)
+      case ColumnKind.Float32 => nullableFloats(field.name, Array.ofDim[Float](length), present)
+      case ColumnKind.Bool => nullableBools(field.name, Array.ofDim[Boolean](length), present)
+      case ColumnKind.Utf8 => nullableStrings(field.name, Array.fill(length)(""), present)
+      case ColumnKind.Decimal(precision, scale) =>
+        nullableDecimals(field.name, precision, scale, Array.ofDim[Long](length), present)
+      case ColumnKind.Date => nullableDates(field.name, Array.ofDim[Int](length), present)
+      case ColumnKind.Timestamp =>
+        nullableTimestamps(field.name, Array.ofDim[Long](length), present)
+      case ColumnKind.Time => nullableTimes(field.name, Array.ofDim[Long](length), present)
+      case ColumnKind.Binary =>
+        nullableBinaries(field.name, Array.fill(length)(BinaryBytes.empty), present)
+      case ColumnKind.Uuid =>
+        nullableUuids(field.name, Array.ofDim[Long](length), Array.ofDim[Long](length), present)
+
   private def intCell(cell: Cell): Option[Int] = cell match
     case Cell.Int32(value) => Some(value)
     case _ => None
