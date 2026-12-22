@@ -117,20 +117,7 @@ final class ColumnView private[javaapi] (batch: ColumnarBatch, ordinal: Int):
    * The column kind as text: `Int32`, `Int64`, `Float64`, `Float32`, `Bool`, `Utf8`, `Date`,
    * `Timestamp`, `Time`, `Binary`, `Uuid`, or `Decimal(p, s)`.
    */
-  def kind(): String =
-    field.kind match
-      case ColumnKind.Int32 => "Int32"
-      case ColumnKind.Int64 => "Int64"
-      case ColumnKind.Float64 => "Float64"
-      case ColumnKind.Float32 => "Float32"
-      case ColumnKind.Bool => "Bool"
-      case ColumnKind.Utf8 => "Utf8"
-      case ColumnKind.Date => "Date"
-      case ColumnKind.Timestamp => "Timestamp"
-      case ColumnKind.Time => "Time"
-      case ColumnKind.Binary => "Binary"
-      case ColumnKind.Uuid => "Uuid"
-      case ColumnKind.Decimal(precision, scale) => s"Decimal($precision, $scale)"
+  def kind(): String = field.kind.label
 
   /**
    * The presence bitmap: `true` means the cell is present, `false` means null and the value at

@@ -154,66 +154,33 @@ private[io] object JdbcReaders:
 
   def forColumn(column: JdbcColumn): (ColumnBuilder, ResultSet => Unit) =
     val field = column.field
+    val ordinal = column.ordinal
     field.kind match
-      case ColumnKind.Int32 =>
-        val builder = new Int32Builder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getInt)(builder.add, builder.addAbsent()))
-      case ColumnKind.Int64 =>
-        val builder = new Int64Builder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getLong)(builder.add, builder.addAbsent()))
-      case ColumnKind.Float64 =>
-        val builder = new Float64Builder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getDouble)(builder.add, builder.addAbsent()))
-      case ColumnKind.Float32 =>
-        val builder = new Float32Builder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getFloat)(builder.add, builder.addAbsent()))
-      case ColumnKind.Bool =>
-        val builder = new BoolBuilder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getBoolean)(builder.add, builder.addAbsent()))
-      case ColumnKind.Utf8 =>
-        val builder = new Utf8Builder(field)
-        (builder, rs => read(rs, column.ordinal)(rs.getString)(builder.add, builder.addAbsent()))
+      case ColumnKind.Int32 => cells(new Int32Builder(field), ordinal, _.getInt, identity)
+      case ColumnKind.Int64 => cells(new Int64Builder(field), ordinal, _.getLong, identity)
+      case ColumnKind.Float64 => cells(new Float64Builder(field), ordinal, _.getDouble, identity)
+      case ColumnKind.Float32 => cells(new Float32Builder(field), ordinal, _.getFloat, identity)
+      case ColumnKind.Bool => cells(new BoolBuilder(field), ordinal, _.getBoolean, identity)
+      case ColumnKind.Utf8 => cells(new Utf8Builder(field), ordinal, _.getString, identity)
       case ColumnKind.Decimal(precision, scale) =>
         val builder = new DecimalBuilder(field, precision, scale)
-        (
+        cells(
           builder,
-          rs =>
-            read(rs, column.ordinal)(rs.getBigDecimal)(
-              value => builder.add(decimalUnscaled(value, field, precision, scale)),
-              builder.addAbsent(),
-            ),
+          ordinal,
+          _.getBigDecimal,
+          value => decimalUnscaled(value, field, precision, scale),
         )
       case ColumnKind.Date =>
         val builder = new DateBuilder(field)
-        (
-          builder,
-          rs =>
-            tryObject(rs, column.ordinal, classOf[LocalDate]) match
-              case Some(Some(value)) => builder.add(checkedDay(value.toEpochDay, column))
-              case Some(None) => builder.addAbsent()
-              case None =>
-                val value = rs.getDate(column.ordinal)
-                if rs.wasNull then builder.addAbsent()
-                else
-                  Option(value) match
-                    case Some(date) => builder.add(dateDays(date, column))
-                    case None => builder.addAbsent(),
+        objectThen(builder, column, classOf[LocalDate], _.getDate)(
+          value => checkedDay(value.toEpochDay, column),
+          date => dateDays(date, column),
         )
       case ColumnKind.Time =>
         val builder = new TimeBuilder(field)
-        (
-          builder,
-          rs =>
-            tryObject(rs, column.ordinal, classOf[LocalTime]) match
-              case Some(Some(value)) => builder.add(value.toNanoOfDay / 1000L)
-              case Some(None) => builder.addAbsent()
-              case None =>
-                val value = rs.getTime(column.ordinal)
-                if rs.wasNull then builder.addAbsent()
-                else
-                  Option(value) match
-                    case Some(time) => builder.add(time.toLocalTime.toNanoOfDay / 1000L)
-                    case None => builder.addAbsent(),
+        objectThen(builder, column, classOf[LocalTime], _.getTime)(
+          value => value.toNanoOfDay / 1000L,
+          time => time.toLocalTime.toNanoOfDay / 1000L,
         )
       case ColumnKind.Timestamp =>
         val builder = new TimestampBuilder(field)
@@ -229,12 +196,9 @@ private[io] object JdbcReaders:
                     case Some(Some(value)) => builder.add(micros(value, column))
                     case Some(None) => builder.addAbsent()
                     case None =>
-                      val value = rs.getTimestamp(column.ordinal)
-                      if rs.wasNull then builder.addAbsent()
-                      else
-                        Option(value) match
-                          case Some(timestamp) => builder.add(micros(timestamp.toInstant, column))
-                          case None => builder.addAbsent(),
+                      timestampOrAbsent(rs, column, builder)(timestamp =>
+                        micros(timestamp.toInstant, column),
+                      ),
           )
         else
           (
@@ -244,24 +208,13 @@ private[io] object JdbcReaders:
                 case Some(Some(value)) => builder.add(localDateTimeMicros(value, column))
                 case Some(None) => builder.addAbsent()
                 case None =>
-                  val value = rs.getTimestamp(column.ordinal)
-                  if rs.wasNull then builder.addAbsent()
-                  else
-                    Option(value) match
-                      case Some(timestamp) =>
-                        builder.add(localDateTimeMicros(timestamp.toLocalDateTime, column))
-                      case None => builder.addAbsent(),
+                  timestampOrAbsent(rs, column, builder)(timestamp =>
+                    localDateTimeMicros(timestamp.toLocalDateTime, column),
+                  ),
           )
       case ColumnKind.Binary =>
         val builder = new BinaryBuilder(field)
-        (
-          builder,
-          rs =>
-            read(rs, column.ordinal)(rs.getBytes)(
-              value => builder.add(BinaryBytes(value)),
-              builder.addAbsent(),
-            ),
-        )
+        cells(builder, ordinal, _.getBytes, BinaryBytes(_))
       case ColumnKind.Uuid =>
         val builder = new UuidBuilder(field)
         (
@@ -272,6 +225,49 @@ private[io] object JdbcReaders:
               builder.addAbsent(),
             ),
         )
+
+  private def cells[A, V](
+      builder: ValueBuilder[V],
+      ordinal: Int,
+      get: ResultSet => Int => A,
+      store: A => V,
+  ): (ColumnBuilder, ResultSet => Unit) =
+    (
+      builder,
+      rs => read(rs, ordinal)(get(rs))(value => builder.add(store(value)), builder.addAbsent()),
+    )
+
+  /** JDBC 4.2 object view, or the classic getter when the driver refuses that view. */
+  private def objectThen[A, J, V](
+      builder: ValueBuilder[V],
+      column: JdbcColumn,
+      cls: Class[A],
+      get: ResultSet => Int => J,
+  )(fromObject: A => V, fromJdbc: J => V): (ColumnBuilder, ResultSet => Unit) =
+    (
+      builder,
+      rs =>
+        tryObject(rs, column.ordinal, cls) match
+          case Some(Some(value)) => builder.add(fromObject(value))
+          case Some(None) => builder.addAbsent()
+          case None =>
+            read(rs, column.ordinal)(get(rs))(
+              value => builder.add(fromJdbc(value)),
+              builder.addAbsent(),
+            ),
+    )
+
+  private def timestampOrAbsent(
+      rs: ResultSet,
+      column: JdbcColumn,
+      builder: TimestampBuilder,
+  )(fromTimestamp: java.sql.Timestamp => Long): Unit =
+    val value = rs.getTimestamp(column.ordinal)
+    if rs.wasNull then builder.addAbsent()
+    else
+      Option(value) match
+        case Some(timestamp) => builder.add(fromTimestamp(timestamp))
+        case None => builder.addAbsent()
 
   private def read[A](
       rs: ResultSet,

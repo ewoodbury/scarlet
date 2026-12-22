@@ -159,28 +159,10 @@ object ParquetReader:
       val fileKind = leaf.kind
       if fileKind != field.kind then
         throw new IllegalArgumentException(
-          s"column '${field.name}' is ${describe(fileKind)} in the file, the schema expects " +
-            s"${describe(field.kind)}",
+          s"column '${field.name}' is ${fileKind.label} in the file, the schema expects " +
+            s"${field.kind.label}",
         )
     }
-
-  /**
-   * Kinds name themselves the way the writer's refusals do, so a mismatch reads the same either
-   * way around: a decimal's precision and scale sit behind a comma and a space.
-   */
-  private def describe(kind: ColumnKind): String = kind match
-    case ColumnKind.Decimal(precision, scale) => s"Decimal($precision, $scale)"
-    case ColumnKind.Int32 => "Int32"
-    case ColumnKind.Int64 => "Int64"
-    case ColumnKind.Float64 => "Float64"
-    case ColumnKind.Bool => "Bool"
-    case ColumnKind.Utf8 => "Utf8"
-    case ColumnKind.Float32 => "Float32"
-    case ColumnKind.Date => "Date"
-    case ColumnKind.Timestamp => "Timestamp"
-    case ColumnKind.Time => "Time"
-    case ColumnKind.Binary => "Binary"
-    case ColumnKind.Uuid => "Uuid"
 
   /** The leaf indices to read, in projection order; names must exist and not repeat. */
   private def projected(
