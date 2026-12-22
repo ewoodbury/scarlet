@@ -642,6 +642,7 @@ object DuckDbProfile:
       s"duck=${clip(right.take(2).toString)}"
 
   /** `Try` skips fatal errors. One query running out of heap must not end the profile. */
+  @scala.annotation.nowarn("id=E235") // Scala 3.10 rejects a bare catch of Throwable.
   private def attempt[A](body: => A): Try[A] =
     try scala.util.Success(body)
     catch case error: Throwable => scala.util.Failure[A](error)
