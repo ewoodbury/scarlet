@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.Path
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -291,22 +291,14 @@ class TestStringHashCountSpill extends AnyFlatSpec with Matchers with SpillSuite
     }
 
   private def withConf[A](enabled: Boolean, budget: Long)(body: Path => A): A =
-    val dir = Files.createTempDirectory("scarlet-string-count-spill")
-    StringHashCountSpill.resetForTest()
-    EngineConfig.set(
-      originalConf.copy(
-        spillEnabled = enabled,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        spillMaxFiles = SpillStore.DefaultMaxFiles,
-        spillMaxBytes = SpillStore.DefaultMaxBytes,
-      ),
-    )
-    try body(dir)
-    finally
-      EngineConfig.set(originalConf)
-      StringHashCountSpill.resetForTest()
-      SpillStore.listForTest(dir).foreach { path =>
-        val _ = Files.deleteIfExists(path)
-      }
-      val _ = Files.deleteIfExists(dir)
+    withSpillConf(
+      "scarlet-string-count-spill",
+      () => StringHashCountSpill.resetForTest(),
+      enabled,
+      budget,
+      conf =>
+        conf.copy(
+          spillMaxFiles = SpillStore.DefaultMaxFiles,
+          spillMaxBytes = SpillStore.DefaultMaxBytes,
+        ),
+    )(body)

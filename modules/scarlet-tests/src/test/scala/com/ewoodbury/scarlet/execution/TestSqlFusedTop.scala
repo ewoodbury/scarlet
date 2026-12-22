@@ -21,10 +21,7 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
   private val present = Array.tabulate(rows)(row => row % 97 != 0)
   private val filter = "k - k / 3 * 3 <> 0 and v >= 0"
 
-  private def table(columns: WideInput*): Map[String, Dataset[Row]] =
-    Map("t" -> Dataset.ofColumns(columns.toVector, 3))
-
-  private val dense = table(
+  private val dense = table(3)(
     WideInput.ints("k", keys),
     WideInput.ints("v", values),
     WideInput.ints("w", values.map(_ * 2)),
@@ -54,7 +51,7 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a null, a third column, or another order" should "keep the staged top-N" in {
-    val nulls = table(WideInput.ints("k", keys), WideInput.nullableInts("v", values, present))
+    val nulls = table(3)(WideInput.ints("k", keys), WideInput.nullableInts("v", values, present))
     fused("select k, v from t where k > 0 order by v desc, k limit 50", nulls) shouldBe true
     run("select k, v from t where k > 0 order by v desc, k limit 50", nulls).size shouldBe 50
     fused(s"select k, v, w from t where $filter order by v desc, k limit 20", dense) shouldBe false

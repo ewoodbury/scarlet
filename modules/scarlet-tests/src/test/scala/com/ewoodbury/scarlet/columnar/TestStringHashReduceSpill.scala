@@ -293,25 +293,17 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuit
     }
 
   private def withConf(budget: Long)(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-string-reduce-spill")
-    StringHashReduceSpill.resetForTest()
-    EngineConfig.set(
-      originalConf.copy(
-        spillEnabled = true,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        spillMaxFiles = SpillStore.DefaultMaxFiles,
-        spillMaxBytes = SpillStore.DefaultMaxBytes,
-      ),
-    )
-    try body(dir)
-    finally
-      EngineConfig.set(originalConf)
-      StringHashReduceSpill.resetForTest()
-      SpillStore.listForTest(dir).foreach { path =>
-        val _ = Files.deleteIfExists(path)
-      }
-      val _ = Files.deleteIfExists(dir)
+    withSpillConf(
+      "scarlet-string-reduce-spill",
+      () => StringHashReduceSpill.resetForTest(),
+      enabled = true,
+      budget,
+      conf =>
+        conf.copy(
+          spillMaxFiles = SpillStore.DefaultMaxFiles,
+          spillMaxBytes = SpillStore.DefaultMaxBytes,
+        ),
+    )(body)
 
   private def dictionaryBytes(batch: ColumnBatch): Long =
     utf8(batch).dictionary.iterator.map(entry => utf8Length(entry)).sum

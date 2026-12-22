@@ -190,25 +190,17 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
     pairs.toMap
 
   private def withConf(budget: Long)(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-sum-spill")
-    SumSpill.resetForTest()
-    EngineConfig.set(
-      originalConf.copy(
-        spillEnabled = true,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        spillMaxFiles = SpillStore.DefaultMaxFiles,
-        spillMaxBytes = SpillStore.DefaultMaxBytes,
-      ),
-    )
-    try body(dir)
-    finally
-      EngineConfig.set(originalConf)
-      SumSpill.resetForTest()
-      SpillStore.listForTest(dir).foreach { path =>
-        val _ = Files.deleteIfExists(path)
-      }
-      val _ = Files.deleteIfExists(dir)
+    withSpillConf(
+      "scarlet-sum-spill",
+      () => SumSpill.resetForTest(),
+      enabled = true,
+      budget,
+      conf =>
+        conf.copy(
+          spillMaxFiles = SpillStore.DefaultMaxFiles,
+          spillMaxBytes = SpillStore.DefaultMaxBytes,
+        ),
+    )(body)
 
   "spill disabled" should "ignore a tiny budget and write no files" in {
     val batches = twoPasses

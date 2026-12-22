@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
+import com.ewoodbury.scarlet.execution.BatchColumns.batch
 
 /**
  * Dictionary-code grouping, distinct, and string hash join. Two batches may use different codes
@@ -281,10 +282,6 @@ final class TestDictEncodedStringExec extends AnyFlatSpec with Matchers:
 
   private def ints(values: Array[Int]): Int32Column =
     Int32Column.of(values, Validity.allValid(values.length), values.length)
-
-  private def batch(columns: Vector[Column]): ColumnBatch =
-    val width = columns.lift(0).map(_.length).getOrElse(0)
-    new ColumnBatch(columns.map(_.logicalType), columns, width)
 
   private def pairs(
       dictionary: Array[String],
