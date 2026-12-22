@@ -10,9 +10,10 @@ import com.ewoodbury.scarlet.core.*
  *
  * Date and timestamp parts use the same calendar readers as an int32 day and an int64 epoch. A
  * timestamp is microseconds. Hour, minute, and second of a time are the clock. Year of a time,
- * decade, minute of an int32, and date_trunc of a timestamp stay refused. A decimal average and a
- * `sum / literal` or `(literal * sum) / sum` are floats. An integer average sums each value as a
- * float. `sum` of those same integers still wraps, including a sum that follows the average.
+ * decade and minute of an int32 stay refused, and date_trunc of a timestamp floors to its minute.
+ * A decimal average and a `sum / literal` or `(literal * sum) / sum` are floats. An integer
+ * average sums each value as a float. `sum` of those same integers still wraps, including a sum
+ * that follows the average.
  */
 class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -82,8 +83,28 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
     refused("select extract(decade from d) from days", "EXTRACT", days)
   }
 
-  "date_trunc of a timestamp" should "stay on int64 epochs" in {
-    refused("select date_trunc('minute', ts) from stamps", "minute of Timestamp", stamps)
+  "date_trunc of a timestamp" should "floor to the minute and keep nulls" in {
+    val sql = "select k, date_trunc('minute', ts) as m from stamps order by k"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Timestamp(micros("1995-09-15 13:45:00"))),
+      Vector(Cell.Int32(2), Cell.Null),
+      Vector(Cell.Int32(3), Cell.Timestamp(micros("1969-12-31 23:59:00"))),
+      Vector(Cell.Int32(4), Cell.Timestamp(micros("1970-01-01 00:00:00"))),
+      Vector(Cell.Int32(5), Cell.Timestamp(micros("1995-09-15 23:59:00"))),
+    )
+    val (columnar, shape) = samePaths(sql, stamps)
+    columnar shouldBe expected
+    shape should include("WideCompute")
+    val groupedSql =
+      """select date_trunc('minute', ts) as m, count(*) as c
+        |from stamps group by date_trunc('minute', ts) order by m""".stripMargin
+    val (grouped, _) = samePaths(groupedSql, stamps)
+    grouped shouldBe List(
+      Vector(Cell.Timestamp(micros("1969-12-31 23:59:00")), Cell.Int64(1L)),
+      Vector(Cell.Timestamp(micros("1970-01-01 00:00:00")), Cell.Int64(1L)),
+      Vector(Cell.Timestamp(micros("1995-09-15 13:45:00")), Cell.Int64(1L)),
+      Vector(Cell.Timestamp(micros("1995-09-15 23:59:00")), Cell.Int64(1L)),
+    )
   }
 
   "extract minute of an int32" should "stay refused" in {
