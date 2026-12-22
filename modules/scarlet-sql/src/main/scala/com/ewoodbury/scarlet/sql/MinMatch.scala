@@ -206,7 +206,13 @@ private object MinMatch:
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val outerKeys = pairs.map(_._1)
     val innerKeys = pairs.map(_._2)
-    val mins = projected(filtered, innerKeys, measureOrdinal, aggregate, coefficient)
+    val mins = projected(
+      restricted(frame, filtered, pairs),
+      innerKeys,
+      measureOrdinal,
+      aggregate,
+      coefficient,
+    )
     val width = SqlConvert.schema(frame).size
     val first = outerKeys.lift(0).getOrElse(refuse())
     val joinedRows = frame.rows.joinColumns(mins, first, 0)
@@ -220,6 +226,30 @@ private object MinMatch:
     frame.copy(
       rows = compared.filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
     )
+
+  /**
+   * Restricts the inner scan to the distinct first outer key before grouping, when both keys are
+   * int or long so `joinColumns` applies. The outer frame already carries every earlier conjunct,
+   * so its keys are a superset of the keys any later conjunct keeps; aggregates for dropped keys
+   * are simply unused. A null inner key never joins back, so dropping it here changes nothing.
+   * Other key kinds keep the unrestricted aggregate.
+   */
+  private def restricted(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      pairs: Vector[(Int, Int)],
+  ): SqlConvert.Frame =
+    pairs.lift(0) match
+      case Some((outerKey, innerKey))
+          if intLong(SqlConvert.kindAt(frame, outerKey)) &&
+            intLong(SqlConvert.kindAt(filtered, innerKey)) =>
+        val keyRows = frame.rows.projectColumns(Vector((outerKey, "k"))).distinct()
+        filtered.copy(rows = filtered.rows.joinColumns(keyRows, innerKey, 0))
+      case _ => filtered
+
+  private def intLong(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case _ => false
 
   /** The join drops the first key. A second key is the first column that remains. */
   private def secondKey(
