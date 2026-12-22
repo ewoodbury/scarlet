@@ -2,13 +2,7 @@ package com.ewoodbury.scarlet.parquet
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{
-  ColumnField,
-  QueryOptions,
-  TablePredicate,
-  WideColumn,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * The chunked Parquet read: an iterator of column batches, one per row group, in file order. Each
@@ -79,7 +73,23 @@ private[parquet] final class ParquetBatches private[parquet] (
     case None => true
     case Some(pushed) =>
       if QueryOptions.current.maxInputRows.isDefined then true
-      else ParquetReader.PredicatePrune.mayMatch(pushed, schema, reader.statisticsOf(group))
+      else
+        ParquetReader.PredicatePrune.mayMatch(pushed, schema, reader.statisticsOf(group)) &&
+        dictionaryMayMatch(group, pushed)
+
+  /**
+   * A group is skipped when a dictionary-encoded UTF-8 column's dictionary has no entry matching
+   * the predicate. Only chunks whose data pages are all dictionary-encoded are consulted, and a
+   * leaf on any other column or chunk stays undecided, so the group is kept.
+   */
+  private def dictionaryMayMatch(group: Int, pushed: TablePredicate): Boolean =
+    val dictionaries = predicateNames(pushed).distinct.flatMap { name =>
+      val index = schema.indexWhere(_.name == name)
+      if index >= 0 && schemaArray(index).kind == ColumnKind.Utf8 then
+        reader.dictionaryOf(group, index).map(found => name -> found)
+      else None
+    }.toMap
+    dictionaries.isEmpty || ParquetPredicateEval.dictionaryMayMatch(pushed, dictionaries)
 
   private def plainBatch(group: Int): Option[Vector[WideInput]] =
     val buffers =
@@ -92,26 +102,36 @@ private[parquet] final class ParquetBatches private[parquet] (
       case None => plainBatch(group)
       case Some(leaves) =>
         val predicateBuffers =
-          leaves.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
+          leaves.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index), true))
         decode(group, leaves, predicateBuffers)
         val rows = predicateBuffers.headOption.map(_.rows).getOrElse(0)
-        val columns: Map[String, WideColumn] =
-          leaves
-            .zip(predicateBuffers)
-            .map { (leaf, buffer) =>
-              schemaArray(leaf).name -> buffer.input.toColumn
-            }
-            .toMap
         val survivors = new Array[Int](rows)
         var count = 0
         var row = 0
-        while row < rows do
-          ParquetPredicateEval.eval(pushed, columns, row) match
-            case Some(false) => ()
-            case _ =>
-              survivors(count) = row
-              count += 1
-          row += 1
+        codedColumns(leaves, predicateBuffers).flatMap(coded =>
+          ParquetPredicateEval.coded(pushed, coded),
+        ) match
+          case Some(fast) =>
+            while row < rows do
+              if fast.eval(row) != ParquetPredicateEval.False then
+                survivors(count) = row
+                count += 1
+              row += 1
+          case None =>
+            val columns: Map[String, WideColumn] =
+              leaves
+                .zip(predicateBuffers)
+                .map { (leaf, buffer) =>
+                  schemaArray(leaf).name -> buffer.input.toColumn
+                }
+                .toMap
+            while row < rows do
+              ParquetPredicateEval.eval(pushed, columns, row) match
+                case Some(false) => ()
+                case _ =>
+                  survivors(count) = row
+                  count += 1
+              row += 1
         if count == 0 then None
         else
           val decoded = leaves.zip(predicateBuffers).toMap
@@ -121,6 +141,18 @@ private[parquet] final class ParquetBatches private[parquet] (
           if missing.nonEmpty then decode(group, missing, missingBuffers)
           val byLeaf = decoded ++ missing.zip(missingBuffers)
           Some(indices.map(index => byLeaf(index).select(survivors, count)))
+
+  /** The dictionary view of every predicate column, or `None` when any column is not coded. */
+  private def codedColumns(
+      leaves: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+  ): Option[Map[String, CodedUtf8]] =
+    val collected = leaves.zip(buffers).map { (leaf, buffer) =>
+      buffer match
+        case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schemaArray(leaf).name -> coded)
+        case _ => None
+    }
+    if collected.forall(_.isDefined) then Some(collected.flatten.toMap) else None
 
   private def decode(
       group: Int,

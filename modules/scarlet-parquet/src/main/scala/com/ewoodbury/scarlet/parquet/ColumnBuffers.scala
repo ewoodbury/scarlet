@@ -31,9 +31,17 @@ private[parquet] abstract class ValueBuffer[A: ClassTag](
   final def addAbsent(): Unit =
     values += absent
     present += false
+    onAbsent()
   def add(value: A): Unit =
     values += value
     present += true
+
+  /** Hook for a buffer that keeps a second, compact view of each row beside the value array. */
+  protected def onAbsent(): Unit = ()
+
+  /** A copy of the presence flags, for a buffer that evaluates predicates on its compact view. */
+  protected final def presentSnapshot: Array[Boolean] = present.toArray
+
   final def input: WideInput = build(values.toArray, present.toArray)
 
   final def select(rows: Array[Int], count: Int): WideInput =
@@ -91,9 +99,63 @@ private[parquet] final class BoolBuffer(name: String) extends ValueBuffer[Boolea
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
     WideInput.nullableBools(name, values, present)
 
-private[parquet] final class Utf8Buffer(name: String) extends ValueBuffer[String](name, ""):
+/**
+ * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
+ * dictionary-encoded, so a predicate can test codes and every row shares its dictionary's String
+ * instance. A PLAIN page or a second dictionary falls back to the shared String references, which
+ * still allocate nothing per row; a dictionary page decoded once is never decoded again per row.
+ */
+private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = false)
+    extends ValueBuffer[String](name, ""):
+  private val dictionaryStore = Array[Array[String]](Array.empty[String])
+  private val hasDictionary = Array(false)
+  private val codedStore = Array(trackCodes)
+  private val codeStore = Array(new Array[Int](16))
+  private val codeCount = Array(0)
+
+  override def add(value: String): Unit =
+    codedStore(0) = false
+    super.add(value)
+
+  /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
+  def addFromDictionary(dictionary: Array[String], index: Int): Unit =
+    if codedStore(0) then
+      if !hasDictionary(0) then
+        dictionaryStore(0) = dictionary
+        hasDictionary(0) = true
+      else if dictionaryStore(0) ne dictionary then codedStore(0) = false
+    if codedStore(0) then appendCode(index)
+    super.add(dictionary(index))
+
+  override protected def onAbsent(): Unit =
+    if codedStore(0) then appendCode(0)
+
+  /** The codes and dictionary of every row when the whole chunk stayed dictionary-encoded. */
+  def codedColumn: Option[CodedUtf8] =
+    if codedStore(0) && hasDictionary(0) then
+      val codes = java.util.Arrays.copyOf(codeStore(0), rows)
+      Some(CodedUtf8(dictionaryStore(0), codes, presentSnapshot))
+    else None
+
+  private def appendCode(index: Int): Unit =
+    val count = codeCount(0)
+    val current = codeStore(0)
+    if count == current.length then
+      val grown = java.util.Arrays.copyOf(current, current.length * 2)
+      grown(count) = index
+      codeStore(0) = grown
+    else current(count) = index
+    codeCount(0) = count + 1
+
   protected def build(values: Array[String], present: Array[Boolean]): WideInput =
     WideInput.nullableStrings(name, values, present)
+
+/** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
+private[parquet] final case class CodedUtf8(
+    dictionary: Array[String],
+    codes: Array[Int],
+    present: Array[Boolean],
+)
 
 private[parquet] final class BinaryBuffer(name: String)
     extends ValueBuffer[BinaryBytes](name, BinaryBytes.empty):
@@ -147,13 +209,17 @@ private[parquet] object ColumnBuffer:
    * the TIMESTAMP unit (MILLIS scales by an exact x1000), since `validate` has already matched
    * every other part of the two.
    */
-  def of(field: ColumnField, leaf: LeafSchema): ColumnBuffer = field.kind match
+  def of(
+      field: ColumnField,
+      leaf: LeafSchema,
+      trackCodes: Boolean = false,
+  ): ColumnBuffer = field.kind match
     case ColumnKind.Int32 => Int32Buffer(field.name)
     case ColumnKind.Int64 => Int64Buffer(field.name)
     case ColumnKind.Float64 => Float64Buffer(field.name)
     case ColumnKind.Float32 => Float32Buffer(field.name)
     case ColumnKind.Bool => BoolBuffer(field.name)
-    case ColumnKind.Utf8 => Utf8Buffer(field.name)
+    case ColumnKind.Utf8 => Utf8Buffer(field.name, trackCodes)
     case ColumnKind.Decimal(precision, scale) => DecimalBuffer(field.name, precision, scale)
     case ColumnKind.Date => DateBuffer(field.name)
     case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis)

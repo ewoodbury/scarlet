@@ -125,7 +125,7 @@ private[scarlet] object WideBatch:
     case bool: WideBool =>
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
-      DictUtf8Column.fromNullable(stringCells(utf8))
+      DictCode.encode(utf8.values, utf8.present, utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
     case timestamp: WideTimestamp =>
@@ -164,11 +164,6 @@ private[scarlet] object WideBatch:
 
   private def bits(column: WideColumn): Validity =
     Validity.pack(column.length, row => column.isPresent(row))
-
-  private def stringCells(column: WideUtf8): Vector[Option[String]] =
-    Vector.tabulate(column.length) { row =>
-      if (column.isPresent(row)) then Some(column.values(row)) else None
-    }
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def boolBytes(column: WideBool): Array[Byte] =
