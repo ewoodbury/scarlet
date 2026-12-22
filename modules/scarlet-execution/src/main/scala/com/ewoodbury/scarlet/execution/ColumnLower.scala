@@ -131,6 +131,36 @@ private[scarlet] object ColumnLower:
             shape.textMin,
           ),
         )
-      case None if GroupShape.output(fields, keys, measures).isDefined =>
-        Some(PhysicalOp.WideGroupList(child, keys, measures))
-      case None => None
+      case None =>
+        val output = GroupShape.output(fields, keys, measures)
+        output.flatMap { out =>
+          val at = measures.indexWhere(_.isInstanceOf[Measure.Distinct])
+          val distincts = measures.count(_.isInstanceOf[Measure.Distinct])
+          if distincts == 1 && at >= 0 && at != measures.length - 1 then
+            // WideGroup.listed handles a Distinct only as the last measure. Move it last and
+            // project the columns back so the output keeps the plan's measure order.
+            measures.lift(at).flatMap { distinct =>
+              val reordered = measures.patch(at, Nil, 1) :+ distinct
+              GroupShape.output(fields, keys, reordered).map { _ =>
+                val base = keys.size + 1
+                val spec = (0 until out.size).flatMap { ordinal =>
+                  out.lift(ordinal).map { field =>
+                    val source =
+                      if ordinal < base then ordinal
+                      else
+                        val measure = ordinal - base
+                        if measure < at then base + measure
+                        else if measure == at then base + measures.size - 1
+                        else base + measure - 1
+                    (source, field.name)
+                  }
+                }.toVector
+                PhysicalOp.WideProject(
+                  PhysicalOp.WideGroupList(child, keys, reordered),
+                  Vector(com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Project(spec)),
+                  out,
+                )
+              }
+            }
+          else Some(PhysicalOp.WideGroupList(child, keys, measures))
+        }
