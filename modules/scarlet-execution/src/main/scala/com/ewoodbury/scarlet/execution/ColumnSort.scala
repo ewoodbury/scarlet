@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.atomic.AtomicInteger
+
 import com.ewoodbury.scarlet.columnar.WideOrder
 import com.ewoodbury.scarlet.core.*
 
@@ -13,6 +15,20 @@ import com.ewoodbury.scarlet.core.*
  * present value.
  */
 private[execution] object ColumnSort:
+
+  /**
+   * Kept rows at or under a quarter of the input use the bounded heap. A larger `k + offset`, or a
+   * count that already covers every row, stays on the full sort.
+   */
+  private val HeapRowsPerKept = 4L
+
+  private val heapRuns = new AtomicInteger(0)
+
+  /** How many times [[top]] selected with the bounded heap since the last reset. */
+  private[execution] def heapRunsForTest: Int = heapRuns.get
+
+  private[execution] def resetHeapRunsForTest(): Unit =
+    val _ = heapRuns.set(0)
 
   def run(
       parts: Seq[Partition[?]],
@@ -35,8 +51,8 @@ private[execution] object ColumnSort:
 
   /**
    * The first `count` rows of [[run]]. The kept rows are small, so only the key columns are
-   * reserved. When the count covers every row, or even the keys would spill, this is [[run]], so
-   * the full sort keeps its spill.
+   * reserved. When `count` covers every row, is more than a quarter of the input, or even the keys
+   * would spill, this is [[run]], so the full sort keeps its spill.
    */
   def top(
       parts: Seq[Partition[?]],
@@ -48,8 +64,10 @@ private[execution] object ColumnSort:
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val rows = input.iterator.map(_.length.toLong).sum
     val estimate = rows * 9L * keys.size
-    if rows <= count || query.memory.shouldSpill(estimate) then run(parts, keys, query)
+    val small = count >= 0 && rows > count.toLong && count.toLong * HeapRowsPerKept <= rows
+    if !small || query.memory.shouldSpill(estimate) then run(parts, keys, query)
     else
+      val _ = heapRuns.incrementAndGet()
       val workers = math.max(query.conf.threadPoolSize, 1)
       val batch = query.memory.withReservation(estimate) {
         WideOrder.top(input, keys, count, workers)

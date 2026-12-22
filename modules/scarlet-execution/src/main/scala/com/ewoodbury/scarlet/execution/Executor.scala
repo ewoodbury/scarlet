@@ -232,7 +232,9 @@ private[execution] object Executor:
               .toSeq,
           )
         case None =>
-          Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
+          boundedTake(op, n, query).orElse(
+            Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq),
+          )
 
   def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
     stagedTables(op, query).map(_.batch)
@@ -649,6 +651,8 @@ private[execution] object Executor:
           case Tree.Scan(scan)
               if streamOf(scan.partitions).isDefined && simpleStreamPieces(pieces) =>
             return evalStreamingChain(streamOf(scan.partitions).get, pieces, query)
+          case Tree.Scan(scan) if boundedColumns(scan.partitions, pieces) =>
+            return evalBoundedColumns(scan.partitions, pieces, query)
           case _ => ()
         // A fold runs the scan's narrow pass and the pieces it names in one pass.
         val folded = (input, pieces) match
@@ -763,6 +767,133 @@ private[execution] object Executor:
       case _: Piece.Narrow | _: Piece.Limit => true
       case _ => false
     }
+
+  private val boundedInputRows = new AtomicLong(0L)
+
+  /**
+   * Input rows [[evalBoundedColumns]] fed to the narrow pipeline since the last reset. A sort,
+   * aggregate, distinct, join, or window does not increment it.
+   */
+  private[execution] def boundedInputRowsForTest: Long = boundedInputRows.get
+
+  private[execution] def resetBoundedInputRowsForTest(): Unit =
+    val _ = boundedInputRows.set(0L)
+
+  /**
+   * `take` over an in-memory column scan. The scan stops after `n` surviving rows. A tree that
+   * sorts, aggregates, or joins stays on the full collect.
+   */
+  private def boundedTake(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[Row]] =
+    compiled(op).flatMap { tree =>
+      val limited = tree match
+        case Tree.Scan(scan) if boundedColumns(scan.partitions, Vector(Piece.Limit(n, 0))) =>
+          Some((scan.partitions, Vector(Piece.Limit(n, 0))))
+        case Tree.Chain(Tree.Scan(scan), pieces)
+            if boundedColumns(scan.partitions, pieces :+ Piece.Limit(n, 0)) =>
+          Some((scan.partitions, pieces :+ Piece.Limit(n, 0)))
+        case _ => None
+      limited.map { (parts, pieces) =>
+        scoped(query) {
+          evalBoundedColumns(parts, pieces, query).iterator.flatMap { part =>
+            WideColumnExchange
+              .slicesOf(part)
+              .flatMap(slice => rowsOf((slice.fields, slice.batch)))
+          }.toSeq
+        }
+      }
+    }
+
+  /** An in-memory column scan whose pieces cannot drop, add, or reorder rows except by limit. */
+  private def boundedColumns(parts: Seq[Partition[?]], pieces: Vector[Piece]): Boolean =
+    // A streamed scan is one-shot. `forall` would consume it, so this path never touches one.
+    !parts.isInstanceOf[StreamedPartitions] &&
+      parts.nonEmpty &&
+      parts.forall(_.data.isInstanceOf[WideColumns]) &&
+      simpleStreamPieces(pieces) &&
+      pieces.exists(_.isInstanceOf[Piece.Limit])
+
+  /**
+   * Reads an in-memory column scan in order and stops once `skip + count` surviving rows are in
+   * hand. A filter counts survivors. A project or compute keeps every row, so only the prefix is
+   * read. Sort, aggregate, distinct, join, and window are not this path.
+   */
+  private def evalBoundedColumns(
+      parts: Seq[Partition[?]],
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val limitAt = pieces.indexWhere(_.isInstanceOf[Piece.Limit])
+    val limitPiece =
+      pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
+    val (limitCount, limitSkip) = limitPiece match
+      case Piece.Limit(count, skip) => (count, skip)
+      case _ => throw new IllegalStateException("expected a limit piece")
+    val before = pieces.take(limitAt).flatMap {
+      case Piece.Narrow(steps) => steps
+      case _ => Vector.empty[Step]
+    }
+    val after = pieces.drop(limitAt + 1)
+    val cap = limitSkip.toLong + limitCount.toLong
+    val got = new AtomicLong(0L)
+    val acc = new java.util.ArrayList[Partition[WideColumnExchange.ColumnSlice]]()
+    val drops = before.exists {
+      case Step.Filter(_, _) => true
+      case Step.Project(_) | Step.Compute(_, _) => false
+    }
+    val pending = parts.iterator
+    while got.get() < cap && pending.hasNext do
+      val slices = WideColumnExchange.slicesOf(pending.next()).iterator
+      while got.get() < cap && slices.hasNext do
+        pullBounded(slices.next(), before, drops, cap, got, acc)
+    val collected = (0 until acc.size).map(index => acc.get(index)).toVector
+    val bounded = limitSlices(
+      if collected.isEmpty then Seq(Partition(Seq(emptyBounded(parts, before))))
+      else collected,
+      limitCount,
+      limitSkip,
+    )
+    applySimplePieces(Vector(bounded), after, query)
+
+  private def pullBounded(
+      slice: WideColumnExchange.ColumnSlice,
+      steps: Vector[Step],
+      drops: Boolean,
+      cap: Long,
+      got: AtomicLong,
+      acc: java.util.ArrayList[Partition[WideColumnExchange.ColumnSlice]],
+  ): Unit =
+    val spans =
+      if drops then
+        Range(0, slice.batch.length, NarrowPipeline.ChunkRows).iterator.map { from =>
+          (from, math.min(slice.batch.length, from + NarrowPipeline.ChunkRows))
+        }
+      else
+        val need = cap - got.get()
+        val until =
+          if need <= 0L then 0
+          else math.min(slice.batch.length.toLong, need).toInt
+        Iterator.single((0, until))
+    while got.get() < cap && spans.hasNext do
+      CancellationToken.checkCurrent()
+      val (from, until) = spans.next()
+      if until > from then
+        val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
+        val _ = boundedInputRows.addAndGet((until - from).toLong)
+        if batch.length > 0 then
+          val _ = acc.add(Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))))
+        val _ = got.addAndGet(batch.length.toLong)
+
+  private def emptyBounded(
+      parts: Seq[Partition[?]],
+      steps: Vector[Step],
+  ): WideColumnExchange.ColumnSlice =
+    val schema = parts.headOption
+      .map(part => WideColumnExchange.slicesOf(part).headOption.map(_.fields))
+      .flatten
+      .getOrElse(Vector.empty[ColumnField])
+    val (fields, batch) =
+      NarrowPipeline.run(schema, ColumnSlices.empty(schema), steps, 0, 0)
+    WideColumnExchange.ColumnSlice(fields, batch)
 
   private def sliceOf(part: Partition[?]): WideColumnExchange.ColumnSlice =
     part.data match

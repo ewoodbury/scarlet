@@ -67,8 +67,9 @@ private[scarlet] object WideOrder:
   /**
    * The first `count` rows of [[sort]], without sorting the rest. Each batch keeps a bounded heap
    * of its `count` best rows under the same compare, input index last, on up to `parallelism`
-   * workers. Only those rows are copied, in input order, and that small batch is [[sort]]ed and
-   * cut, so ties still keep input order. A `count` that covers every row is [[sort]].
+   * workers. Only those rows are copied. When several batches contribute more than `count` rows, a
+   * second heap of size `count` keeps the global survivors, and only that heap is [[sort]]ed. Ties
+   * still keep input order. A `count` that covers every row is [[sort]].
    */
   def top(
       batches: Seq[ColumnBatch],
@@ -108,7 +109,10 @@ private[scarlet] object WideOrder:
         }
         .flatten
         .toArray
-      limit(Seq(sort(Seq(picked(indexed, kept.sorted)), keys)), count)
+      val candidates = picked(indexed, kept.sorted)
+      // The per-batch heaps can keep `count` rows each. Order only the global `count`.
+      if candidates.length > count then top(Seq(candidates), keys, count, 1)
+      else limit(Seq(sort(Seq(candidates), keys)), count)
 
   /** Up to `count` best rows of `[0, until)` under `before`, in no order. */
   private def heapTop(
