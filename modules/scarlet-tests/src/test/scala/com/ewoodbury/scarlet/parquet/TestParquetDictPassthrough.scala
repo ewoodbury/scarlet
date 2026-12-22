@@ -27,6 +27,10 @@ class TestParquetDictPassthrough extends AnyFlatSpec with Matchers with BeforeAn
     DictPageNote.resetProof()
     DictPageNote.passThrough = true
 
+  override def afterEach(): Unit =
+    DictPageNote.passThrough = false
+    super.afterEach()
+
   private val rowCount = 80
   private val groupRows = 20
 
@@ -221,32 +225,138 @@ class TestParquetDictPassthrough extends AnyFlatSpec with Matchers with BeforeAn
       val sql = "select name, count(*) as c from t group by name order by name"
       val tables = Map("t" -> ParquetReader.source(path, schema))
       val memory = Map("t" -> Dataset.ofColumns(columns))
-      val (slowCells, slowNs, slowRows) =
-        try
-          DictPageNote.passThrough = false
-          DictPageNote.resetProof()
-          val slowStart = System.nanoTime()
-          val cells = cellsOf(Sql.run(sql, tables))
-          (cells, System.nanoTime() - slowStart, DictPageNote.rowInterns)
-        finally DictPageNote.passThrough = true
-      DictPageNote.resetProof()
-      val fastStart = System.nanoTime()
-      val fastCells = cellsOf(Sql.run(sql, tables))
-      val fastNs = System.nanoTime() - fastStart
-      val fastRows = DictPageNote.rowInterns
-      val fastEntries = DictPageNote.entryInterns
       val expected = cellsOf(Sql.run(sql, memory))
-      slowCells shouldBe expected
-      fastCells shouldBe expected
-      slowRows should be > 0L
-      fastRows shouldBe 0L
-      fastEntries should be > 0L
-      fastEntries should be < n.toLong
+      val timed = timeBoth(sql, tables, expected, rounds = 5)
+      timed.slowRows should be > 0L
+      timed.fastRows shouldBe 0L
+      timed.fastEntries should be > 0L
+      timed.fastEntries should be < n.toLong
       info(
-        s"dict groupBy rows=$n slowNs=$slowNs fastNs=$fastNs slowInterns=$slowRows fastEntries=$fastEntries",
+        s"dict groupBy rows=$n medianSlowNs=${timed.slowNs} medianFastNs=${timed.fastNs} " +
+          s"slowInterns=${timed.slowRows} fastEntries=${timed.fastEntries}",
       )
     }
   }
+
+  "a larger dictionary" should "match memory for group, distinct, and count distinct" in {
+    withDir { dir =>
+      val n = 100000
+      val phrases = Array.tabulate(4096) { i =>
+        s"search phrase $i clickbench token url.example/$i"
+      }
+      val values = Array.tabulate(n)(i => phrases(i % phrases.length))
+      val present = Array.tabulate(n)(i => i % 17 != 0)
+      val columns = Vector(WideInput.nullableStrings("name", values, present))
+      val schema = Vector(ColumnField("name", ColumnKind.Utf8))
+      val path = dir.resolve("wide.parquet")
+      ParquetWriter.write(Dataset.ofColumns(columns), path, rowGroupRows = 20000)
+      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val memory = Map("t" -> Dataset.ofColumns(columns))
+      val grouped = "select name, count(*) as c from t group by name order by name"
+      val distinct = "select distinct name from t order by name"
+      val counted = "select count(distinct name) from t"
+      val groupTimed = timeBoth(grouped, tables, cellsOf(Sql.run(grouped, memory)), rounds = 5)
+      groupTimed.fastRows shouldBe 0L
+      groupTimed.fastEntries should be > 0L
+      groupTimed.fastEntries should be < n.toLong
+      val distinctTimed =
+        timeBoth(distinct, tables, cellsOf(Sql.run(distinct, memory)), rounds = 5)
+      distinctTimed.fastRows shouldBe 0L
+      val countTimed = timeScalarBoth(counted, tables, memory, rounds = 5)
+      countTimed.fastRows shouldBe 0L
+      info(
+        s"dict rows=$n phrases=${phrases.length} " +
+          s"groupSlowNs=${groupTimed.slowNs} groupFastNs=${groupTimed.fastNs} " +
+          s"distinctSlowNs=${distinctTimed.slowNs} distinctFastNs=${distinctTimed.fastNs} " +
+          s"countSlowNs=${countTimed.slowNs} countFastNs=${countTimed.fastNs} " +
+          s"groupEntries=${groupTimed.fastEntries}",
+      )
+    }
+  }
+
+  private case class Timed(
+      slowNs: Long,
+      fastNs: Long,
+      slowRows: Long,
+      fastRows: Long,
+      fastEntries: Long,
+  )
+
+  /**
+   * Median of `rounds` runs. Each round times the per-row path and the noted path, alternating
+   * which one runs first, after one discarded warmup of each. The timed region is the same
+   * `Sql.run` plus collect the delivery measured.
+   */
+  private def timeBoth(
+      sql: String,
+      tables: Map[String, TableSource],
+      expected: Vector[Vector[Cell]],
+      rounds: Int,
+  ): Timed =
+    val _ = timeOnce(sql, tables, noted = false)
+    val _ = timeOnce(sql, tables, noted = true)
+    val samples = (0 until rounds).map { round =>
+      val notedFirst = round % 2 == 1
+      val first = timeOnce(sql, tables, noted = notedFirst)
+      val second = timeOnce(sql, tables, noted = !notedFirst)
+      first._4 shouldBe expected
+      second._4 shouldBe expected
+      if notedFirst then (second._1, first._1, second._2, first._2, first._3)
+      else (first._1, second._1, first._2, second._2, second._3)
+    }
+    val last = samples.lastOption.getOrElse((0L, 0L, 0L, 0L, 0L))
+    Timed(median(samples.map(_._1)), median(samples.map(_._2)), last._3, last._4, last._5)
+
+  private def timeScalarBoth(
+      sql: String,
+      tables: Map[String, TableSource],
+      memory: Map[String, Dataset[Row]],
+      rounds: Int,
+  ): Timed =
+    val expected = scalar(Sql.run(sql, memory))
+    def once(noted: Boolean): (Long, Long, Long) =
+      DictPageNote.passThrough = noted
+      try
+        DictPageNote.resetProof()
+        val started = System.nanoTime()
+        val found = scalar(Sql.run(sql, tables))
+        val elapsed = System.nanoTime() - started
+        found shouldBe expected
+        (elapsed, DictPageNote.rowInterns, DictPageNote.entryInterns)
+      finally DictPageNote.passThrough = true
+    val _ = once(false)
+    val _ = once(true)
+    val samples = (0 until rounds).map { round =>
+      val notedFirst = round % 2 == 1
+      val first = once(notedFirst)
+      val second = once(!notedFirst)
+      if notedFirst then (second._1, first._1, second._2, first._2, first._3)
+      else (first._1, second._1, first._2, second._2, second._3)
+    }
+    val last = samples.lastOption.getOrElse((0L, 0L, 0L, 0L, 0L))
+    Timed(median(samples.map(_._1)), median(samples.map(_._2)), last._3, last._4, last._5)
+
+  private def timeOnce(
+      sql: String,
+      tables: Map[String, TableSource],
+      noted: Boolean,
+  ): (Long, Long, Long, Vector[Vector[Cell]]) =
+    DictPageNote.passThrough = noted
+    try
+      DictPageNote.resetProof()
+      val started = System.nanoTime()
+      val cells = cellsOf(Sql.run(sql, tables))
+      val elapsed = System.nanoTime() - started
+      val rows = DictPageNote.rowInterns
+      val entries = DictPageNote.entryInterns
+      (elapsed, rows, entries, cells)
+    finally DictPageNote.passThrough = true
+
+  private def median(samples: Seq[Long]): Long =
+    val ordered = samples.sorted
+    ordered.drop(ordered.length / 2).headOption match
+      case Some(value) => value
+      case None => 0L
 
   private def dictionaryRows: (Array[String], Array[Boolean], Array[Int]) =
     val values = Array.tabulate(rowCount) { i =>
@@ -321,6 +431,7 @@ class TestParquetDictPassthrough extends AnyFlatSpec with Matchers with BeforeAn
         "plain.parquet",
         "mixed.parquet",
         "time.parquet",
+        "wide.parquet",
       )
       files.foreach(name => Files.deleteIfExists(dir.resolve(name)))
       Files.deleteIfExists(dir)

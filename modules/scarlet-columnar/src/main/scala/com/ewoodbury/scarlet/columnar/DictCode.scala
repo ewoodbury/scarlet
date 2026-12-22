@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.{Arrays, HashMap, IdentityHashMap}
+import java.util.{Arrays, HashMap}
 
 import com.ewoodbury.scarlet.core.TextRule
 import com.ewoodbury.scarlet.core.note.DictPageNote
@@ -49,49 +49,91 @@ private[columnar] object DictCode:
    * option per row. `present(row)` is true for a value and false for a null; `length` is the live
    * row count and must match both arrays.
    *
-   * When every present string was noted from Parquet dictionaries, each dictionary entry is
-   * interned once, in first-seen row order, and later rows reuse that code. A plain string, or a
-   * mix of noted and unnoted strings, keeps the per-row intern.
+   * When pass-through is on and the first present string was noted from a Parquet dictionary,
+   * repeated instances resolve with one identity probe and each distinct string is interned once,
+   * in first-seen row order. Production leaves pass-through off, because that probe measured
+   * slower than the per-row intern. A plain string, or a batch that was not noted, keeps the
+   * per-row intern. The identity table is sized to the dictionary, not the row count.
    */
   def encode(values: Array[String], present: Array[Boolean], length: Int): DictUtf8Column =
     require(values.length == length, s"values length ${values.length} does not match $length")
     require(present.length == length, s"presence length ${present.length} does not match $length")
-    val noted = DictPageNote.take(values, present, length)
-    if noted eq null then encodeRows(values, present, length)
-    else encodeNoted(noted, values, present, length)
+    val dictionary = DictPageNote.adopt(values, present, length)
+    if dictionary < 0 then encodeRows(values, present, length)
+    else encodeNoted(values, present, length, dictionary)
 
+  /**
+   * Identity cache in front of [[DictUtf8Column.Words]]. A repeated dictionary instance hits the
+   * cache; a new instance is interned once and stored. Equal strings that are different instances
+   * still share a code, because the miss calls `intern`.
+   */
   private def encodeNoted(
-      noted: IdentityHashMap[String, DictPageNote.Page],
       values: Array[String],
       present: Array[Boolean],
       length: Int,
+      dictionary: Int,
   ): DictUtf8Column =
     val codes = new Array[Int](length)
-    val words = DictUtf8Column.Words.withExpected(length)
-    val remaps = new IdentityHashMap[DictPageNote.Page, Array[Int]]()
+    val words = DictUtf8Column.Words.withExpected(math.max(dictionary, 1))
+    var slotCap = nextPow2(math.max(dictionary, 1) * 2)
+    var mask = slotCap - 1
+    var slots = new Array[String](slotCap)
+    var slotCodes = new Array[Int](slotCap)
+    var filled = 0
     var row = 0
     var entries = 0
     while row < length do
       if present(row) then
         val text = values(row)
-        val page = noted.get(text)
-        val remap = remaps.get(page) match
-          case null =>
-            val created = new Array[Int](page.dictionary.length)
-            Arrays.fill(created, -1)
-            val _ = remaps.put(page, created)
-            created
-          case existing => existing
-        val index = page.indexOf.get(text).intValue
-        var code = remap(index)
-        if code < 0 then
-          code = words.intern(text)
-          remap(index) = code
+        var slot = System.identityHashCode(text) & mask
+        var found = slots(slot)
+        while (found ne null) && (found ne text) do
+          slot = (slot + 1) & mask
+          found = slots(slot)
+        if (found ne null) then codes(row) = slotCodes(slot)
+        else
+          if filled * 2 >= slotCap then
+            val grown = growSlots(slots, slotCodes)
+            slots = grown._1
+            slotCodes = grown._2
+            slotCap = slots.length
+            mask = slotCap - 1
+            slot = System.identityHashCode(text) & mask
+            found = slots(slot)
+            while (found ne null) && (found ne text) do
+              slot = (slot + 1) & mask
+              found = slots(slot)
+          val code = words.intern(text)
+          slots(slot) = text
+          slotCodes(slot) = code
+          filled += 1
           entries += 1
-        codes(row) = code
+          codes(row) = code
       row += 1
     DictPageNote.addEntryInterns(entries)
     DictUtf8Column.of(words.toArray, codes, Validity.packed(present), length)
+
+  private def growSlots(
+      slots: Array[String],
+      codes: Array[Int],
+  ): (Array[String], Array[Int]) =
+    val grownSlots = new Array[String](slots.length * 2)
+    val grownCodes = new Array[Int](grownSlots.length)
+    val grownMask = grownSlots.length - 1
+    var index = 0
+    while index < slots.length do
+      val text = slots(index)
+      if text ne null then
+        var slot = System.identityHashCode(text) & grownMask
+        while grownSlots(slot) ne null do slot = (slot + 1) & grownMask
+        grownSlots(slot) = text
+        grownCodes(slot) = codes(index)
+      index += 1
+    (grownSlots, grownCodes)
+
+  private def nextPow2(n: Int): Int =
+    val v = Integer.highestOneBit(math.max(1, n - 1)) << 1
+    if v > 0 then v else 1 << 30
 
   private def encodeRows(
       values: Array[String],
