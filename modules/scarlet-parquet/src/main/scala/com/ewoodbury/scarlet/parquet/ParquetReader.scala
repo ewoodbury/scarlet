@@ -123,6 +123,7 @@ object ParquetReader:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
       predicate: Option[TablePredicate] = None,
+      onDecode: (Int, Int) => Unit = (_, _) => (),
   ): ParquetBatches =
     val file = open(path)
     try
@@ -130,7 +131,7 @@ object ParquetReader:
       validate(meta.leaves, schema)
       val indices = projected(schema, projection)
       new ParquetBatches(
-        new ParquetFileReader(path, file, meta),
+        new ParquetFileReader(path, file, meta, onDecode),
         schema,
         indices,
         predicate,

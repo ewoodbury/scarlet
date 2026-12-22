@@ -54,3 +54,35 @@ class TestTableSource extends AnyFlatSpec with Matchers:
       val _ = Files.deleteIfExists(ndjson)
       val _ = Files.deleteIfExists(dir)
   }
+
+  it should "skip parsing unprojected columns in CSV and NDJSON sources" in {
+    val dir = Files.createTempDirectory("scarlet-table-source-projection")
+    val csv = dir.resolve("rows.csv")
+    val ndjson = dir.resolve("rows.ndjson")
+    val wide = Vector(
+      ColumnField("a", ColumnKind.Int32),
+      ColumnField("b", ColumnKind.Int32),
+    )
+    Files.writeString(csv, s"a,b\n1,not-an-int\n2,${"x" * 10000}\n")
+    Files.writeString(
+      ndjson,
+      """{"a":1,"b":{"nested":[1,2]}}
+        |{"a":2,"b":"not-an-int"}
+        |""".stripMargin,
+    )
+    try
+      val csvCursor = CsvReader.source(csv, wide, chunkRows = 1).scan(Some(Seq("a")), None)
+      val csvValues =
+        try csvCursor.toVector.flatMap(batch => (0 until batch.rowCount).map(batch.ints(0)))
+        finally csvCursor.close()
+      csvValues shouldBe Vector(1, 2)
+      val ndCursor = NdjsonReader.source(ndjson, wide, chunkRows = 1).scan(Some(Seq("a")), None)
+      val ndValues =
+        try ndCursor.toVector.flatMap(batch => (0 until batch.rowCount).map(batch.ints(0)))
+        finally ndCursor.close()
+      ndValues shouldBe Vector(1, 2)
+    finally
+      val _ = Files.deleteIfExists(csv)
+      val _ = Files.deleteIfExists(ndjson)
+      val _ = Files.deleteIfExists(dir)
+  }

@@ -16,6 +16,9 @@ private[parquet] trait ColumnBuffer:
   def addAbsent(): Unit
   def input: WideInput
 
+  /** The column compacted to `rows` (the first `count` entries), in that order. */
+  def select(rows: Array[Int], count: Int): WideInput
+
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] abstract class ValueBuffer[A: ClassTag](
     val name: String,
@@ -32,6 +35,16 @@ private[parquet] abstract class ValueBuffer[A: ClassTag](
     values += value
     present += true
   final def input: WideInput = build(values.toArray, present.toArray)
+
+  final def select(rows: Array[Int], count: Int): WideInput =
+    val sourceValues = values.toArray
+    val sourcePresent = present.toArray
+    val selectedValues = Array.tabulate[A](count) { index =>
+      val row = rows(index)
+      if sourcePresent(row) then sourceValues(row) else absent
+    }
+    val selectedPresent = Array.tabulate(count)(index => sourcePresent(rows(index)))
+    build(selectedValues, selectedPresent)
 
   protected def build(values: Array[A], present: Array[Boolean]): WideInput
 
@@ -103,6 +116,21 @@ private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
     present += true
   def input: WideInput =
     WideInput.nullableUuids(name, msbs.toArray, lssbs.toArray, present.toArray)
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val sourceMsbs = msbs.toArray
+    val sourceLssbs = lssbs.toArray
+    val sourcePresent = present.toArray
+    val selectedMsbs = Array.tabulate(count) { index =>
+      val row = rows(index)
+      if sourcePresent(row) then sourceMsbs(row) else 0L
+    }
+    val selectedLssbs = Array.tabulate(count) { index =>
+      val row = rows(index)
+      if sourcePresent(row) then sourceLssbs(row) else 0L
+    }
+    val selectedPresent = Array.tabulate(count)(index => sourcePresent(rows(index)))
+    WideInput.nullableUuids(name, selectedMsbs, selectedLssbs, selectedPresent)
 
 private[parquet] final class DecimalBuffer(
     name: String,
