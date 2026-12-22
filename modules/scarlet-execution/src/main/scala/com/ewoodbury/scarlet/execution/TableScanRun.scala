@@ -759,6 +759,11 @@ private[execution] object TableScanRun:
       aggregateRow(measures, scan) match
         case Some(row) => FooterPlan.Use(row)
         case None => FooterPlan.Decline
+    case Rel.Project(Rel.Aggregate(_: Rel.Scan, keys, measures, None), spec, None)
+        if keys.isEmpty && measures.nonEmpty && measures.forall(footerMeasure) =>
+      projectedRow(measures, spec, scan) match
+        case Some(row) => FooterPlan.Use(row)
+        case None => FooterPlan.Decline
     case Rel.Aggregate(_, keys, measures, None)
         if keys.isEmpty && measures.nonEmpty && measures.forall(footerMeasure) =>
       FooterPlan.Decline
@@ -769,12 +774,39 @@ private[execution] object TableScanRun:
     case Measure.Sum(_) | Measure.Distinct(_) => false
 
   private def aggregateRow(measures: Vector[Measure], scan: Plan.TableScan): Option[Plan[Row]] =
+    aggregateBase(measures, scan).map((fields, cells) => oneRow(fields, cells))
+
+  private def projectedRow(
+      measures: Vector[Measure],
+      spec: Vector[(Expr, String)],
+      scan: Plan.TableScan,
+  ): Option[Plan[Row]] =
+    for
+      (fields, cells) <- aggregateBase(measures, scan)
+      picked <- spec.foldLeft(Option(Vector.empty[(ColumnField, Cell)])) { (acc, item) =>
+        val (expr, name) = item
+        acc.flatMap { found =>
+          expr match
+            case Expr.Col(ordinal) =>
+              for
+                field <- fields.lift(ordinal)
+                cell <- cells.lift(ordinal)
+              yield found :+ (ColumnField(name, field.kind), cell)
+            case _ => None
+        }
+      }
+    yield oneRow(picked.map(_._1), picked.map(_._2))
+
+  private def aggregateBase(
+      measures: Vector[Measure],
+      scan: Plan.TableScan,
+  ): Option[(Vector[ColumnField], Vector[Cell])] =
     val source = scan.source
     for
       fields <- GroupShape.output(source.schema, Vector.empty, measures)
       total <- Footer.rows(source)
       cells <- measureCells(measures, source)
-    yield oneRow(fields, Cell.Int64(total) +: cells)
+    yield (fields, Cell.Int64(total) +: cells)
 
   private def measureCells(measures: Vector[Measure], source: TableSource): Option[Vector[Cell]] =
     measures.foldLeft(Option(Vector.empty[Cell])) { (acc, measure) =>
