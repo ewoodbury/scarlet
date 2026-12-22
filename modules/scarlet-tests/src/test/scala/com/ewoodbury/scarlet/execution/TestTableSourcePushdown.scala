@@ -67,6 +67,53 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
     filteredSeen.get() shouldBe Some(Seq("c"))
   }
 
+  it should "keep every column under distinct and union distinct" in {
+    val seen = new AtomicReference[Option[Seq[String]]](None)
+    val source = pairSource(seen)
+    val tables = Map("t" -> source)
+    def firsts(sql: String): Vector[Int] =
+      Sql.run(sql, tables) match
+        case QueryResult.Rows(rows) =>
+          rows.collect().toVector.map {
+            case Row(_, Vector(Cell.Int32(a), _)) => a
+            case Row(_, Vector(Cell.Int32(a))) => a
+            case other => fail(s"unexpected row $other")
+          }
+        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    firsts("select distinct a, b from t").sorted shouldBe Vector(1, 1, 2)
+    firsts("select a from (select distinct a, b from t) s").sorted shouldBe Vector(1, 1, 2)
+    firsts("select a from (select a, b from t union select a, b from t) s").sorted shouldBe
+      Vector(1, 1, 2)
+    Sql.explain("select a from (select distinct a, b from t) s", tables) should
+      include("projection: none")
+  }
+
+  private def pairSource(seen: AtomicReference[Option[Seq[String]]]): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = Vector(
+        ColumnField("a", ColumnKind.Int32),
+        ColumnField("b", ColumnKind.Int32),
+      )
+
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val _ = seen.set(projection)
+        val _ = limit
+        val rows = Vector((1, 10), (1, 20), (2, 30))
+        val columns = projection match
+          case None =>
+            Vector(
+              Column.int32("a", rows.map(_._1).toArray),
+              Column.int32("b", rows.map(_._2).toArray),
+            )
+          case Some(names) =>
+            names.toVector.map {
+              case "a" => Column.int32("a", rows.map(_._1).toArray)
+              case "b" => Column.int32("b", rows.map(_._2).toArray)
+              case other =>
+                throw new IllegalArgumentException(s"column $other is not in the table")
+            }
+        ColumnarCursor.of(Vector(Column.batch(columns)))
+
   private def wideSource(seen: AtomicReference[Option[Seq[String]]]): TableSource =
     new TableSource:
       val schema: Vector[ColumnField] = TestTableSourcePushdown.this.schema

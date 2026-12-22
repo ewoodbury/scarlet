@@ -542,8 +542,8 @@ private[execution] object TableScanRun:
       allLeaves(rel)
     case Rel.Limit(input, _, _) =>
       columnsNeededLeaves(input, output)
-    case Rel.Distinct(input) =>
-      columnsNeededLeaves(input, output)
+    case Rel.Distinct(_) =>
+      allLeaves(rel)
     case Rel.Union(left, right) =>
       columnsNeededLeaves(left, output) ++ columnsNeededLeaves(right, output)
     case Rel.Intersect(left, right, _) =>
