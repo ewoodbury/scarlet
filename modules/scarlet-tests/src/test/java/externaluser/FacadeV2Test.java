@@ -1,6 +1,9 @@
 package externaluser;
 
+import com.ewoodbury.scarlet.core.ScarletUserFailure;
+import com.ewoodbury.scarlet.javaapi.ColumnView;
 import com.ewoodbury.scarlet.javaapi.Columns;
+import com.ewoodbury.scarlet.javaapi.Cursor;
 import com.ewoodbury.scarlet.javaapi.ExecutionMetrics;
 import com.ewoodbury.scarlet.javaapi.Measured;
 import com.ewoodbury.scarlet.javaapi.MetricsListener;
@@ -131,9 +134,7 @@ public final class FacadeV2Test {
                 .timestamp("ts", new long[] {1_500_000L})
                 .time("clock", new long[] {3_600_000_000L})
                 .uuid("id", new long[] {id.getMostSignificantBits()}, new long[] {id.getLeastSignificantBits()})
-                .binary("blob", new com.ewoodbury.scarlet.core.BinaryBytes[] {
-                        com.ewoodbury.scarlet.core.BinaryBytes.apply(bytes)
-                })
+                .binary("blob", new byte[][] {bytes})
                 .nullableInt32("missing", new int[] {1}, new boolean[] {false})
                 .build();
         Row row = collect(events)[0];
@@ -287,6 +288,110 @@ public final class FacadeV2Test {
         } finally {
             engine.close();
         }
+    }
+
+    /**
+     * Java array builders and columnar views stay unboxed: dates, times, decimals, bytes, and
+     * UUIDs round-trip, copies stay private, and a kind or scale mismatch is a user failure.
+     */
+    public static void typedColumnArrays() {
+        UUID id = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
+        byte[] bytes = new byte[] {1, 2, 3};
+        byte[][] blobs = new byte[][] {bytes, new byte[0]};
+        Table events = Table.builder()
+                .decimal("amount", 4, 2, new BigDecimal[] {new BigDecimal("1.50"), new BigDecimal("0.00")})
+                .nullableDecimal(
+                        "missingAmount",
+                        4,
+                        2,
+                        new BigDecimal[] {new BigDecimal("1.50"), new BigDecimal("0.00")},
+                        new boolean[] {true, false})
+                .date("day", new LocalDate[] {LocalDate.of(1970, 1, 1), LocalDate.of(1970, 1, 2)})
+                .nullableDate(
+                        "missingDay",
+                        new LocalDate[] {LocalDate.of(1970, 1, 1), LocalDate.of(1970, 1, 2)},
+                        new boolean[] {false, true})
+                .timestamp("ts", new Instant[] {Instant.ofEpochSecond(1, 500_000_000), Instant.EPOCH})
+                .time("clock", new LocalTime[] {LocalTime.ofSecondOfDay(3600), LocalTime.MIDNIGHT})
+                .uuid("id", new UUID[] {id, new UUID(0L, 0L)})
+                .nullableUuid("missingId", new UUID[] {id, new UUID(0L, 0L)}, new boolean[] {true, false})
+                .binary("blob", blobs)
+                .nullableBinary("missingBlob", new byte[][] {bytes, bytes}, new boolean[] {false, true})
+                .build();
+        bytes[0] = 9;
+        ScarletEngine engine = ScarletEngine.create();
+        try {
+            try (Cursor cursor = engine.openCursor(events)) {
+                check(cursor.hasNext(), "one batch");
+                var batch = cursor.next();
+                checkEquals(2, batch.rowCount(), "rows");
+                ColumnView amount = batch.column("amount");
+                check(Arrays.equals(new long[] {150L, 0L}, amount.decimalUnscaled()), "decimal unscaled");
+                ColumnView day = batch.column("day");
+                check(Arrays.equals(new int[] {0, 1}, day.dateDays()), "date days");
+                ColumnView ts = batch.column("ts");
+                check(Arrays.equals(new long[] {1_500_000L, 0L}, ts.timestampMicros()), "timestamp micros");
+                ColumnView clock = batch.column("clock");
+                check(Arrays.equals(new long[] {3_600_000_000L, 0L}, clock.timeMicros()), "time micros");
+                ColumnView ids = batch.column("id");
+                check(Arrays.equals(new long[] {id.getMostSignificantBits(), 0L}, ids.uuidMsbs()), "uuid msb");
+                check(Arrays.equals(
+                        new long[] {id.getLeastSignificantBits(), 0L}, ids.uuidLsbs()), "uuid lsb");
+                ColumnView blob = batch.column("blob");
+                byte[][] stored = blob.binaryValues();
+                check(Arrays.equals(new byte[] {1, 2, 3}, stored[0]), "binary copy ignores later mutation");
+                checkEquals(0, stored[1].length, "empty binary");
+                stored[0][0] = 7;
+                check(Arrays.equals(new byte[] {1, 2, 3}, blob.binaryValues()[0]), "binary accessor copies");
+                check(!batch.column("missingAmount").present()[1], "null decimal");
+                check(!batch.column("missingDay").present()[0], "null date");
+                check(!batch.column("missingId").present()[1], "null uuid");
+                check(!batch.column("missingBlob").present()[0], "null binary");
+                refused(() -> amount.dateDays(), "expected Date");
+                refused(() -> day.decimalUnscaled(), "expected Decimal");
+                refused(() -> ts.timeMicros(), "expected Time");
+                refused(() -> clock.timestampMicros(), "expected Timestamp");
+                refused(() -> ids.binaryValues(), "expected Binary");
+                refused(() -> blob.uuidMsbs(), "expected Uuid");
+                refused(() -> blob.uuidLsbs(), "expected Uuid");
+            }
+            Table empty = Table.builder().date("day", new LocalDate[0]).build();
+            checkEquals(0, engine.collect(empty).length, "empty date rows");
+        } finally {
+            engine.close();
+        }
+
+        refusedBuilder(() -> Table.builder()
+                .decimal("amount", 4, 2, new BigDecimal[] {new BigDecimal("1.5")})
+                .build(), "scale");
+        refusedBuilder(() -> Table.builder()
+                .decimal("amount", 2, 0, new BigDecimal[] {new BigDecimal("123")})
+                .build(), "precision");
+        refusedBuilder(() -> Table.builder().uuid("id", new UUID[] {null}).build(), "null");
+        refusedBuilder(() -> Table.builder().binary("blob", new byte[][] {null}).build(), "null");
+        refusedBuilder(() -> Table.builder()
+                .timestamp("ts", new Instant[] {Instant.ofEpochSecond(1, 1)})
+                .build(), "microseconds");
+    }
+
+    private static void refused(Runnable action, String expected) {
+        boolean thrown = false;
+        try {
+            action.run();
+        } catch (ScarletUserFailure error) {
+            thrown = String.valueOf(error.getMessage()).contains(expected);
+        }
+        check(thrown, "kind mismatch mentions " + expected);
+    }
+
+    private static void refusedBuilder(Runnable action, String expected) {
+        boolean thrown = false;
+        try {
+            action.run();
+        } catch (ScarletUserFailure error) {
+            thrown = String.valueOf(error.getMessage()).contains(expected);
+        }
+        check(thrown, "builder refusal mentions " + expected);
     }
 
     private static void delete(Path directory) throws Exception {
