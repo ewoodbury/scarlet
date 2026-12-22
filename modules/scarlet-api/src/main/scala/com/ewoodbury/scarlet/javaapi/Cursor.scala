@@ -163,6 +163,59 @@ final class ColumnView private[javaapi] (batch: ColumnarBatch, ordinal: Int):
   def stringValues(): Array[String] =
     batch.strings(ordinal)
 
+  /**
+   * Days since 1970-01-01. Throws [[com.ewoodbury.scarlet.core.ScarletUserFailure]] on a mismatch.
+   */
+  def dateDays(): Array[Int] =
+    requireKind("Date")
+    batch.dates(ordinal)
+
+  /** Microseconds since 1970-01-01T00:00:00. Throws on a kind mismatch. */
+  def timestampMicros(): Array[Long] =
+    requireKind("Timestamp")
+    batch.timestamps(ordinal)
+
+  /** Microseconds since midnight. Throws on a kind mismatch. */
+  def timeMicros(): Array[Long] =
+    requireKind("Time")
+    batch.times(ordinal)
+
+  /** Unscaled decimal values. Throws when the column is not a decimal. */
+  def decimalUnscaled(): Array[Long] =
+    requireKind("Decimal")
+    batch.longs(ordinal)
+
+  /**
+   * A copy of each binary value. Throws when the column is not binary. The caller may modify the
+   * returned arrays.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def binaryValues(): Array[Array[Byte]] =
+    requireKind("Binary")
+    val stored = batch.binaries(ordinal)
+    val copied = new Array[Array[Byte]](stored.length)
+    var index = 0
+    while index < stored.length do
+      copied(index) = stored(index).toArray
+      index += 1
+    copied
+
+  /** Most significant bits of a uuid column. Throws when the column is not a uuid. */
+  def uuidMsbs(): Array[Long] =
+    requireKind("Uuid")
+    batch.uuidMsbs(ordinal)
+
+  /** Least significant bits of a uuid column. Throws when the column is not a uuid. */
+  def uuidLsbs(): Array[Long] =
+    requireKind("Uuid")
+    batch.uuidLsbs(ordinal)
+
+  private def requireKind(expected: String): Unit =
+    val actual = kind()
+    val matches =
+      if expected == "Decimal" then actual.startsWith("Decimal(") else actual == expected
+    if !matches then throw ScarletFailure.user(s"column ${name()} is $actual, expected $expected")
+
   private def field: ColumnField =
     batch.fields
       .lift(ordinal)

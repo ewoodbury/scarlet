@@ -24,6 +24,10 @@ class TestExternalUserFacadeV2 extends AnyFunSuite:
     FacadeV2Test.typedAccessors()
   }
 
+  test("Java array builders and column views stay unboxed") {
+    FacadeV2Test.typedColumnArrays()
+  }
+
   test("a SQL row result streams and a scalar does not") {
     FacadeV2Test.rowStream()
   }

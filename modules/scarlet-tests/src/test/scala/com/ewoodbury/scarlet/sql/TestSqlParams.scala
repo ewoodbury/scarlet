@@ -534,7 +534,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       .int32("id", Array(1, 2, 3))
       .utf8("name", Array("alice", "bob", "carol"))
       .date("day", Array(day, day + 1, day))
-      .binary("blob", Array(bytesA, bytesB, bytesA))
+      .binary("blob", Array(bytesA.toArray, bytesB.toArray, bytesA.toArray))
       .uuid(
         "idu",
         Array(uuid1._1, uuid2._1, uuid1._1),

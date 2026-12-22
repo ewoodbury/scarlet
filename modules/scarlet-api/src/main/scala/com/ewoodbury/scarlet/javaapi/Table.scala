@@ -1,11 +1,14 @@
 package com.ewoodbury.scarlet.javaapi
 
 import java.lang.invoke.MethodHandles
+import java.math.BigDecimal
+import java.time.{Instant, LocalDate, LocalTime}
+import java.util.UUID
 
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, Row, WideInput}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
@@ -50,7 +53,7 @@ object Table:
   /**
    * A lazy table over `source`. Rows are read when an action runs. The engine closes each scan.
    */
-  def from(source: TableSource): Table =
+  def from(source: com.ewoodbury.scarlet.javaapi.TableSource): Table =
     new Table(TableSources.dataset(source), Columns.Access.fields(source.columns()))
 
   /**
@@ -168,19 +171,106 @@ object Table:
     def nullableTime(name: String, values: Array[Long], present: Array[Boolean]): Builder =
       add(ColumnField(name, ColumnKind.Time), WideInput.nullableTimes(name, values, present))
 
-    /** Adds a `Binary` column, copying `values`. Entries must not be null. */
-    def binary(name: String, values: Array[BinaryBytes]): Builder =
-      add(ColumnField(name, ColumnKind.Binary), WideInput.binaries(name, values))
+    /**
+     * Adds a `Binary` column, copying each `byte[]`. Entries must not be null. The caller may
+     * modify the arrays afterwards.
+     */
+    def binary(name: String, values: Array[Array[Byte]]): Builder =
+      add(ColumnField(name, ColumnKind.Binary), WideInput.binaries(name, copyBytes(name, values)))
 
     /** Adds a nullable `Binary` column; see [[nullableInt32]] for the `present` contract. */
     def nullableBinary(
         name: String,
-        values: Array[BinaryBytes],
+        values: Array[Array[Byte]],
         present: Array[Boolean],
     ): Builder =
       add(
         ColumnField(name, ColumnKind.Binary),
-        WideInput.nullableBinaries(name, values, present),
+        WideInput.nullableBinaries(name, copyBytes(name, values), present),
+      )
+
+    /** Adds a `Uuid` column from Java `UUID` values. */
+    def uuid(name: String, values: Array[UUID]): Builder =
+      val (msbs, lsbs) = uuidBits(name, values)
+      add(ColumnField(name, ColumnKind.Uuid), WideInput.uuids(name, msbs, lsbs))
+
+    /** Adds a nullable `Uuid` column from Java `UUID` values. */
+    def nullableUuid(name: String, values: Array[UUID], present: Array[Boolean]): Builder =
+      val (msbs, lsbs) = uuidBits(name, values)
+      add(ColumnField(name, ColumnKind.Uuid), WideInput.nullableUuids(name, msbs, lsbs, present))
+
+    /** Adds a `Date` column from `LocalDate` values, as days since 1970-01-01. */
+    def date(name: String, values: Array[LocalDate]): Builder =
+      add(ColumnField(name, ColumnKind.Date), WideInput.dates(name, epochDays(name, values)))
+
+    /** Adds a nullable `Date` column from `LocalDate` values. */
+    def nullableDate(name: String, values: Array[LocalDate], present: Array[Boolean]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Date),
+        WideInput.nullableDates(name, epochDays(name, values), present),
+      )
+
+    /** Adds a `Timestamp` column from `Instant` values, in whole microseconds. */
+    def timestamp(name: String, values: Array[Instant]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Timestamp),
+        WideInput.timestamps(name, instantMicros(name, values)),
+      )
+
+    /** Adds a nullable `Timestamp` column from `Instant` values. */
+    def nullableTimestamp(
+        name: String,
+        values: Array[Instant],
+        present: Array[Boolean],
+    ): Builder =
+      add(
+        ColumnField(name, ColumnKind.Timestamp),
+        WideInput.nullableTimestamps(name, instantMicros(name, values), present),
+      )
+
+    /** Adds a `Time` column from `LocalTime` values, in whole microseconds since midnight. */
+    def time(name: String, values: Array[LocalTime]): Builder =
+      add(ColumnField(name, ColumnKind.Time), WideInput.times(name, clockMicros(name, values)))
+
+    /** Adds a nullable `Time` column from `LocalTime` values. */
+    def nullableTime(name: String, values: Array[LocalTime], present: Array[Boolean]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Time),
+        WideInput.nullableTimes(name, clockMicros(name, values), present),
+      )
+
+    /**
+     * Adds a `Decimal(precision, scale)` column from `BigDecimal` values. Each value's scale must
+     * equal `scale`, and the unscaled value must fit `precision` and a long.
+     */
+    def decimal(name: String, precision: Int, scale: Int, values: Array[BigDecimal]): Builder =
+      add(
+        ColumnField(name, ColumnKind.Decimal(precision, scale)),
+        WideInput.decimals(
+          name,
+          precision,
+          scale,
+          unscaledDecimals(name, precision, scale, values),
+        ),
+      )
+
+    /** Adds a nullable decimal column from `BigDecimal` values. */
+    def nullableDecimal(
+        name: String,
+        precision: Int,
+        scale: Int,
+        values: Array[BigDecimal],
+        present: Array[Boolean],
+    ): Builder =
+      add(
+        ColumnField(name, ColumnKind.Decimal(precision, scale)),
+        WideInput.nullableDecimals(
+          name,
+          precision,
+          scale,
+          unscaledDecimals(name, precision, scale, values),
+          present,
+        ),
       )
 
     /** Adds a `Uuid` column from `(msb, lsb)` pairs, copying both arrays. */
@@ -210,3 +300,119 @@ object Table:
 
     private def add(field: ColumnField, input: WideInput): Builder =
       new Builder(inputs :+ input, fields :+ field)
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def copyBytes(name: String, values: Array[Array[Byte]]): Array[BinaryBytes] =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val copied = new Array[BinaryBytes](values.length)
+      var index = 0
+      while index < values.length do
+        val cell = values(index)
+        if cell == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        copied(index) = BinaryBytes(cell)
+        index += 1
+      copied
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def uuidBits(name: String, values: Array[UUID]): (Array[Long], Array[Long]) =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val msbs = new Array[Long](values.length)
+      val lsbs = new Array[Long](values.length)
+      var index = 0
+      while index < values.length do
+        val id = values(index)
+        if id == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        msbs(index) = id.getMostSignificantBits
+        lsbs(index) = id.getLeastSignificantBits
+        index += 1
+      (msbs, lsbs)
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def epochDays(name: String, values: Array[LocalDate]): Array[Int] =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val copied = new Array[Int](values.length)
+      var index = 0
+      while index < values.length do
+        val day = values(index)
+        if day == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        try copied(index) = Math.toIntExact(day.toEpochDay)
+        catch
+          case _: ArithmeticException =>
+            throw ScarletFailure.user(s"column $name date does not fit")
+        index += 1
+      copied
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def instantMicros(name: String, values: Array[Instant]): Array[Long] =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val copied = new Array[Long](values.length)
+      var index = 0
+      while index < values.length do
+        val instant = values(index)
+        if instant == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        val nanos = instant.getNano
+        if nanos % 1000 != 0 then
+          throw ScarletFailure.user(
+            s"column $name timestamp is not a whole number of microseconds",
+          )
+        try
+          copied(index) =
+            Math.addExact(Math.multiplyExact(instant.getEpochSecond, 1000000L), nanos / 1000L)
+        catch
+          case _: ArithmeticException =>
+            throw ScarletFailure.user(s"column $name timestamp does not fit")
+        index += 1
+      copied
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def clockMicros(name: String, values: Array[LocalTime]): Array[Long] =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val copied = new Array[Long](values.length)
+      var index = 0
+      while index < values.length do
+        val clock = values(index)
+        if clock == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        val nanos = clock.toNanoOfDay
+        if nanos % 1000 != 0 then
+          throw ScarletFailure.user(s"column $name time is not a whole number of microseconds")
+        copied(index) = nanos / 1000L
+        index += 1
+      copied
+
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def unscaledDecimals(
+        name: String,
+        precision: Int,
+        scale: Int,
+        values: Array[BigDecimal],
+    ): Array[Long] =
+      if precision < 1 || precision > DecimalRules.MaxPrecision then
+        throw ScarletFailure.user(s"decimal precision $precision")
+      if scale < 0 || scale > precision then
+        throw ScarletFailure.user(s"decimal scale $scale outside precision $precision")
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      val copied = new Array[Long](values.length)
+      var index = 0
+      while index < values.length do
+        val value = values(index)
+        if value == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        if value.scale != scale then
+          throw ScarletFailure.user(
+            s"column $name decimal scale ${value.scale} does not match $scale",
+          )
+        val unscaled =
+          try value.unscaledValue.longValueExact()
+          catch
+            case _: ArithmeticException =>
+              throw ScarletFailure.user(s"column $name decimal does not fit a long")
+        if !DecimalRules.fits(unscaled, precision) then
+          throw ScarletFailure.user(s"column $name decimal does not fit precision $precision")
+        copied(index) = unscaled
+        index += 1
+      copied
