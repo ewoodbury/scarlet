@@ -154,6 +154,89 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     cells(both(broadcast)) shouldBe cellsOf(expected)
   }
 
+  "a wide long join" should "carry decimal payloads with nulls, duplicates, and a miss" in {
+    val left = side(
+      WideInput.nullableLongs(
+        "k",
+        Array(1L, 1L, 0L, 2L, 2L, 3L),
+        Array(true, true, false, true, true, true),
+      ),
+      WideInput.nullableDecimals(
+        "d",
+        10,
+        2,
+        Array(125L, 0L, 75L, 250L, 0L, 900L),
+        Array(true, false, true, true, false, true),
+      ),
+    )
+    val right = Dataset.ofColumns(
+      Vector(
+        WideInput.longs("k", Array(2L, 2L, 1L, 1L)),
+        WideInput.nullableDecimals(
+          "r",
+          12,
+          3,
+          Array(5000L, 0L, 1000L, 2500L),
+          Array(true, false, true, true),
+        ),
+      ),
+      2,
+    )
+    val innerExpected = List(
+      Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 125L), Cell.Decimal(12, 3, 1000L)),
+      Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 125L), Cell.Decimal(12, 3, 2500L)),
+      Vector(Cell.Int64(1L), Cell.Null, Cell.Decimal(12, 3, 1000L)),
+      Vector(Cell.Int64(1L), Cell.Null, Cell.Decimal(12, 3, 2500L)),
+      Vector(Cell.Int64(2L), Cell.Decimal(10, 2, 250L), Cell.Decimal(12, 3, 5000L)),
+      Vector(Cell.Int64(2L), Cell.Decimal(10, 2, 250L), Cell.Null),
+      Vector(Cell.Int64(2L), Cell.Null, Cell.Decimal(12, 3, 5000L)),
+      Vector(Cell.Int64(2L), Cell.Null, Cell.Null),
+    )
+    cells(both(left.hashJoinColumns(right, 0, 0))) shouldBe cellsOf(innerExpected)
+    cells(both(left.broadcastJoinColumns(right, 0, 0))) shouldBe cellsOf(innerExpected)
+    val outerExpected = List(
+      Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 125L), Cell.Decimal(12, 3, 1000L)),
+      Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 125L), Cell.Decimal(12, 3, 2500L)),
+      Vector(Cell.Int64(1L), Cell.Null, Cell.Decimal(12, 3, 1000L)),
+      Vector(Cell.Int64(1L), Cell.Null, Cell.Decimal(12, 3, 2500L)),
+      Vector(Cell.Int64(2L), Cell.Decimal(10, 2, 250L), Cell.Decimal(12, 3, 5000L)),
+      Vector(Cell.Int64(2L), Cell.Decimal(10, 2, 250L), Cell.Null),
+      Vector(Cell.Int64(2L), Cell.Null, Cell.Decimal(12, 3, 5000L)),
+      Vector(Cell.Int64(2L), Cell.Null, Cell.Null),
+      Vector(Cell.Int64(3L), Cell.Decimal(10, 2, 900L), Cell.Null),
+    )
+    cells(both(left.hashLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(outerExpected)
+    cells(both(left.broadcastLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(outerExpected)
+  }
+
+  it should "keep empty sides empty or unmatched on int and long keys" in {
+    val emptyIntLeft =
+      side(WideInput.ints("k", Array.emptyIntArray), WideInput.ints("d", Array.emptyIntArray))
+    val intRight = side(WideInput.ints("k", Array(1)), WideInput.ints("r", Array(9)))
+    cells(both(emptyIntLeft.hashJoinColumns(intRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    cells(both(emptyIntLeft.hashLeftJoinColumns(intRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    val intLeft = side(WideInput.ints("k", Array(1)), WideInput.ints("d", Array(4)))
+    cells(both(intLeft.hashLeftJoinColumns(emptyIntLeft, 0, 0))) shouldBe cellsOf(
+      List(Vector(Cell.Int32(1), Cell.Int32(4), Cell.Null)),
+    )
+    val emptyLongLeft = side(
+      WideInput.longs("k", Array.emptyLongArray),
+      WideInput.decimals("d", 10, 2, Array.emptyLongArray),
+    )
+    val longRight =
+      side(WideInput.longs("k", Array(1L)), WideInput.decimals("r", 10, 2, Array(9L)))
+    cells(both(emptyLongLeft.hashJoinColumns(longRight, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    cells(both(emptyLongLeft.broadcastJoinColumns(longRight, 0, 0))) shouldBe List
+      .empty[Vector[Cell]]
+    cells(both(emptyLongLeft.hashLeftJoinColumns(longRight, 0, 0))) shouldBe List
+      .empty[Vector[Cell]]
+    val longLeft = side(WideInput.longs("k", Array(1L)), WideInput.decimals("d", 10, 2, Array(4L)))
+    cells(both(longLeft.hashJoinColumns(emptyLongLeft, 0, 0))) shouldBe List.empty[Vector[Cell]]
+    cells(both(longLeft.broadcastLeftJoinColumns(emptyLongLeft, 0, 0))) shouldBe cellsOf(
+      List(Vector(Cell.Int64(1L), Cell.Decimal(10, 2, 4L), Cell.Null)),
+    )
+  }
+
   it should "keep a string partner invalid when the key misses" in {
     val left = Dataset.ofColumns(
       Vector(

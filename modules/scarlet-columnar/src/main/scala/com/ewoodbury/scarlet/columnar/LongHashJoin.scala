@@ -28,7 +28,21 @@ private[scarlet] object LongHashJoin:
     require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
     require(probeKeys.length == probeValues.length, "probe key and value columns differ in length")
     if (buildKeys.length == 0 || probeKeys.length == 0) then ColumnBatches.emptyLongJoin
-    else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
+    else indexed(buildKeys).write(buildValues, probeKeys, probeValues)
+
+  /**
+   * Build and probe row indices of an inner join on int64 keys. The build side is hashed and the
+   * probe side is scanned once; output pairs `(build row, probe row)` are in probe order, and the
+   * build chain is newest-first within a probe row. A null key never matches. This is the indexed
+   * join used by [[WideJoin]]; it writes no key column and no value validity bitmap.
+   */
+  private[columnar] def innerIndices(
+      buildKeys: Int64Column,
+      probeKeys: Int64Column,
+  ): (Array[Int], Array[Int], Int) =
+    if (buildKeys.length == 0 || probeKeys.length == 0) then
+      (Array.emptyIntArray, Array.emptyIntArray, 0)
+    else indexed(buildKeys).writeIndices(probeKeys)
 
   /**
    * Retained bytes of the open build table for `rows` live build rows. Each row keeps an 8-byte
@@ -46,12 +60,12 @@ private[scarlet] object LongHashJoin:
     val headers = 256L
     rows.toLong * rowBytes + slots * slotBytes + rows.toLong * chainBytes + headers
 
-  private def indexed(buildKeys: Int64Column, buildValues: Int64Column): BuildTable =
-    val table = new BuildTable(buildKeys, buildValues)
+  private def indexed(buildKeys: Int64Column): BuildTable =
+    val table = new BuildTable(buildKeys)
     table.insert()
     table
 
-  private final class BuildTable(buildKeys: Int64Column, buildValues: Int64Column):
+  private final class BuildTable(buildKeys: Int64Column):
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1
@@ -87,7 +101,44 @@ private[scarlet] object LongHashJoin:
         row += 1
       }
 
-    def write(probeKeys: Int64Column, probeValues: Int64Column): ColumnBatch =
+    def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
+      var outCapacity = math.max(16, probeKeys.length)
+      var filled = 0
+      var outBuild = new Array[Int](outCapacity)
+      var outProbe = new Array[Int](outCapacity)
+      val probeKeyValues = probeKeys.values
+      val probeKeyWords = probeKeys.validity.words
+      val probeRows = probeKeys.length
+      var row = 0
+      while (row < probeRows) do
+        if (Validity.isSet(probeKeyWords, row)) then
+          val key = probeKeyValues(row)
+          var slot = slotOf(key)
+          var resolved = false
+          while (!resolved) do
+            if (head(slot) == -1) then resolved = true
+            else if (slotKey(slot) == key) then
+              var buildRow = head(slot)
+              while (buildRow != -1) do
+                if (filled == outCapacity) then
+                  outCapacity = ColumnHash.doubled(outCapacity)
+                  outBuild = Arrays.copyOf(outBuild, outCapacity)
+                  outProbe = Arrays.copyOf(outProbe, outCapacity)
+                outBuild(filled) = buildRow
+                outProbe(filled) = row
+                filled += 1
+                buildRow = next(buildRow)
+              resolved = true
+            else slot = (slot + 1) & mask
+        row += 1
+      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+
+    def write(
+        buildValues: Int64Column,
+        probeKeys: Int64Column,
+        probeValues: Int64Column,
+    ): ColumnBatch =
       var outCapacity = math.max(16, probeKeys.length)
       var filled = 0
       var outKeys = new Array[Long](outCapacity)

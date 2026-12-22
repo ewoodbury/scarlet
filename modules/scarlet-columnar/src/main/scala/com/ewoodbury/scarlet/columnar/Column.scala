@@ -459,7 +459,8 @@ private[scarlet] object DecimalColumn:
 
   /**
    * Rows `index(0 until count)` in that order. `capacity` is the value-array length and must be at
-   * least `count`. A null source row stays null.
+   * least `count`. A null source row stays null. The gathered values come from a checked decimal
+   * column, so they already fit the precision.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def gather(
@@ -469,16 +470,28 @@ private[scarlet] object DecimalColumn:
       capacity: Int,
   ): DecimalColumn =
     val values = new Array[Long](capacity)
-    val present = new Array[Boolean](capacity)
-    var slot = 0
-    while (slot < count) {
-      val row = index(slot)
-      if (column.isValid(row)) then
-        present(slot) = true
-        values(slot) = column.values(row)
-      slot += 1
-    }
-    of(column.precision, column.scale, values, Validity.pack(capacity, row => present(row)), count)
+    val whole = Validity.livePresent(column.validity, column.length)
+    if whole then
+      var slot = 0
+      while (slot < count) do
+        values(slot) = column.values(index(slot))
+        slot += 1
+      val validity = Validity.prefixValid(capacity, count)
+      Column.check(count, values.length, validity)
+      new DecimalColumn(column.precision, column.scale, values, validity, count)
+    else
+      val words = Validity.allocate(capacity)
+      val source = column.validity.words
+      var slot = 0
+      while (slot < count) do
+        val row = index(slot)
+        if Validity.isSet(source, row) then
+          values(slot) = column.values(row)
+          Validity.setBit(words, slot)
+        slot += 1
+      val validity = Validity.fromWords(words, capacity)
+      Column.check(count, values.length, validity)
+      new DecimalColumn(column.precision, column.scale, values, validity, count)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def requireFits(

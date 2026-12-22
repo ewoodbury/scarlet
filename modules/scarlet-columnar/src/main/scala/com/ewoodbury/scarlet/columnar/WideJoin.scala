@@ -183,14 +183,17 @@ private[scarlet] object WideJoin:
     val (buildAt, probeAt, rows) = kind match
       case ColumnKind.Binary => binaryMatches(probe, build, probeKey, buildKey)
       case ColumnKind.Uuid => uuidMatches(probe, build, probeKey, buildKey)
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        LongHashJoin.innerIndices(
+          longHashKey(build, buildKey, kind),
+          longHashKey(probe, probeKey, kind),
+        )
       case _ =>
         val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, kind), 0, 1)
         val buildSide = HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1)
         val joined = kind match
           case ColumnKind.Int32 | ColumnKind.Date =>
             HashJoin.innerInt32(buildSide, probeSide)
-          case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-            LongHashJoin.innerInt64(buildSide, probeSide)
           case ColumnKind.Decimal(_, _) =>
             DecimalHashJoin.inner(buildSide, probeSide)
           case other =>
@@ -201,7 +204,7 @@ private[scarlet] object WideJoin:
         val matched = joined.length
         val buildRows = new Array[Int](matched)
         val probeRows = new Array[Int](matched)
-        if (hashedLong(kind) || decimalKind(kind)) then
+        if (decimalKind(kind)) then
           val foundBuild = ColumnHash.int64At(joined, 1).values
           val foundProbe = ColumnHash.int64At(joined, 2).values
           var row = 0
@@ -227,11 +230,20 @@ private[scarlet] object WideJoin:
         mark += 1
       }
     }
-    val out = probe.columns.map(ColumnBatches.gather(_, probeAt, rows, rows)) ++
-      build.columns.zipWithIndex.collect {
-        case (column, ordinal) if ordinal != buildKey =>
-          ColumnBatches.gather(column, buildAt, rows, rows)
-      }
+    val probeColumns =
+      if identity(probeAt, rows, probe.length) then probe.columns
+      else probe.columns.map(ColumnBatches.gather(_, probeAt, rows, rows))
+    val buildColumns =
+      if identity(buildAt, rows, build.length) then
+        build.columns.zipWithIndex.collect {
+          case (column, ordinal) if ordinal != buildKey => column
+        }
+      else
+        build.columns.zipWithIndex.collect {
+          case (column, ordinal) if ordinal != buildKey =>
+            ColumnBatches.gather(column, buildAt, rows, rows)
+        }
+    val out = probeColumns ++ buildColumns
     new ColumnBatch(out.map(_.logicalType), out, rows)
 
   private def binaryMatches(
@@ -648,9 +660,21 @@ private[scarlet] object WideJoin:
         UuidColumn.of(new Array[Long](length), new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
-    val columns =
-      batch.columns.map(column => ColumnBatches.gather(column, rows, rows.length, rows.length))
-    new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
+    if identity(rows, rows.length, batch.length) then batch
+    else
+      val columns =
+        batch.columns.map(column => ColumnBatches.gather(column, rows, rows.length, rows.length))
+      new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
+
+  private def identity(rows: Array[Int], count: Int, sourceLength: Int): Boolean =
+    if count != sourceLength then false
+    else
+      var slot = 0
+      var same = true
+      while slot < count && same do
+        if rows(slot) != slot then same = false
+        slot += 1
+      same
 
   private def concat(
       batches: Seq[ColumnBatch],
