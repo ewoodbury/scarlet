@@ -134,6 +134,51 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     SqlParse.parserCalls shouldBe before
   }
 
+  it should "reuse a cached result only for the same table, parameters, and options" in {
+    val prepared = Sql.prepare("select sum(v) from nums where k > ?")
+    val first = Dataset.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 2, 3)), WideInput.ints("v", Array(10, 20, 30))),
+      2,
+    )
+    val second = Dataset.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("v", Array(50, 60))),
+      2,
+    )
+    def total(table: Dataset[Row], bound: Long): Long =
+      prepared.run(Map("nums" -> table), Seq(SqlParam.Int(bound))) match
+        case QueryResult.Value(value, _) => value
+        case QueryResult.Rows(_) => fail("expected a scalar")
+    total(first, 0L) shouldBe 60L
+    total(first, 0L) shouldBe 60L
+    total(first, 1L) shouldBe 50L
+    total(second, 0L) shouldBe 110L
+    total(first, 0L) shouldBe 60L
+    val limited = the[RowLimitExceededException] thrownBy {
+      val _ = prepared.run(
+        Map("nums" -> first),
+        Seq(SqlParam.Int(0L)),
+        QueryOptions(maxInputRows = Some(1L)),
+      )
+    }
+    limited.getMessage should include("input row limit exceeded")
+    val rows = Sql.prepare("select k from nums where k > ?")
+    def keys(table: Dataset[Row], bound: Long): List[Vector[Cell]] =
+      rows.run(Map("nums" -> table), Seq(SqlParam.Int(bound))) match
+        case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
+        case QueryResult.Value(_, _) => fail("expected rows")
+    keys(first, 0L) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+    )
+    keys(first, 0L) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+    )
+    keys(first, 1L) shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
+  }
+
   it should "apply query options to a prepared run" in {
     val prepared = Sql.prepare("select id from items")
     val thrown = the[RowLimitExceededException] thrownBy {
