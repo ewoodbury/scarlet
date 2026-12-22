@@ -43,6 +43,22 @@ private[columnar] object DictCode:
         row += 1
     out
 
+  /**
+   * Hands one wide string column directly to a dictionary column, with no intermediate boxed
+   * option per row. `present(row)` is true for a value and false for a null; `length` is the live
+   * row count and must match both arrays.
+   */
+  def encode(values: Array[String], present: Array[Boolean], length: Int): DictUtf8Column =
+    require(values.length == length, s"values length ${values.length} does not match $length")
+    require(present.length == length, s"presence length ${present.length} does not match $length")
+    val codes = new Array[Int](length)
+    val words = DictUtf8Column.Words.withExpected(length)
+    var row = 0
+    while row < length do
+      if present(row) then codes(row) = words.intern(values(row))
+      row += 1
+    DictUtf8Column.of(words.toArray, codes, Validity.packed(present), length)
+
   /** Ascending [[TextRule]] order of each dictionary code. Equal strings keep a total order. */
   def rank(dictionary: Array[String]): Array[Int] =
     val count = dictionary.length
