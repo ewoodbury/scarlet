@@ -463,28 +463,36 @@ private[scarlet] object WideJoin:
     val parts = Array.fill(width)(Seq.empty[ColumnBatch])
     batches.foreach { batch =>
       if (batch.length > 0) then
-        // Two passes over unboxed arrays: bucket each row, then place rows by bucket.
-        val of = new Array[Int](batch.length)
+        // Hoist the key column and its type view once per batch; two passes over unboxed arrays
+        // then bucket each row and place rows by bucket.
+        val rows = batch.length
+        val of = new Array[Int](rows)
         val counts = new Array[Int](width)
-        var row = 0
-        while (row < batch.length) {
-          if (present(batch, keyOrdinal, row)) then
-            val part = bucket(batch, keyOrdinal, kind, row, width)
-            of(row) = part
-            counts(part) += 1
-          else of(row) = -1
-          row += 1
-        }
+        kind match
+          case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+            val key = longHashKey(batch, keyOrdinal, kind)
+            fillLongBuckets(key.values, key.validity.words, rows, width, of, counts)
+          case ColumnKind.Decimal(_, _) =>
+            val key = ColumnHash.decimalAt(batch, keyOrdinal)
+            fillDecimalBuckets(key.values, key.scale, key.validity.words, rows, width, of, counts)
+          case ColumnKind.Binary =>
+            val key = binaryAt(batch, keyOrdinal)
+            fillBinaryBuckets(key, rows, width, of, counts)
+          case ColumnKind.Uuid =>
+            val key = uuidAt(batch, keyOrdinal)
+            fillUuidBuckets(key, rows, width, of, counts)
+          case _ =>
+            val key = intHashKey(batch, keyOrdinal, kind)
+            fillIntBuckets(key.values, key.validity.words, rows, width, of, counts)
         val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
         val filled = new Array[Int](width)
-        row = 0
-        while (row < batch.length) {
+        var row = 0
+        while (row < rows) do
           val part = of(row)
           if (part >= 0) then
             owned(part)(filled(part)) = row
             filled(part) += 1
           row += 1
-        }
         var part = 0
         while (part < width) {
           if (counts(part) > 0) then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
@@ -493,31 +501,95 @@ private[scarlet] object WideJoin:
     }
     parts
 
-  private def bucket(
-      batch: ColumnBatch,
-      keyOrdinal: Int,
-      kind: ColumnKind,
-      row: Int,
+  private def fillIntBuckets(
+      values: Array[Int],
+      words: Array[Long],
+      rows: Int,
       width: Int,
-  ): Int =
-    val hash = kind match
-      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        java.lang.Long.hashCode(longHashKey(batch, keyOrdinal, kind).values(row))
-      case ColumnKind.Decimal(_, _) =>
-        val column = ColumnHash.decimalAt(batch, keyOrdinal)
-        DecimalRules.hash(column.values(row), column.scale)
-      case ColumnKind.Binary =>
-        val column = binaryAt(batch, keyOrdinal)
-        BinaryKey.hashBinary(column.bytes, column.offsets(row), column.offsets(row + 1))
-      case ColumnKind.Uuid =>
-        val column = uuidAt(batch, keyOrdinal)
-        BinaryKey.hashUuid(column.msbs(row), column.lssbs(row))
-      case _ =>
-        intHashKey(batch, keyOrdinal, kind).values(row)
-    Math.floorMod(hash, width)
+      of: Array[Int],
+      counts: Array[Int],
+  ): Unit =
+    var row = 0
+    while (row < rows) do
+      if (Validity.isSet(words, row)) then
+        val part = Math.floorMod(values(row), width)
+        of(row) = part
+        counts(part) += 1
+      else of(row) = -1
+      row += 1
 
-  private def present(batch: ColumnBatch, ordinal: Int, row: Int): Boolean =
-    ColumnKernel.columnAt(batch, ordinal).isValid(row)
+  private def fillLongBuckets(
+      values: Array[Long],
+      words: Array[Long],
+      rows: Int,
+      width: Int,
+      of: Array[Int],
+      counts: Array[Int],
+  ): Unit =
+    var row = 0
+    while (row < rows) do
+      if (Validity.isSet(words, row)) then
+        val value = values(row)
+        val part = Math.floorMod((value ^ (value >>> 32)).toInt, width)
+        of(row) = part
+        counts(part) += 1
+      else of(row) = -1
+      row += 1
+
+  private def fillDecimalBuckets(
+      values: Array[Long],
+      scale: Int,
+      words: Array[Long],
+      rows: Int,
+      width: Int,
+      of: Array[Int],
+      counts: Array[Int],
+  ): Unit =
+    var row = 0
+    while (row < rows) do
+      if (Validity.isSet(words, row)) then
+        val part = Math.floorMod(DecimalRules.hash(values(row), scale), width)
+        of(row) = part
+        counts(part) += 1
+      else of(row) = -1
+      row += 1
+
+  private def fillBinaryBuckets(
+      key: BinaryColumn,
+      rows: Int,
+      width: Int,
+      of: Array[Int],
+      counts: Array[Int],
+  ): Unit =
+    val words = key.validity.words
+    var row = 0
+    while (row < rows) do
+      if (Validity.isSet(words, row)) then
+        val part = Math.floorMod(
+          BinaryKey.hashBinary(key.bytes, key.offsets(row), key.offsets(row + 1)),
+          width,
+        )
+        of(row) = part
+        counts(part) += 1
+      else of(row) = -1
+      row += 1
+
+  private def fillUuidBuckets(
+      key: UuidColumn,
+      rows: Int,
+      width: Int,
+      of: Array[Int],
+      counts: Array[Int],
+  ): Unit =
+    val words = key.validity.words
+    var row = 0
+    while (row < rows) do
+      if (Validity.isSet(words, row)) then
+        val part = Math.floorMod(BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)), width)
+        of(row) = part
+        counts(part) += 1
+      else of(row) = -1
+      row += 1
 
   /** Present probe keys with no build hit. Right non-key columns are invalid. */
   private def preserve(

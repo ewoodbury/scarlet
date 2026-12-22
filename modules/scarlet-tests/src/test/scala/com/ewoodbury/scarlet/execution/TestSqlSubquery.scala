@@ -34,6 +34,40 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     nullCount(nullMinSql) shouldBe 1L
   }
 
+  "an exists inequality" should "match the row path with nulls and duplicates" in {
+    val side = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3, 4, 5)),
+        WideInput.nullableInts(
+          "v",
+          Array(10, 0, 20, 30, 0),
+          Array(true, true, true, true, false),
+        ),
+      ),
+      2,
+    )
+    val line = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 2, 2, 3, 3, 5)),
+        WideInput.nullableInts(
+          "v",
+          Array(11, 12, 0, 0, 20, 0, 1),
+          Array(true, true, true, true, true, false, true),
+        ),
+      ),
+      2,
+    )
+    val tables = Map("side" -> side, "line" -> line)
+    ids(
+      "select id from side where exists (select 1 from line where line.k = side.id and line.v <> side.v)",
+      tables,
+    ) shouldBe Vector(1)
+    ids(
+      "select id from side where not exists (select 1 from line where line.k = side.id and line.v <> side.v)",
+      tables,
+    ) shouldBe Vector(2, 3, 4, 5)
+  }
+
   "not in" should "match nothing when a later inner key is null" in {
     ids(notInSql, Map("side" -> outerIds(), "keys" -> poisonIds())) shouldBe Vector.empty[Int]
   }
