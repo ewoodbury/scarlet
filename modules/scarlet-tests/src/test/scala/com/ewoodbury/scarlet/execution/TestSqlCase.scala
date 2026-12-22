@@ -186,8 +186,14 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "an in-list" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named("select count(*) from tiny where id not in (1)", table, "IN")
+    named("select count(*) from tiny where id not in (1, 2)", table, "IN")
     named("select count(*) from tiny where id in (1, 'a')", table, "a is not an int")
+  }
+
+  "a single-element not in" should "match inequality" in {
+    val table = Map("tiny" -> tiny())
+    value("select count(*) from tiny where id not in (1)", table) shouldBe 3L
+    value("select count(*) from tiny where id <> 1", table) shouldBe 3L
   }
 
   private final case class Hit(id: Int, engine: Option[Int], adv: Int, referer: Option[String])
