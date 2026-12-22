@@ -255,6 +255,10 @@ private[scarlet] object DateRule:
   def floorDay(micros: Long): Int =
     floorDiv(micros, MicrosPerDay).toInt
 
+  /** Whole seconds of a microsecond count, flooring toward the previous second. */
+  def secondsOf(micros: Long): Long =
+    floorDiv(micros, MicrosPerSecond)
+
   private val MicrosPerSecond = 1_000_000L
 
   private val MicrosPerDay = 86_400_000_000L

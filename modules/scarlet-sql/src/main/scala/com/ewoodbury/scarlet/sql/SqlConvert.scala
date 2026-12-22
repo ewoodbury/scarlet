@@ -50,22 +50,24 @@ import com.ewoodbury.scarlet.core.*
  * constant the select lists, one date literal, one searched case, or the host regexp_replace. A
  * case or that replace may be text. A measure may be one arithmetic expression, `length`, or the
  * host replace. `count` of a column counts non-null values. Ungrouped, that count is one long.
- * Grouped, it is a column, and `count(*)` still counts every row. `avg` of a decimal is that sum
- * divided by the present count at the existing decimal quotient scale, and any other `avg` divides
- * the float sum by the float count. That result is one row, not a long. An ungrouped decimal sum,
+ * Grouped, it is a column, and `count(*)` still counts every row. `avg` divides the sum by the
+ * present count as a float. An integer average sums each value as a float. A decimal sum stays
+ * exact and the quotient is a float. That result is one row, not a long. An ungrouped decimal sum,
  * min, or max is one decimal cell, null when no value was present. An ungrouped decimal distinct
- * is one long count. A fractional literal times or divides a sum stays decimal. `sum / sum` stays
- * float. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64
- * epoch`)`, int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date
- * literal folds to a day count, and a long compare uses midnight seconds. A month or year interval
- * steps the first of a month. A day interval subtracts. A searched or simple case has one or more
- * WHEN arms and an ELSE. The arms are one kind. IN is a filter of literals, one subquery key, or a
- * pair of keys. Inside OR, each IN literal is its own equality. HAVING filters the group output.
- * Order is one or two output columns, before the project, then a limit and an offset. A selected
- * date_trunc orders by that column. SELECT DISTINCT keeps the first copy of each projected row,
- * then orders those columns, then a limit. DISTINCT ON names the node. UNION ALL of compatible row
- * selects concatenates the arms and uses the first arm's names. UNION distinct of those arms keeps
- * the first copy of each tuple. INTERSECT keeps first-seen left tuples that appear on the right.
+ * is one long count. A fractional literal times a sum stays decimal. Dividing a sum by a
+ * fractional literal is a float. `sum / sum` stays float. `extract` of year, month, day, hour,
+ * second, dow, doy, quarter, week, isodow, or isoyear reads an int32 day, an int64 epoch, a date,
+ * or a timestamp. Hour, minute, and second also read a time. Minute of a date is 0. Year of a time
+ * is refused. `date_trunc('minute',` an int64 epoch`)` is a compute. A date literal folds to a day
+ * count, and a long compare uses midnight seconds. A month or year interval steps the first of a
+ * month. A day interval subtracts. A searched or simple case has one or more WHEN arms and an
+ * ELSE. The arms are one kind. IN is a filter of literals, one subquery key, or a pair of keys.
+ * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
+ * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
+ * by that column. SELECT DISTINCT keeps the first copy of each projected row, then orders those
+ * columns, then a limit. DISTINCT ON names the node. UNION ALL of compatible row selects
+ * concatenates the arms and uses the first arm's names. UNION distinct of those arms keeps the
+ * first copy of each tuple. INTERSECT keeps first-seen left tuples that appear on the right.
  * EXCEPT keeps first-seen left tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract
  * copies by multiplicity. A non-recursive WITH binds each named select and later items may use
  * earlier ones. One recursive name is UNION ALL: the seed runs once and each step reads only the
@@ -203,7 +205,7 @@ private object SqlConvert:
         val (built, spec) = project(items, frame)
         Prepared.Rows(built.rows, spec)
 
-  /** One global group. A decimal `avg` stays a decimal column on that row. */
+  /** One global group. `avg` is a float on that row. */
   private def global(plain: PlainSelect, frame: Frame): Prepared =
     SqlGroup.prepare(plain, Nil, Nil, frame)
 

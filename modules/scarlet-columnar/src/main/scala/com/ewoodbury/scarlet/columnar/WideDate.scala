@@ -3,17 +3,12 @@ package com.ewoodbury.scarlet.columnar
 import com.ewoodbury.scarlet.core.DateRule
 
 /**
- * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear of an
- * int32 day count or an int64 epoch in seconds.
+ * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear.
  *
- * A null cell stays null. An int32 day uses [[com.ewoodbury.scarlet.core.DateRule.yearOfDay]],
- * [[com.ewoodbury.scarlet.core.DateRule.monthOfDay]], or
- * [[com.ewoodbury.scarlet.core.DateRule.dayOfMonth]]. An int64 epoch uses
- * [[com.ewoodbury.scarlet.core.DateRule.yearOfEpoch]],
- * [[com.ewoodbury.scarlet.core.DateRule.monthOfEpoch]],
- * [[com.ewoodbury.scarlet.core.DateRule.dayOfEpoch]],
- * [[com.ewoodbury.scarlet.core.DateRule.hourOfEpoch]], or
- * [[com.ewoodbury.scarlet.core.DateRule.secondOfEpoch]]. An int32 hour or second is 0.
+ * An int32 day and a date use the day readers. An int64 epoch uses the epoch readers. A timestamp
+ * is microseconds, so the epoch readers see whole seconds. Hour and second of a time of day use
+ * those same seconds. A null cell stays null. An int32 or date hour or second is 0. Year of a time
+ * is refused.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideDate:
@@ -28,10 +23,10 @@ private[scarlet] object WideDate:
     part(column, count, DateRule.dayOfMonth, DateRule.dayOfEpoch, "day")
 
   def hour(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.hourOfDay, DateRule.hourOfEpoch, "hour")
+    part(column, count, DateRule.hourOfDay, DateRule.hourOfEpoch, "hour", clock = true)
 
   def second(column: Column, count: Int): Int32Column =
-    part(column, count, DateRule.secondOfDay, DateRule.secondOfEpoch, "second")
+    part(column, count, DateRule.secondOfDay, DateRule.secondOfEpoch, "second", clock = true)
 
   def dow(column: Column, count: Int): Int32Column =
     part(column, count, DateRule.dowOfDay, DateRule.dowOfEpoch, "dow")
@@ -57,12 +52,19 @@ private[scarlet] object WideDate:
       ofDay: Int => Int,
       ofEpoch: Long => Int,
       name: String,
+      clock: Boolean = false,
   ): Int32Column =
     column match
       case days: Int32Column =>
         parts(count, days.isValid, row => ofDay(days.values(row)))
       case epochs: Int64Column =>
         parts(count, epochs.isValid, row => ofEpoch(epochs.values(row)))
+      case dates: DateColumn =>
+        parts(count, dates.isValid, row => ofDay(dates.values(row)))
+      case stamps: TimestampColumn =>
+        parts(count, stamps.isValid, row => ofEpoch(DateRule.secondsOf(stamps.values(row))))
+      case clocks: TimeColumn if clock =>
+        parts(count, clocks.isValid, row => ofEpoch(DateRule.secondsOf(clocks.values(row))))
       case other =>
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 

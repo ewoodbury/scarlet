@@ -97,9 +97,9 @@ private object SqlExpr:
     val inner = extract.getExpression
     if inner == null then SqlConvert.unsupported(extract)
     val (placed, ordinal) = side(inner, frame)
-    SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 => placed.bind(part(ordinal))
-      case other => throw ScarletFailure.unsupported(s"$name of $other is not supported")
+    val kind = SqlConvert.kindAt(placed, ordinal)
+    if dateKind(kind, name == "hour" || name == "second") then placed.bind(part(ordinal))
+    else throw ScarletFailure.unsupported(s"$name of $kind is not supported")
 
   private[sql] def minuteOf(
       extract: ExtractExpression,
@@ -111,8 +111,16 @@ private object SqlExpr:
     if inner == null then SqlConvert.unsupported(extract)
     val (placed, ordinal) = side(inner, frame)
     SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int64 => placed.bind(ColumnExpr.Minute(ordinal))
+      case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+        placed.bind(ColumnExpr.Minute(ordinal))
       case other => throw ScarletFailure.unsupported(s"minute of $other is not supported")
+
+  private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
+    case ColumnKind.Time => clock
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
+        ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
+      false
 
   /**
    * True when a function is bound as a scalar, including date_trunc, the host replace, and the

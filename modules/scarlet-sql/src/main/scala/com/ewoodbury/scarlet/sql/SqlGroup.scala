@@ -13,15 +13,17 @@ import com.ewoodbury.scarlet.core.*
  * sums is one float column. The output follows the select list, and the kernel still emits the
  * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
  * global group. `count` of a column counts non-null values and stays zero when the group saw only
- * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
- * average of no present value is null. A decimal sum keeps the source scale, is null when no value
- * was present, and refuses a 19th digit. A decimal min or max keeps the source precision and
- * scale, is null when no value was present, and is not a classic bundle either. A date, timestamp,
- * or time key, and a min, max, or present count of one, also leave the classic bundle: the kernels
- * group, order, and count days, microseconds, and time-of-day micros, but they do not sum them.
- * HAVING filters that output. OR keeps a group when either side is true, including when the other
- * side is null. A fractional literal times a sum, or dividing that product by another sum, stays
- * decimal. `sum / sum` stays the float ratio.
+ * nulls. `count(*)` still counts rows. `avg` divides the sum by the present count as a float. An
+ * integer average sums each value as a float, so a total past 2^63 does not wrap. That float sum
+ * is not a later `sum`. A decimal sum stays exact and the quotient is a float. An average of no
+ * present value is null. A decimal sum keeps the source scale, is null when no value was present,
+ * and refuses a 19th digit. A decimal min or max keeps the source precision and scale, is null
+ * when no value was present, and is not a classic bundle either. A date, timestamp, or time key,
+ * and a min, max, or present count of one, also leave the classic bundle: the kernels group,
+ * order, and count days, microseconds, and time-of-day micros, but they do not sum them. HAVING
+ * filters that output. OR keeps a group when either side is true, including when the other side is
+ * null. A fractional literal times a sum stays decimal. Dividing a sum by a fractional literal, or
+ * dividing that product by another sum, is a float. `sum / sum` stays the float ratio.
  */
 private[sql] object SqlGroup:
 
@@ -152,7 +154,11 @@ private[sql] object SqlGroup:
       (next, Some(ordinal))
     case SqlConvert.Aggregate.Avg(expr) =>
       val (next, ordinal) = place(expr, frame)
-      (next, Some(ordinal))
+      SqlConvert.kindAt(next, ordinal) match
+        case ColumnKind.Int32 | ColumnKind.Int64 =>
+          val (cast, castAt) = next.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
+          (cast, Some(castAt))
+        case _ => (next, Some(ordinal))
     case SqlConvert.Aggregate.Distinct(expr) =>
       val (next, ordinal) = place(expr, frame)
       (next, Some(ordinal))
@@ -446,7 +452,9 @@ private[sql] object SqlGroup:
       val (ordinal, left) = take(rest, "present")
       (Piece.Col(ordinal, bound.alias.getOrElse("count")), left, avgs)
     case SqlConvert.Aggregate.Of(name, _) =>
-      val (ordinal, left) = take(rest, name)
+      val (ordinal, left) =
+        if name == "sum" then takeSum(rest, bound.source.getOrElse(refused()))
+        else take(rest, name)
       val column = fields.lift(ordinal).map(_.name).getOrElse(name)
       (Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
     case SqlConvert.Aggregate.Distinct(_) =>
@@ -457,6 +465,14 @@ private[sql] object SqlGroup:
       val source = bound.source.getOrElse(refused())
       val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
       (Piece.Avg(source, label), rest, avgs + 1)
+
+  /** The sum of this source, not the float sum an integer average inserted ahead of it. */
+  private def takeSum(rest: List[(Measure, Int)], source: Int): (Int, List[(Measure, Int)]) =
+    val index = rest.indexWhere((measure, _) => isSum(measure) && measure.source == source)
+    if index < 0 then throw ScarletFailure.user("a group did not emit sum")
+    rest.splitAt(index) match
+      case (prefix, (_, ordinal) :: tail) => (ordinal, prefix ++ tail)
+      case _ => throw ScarletFailure.user("a group did not emit sum")
 
   private def take(rest: List[(Measure, Int)], stem: String): (Int, List[(Measure, Int)]) =
     val index = rest.indexWhere((measure, _) => baseOf(measure) == stem)
@@ -543,13 +559,12 @@ private[sql] object SqlGroup:
       sumAt: Int,
       presentAt: Int,
   ): (SqlConvert.Frame, Int) =
-    SqlConvert.kindAt(frame, sumAt) match
-      case ColumnKind.Decimal(_, _) => frame.bind(ColumnExpr.Div(sumAt, presentAt))
-      case _ =>
-        val (castSum, sumOrdinal) = frame.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
-        val (castPresent, presentOrdinal) =
-          castSum.bind(ColumnExpr.Cast(presentAt, ColumnKind.Float64))
-        castPresent.bind(ColumnExpr.Div(sumOrdinal, presentOrdinal))
+    floatDiv(frame, sumAt, presentAt)
+
+  private def floatDiv(frame: SqlConvert.Frame, left: Int, right: Int): (SqlConvert.Frame, Int) =
+    val (castLeft, leftOrdinal) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+    val (castRight, rightOrdinal) = castLeft.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+    castRight.bind(ColumnExpr.Div(leftOrdinal, rightOrdinal))
 
   private def ratioColumn(
       frame: SqlConvert.Frame,
@@ -565,14 +580,9 @@ private[sql] object SqlGroup:
       right,
       throw ScarletFailure.user("a group did not emit sum"),
     )
-    val (castLeft, leftOrdinal) = frame.bind(ColumnExpr.Cast(leftSum, ColumnKind.Float64))
-    val (castRight, rightOrdinal) =
-      castLeft.bind(ColumnExpr.Cast(rightSum, ColumnKind.Float64))
-    castRight.bind(ColumnExpr.Div(leftOrdinal, rightOrdinal))
+    floatDiv(frame, leftSum, rightSum)
 
-  /**
-   * `sum * literal`, or `sum / literal`. The literal is fractional, so the result stays decimal.
-   */
+  /** `sum * literal` stays decimal. `sum / literal` is a float. */
   private def scaleColumn(
       frame: SqlConvert.Frame,
       source: Int,
@@ -585,10 +595,10 @@ private[sql] object SqlGroup:
       throw ScarletFailure.user("a group did not emit sum"),
     )
     val (withLit, litAt) = SqlExpr.side(literal, frame)
-    if divide then withLit.bind(ColumnExpr.Div(sumAt, litAt))
+    if divide then floatDiv(withLit, sumAt, litAt)
     else withLit.bind(ColumnExpr.Mul(sumAt, litAt))
 
-  /** `(literal * left sum) / right sum`. Both sums stay decimal until the divide. */
+  /** `(literal * left sum) / right sum`. The product stays decimal and the quotient is a float. */
   private def shareColumn(
       frame: SqlConvert.Frame,
       numer: Int,
@@ -606,7 +616,7 @@ private[sql] object SqlGroup:
     )
     val (withLit, litAt) = SqlExpr.side(factor, frame)
     val (product, prodAt) = withLit.bind(ColumnExpr.Mul(left, litAt))
-    product.bind(ColumnExpr.Div(prodAt, right))
+    floatDiv(product, prodAt, right)
 
   private def applyHaving(
       plain: PlainSelect,
