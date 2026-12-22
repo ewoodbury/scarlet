@@ -74,8 +74,12 @@ private[parquet] final class ParquetBatches private[parquet] (
     case Some(pushed) =>
       if QueryOptions.current.maxInputRows.isDefined then true
       else
-        ParquetReader.PredicatePrune.mayMatch(pushed, schema, reader.statisticsOf(group)) &&
-        dictionaryMayMatch(group, pushed)
+        ParquetPredicateEval.groupMayMatch(
+          pushed,
+          schema,
+          reader.statisticsOf(group),
+          reader.textBounds(group),
+        ) && dictionaryMayMatch(group, pushed)
 
   /**
    * A group is skipped when a dictionary-encoded UTF-8 column's dictionary has no entry matching
@@ -159,7 +163,13 @@ private[parquet] final class ParquetBatches private[parquet] (
       leafIndices: Vector[Int],
       buffers: Vector[ColumnBuffer],
   ): Unit =
-    try reader.readRowGroup(group, leafIndices, buffers)
+    val mask =
+      if QueryOptions.current.maxInputRows.isDefined then None
+      else predicate.flatMap(pushed => reader.pageMask(group, pushed))
+    try
+      mask match
+        case Some(keep) => reader.readRowGroupPages(group, leafIndices, buffers, keep)
+        case None => reader.readRowGroup(group, leafIndices, buffers)
     catch
       case NonFatal(error) =>
         // A malformed page can surface as a bounds or buffer error; still release the file.

@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind}
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind, TablePredicate}
 
 /**
  * The Parquet file behind [[ParquetReader]]: one random-access handle, the decoded footer, and the
@@ -85,29 +85,115 @@ private[parquet] final class ParquetFileReader(
 
   def close(): Unit = file.close()
 
+  /**
+   * UTF-8 bounds a predicate may use. Deprecated bounds are included only when this leaf's column
+   * order is the type order, and a truncated side is omitted.
+   */
+  def textBounds(groupIndex: Int): Vector[ParquetPredicateEval.TextBound] =
+    chunkArrays(groupIndex)
+      .zip(leafArray)
+      .zipWithIndex
+      .map { case ((chunk, leaf), index) =>
+        val (min, max) =
+          if leaf.kind == ColumnKind.Utf8 then
+            chunk.statistics match
+              case Some(stats) =>
+                ParquetPredicateEval.usableText(
+                  stats,
+                  meta.columnOrders.lift(index).contains(true),
+                )
+              case None => (None, None)
+          else (None, None)
+        ParquetPredicateEval.TextBound(leaf.name, min, max)
+      }
+      .toVector
+
+  /**
+   * Pages to skip, or none when the group has no aligned page index or the predicate cannot drop a
+   * page. The mask is one bit per data page, shared by every column.
+   */
+  def pageMask(groupIndex: Int, predicate: TablePredicate): Option[Vector[Boolean]] =
+    alignedPages(groupIndex).flatMap(pages => ParquetPredicateEval.pageKeep(predicate, pages))
+
+  /**
+   * Reads one row group, skipping data pages the mask marks false. A group whose indexes do not
+   * line up falls back to reading every page, so columns stay in the same row order.
+   */
+  def readRowGroupPages(
+      groupIndex: Int,
+      leafIndices: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      keep: Vector[Boolean],
+  ): Unit =
+    alignedPages(groupIndex) match
+      case Some(pages)
+          if pages.locations.forall(_.length == keep.length) && keep.exists(_ == false) =>
+        leafIndices.zip(buffers).foreach { (leafIndex, buffer) =>
+          val chunk = chunkArrays(groupIndex)(leafIndex)
+          val leaf = leafArray(leafIndex)
+          ParquetCompressionCodecs.requireSupported(
+            chunk.codec,
+            s"row group $groupIndex, column '${leaf.name}'",
+          )
+          onDecode(groupIndex, leafIndex)
+          val pageLocations = pages.locations
+            .lift(leafIndex)
+            .getOrElse(
+              throw new IllegalArgumentException(
+                s"row group $groupIndex: column $leafIndex has no page index",
+              ),
+            )
+          readKeptChunk(groupIndex, leafIndex, chunk, leaf, buffer, pageLocations, keep)
+        }
+      case _ => readRowGroup(groupIndex, leafIndices, buffers)
+
   /** The statistics bound of an integer-like column; other kinds and short byte runs give none. */
   private def boundOf(leaf: LeafSchema, bytes: Array[Byte]): Option[Long] =
-    leaf.physical match
-      case ParquetFormat.TypeInt32 =>
-        if bytes.length < 4 then None
+    ParquetMeta.statLong(leaf.physical, bytes)
+
+  private var cachedPagesGroup: Int = -1
+  private var cachedPages = Option.empty[ParquetPredicateEval.IndexedPages]
+
+  private def alignedPages(groupIndex: Int): Option[ParquetPredicateEval.IndexedPages] =
+    if groupIndex == cachedPagesGroup then cachedPages
+    else
+      val loaded = loadAligned(groupIndex)
+      cachedPagesGroup = groupIndex
+      cachedPages = loaded
+      loaded
+
+  private def loadAligned(groupIndex: Int): Option[ParquetPredicateEval.IndexedPages] =
+    val chunks = chunkArrays(groupIndex)
+    if chunks.exists(_.pageIndex.isEmpty) then None
+    else
+      val where = s"row group $groupIndex"
+      val locations = chunks.toVector.map { chunk =>
+        val index = chunk.pageIndex.getOrElse(
+          throw new IllegalArgumentException(s"$where: a column is missing its page index"),
+        )
+        ParquetMeta.parseOffsetIndex(readRange(index.offsetOffset, index.offsetLength, where))
+      }
+      val reference =
+        locations.headOption.getOrElse(Vector.empty[ParquetMeta.PageLocation]).map(_.firstRow)
+      if locations.isEmpty || locations.exists(_.map(_.firstRow) != reference) then None
+      else
+        val stats = chunks.toVector.map { chunk =>
+          val index = chunk.pageIndex.getOrElse(
+            throw new IllegalArgumentException(s"$where: a column is missing its column index"),
+          )
+          ParquetMeta.parseColumnIndex(readRange(index.columnOffset, index.columnLength, where))
+        }
+        if stats.exists(_.length != reference.length) then None
         else
           Some(
-            (bytes(0) & 0xff) | ((bytes(1) & 0xff) << 8) |
-              ((bytes(2) & 0xff) << 16) | ((bytes(3) & 0xff) << 24),
+            ParquetPredicateEval.IndexedPages(
+              leafArray.toVector,
+              meta.columnOrders,
+              locations,
+              stats,
+              groupArray(groupIndex).numRows,
+            ),
           )
-      case ParquetFormat.TypeInt64 =>
-        if bytes.length == 0 then None
-        else
-          var value = 0L
-          var b = 0
-          while b < math.min(8, bytes.length) do
-            value |= (bytes(b) & 0xff).toLong << (8 * b)
-            b += 1
-          Some(value)
-      case ParquetFormat.TypeFixed =>
-        if bytes.isEmpty || bytes.length > 8 then None
-        else Some(PlainCodecs.readFixedLong(new Cursor(bytes, 0), bytes.length))
-      case _ => None
 
   private val HeaderWindow = 1 << 16
 
@@ -179,6 +265,116 @@ private[parquet] final class ParquetFileReader(
         s"$where: the chunk decoded ${buffer.rows - before} values, its metadata advertises " +
           s"${chunk.numValues}",
       )
+
+  /**
+   * Reads only the data pages `keep` marks. Skipped pages are not touched. The dictionary page is
+   * read only when a kept page is dictionary-encoded. The decoded row count is the kept pages'
+   * values, not the chunk's full value count.
+   */
+  private def readKeptChunk(
+      groupIndex: Int,
+      leafIndex: Int,
+      chunk: ParquetMeta.ColumnChunkMeta,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      locations: Vector[ParquetMeta.PageLocation],
+      keep: Vector[Boolean],
+  ): Unit =
+    val where = s"row group $groupIndex, column '${leaf.name}'"
+    val before = buffer.rows
+    var expected = 0
+    var dictionary = Option.empty[Dictionary]
+    locations.zipWithIndex.foreach { (location, index) =>
+      if keep.lift(index).contains(true) then
+        val limit = location.offset + location.compressedSize
+        val header = readHeader(location.offset, limit, where)
+        if header.pageType != ParquetFormat.DataPage then
+          throw new IllegalArgumentException(s"$where: a page index entry is not a data page")
+        if header.headerBytes + header.compressedSize > location.compressedSize then
+          throw new IllegalArgumentException(
+            s"$where: a page is larger than its offset index entry",
+          )
+        val rows = pageSpan(locations, index, chunk.numValues)
+        if header.numValues.toLong != rows then
+          throw new IllegalArgumentException(
+            s"$where: a page holds ${header.numValues} values, its offset index covers $rows",
+          )
+        if header.encoding == ParquetFormat.RleDictionary ||
+          header.encoding == ParquetFormat.PlainDictionary
+        then
+          dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
+        val compressed = readPagePayload(location.offset + header.headerBytes, header, where)
+        val page = ParquetCompressionCodecs.decompress(
+          chunk.codec,
+          compressed,
+          header.uncompressedSize,
+          where,
+        )
+        readDataPage(where, leaf, buffer, page, header, dictionary)
+        expected += header.numValues
+    }
+    if buffer.rows - before != expected then
+      throw new IllegalArgumentException(
+        s"$where: the kept pages decoded ${buffer.rows - before} values, expected $expected",
+      )
+
+  private def pageSpan(
+      locations: Vector[ParquetMeta.PageLocation],
+      index: Int,
+      numValues: Long,
+  ): Long =
+    val start = locations.lift(index).map(_.firstRow).getOrElse(0L)
+    val end = locations.lift(index + 1).map(_.firstRow).getOrElse(numValues)
+    end - start
+
+  private def readHeader(offset: Long, limit: Long, where: String): ParquetMeta.PageHeaderInfo =
+    if offset >= limit then
+      throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
+    file.seek(offset)
+    val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
+    val read = file.read(window)
+    if read < window.length then
+      throw new IllegalArgumentException(s"$where: the file ends inside a page header")
+    val header = ParquetMeta.parsePageHeader(ThriftReader(window))
+    if header.headerBytes > read then
+      throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
+    ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
+    header
+
+  private def loadDictionary(
+      groupIndex: Int,
+      leafIndex: Int,
+      chunk: ParquetMeta.ColumnChunkMeta,
+      leaf: LeafSchema,
+      where: String,
+  ): Option[Dictionary] =
+    cachedDictionary(groupIndex, leafIndex).orElse {
+      chunk.dictionaryPageOffset.map { offset =>
+        val header = readHeader(offset, file.length(), where)
+        if header.pageType != ParquetFormat.DictionaryPage then
+          throw new IllegalArgumentException(
+            s"$where: the dictionary offset is not a dictionary page",
+          )
+        val compressed = readPagePayload(offset + header.headerBytes, header, where)
+        val page = ParquetCompressionCodecs.decompress(
+          chunk.codec,
+          compressed,
+          header.uncompressedSize,
+          where,
+        )
+        readDictionary(where, leaf, page, header.numValues)
+      }
+    }
+
+  private def readRange(offset: Long, length: Int, where: String): Array[Byte] =
+    if length < 0 then
+      throw new IllegalArgumentException(s"$where: a page index length is negative")
+    file.seek(offset)
+    val bytes = new Array[Byte](length)
+    val read = file.read(bytes)
+    if read != length then
+      throw new IllegalArgumentException(s"$where: the page index is truncated")
+    bytes
 
   private def readPagePayload(
       pageStart: Long,

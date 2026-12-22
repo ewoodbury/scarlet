@@ -12,16 +12,18 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, R
 
 /**
  * The Parquet writer: it collects the rows in partition order and writes a file with every column
- * OPTIONAL, definition levels RLE-encoded, one data page per column per row group, optional page
- * compression ([[ParquetCompression]]; the default is uncompressed), and per-column statistics
- * (null count everywhere, min/max for the ordered integer-like and text kinds; float and boolean
- * columns carry no bound, since PLAIN statistics for them have no agreed NaN and bit semantics). A
- * low-cardinality integer, decimal, text, or binary chunk also gets one PLAIN dictionary page and
- * an `RLE_DICTIONARY` data page when that encoding is smaller than PLAIN; otherwise the chunk
- * stays PLAIN. Floats stay PLAIN because NaN has no dictionary key, and booleans stay PLAIN
- * because their bit packing is already denser. Memory holds the collected rows and the assembled
- * file, which is the writer's documented bound; a row group's page buffers are the only per-group
- * state.
+ * OPTIONAL, definition levels RLE-encoded, optional page compression ([[ParquetCompression]]; the
+ * default is uncompressed), and per-column statistics (null count everywhere, min/max for the
+ * ordered integer-like and text kinds; float and boolean columns carry no bound, since PLAIN
+ * statistics for them have no agreed NaN and bit semantics). A row group of at most
+ * [[PlainPageRows]] rows is one data page, and a low-cardinality integer, decimal, text, or binary
+ * chunk also gets one PLAIN dictionary page and an `RLE_DICTIONARY` data page when that encoding
+ * is smaller than PLAIN. A longer group is PLAIN pages of [[PlainPageRows]] rows, with no
+ * dictionary. Every chunk then records a ColumnIndex and an OffsetIndex after its data bytes.
+ * Floats stay PLAIN because NaN has no dictionary key, and booleans stay PLAIN because their bit
+ * packing is already denser. The file footer names the type-defined column order. Memory holds the
+ * collected rows and the assembled file, which is the writer's documented bound; a row group's
+ * page buffers are the only per-group state.
  *
  * The schema comes from the collection's first row, so an empty collection is refused: there is
  * nothing to derive column names and kinds from. Decimals ride INT32 up to precision 9 and INT64
@@ -103,9 +105,13 @@ object ParquetWriter:
     out.write(file.toByteArray)
     out.flush()
 
+  /** Past this many rows a chunk is PLAIN pages, so a reader can skip a page. */
+  private val PlainPageRows: Int = 20000
+
   /**
-   * One row group's column chunk: the levels and values page, and the chunk's metadata. The
-   * running bounds and the gather buffer are the method's only mutable state.
+   * One row group's column chunk. A short group stays one page and may use a dictionary. A longer
+   * group is PLAIN pages of [[PlainPageRows]] rows. The column and offset indexes follow the data
+   * and are not part of the chunk's compressed size.
    */
   @SuppressWarnings(
     Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
@@ -118,6 +124,112 @@ object ParquetWriter:
       compression: ParquetCompression,
   ): (String, ParquetMeta.ColumnChunkMeta) =
     val where = s"column '${field.name}'"
+    val split = groupRows.length > PlainPageRows
+    val slices = if split then groupRows.grouped(PlainPageRows).toVector else Vector(groupRows)
+    var compressedTotal = 0L
+    var uncompressedTotal = 0L
+    var dictionaryOffset = Option.empty[Long]
+    var dataPageOffset = 0L
+    var nullCount = 0
+    var chunkMin = Option.empty[Array[Byte]]
+    var chunkMax = Option.empty[Array[Byte]]
+    val locations = ArrayBuffer.empty[ParquetMeta.PageLocation]
+    val pageStats = ArrayBuffer.empty[ParquetMeta.PageStats]
+    var firstRow = 0L
+    slices.zipWithIndex.foreach { (slice, sliceIndex) =>
+      val encoded = encodeSlice(where, slice, field, column, allowDictionary = !split)
+      nullCount += encoded.nullCount
+      chunkMin = combineBound(field.kind, chunkMin, encoded.minBytes, wantMin = true)
+      chunkMax = combineBound(field.kind, chunkMax, encoded.maxBytes, wantMin = false)
+      val (valueBytes, dictionary) =
+        if split then (encoded.plain, None) else selectEncoding(encoded.plain, encoded.offered)
+      if sliceIndex == 0 then
+        dictionaryOffset = dictionary.map { (dictPlain, entries) =>
+          val compressedDict =
+            ParquetCompressionCodecs.compress(compression.codecId, dictPlain, where)
+          val dictHeader = dictionaryPageHeader(entries, dictPlain.length, compressedDict.length)
+          val offset = file.size().toLong
+          file.write(dictHeader)
+          file.write(compressedDict)
+          compressedTotal += dictHeader.length + compressedDict.length
+          uncompressedTotal += dictHeader.length + dictPlain.length
+          offset
+        }
+      val encoding =
+        if dictionary.isDefined then ParquetFormat.RleDictionary else ParquetFormat.Plain
+      val uncompressedBody = pageBody(encoded.levels, valueBytes)
+      val compressedBody =
+        ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
+      val header =
+        dataPageHeader(slice.length, uncompressedBody.length, compressedBody.length, encoding)
+      val offset = file.size().toLong
+      if sliceIndex == 0 then dataPageOffset = offset
+      file.write(header)
+      file.write(compressedBody)
+      val pageBytes = header.length + compressedBody.length
+      compressedTotal += pageBytes
+      uncompressedTotal += header.length + uncompressedBody.length
+      val _ = locations.addOne(
+        ParquetMeta.PageLocation(offset, pageBytes, firstRow),
+      )
+      val nullPage = encoded.nullCount == slice.length
+      val minRaw =
+        if nullPage then Array.empty[Byte] else encoded.minBytes.getOrElse(Array.empty[Byte])
+      val maxRaw =
+        if nullPage then Array.empty[Byte] else encoded.maxBytes.getOrElse(Array.empty[Byte])
+      val _ = pageStats.addOne(
+        ParquetMeta.PageStats(nullPage, minRaw, maxRaw, Some(encoded.nullCount.toLong)),
+      )
+      firstRow += slice.length
+    }
+    val columnBytes = ParquetMeta.columnIndexBytes(pageStats.toVector)
+    val offsetBytes = ParquetMeta.offsetIndexBytes(locations.toVector)
+    val columnAt = file.size().toLong
+    file.write(columnBytes)
+    val offsetAt = file.size().toLong
+    file.write(offsetBytes)
+    (
+      field.name,
+      ParquetMeta.ColumnChunkMeta(
+        physicalOf(field.kind),
+        compression.codecId,
+        groupRows.length.toLong,
+        uncompressedTotal,
+        compressedTotal,
+        dataPageOffset,
+        dictionaryOffset,
+        Some(ParquetMeta.ChunkStatistics(Some(nullCount.toLong), chunkMin, chunkMax)),
+        Some(
+          ParquetMeta.PageIndexLocation(
+            columnAt,
+            columnBytes.length,
+            offsetAt,
+            offsetBytes.length,
+          ),
+        ),
+      ),
+    )
+
+  private final case class EncodedSlice(
+      levels: Array[Int],
+      plain: Array[Byte],
+      minBytes: Option[Array[Byte]],
+      maxBytes: Option[Array[Byte]],
+      nullCount: Int,
+      offered: Option[(Array[Byte], Array[Int])],
+  )
+
+  /** The PLAIN values, bounds, and optional dictionary offer for one page of rows. */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.MutableDataStructures"),
+  )
+  private def encodeSlice(
+      where: String,
+      groupRows: Vector[Row],
+      field: ColumnField,
+      column: Int,
+      allowDictionary: Boolean,
+  ): EncodedSlice =
     val levels = new Array[Int](groupRows.length)
     val valueOut = ByteArrayOutputStream()
     var minBytes = Option.empty[Array[Byte]]
@@ -212,51 +324,14 @@ object ParquetWriter:
           maxBytes = bounds._2
           offered = longOffer(values)
 
-    val nullCount = levels.count(_ == 0)
-    val (valueBytes, dictionary) = selectEncoding(valueOut.toByteArray, offered)
-    val uncompressedBody = pageBody(levels, valueBytes)
-    val compressedBody =
-      ParquetCompressionCodecs.compress(compression.codecId, uncompressedBody, where)
-    val encoding =
-      if dictionary.isDefined then ParquetFormat.RleDictionary else ParquetFormat.Plain
-    var compressedTotal = 0L
-    var uncompressedTotal = 0L
-    val dictionaryOffset = dictionary.map { (dictPlain, entries) =>
-      val compressedDict =
-        ParquetCompressionCodecs.compress(compression.codecId, dictPlain, where)
-      val dictHeader = dictionaryPageHeader(entries, dictPlain.length, compressedDict.length)
-      val offset = file.size().toLong
-      file.write(dictHeader)
-      file.write(compressedDict)
-      compressedTotal += dictHeader.length + compressedDict.length
-      uncompressedTotal += dictHeader.length + dictPlain.length
-      offset
-    }
-    val header =
-      dataPageHeader(groupRows.length, uncompressedBody.length, compressedBody.length, encoding)
-    val dataPageOffset = file.size().toLong
-    file.write(header)
-    file.write(compressedBody)
-    compressedTotal += header.length + compressedBody.length
-    uncompressedTotal += header.length + uncompressedBody.length
-    (
-      field.name,
-      ParquetMeta.ColumnChunkMeta(
-        physicalOf(field.kind),
-        compression.codecId,
-        groupRows.length.toLong,
-        uncompressedTotal,
-        compressedTotal,
-        dataPageOffset,
-        dictionaryOffset,
-        Some(
-          ParquetMeta.ChunkStatistics(
-            Some(nullCount.toLong),
-            minBytes,
-            maxBytes,
-          ),
-        ),
-      ),
+    if !allowDictionary then offered = None
+    EncodedSlice(
+      levels,
+      valueOut.toByteArray,
+      minBytes,
+      maxBytes,
+      levels.count(_ == 0),
+      offered,
     )
 
   /**
@@ -393,6 +468,12 @@ object ParquetWriter:
                 }
               }
             }
+            chunk.pageIndex.foreach { index =>
+              columnChunk.longField(4, index.offsetOffset)
+              columnChunk.intField(5, index.offsetLength.toLong)
+              columnChunk.longField(6, index.columnOffset)
+              columnChunk.intField(7, index.columnLength.toLong)
+            }
           }
         }
         rowGroup.longField(2, groupBytes)
@@ -400,6 +481,13 @@ object ParquetWriter:
       }
     }
     meta.textField(6, "scarlet-parquet")
+    val orderCount = schema.length + 1
+    meta.listHeader(7, orderCount, Thrift.StructType)
+    (0 until orderCount).foreach { _ =>
+      meta.listStruct { order =>
+        order.structField(1)(_ => ())
+      }
+    }
     meta.stop()
     meta.bytes
 
@@ -465,6 +553,41 @@ object ParquetWriter:
         if compareBytes(bytes, max) > 0 then max = bytes
       }
       (Some(min), Some(max))
+
+  /** The tighter of two physical bounds. Integer kinds compare as signed little-endian values. */
+  private def combineBound(
+      kind: ColumnKind,
+      left: Option[Array[Byte]],
+      right: Option[Array[Byte]],
+      wantMin: Boolean,
+  ): Option[Array[Byte]] = (left, right) match
+    case (None, other) => other
+    case (other, None) => other
+    case (Some(first), Some(second)) =>
+      val firstWins =
+        if wantMin then boundBefore(kind, first, second) else boundBefore(kind, second, first)
+      Some(if firstWins then first else second)
+
+  private def boundBefore(kind: ColumnKind, left: Array[Byte], right: Array[Byte]): Boolean =
+    kind match
+      case ColumnKind.Int32 | ColumnKind.Date => signedInt(left) < signedInt(right)
+      case ColumnKind.Int64 | ColumnKind.Timestamp => signedLong(left) < signedLong(right)
+      case ColumnKind.Decimal(precision, _) =>
+        if ParquetFormat.decimalPhysical(precision) == ParquetFormat.TypeInt32 then
+          signedInt(left) < signedInt(right)
+        else signedLong(left) < signedLong(right)
+      case _ => compareBytes(left, right) < 0
+
+  private def signedInt(bytes: Array[Byte]): Int =
+    if bytes.length < 4 then 0
+    else
+      (bytes(0) & 0xff) | ((bytes(1) & 0xff) << 8) | ((bytes(2) & 0xff) << 16) |
+        ((bytes(3) & 0xff) << 24)
+
+  private def signedLong(bytes: Array[Byte]): Long =
+    bytes.take(8).zipWithIndex.foldLeft(0L) { (acc, pair) =>
+      acc | ((pair._1 & 0xff).toLong << (8 * pair._2))
+    }
 
   /** The FIXED(16) form of a uuid: the most-significant long, then the least-significant. */
   private def uuidBytes(uuid: (Long, Long)): Array[Byte] =
