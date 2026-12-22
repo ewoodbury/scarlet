@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.{Column, Dataset, SchemaProjection}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 
 /**
@@ -52,7 +52,7 @@ private[javaapi] object TableSources:
       val fields = schema
       val selected = projection match
         case None => fields
-        case Some(names) => pick(fields, names)
+        case Some(names) => SchemaProjection.pick(fields, names)
       val hinted = limit match
         case None => null
         case Some(rows) =>
@@ -62,16 +62,6 @@ private[javaapi] object TableSources:
       val iterator = source.read(names, hinted)
       if iterator == null then throw new IllegalArgumentException("a table scan must not be null")
       new BatchCursor(selected, iterator, limit)
-
-  private def pick(fields: Vector[ColumnField], names: Seq[String]): Vector[ColumnField] =
-    val listed = names.toVector
-    require(listed.nonEmpty, "projection must name a column")
-    require(listed.distinct.size == listed.size, "projection names must be unique")
-    listed.map { name =>
-      fields
-        .find(_.name == name)
-        .getOrElse(throw new IllegalArgumentException(s"column $name is not in the table"))
-    }
 
   /** Rows pulled into one columnar batch before the engine asks for the next. */
   private val BatchRows: Int = 4096

@@ -47,14 +47,7 @@ object Jdbc:
       }
       val plan = JdbcPlan.of(meta)
       new JdbcResultSetSource(rs, plan.schema, plan.columns, chunkRows)
-    catch
-      case error =>
-        closeAfterFailure(rs, error)
-        throw error
-
-  private def closeAfterFailure(resultSet: ResultSet, error: Throwable): Unit =
-    try resultSet.close()
-    catch case closing => error.addSuppressed(closing)
+    catch case error => Closeables.closeAfterFailure(rs, error)
 
 private[io] final case class JdbcColumn(
     field: ColumnField,
@@ -418,8 +411,4 @@ private[io] final class JdbcResultSetSource(
       val batches =
         new JdbcBatches(resultSet, prepared.builders, prepared.readers, chunkRows, limit)
       BatchCursor.fromInputs(batches, limit)
-    catch
-      case error =>
-        try resultSet.close()
-        catch case closing => error.addSuppressed(closing)
-        throw error
+    catch case error => Closeables.closeAfterFailure(resultSet, error)

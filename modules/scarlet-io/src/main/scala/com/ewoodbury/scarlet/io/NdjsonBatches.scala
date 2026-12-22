@@ -4,8 +4,6 @@ import java.io.BufferedReader
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.WideInput
-
 /**
  * The chunked NDJSON read: an iterator of column chunks, each holding at most `chunkRows` records.
  * The file is read line by line into the shared column builders; `next` finalizes one chunk and
@@ -22,36 +20,13 @@ private[io] final class NdjsonBatches private[io] (
     parser: NdjsonParser,
     plan: NdjsonSchema.Plan,
     chunkRows: Int,
-) extends Iterator[Vector[WideInput]]
-    with AutoCloseable:
+) extends ChunkedBatches:
 
-  private var pending: Option[Vector[WideInput]] = None
-  private var closed = false
-  private var exhausted = false
   private var lineNo = 0
 
-  def hasNext: Boolean =
-    if exhausted then false
-    else if closed then throw new IllegalStateException("the batch iterator is closed")
-    else
-      if pending.isEmpty then fill()
-      pending.isDefined
+  protected def closeSource(): Unit = reader.close()
 
-  def next(): Vector[WideInput] =
-    if !hasNext then throw new NoSuchElementException("no more batches")
-    pending match
-      case Some(batch) =>
-        pending = None
-        batch
-      case None => throw new NoSuchElementException("no more batches")
-
-  def close(): Unit =
-    if !closed then
-      closed = true
-      pending = None
-      reader.close()
-
-  private def fill(): Unit =
+  protected def fill(): Unit =
     presentBuilders.foreach(_.reset())
     var rows = 0
     try
@@ -69,10 +44,7 @@ private[io] final class NdjsonBatches private[io] (
       case NonFatal(error) =>
         close()
         throw error
-    if rows == 0 then
-      exhausted = true
-      close()
-    else pending = Some(NdjsonReader.inputsOf(plan))
+    publish(rows)(NdjsonReader.inputsOf(plan))
 
   private def presentBuilders: Array[ColumnBuilder] =
     plan.order.map { index =>

@@ -1,8 +1,7 @@
 package com.ewoodbury.scarlet.io
 
+import scala.annotation.tailrec
 import scala.util.control.NonFatal
-
-import com.ewoodbury.scarlet.core.WideInput
 
 /**
  * The chunked CSV read: an iterator of column chunks, each holding at most `chunkRows` rows. The
@@ -15,48 +14,22 @@ import com.ewoodbury.scarlet.core.WideInput
  * it too, so a failed chunk read never leaks the file handle. After [[close]] the iterator refuses
  * further reads.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[io] final class CsvBatches private[io] (
     scanner: CsvScanner,
     builders: Array[ColumnBuilder],
     chunkRows: Int,
-) extends Iterator[Vector[WideInput]]
-    with AutoCloseable:
+) extends ChunkedBatches:
 
-  private var pending: Option[Vector[WideInput]] = None
-  private var closed = false
-  private var exhausted = false
+  protected def closeSource(): Unit = scanner.close()
 
-  def hasNext: Boolean =
-    if exhausted then false
-    else if closed then throw new IllegalStateException("the batch iterator is closed")
-    else
-      if pending.isEmpty then fill()
-      pending.isDefined
-
-  def next(): Vector[WideInput] =
-    if !hasNext then throw new NoSuchElementException("no more batches")
-    pending match
-      case Some(batch) =>
-        pending = None
-        batch
-      case None => throw new NoSuchElementException("no more batches")
-
-  def close(): Unit =
-    if !closed then
-      closed = true
-      pending = None
-      scanner.close()
-
-  private def fill(): Unit =
+  protected def fill(): Unit =
     builders.foreach(_.reset())
-    var rows = 0
-    try while rows < chunkRows && scanner.readRecord() do rows += 1
-    catch
-      case NonFatal(error) =>
-        close()
-        throw error
-    if rows == 0 then
-      exhausted = true
-      close()
-    else pending = Some(builders.map(_.input).toVector)
+    @tailrec def readRows(count: Int): Int =
+      if count < chunkRows && scanner.readRecord() then readRows(count + 1) else count
+    val rows =
+      try readRows(0)
+      catch
+        case NonFatal(error) =>
+          close()
+          throw error
+    publish(rows)(builders.map(_.input).toVector)

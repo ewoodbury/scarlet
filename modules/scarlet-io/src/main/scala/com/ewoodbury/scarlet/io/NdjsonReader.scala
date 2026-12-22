@@ -63,7 +63,7 @@ object NdjsonReader:
       try
         require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
         NdjsonSchema.plan(schema, projection)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)
     readWith(open(in), parser, plan, numPartitions)
 
@@ -113,7 +113,7 @@ object NdjsonReader:
       try
         require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
         NdjsonSchema.plan(schema, projection)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     val parser = new NdjsonParser(schema, plan.builders)
     new NdjsonBatches(open(in), parser, plan, chunkRows)
 
@@ -156,11 +156,5 @@ object NdjsonReader:
       (in, projection, limit) =>
         BatchCursor.fromInputs(openBatches(in, schema, chunkRows, projection), limit),
     )
-
-  /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
-  private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =
-    try in.close()
-    catch case closeError => error.addSuppressed(closeError)
-    throw error
 
 end NdjsonReader

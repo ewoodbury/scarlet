@@ -125,30 +125,15 @@ private[scarlet] trait DatasetActions[A]:
     case Float => Float
   ) =
     inline erasedValue[A] match
-      case _: Int => sumOfInt(using summonInline[A =:= Int])
-      case _: Long => sumOfLong(using summonInline[A =:= Long])
-      case _: Double => sumOfDouble(using summonInline[A =:= Double])
-      case _: Float => sumOfFloat(using summonInline[A =:= Float])
+      case _: Int => sumOf[Int, Long](using summonInline[A =:= Int])
+      case _: Long => sumOf[Long, Long](using summonInline[A =:= Long])
+      case _: Double => sumOf[Double, Double](using summonInline[A =:= Double])
+      case _: Float => sumOf[Float, Float](using summonInline[A =:= Float])
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def sumOfInt(using ev: A =:= Int): Long =
+  private def sumOf[R, O](using ev: A =:= R)(using sum: Dataset.SumOf[R, O]): O =
     val _ = ev
-    withRetainedOptions(summon[Dataset.SumOf[Int, Long]](plan.asInstanceOf[Plan[Int]]))
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def sumOfLong(using ev: A =:= Long): Long =
-    val _ = ev
-    withRetainedOptions(summon[Dataset.SumOf[Long, Long]](plan.asInstanceOf[Plan[Long]]))
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def sumOfDouble(using ev: A =:= Double): Double =
-    val _ = ev
-    withRetainedOptions(summon[Dataset.SumOf[Double, Double]](plan.asInstanceOf[Plan[Double]]))
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def sumOfFloat(using ev: A =:= Float): Float =
-    val _ = ev
-    withRetainedOptions(summon[Dataset.SumOf[Float, Float]](plan.asInstanceOf[Plan[Float]]))
+    withRetainedOptions(sum(plan.asInstanceOf[Plan[R]]))
 
   /**
    * Action: Sums `(Int, Int)` values by key as a `Long` and folds those group sums into one

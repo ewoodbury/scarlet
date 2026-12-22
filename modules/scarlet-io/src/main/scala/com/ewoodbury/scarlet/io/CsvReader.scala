@@ -101,10 +101,10 @@ object CsvReader:
       try
         require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
         Prepared.of(schema, projection, delimiter)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     val scanner =
       try new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     try
       if hasHeader then checkHeader(scanner, schema)
       while scanner.readRecord() do ()
@@ -157,10 +157,10 @@ object CsvReader:
       try
         require(chunkRows >= 1, s"chunkRows $chunkRows must be positive")
         Prepared.of(schema, projection, delimiter)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     val scanner =
       try new CsvScanner(in, prepared.converters, delimiter.toInt, bufferBytes)
-      catch case error => closeAfterFailure(in, error)
+      catch case error => Closeables.closeAfterFailure(in, error)
     val iterator = new CsvBatches(scanner, prepared.builders, chunkRows)
     try
       if hasHeader then checkHeader(scanner, schema)
@@ -186,7 +186,7 @@ object CsvReader:
     try
       TextCodec.requireCsvDelimiter(delimiter)
       require(sampleRows >= 1, s"sampleRows $sampleRows must be positive")
-    catch case error => closeAfterFailure(in, error)
+    catch case error => Closeables.closeAfterFailure(in, error)
     val scanner = new CsvScanner(in, Array.empty, delimiter.toInt, DefaultBufferBytes)
     inferWith(scanner, sampleRows)
 
@@ -293,11 +293,5 @@ object CsvReader:
           limit,
         ),
     )
-
-  /** Closes a stream whose read failed before a scanner or reader took ownership of it. */
-  private def closeAfterFailure(in: InputStream, error: Throwable): Nothing =
-    try in.close()
-    catch case closeError => error.addSuppressed(closeError)
-    throw error
 
 end CsvReader

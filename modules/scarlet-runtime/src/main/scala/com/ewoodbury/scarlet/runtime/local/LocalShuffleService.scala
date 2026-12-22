@@ -1,11 +1,8 @@
 package com.ewoodbury.scarlet.runtime.local
 
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{JobScope, Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.{Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
 /**
@@ -17,17 +14,13 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
   Array(
     "org.wartremover.warts.MutableDataStructures",
     "org.wartremover.warts.AsInstanceOf",
-    "org.wartremover.warts.Equals",
   ),
 )
 private[scarlet] final class LocalShuffleService extends ShuffleService:
   import ShuffleService.ShuffleData
 
   // Global storage shared across all threads to ensure writers/readers see the same data
-  private val storage = new ConcurrentHashMap[ShuffleId, ShuffleData[?, ?]]()
-  private val owners = new ConcurrentHashMap[ShuffleId, java.lang.Long]()
-  private val nextShuffleId = new AtomicInteger(0)
-  private val writes = new AtomicInteger(0)
+  private val store = new JobOwnedStore[ShuffleId, ShuffleData[?, ?]](ShuffleId(_))
 
   /** Partitions keyed data; a null key is routed by the partitioner rather than rejected here. */
   def partitionByKey[K, V](
@@ -49,16 +42,10 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
     ShuffleData(partitionedData.map { case (id, buf) => (id, buf.toSeq) }.toMap)
 
   def write[K, V](shuffleData: ShuffleData[K, V]): ShuffleId =
-    val id = ShuffleId(nextShuffleId.getAndIncrement())
-    storage.put(id, shuffleData)
-    JobScope.current.foreach { job =>
-      val _ = owners.put(id, java.lang.Long.valueOf(job))
-    }
-    val _ = writes.incrementAndGet()
-    id
+    store.put(shuffleData)
 
   def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)] =
-    Option(storage.get(id)) match
+    store.get(id) match
       case Some(sd) =>
         val typed = sd.asInstanceOf[ShuffleData[K, V]]
         val partData = typed.partitionedData.getOrElse(partitionId, Seq.empty[(K, V)])
@@ -66,27 +53,16 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
       case None => throw new IllegalArgumentException(s"Shuffle ID ${id.toInt} not found")
 
   def partitionCount(id: ShuffleId): Int =
-    Option(storage.get(id)) match
+    store.get(id) match
       case Some(sd) => sd.partitionedData.size
       case None => throw new IllegalArgumentException(s"Shuffle ID ${id.toInt} not found")
 
-  def clear(): Unit =
-    storage.clear()
-    owners.clear()
-    writes.set(0)
+  def clear(): Unit = store.clear()
 
-  override def releaseJob(jobId: Long): Unit =
-    val stale = new java.util.ArrayList[ShuffleId]()
-    owners.forEach { (id, job) =>
-      if job.longValue == jobId then { val _ = stale.add(id) }
-    }
-    stale.forEach { id =>
-      val _ = storage.remove(id)
-      val _ = owners.remove(id)
-    }
+  override def releaseJob(jobId: Long): Unit = store.releaseJob(jobId)
 
   /** Shuffle datasets currently stored. A count of a width change leaves this at zero. */
-  def storedCount: Int = storage.size()
+  def storedCount: Int = store.storedCount
 
   /** Shuffle writes since construction or the last [[clear]]. Not decreased by release. */
-  def writeCount: Int = writes.get()
+  def writeCount: Int = store.writeCount
