@@ -249,6 +249,187 @@ private[scarlet] object DistinctKernel:
       val mixed = hash ^ (hash >>> 32)
       mixed.toInt
 
+  /**
+   * Canonical ids for binary values, compared by bytes. Id 0 is reserved for a null slot; equal
+   * bytes from any batch share one id. The table copies each distinct value once into a flat byte
+   * arena, so a grouped distinct count stores only an int id per group and allocates nothing per
+   * row.
+   */
+  private[columnar] final class BinaryIntern:
+    private var cap = 16
+    private var size = 0
+    private var slots = new Array[Int](cap)
+    private var hashes = new Array[Int](cap)
+    private var starts = new Array[Int](cap)
+    private var lengths = new Array[Int](cap)
+    private var bytes = new Array[Byte](64)
+    private var usedBytes = 0
+
+    def count: Long = size.toLong
+
+    def idOf(column: BinaryColumn, row: Int): Int =
+      val start = column.offsets(row)
+      idOf(column.bytes, start, column.offsets(row + 1) - start)
+
+    def find(column: BinaryColumn, row: Int): Int =
+      val start = column.offsets(row)
+      find(column.bytes, start, column.offsets(row + 1) - start)
+
+    def idOf(source: Array[Byte], sourceStart: Int, length: Int): Int =
+      val hash = hashBytes(source, sourceStart, length)
+      val found = findWithHash(hash, source, sourceStart, length)
+      if found != 0 then found
+      else
+        if (size + 1) * 10 > cap * 7 then grow()
+        val id = size + 1
+        val start = usedBytes
+        if usedBytes + length > bytes.length then growBytes(usedBytes + length)
+        System.arraycopy(source, sourceStart, bytes, start, length)
+        usedBytes += length
+        hashes(id - 1) = hash
+        starts(id - 1) = start
+        lengths(id - 1) = length
+        slots(emptySlot(hash)) = id
+        size += 1
+        id
+
+    def find(source: Array[Byte], sourceStart: Int, length: Int): Int =
+      findWithHash(hashBytes(source, sourceStart, length), source, sourceStart, length)
+
+    private def findWithHash(
+        hash: Int,
+        source: Array[Byte],
+        sourceStart: Int,
+        length: Int,
+    ): Int =
+      var slot = mix(hash) & (cap - 1)
+      var found = 0
+      while found == 0 && slots(slot) != 0 do
+        val id = slots(slot)
+        if hashes(id - 1) == hash && sameBytes(id, source, sourceStart, length) then found = id
+        else slot = (slot + 1) & (cap - 1)
+      found
+
+    private def emptySlot(hash: Int): Int =
+      var slot = mix(hash) & (cap - 1)
+      while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
+      slot
+
+    private def sameBytes(
+        id: Int,
+        source: Array[Byte],
+        sourceStart: Int,
+        length: Int,
+    ): Boolean =
+      if lengths(id - 1) != length then false
+      else
+        val start = starts(id - 1)
+        var index = 0
+        var same = true
+        while index < length && same do
+          if bytes(start + index) != source(sourceStart + index) then same = false
+          index += 1
+        same
+
+    private def hashBytes(source: Array[Byte], start: Int, length: Int): Int =
+      var hash = 1
+      var index = 0
+      while index < length do
+        hash = 31 * hash + source(start + index)
+        index += 1
+      hash
+
+    private def mix(hash: Int): Int =
+      val mixed = hash * 0x9e3779b1
+      mixed ^ (mixed >>> 16)
+
+    private def grow(): Unit =
+      cap *= 2
+      slots = new Array[Int](cap)
+      hashes = java.util.Arrays.copyOf(hashes, cap)
+      starts = java.util.Arrays.copyOf(starts, cap)
+      lengths = java.util.Arrays.copyOf(lengths, cap)
+      var id = 0
+      while id < size do
+        var slot = mix(hashes(id)) & (cap - 1)
+        while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
+        slots(slot) = id + 1
+        id += 1
+
+    private def growBytes(needed: Int): Unit =
+      var next = math.max(64, bytes.length * 2)
+      while next < needed do next *= 2
+      bytes = java.util.Arrays.copyOf(bytes, next)
+
+  /** Canonical ids for UUID values; equal pairs of longs share one id. Id 0 is a null slot. */
+  private[columnar] final class UuidIntern:
+    private var cap = 16
+    private var size = 0
+    private var slots = new Array[Int](cap)
+    private var hashes = new Array[Int](cap)
+    private var msbs = new Array[Long](cap)
+    private var lssbs = new Array[Long](cap)
+
+    def count: Long = size.toLong
+
+    def idOf(column: UuidColumn, row: Int): Int = idOf(column.msbs(row), column.lssbs(row))
+
+    def find(column: UuidColumn, row: Int): Int = find(column.msbs(row), column.lssbs(row))
+
+    def idOf(msb: Long, lsb: Long): Int =
+      val hash = hashPair(msb, lsb)
+      val found = findWithHash(hash, msb, lsb)
+      if found != 0 then found
+      else
+        if (size + 1) * 10 > cap * 7 then grow()
+        val id = size + 1
+        hashes(id - 1) = hash
+        msbs(id - 1) = msb
+        lssbs(id - 1) = lsb
+        slots(emptySlot(hash)) = id
+        size += 1
+        id
+
+    def find(msb: Long, lsb: Long): Int =
+      findWithHash(hashPair(msb, lsb), msb, lsb)
+
+    private def findWithHash(hash: Int, msb: Long, lsb: Long): Int =
+      var slot = mix(hash) & (cap - 1)
+      var found = 0
+      while found == 0 && slots(slot) != 0 do
+        val id = slots(slot)
+        if hashes(id - 1) == hash && msbs(id - 1) == msb && lssbs(id - 1) == lsb then found = id
+        else slot = (slot + 1) & (cap - 1)
+      found
+
+    private def emptySlot(hash: Int): Int =
+      var slot = mix(hash) & (cap - 1)
+      while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
+      slot
+
+    private def hashPair(msb: Long, lsb: Long): Int =
+      val first = msb * 0x9e3779b97f4a7c15L
+      val second = lsb * 0xc2b2ae3d27d4eb4fL
+      val mixed = (first ^ (first >>> 32)) * 31L + (second ^ (second >>> 32))
+      (mixed ^ (mixed >>> 32)).toInt
+
+    private def mix(hash: Int): Int =
+      val mixed = hash * 0x9e3779b1
+      mixed ^ (mixed >>> 16)
+
+    private def grow(): Unit =
+      cap *= 2
+      slots = new Array[Int](cap)
+      hashes = java.util.Arrays.copyOf(hashes, cap)
+      msbs = java.util.Arrays.copyOf(msbs, cap)
+      lssbs = java.util.Arrays.copyOf(lssbs, cap)
+      var id = 0
+      while id < size do
+        var slot = mix(hashes(id)) & (cap - 1)
+        while slots(slot) != 0 do slot = (slot + 1) & (cap - 1)
+        slots(slot) = id + 1
+        id += 1
+
   private def nextPowerOfTwo(value: Int): Int =
     var size = 1
     while (size < value) do size <<= 1
