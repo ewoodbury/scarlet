@@ -970,6 +970,7 @@ private[scarlet] object ColumnBatches:
     }
     Float32Column.of(values, validity, count)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def gatherBool(
       source: BoolColumn,
       rows: Array[Int],
@@ -979,10 +980,18 @@ private[scarlet] object ColumnBatches:
   ): BoolColumn =
     val values = new Array[Byte](capacity)
     val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = if (src(row) != 0) 1.toByte else 0.toByte
-    }
-    BoolColumn.of(values, validity, count)
+    if whole then
+      // A present byte is stored as 0 or 1. Any other non-zero byte is still 1.
+      var slot = 0
+      while slot < count do
+        values(slot) = if src(rows(slot)) != 0 then 1.toByte else 0.toByte
+        slot += 1
+      BoolColumn.of(values, Validity.prefixValid(capacity, count), count)
+    else
+      val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+        values(slot) = if src(row) != 0 then 1.toByte else 0.toByte
+      }
+      BoolColumn.of(values, validity, count)
 
   private def gatherUtf8(
       source: DictUtf8Column,
