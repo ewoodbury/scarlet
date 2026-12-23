@@ -1,4 +1,4 @@
-package externaluser
+package com.ewoodbury.scarlet.api
 
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicReference
@@ -35,10 +35,10 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   )
 
   test("two engines with different confs run concurrently and return correct results") {
-    val small = ScarletEngine(
+    val small = ScarletEngineAccess(
       base.copy(threadPoolSize = 2, columnarBatchSize = 4, defaultPartitions = 2),
     )
-    val large = ScarletEngine(
+    val large = ScarletEngineAccess(
       base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5),
     )
     val data = Dataset.ofInts(Array.tabulate(64)(identity))
@@ -71,7 +71,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   test("a spilling engine reports its spill and the process conf stays untouched") {
     val dir = Files.createTempDirectory("scarlet-engine-external-spill")
     val processConf = EngineConfig.get
-    val spilling = ScarletEngine(
+    val spilling = ScarletEngineAccess(
       base.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,
@@ -80,7 +80,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
         defaultPartitions = 4,
       ),
     )
-    val quiet = ScarletEngine(base)
+    val quiet = ScarletEngineAccess(base)
     try
       val grouped = Dataset.fromColumns(
         Vector(
@@ -105,8 +105,8 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("a smaller engine batch size publishes more batches for the same data") {
-    val fine = ScarletEngine(base.copy(columnarBatchSize = 4))
-    val coarse = ScarletEngine(base.copy(columnarBatchSize = 8192))
+    val fine = ScarletEngineAccess(base.copy(columnarBatchSize = 4))
+    val coarse = ScarletEngineAccess(base.copy(columnarBatchSize = 8192))
     try
       val data = Dataset.ofInts(Array.tabulate(64)(identity)).map(_ + 1)
       val fineBatches = fine.collectMeasured(data).metrics.publishedBatches
@@ -118,8 +118,8 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("closing one engine leaves the others and the static facade working") {
-    val first = ScarletEngine(base)
-    val second = ScarletEngine(base.copy(threadPoolSize = 3))
+    val first = ScarletEngineAccess(base)
+    val second = ScarletEngineAccess(base.copy(threadPoolSize = 3))
     first.close()
     first.close()
     first.isClosed shouldBe true
@@ -130,7 +130,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("collectColumns takes per-query options") {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     val token = CancellationToken()
     token.cancel()
     val rows = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2, 3))))
@@ -142,7 +142,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("an in-flight action finishes when the engine closes and the next action is refused") {
-    val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+    val engine = ScarletEngineAccess(base.copy(threadPoolSize = 2))
     val started = new CountDownLatch(1)
     val release = new CountDownLatch(1)
     val data = Dataset.from(Seq(1, 2, 3, 4)).map { n =>
@@ -171,7 +171,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
 
   test("a close racing an action never surfaces RejectedExecutionException") {
     (0 until 12).foreach { _ =>
-      val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+      val engine = ScarletEngineAccess(base.copy(threadPoolSize = 2))
       val data = Dataset.from(Seq.tabulate(256)(identity)).map(_ + 1)
       val pool = Executors.newSingleThreadExecutor()
       try
@@ -191,7 +191,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("close from inside an action returns and the action finishes") {
-    val engine = ScarletEngine(base.copy(threadPoolSize = 2))
+    val engine = ScarletEngineAccess(base.copy(threadPoolSize = 2))
     try
       val data = Dataset.from(Seq(1, 2, 3)).map { n =>
         if n == 2 then engine.close()
@@ -205,7 +205,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
 
   test("a borrowed host pool outlives the engine that used it") {
     val executor = Executors.newFixedThreadPool(2)
-    val engine = ScarletEngine(base, executor)
+    val engine = ScarletEngineAccess(base, executor)
     try
       engine.count(Dataset.from(Seq(1, 2, 3, 4))) shouldBe 4L
       engine.collect(Dataset.ofStrings(Array("a", "b"))).toSeq shouldBe Seq("a", "b")
@@ -217,7 +217,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("Dataset-built collections run through the engine and through the static facade") {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     try
       val ints = Dataset.ofInts(Array(3, 1, 2))
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
@@ -233,7 +233,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
   }
 
   test("Sql.run with an engine matches the facade and Sql.explain describes the plan") {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     val tables = Map(
       "sales" -> Dataset.fromColumns(
         Vector(

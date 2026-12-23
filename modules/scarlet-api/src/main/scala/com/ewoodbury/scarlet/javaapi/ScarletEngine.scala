@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.javaapi
 import java.lang.invoke.MethodHandles
 import java.util.concurrent.ExecutorService
 
-import com.ewoodbury.scarlet.api.ScarletEngine as Engine
+import com.ewoodbury.scarlet.api.{ScarletEngine as Engine, ScarletEngineAccess}
 import com.ewoodbury.scarlet.core.{EngineConfig, Row as CoreRow}
 
 /**
@@ -111,11 +111,11 @@ object ScarletEngine:
    * row scheduler and morsel pool.
    */
   def create(): ScarletEngine =
-    new ScarletEngine(Engine(EngineConfig()))
+    new ScarletEngine(ScarletEngineAccess(EngineConfig()))
 
   /**
    * Creates an engine that borrows `executor`: its row tasks run on that pool and the pool keeps
    * running when the engine closes. The engine still owns its morsel pool.
    */
   def create(executor: ExecutorService): ScarletEngine =
-    new ScarletEngine(Engine(EngineConfig(), executor))
+    new ScarletEngine(ScarletEngineAccess(EngineConfig(), executor))

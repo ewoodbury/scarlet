@@ -1,5 +1,9 @@
 package com.ewoodbury.scarlet.core
 
+import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
+
+import scala.annotation.publicInBinary
+
 /**
  * A read-only columnar view of one result partition of wide rows.
  *
@@ -14,18 +18,13 @@ package com.ewoodbury.scarlet.core
  * [[times]]. A binary column returns immutable [[BinaryBytes]] values from [[binaries]]. A uuid
  * column returns the two long halves from [[uuidMsbs]] and [[uuidLsbs]].
  */
-final class ColumnarBatch private (private val stored: Vector[AnyRef]):
+final class ColumnarBatch private (private val stored: Vector[WideColumn]):
 
   /** The schema of this batch, in column order. */
-  val fields: Vector[ColumnField] = stored.map {
-    case found: WideColumn => found.field
-    case other => throw new IllegalArgumentException(s"expected a wide column, found $other")
-  }
+  val fields: Vector[ColumnField] = stored.map(_.field)
 
   /** Number of rows in this batch; package-visible alias for [[rowCount]]. */
-  private[scarlet] val length: Int = stored.headOption match
-    case Some(found: WideColumn) => found.length
-    case _ => 0
+  private[scarlet] val length: Int = stored.headOption.map(_.length).getOrElse(0)
 
   /** Number of rows in this batch. */
   def rowCount: Int = length
@@ -110,13 +109,9 @@ final class ColumnarBatch private (private val stored: Vector[AnyRef]):
   private def copyOf[A](values: Array[A]): Array[A] =
     values.clone()
 
-  private[scarlet] def raw(ordinal: Int): AnyRef = column(ordinal)
-
   private def column(ordinal: Int): WideColumn =
     stored.lift(ordinal) match
-      case Some(found: WideColumn) => found
-      case Some(other) =>
-        throw new IllegalArgumentException(s"column $ordinal is not a wide column: $other")
+      case Some(found) => found
       case None =>
         throw new IllegalArgumentException(s"column $ordinal outside width ${stored.size}")
 
@@ -127,34 +122,59 @@ final class ColumnarBatch private (private val stored: Vector[AnyRef]):
 
 object ColumnarBatch:
 
-  private def create(buffers: Vector[WideColumn]): ColumnarBatch =
-    new ColumnarBatch(buffers)
-
   /** A one-column Int32 batch. Copying: the caller's array is not retained. */
   def ofInt32(name: String, values: Array[Int]): ColumnarBatch =
-    ofInputs(Vector(WideInput.ints(name, values)))
+    BatchAccess.ofInputs(Vector(WideInput.ints(name, values)))
 
   /**
    * A batch that owns `inputs`. Copying builders copy the arrays; `owned*` builders keep the
    * caller's arrays under their own contract. The batch is empty of rows when every column has
    * length zero. At least one column is required.
    */
-  private[scarlet] def ofInputs(inputs: Vector[AnyRef]): ColumnarBatch =
-    val vector = inputs.map {
-      case input: WideInput => input
-      case other => throw new IllegalArgumentException(s"expected a wide input, found $other")
-    }
-    fromColumns(WideColumns(vector))
+  private[scarlet] inline def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
+    BatchAccess.ofInputs(inputs)
 
-  private[scarlet] def fromColumns(columns: AnyRef): ColumnarBatch =
-    columns match
-      case found: WideColumns => create(found.columns)
-      case other => throw new IllegalArgumentException(s"expected wide columns, found $other")
+  private[scarlet] inline def fromColumns(columns: WideColumns): ColumnarBatch =
+    BatchAccess.fromColumns(columns)
 
-  private[scarlet] def fromRows(
+  private[scarlet] inline def fromRows(
       rows: Vector[Row],
       schema: Vector[ColumnField],
   ): ColumnarBatch =
+    BatchAccess.fromRows(rows, schema)
+
+/** Internal factories and raw column access for the core package. */
+@publicInBinary private[scarlet] object BatchAccess:
+
+  private val ctor: MethodHandle =
+    MethodHandles
+      .privateLookupIn(classOf[ColumnarBatch], MethodHandles.lookup())
+      .findConstructor(
+        classOf[ColumnarBatch],
+        MethodType.methodType(java.lang.Void.TYPE, classOf[Vector[?]]),
+      )
+
+  private val columnHandle: MethodHandle =
+    MethodHandles
+      .privateLookupIn(classOf[ColumnarBatch], MethodHandles.lookup())
+      .findVirtual(
+        classOf[ColumnarBatch],
+        "column",
+        MethodType.methodType(classOf[WideColumn], java.lang.Integer.TYPE),
+      )
+
+  def create(buffers: Vector[WideColumn]): ColumnarBatch =
+    ctor.invoke(buffers) match
+      case found: ColumnarBatch => found
+      case _ => throw new IllegalStateException("ColumnarBatch constructor returned another type")
+
+  def ofInputs(inputs: Vector[WideInput]): ColumnarBatch =
+    fromColumns(WideColumns(inputs))
+
+  def fromColumns(columns: WideColumns): ColumnarBatch =
+    create(columns.columns)
+
+  def fromRows(rows: Vector[Row], schema: Vector[ColumnField]): ColumnarBatch =
     val fields = rows.headOption.map(_.fields).getOrElse(schema)
     if fields.isEmpty then create(Vector.empty)
     else
@@ -171,3 +191,8 @@ object ColumnarBatch:
         WideInput.ofCells(field, cells).toColumn
       }
       create(buffers)
+
+  def column(batch: ColumnarBatch, ordinal: Int): WideColumn =
+    columnHandle.invoke(batch, Integer.valueOf(ordinal)) match
+      case found: WideColumn => found
+      case _ => throw new IllegalStateException("ColumnarBatch is missing its column")

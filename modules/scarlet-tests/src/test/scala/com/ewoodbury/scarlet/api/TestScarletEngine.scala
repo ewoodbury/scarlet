@@ -44,7 +44,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "an engine action" should "run under the engine conf and restore the process conf" in {
     val engineConf = base.copy(threadPoolSize = 1, columnarBatchSize = 8)
-    val engine = ScarletEngine(engineConf)
+    val engine = ScarletEngineAccess(engineConf)
     try
       engine.isClosed shouldBe false
       engine.scoped(EngineConfig.get) shouldBe engineConf
@@ -61,7 +61,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "restore a previous thread override when it ends" in {
     val outerConf = base.copy(threadPoolSize = 3)
     val innerConf = base.copy(columnarBatchSize = 5)
-    val engine = ScarletEngine(innerConf)
+    val engine = ScarletEngineAccess(innerConf)
     try
       EngineConfig.withOverride(outerConf) {
         engine.scoped { EngineConfig.get shouldBe innerConf }
@@ -93,7 +93,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "an engine spill" should "write under the engine's directory and leave the process conf alone" in {
     val dir = Files.createTempDirectory("scarlet-engine-spill")
-    val engine = ScarletEngine(
+    val engine = ScarletEngineAccess(
       base.copy(
         spillEnabled = true,
         // The proven group-spill shape: a batch of at most four rows estimates at the budget,
@@ -136,8 +136,8 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
     val largeConf =
       base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5)
-    val small = ScarletEngine(smallConf)
-    val large = ScarletEngine(largeConf)
+    val small = ScarletEngineAccess(smallConf)
+    val large = ScarletEngineAccess(largeConf)
     val data = DatasetSource.ofInts(Array.tabulate(64)(identity), 4)
     val wide = Dataset
       .ofColumns(
@@ -150,12 +150,13 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       .groupColumns(0, 1)
     val failures = new AtomicReference[Option[Throwable]](None)
     def run(engine: ScarletEngine): Unit =
-      engine.scoped(EngineConfig.get) shouldBe engine.conf
+      engine.scoped(EngineConfig.get) shouldBe ScarletEngineAccess.conf(engine)
       (0 until 20).foreach { _ =>
         engine.count(data) shouldBe 64L
         engine.collect(data).toSeq.sorted shouldBe (0 until 64)
         val measured = engine.collectMeasured(wide)
-        if engine.conf.spillEnabled then measured.metrics.spillFileCount should be > 0L
+        if ScarletEngineAccess.conf(engine).spillEnabled then
+          measured.metrics.spillFileCount should be > 0L
         else measured.metrics.spillFileCount shouldBe 0L
       }
     def guard(body: => Unit): Unit =
@@ -184,8 +185,8 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "close" should "be idempotent, refuse later actions, and keep a borrowed pool running" in {
     val executor = Executors.newFixedThreadPool(2)
-    val borrowed = ScarletEngine(base, executor)
-    val owned = ScarletEngine(base)
+    val borrowed = ScarletEngineAccess(base, executor)
+    val owned = ScarletEngineAccess(base)
     try
       borrowed.count(DatasetSource.fromIterable(Seq(1, 2, 3), 2)) shouldBe 3L
       owned.count(DatasetSource.fromIterable(Seq(4, 5, 6), 2)) shouldBe 3L
@@ -227,7 +228,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "the Dataset factories" should "build collections the engine and the facade both run" in {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     try
       val ints = DatasetSource.ofInts(Array(3, 1, 2), 2)
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
@@ -244,7 +245,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "the SQL entry points" should "run under an engine and match the facade" in {
-    val engine = ScarletEngine(base.copy(columnarBatchSize = 32))
+    val engine = ScarletEngineAccess(base.copy(columnarBatchSize = 32))
     val tables = Map(
       "sales" -> Dataset.ofColumns(
         Vector(
@@ -262,7 +263,9 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
           engineTotal shouldBe facadeTotal
           engineTotal shouldBe 60L
         case _ => fail("expected scalar results")
-      engine.scoped(Sql.run("select sum(amount) from sales", tables, Seq.empty, QueryOptions())) match
+      engine.scoped(
+        Sql.run("select sum(amount) from sales", tables, Seq.empty, QueryOptions()),
+      ) match
         case QueryResult.Value(total, _) => total shouldBe 60L
         case _ => fail("expected a scalar result")
       engine.scoped(Sql.explain("select amount from sales where amount > 5", tables)) should

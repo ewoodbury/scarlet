@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
+import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
@@ -17,14 +18,14 @@ import com.ewoodbury.scarlet.core.*
  * [[com.ewoodbury.scarlet.core.ScarletUserFailure]].
  */
 final class PreparedQuery private (
-    private val parsed: AnyRef,
+    private val parsed: Statement,
     private val slots: Vector[(Int, Boolean)],
     private val engine: Option[ScarletEngine],
 ):
 
   /** Last converted result, keyed by table identity, parameters, and engine configuration. */
   private val cache =
-    new AtomicReference[Option[(PreparedQuery.CacheKey, QueryResult)]](None)
+    new AtomicReference[Option[(CacheKey, QueryResult)]](None)
 
   /** Runs this statement over `tables`. */
   def run(tables: Map[String, Dataset[Row]]): QueryResult =
@@ -46,10 +47,6 @@ final class PreparedQuery private (
   def explain(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
     described(tables, params)
 
-  private def statement: Statement = parsed match
-    case found: Statement => found
-    case _ => throw new IllegalStateException("PreparedQuery is missing its parsed statement")
-
   private def execute(
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
@@ -70,41 +67,12 @@ final class PreparedQuery private (
     }
 
   private def converted(tables: Map[String, Dataset[Row]]): QueryResult =
-    SqlBind(SqlConvert.runParsed(statement, tables))
+    SqlBind(SqlConvert.runParsed(parsed, tables))
 
   /**
    * The cached result when the key is still the default configuration. The check runs again after
    * conversion, so a call that changes the current options does not store.
    */
-  private def recall(
-      tables: Map[String, Dataset[Row]],
-      params: Seq[SqlParam],
-  ): QueryResult =
-    def reusable =
-      if QueryOptions.current == QueryOptions.default then PreparedQuery.cacheKey(tables, params)
-      else None
-    reusable.flatMap { found =>
-      cache.get().collect { case (stored, result) if stored.matches(found) => result }
-    } match
-      case Some(result) => result
-      case None =>
-        val result = converted(tables)
-        reusable.foreach(found => cache.set(Some((found, result))))
-        result
-
-  private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
-    scoped {
-      SqlParams.bind(slots, params) {
-        SqlConvert.explainParsed(statement, tables).explain()
-      }
-    }
-
-  private def scoped[A](body: => A): A = engine match
-    case None => body
-    case Some(owned) => owned.scoped(body)
-
-object PreparedQuery:
-
   private final class CacheKey(
       val tables: Vector[(String, Dataset[Row])],
       val params: Vector[SqlParam],
@@ -143,6 +111,35 @@ object PreparedQuery:
     case Plan.SortByOp(source, _, _) => materialized(source)
     case Plan.CoGroupOp(left, right) => materialized(left) && materialized(right)
 
+  private def recall(
+      tables: Map[String, Dataset[Row]],
+      params: Seq[SqlParam],
+  ): QueryResult =
+    def reusable =
+      if QueryOptions.current == QueryOptions.default then cacheKey(tables, params)
+      else None
+    reusable.flatMap { found =>
+      cache.get().collect { case (stored, result) if stored.matches(found) => result }
+    } match
+      case Some(result) => result
+      case None =>
+        val result = converted(tables)
+        reusable.foreach(found => cache.set(Some((found, result))))
+        result
+
+  private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =
+    scoped {
+      SqlParams.bind(slots, params) {
+        SqlConvert.explainParsed(parsed, tables).explain()
+      }
+    }
+
+  private def scoped[A](body: => A): A = engine match
+    case None => body
+    case Some(owned) => owned.scoped(body)
+
+object PreparedQuery:
+
   /** Parses `statement` once. An empty statement or a syntax error is a user failure. */
   def prepare(statement: String): PreparedQuery =
     build(statement, None)
@@ -150,10 +147,32 @@ object PreparedQuery:
   private[scarlet] def prepare(engine: ScarletEngine, statement: String): PreparedQuery =
     build(statement, Some(engine))
 
+  private val ctor: MethodHandle =
+    MethodHandles
+      .privateLookupIn(classOf[PreparedQuery], MethodHandles.lookup())
+      .findConstructor(
+        classOf[PreparedQuery],
+        MethodType.methodType(
+          java.lang.Void.TYPE,
+          classOf[Statement],
+          classOf[Vector[?]],
+          classOf[Option[?]],
+        ),
+      )
+
+  private def construct(
+      parsed: Statement,
+      slots: Vector[(Int, Boolean)],
+      engine: Option[ScarletEngine],
+  ): PreparedQuery =
+    ctor.invoke(parsed, slots, engine) match
+      case found: PreparedQuery => found
+      case _ => throw new IllegalStateException("PreparedQuery constructor returned another type")
+
   private def build(statement: String, engine: Option[ScarletEngine]): PreparedQuery =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     val parsed = SqlSubstring.parse(statement)
     val slots = SqlParams.placeholders(parsed)
     SqlParams.shape(slots)
-    new PreparedQuery(parsed, slots, engine)
+    construct(parsed, slots, engine)

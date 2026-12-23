@@ -6,7 +6,7 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
  * Centralized configuration for Scarlet runtime defaults.
  */
 @SuppressWarnings(Array("org.wartremover.warts.DefaultArguments"))
-final case class EngineConfig(
+private[scarlet] final case class EngineConfig(
     /** Number of partitions to use for outputs when not otherwise specified. */
     defaultPartitions: Int = 4,
     /** Size of the thread pool backing the local TaskScheduler. */
@@ -179,7 +179,7 @@ final case class EngineConfig(
     "org.wartremover.warts.Null",
   ),
 )
-object EngineConfig {
+private[scarlet] object EngineConfig {
 
   /** `SCARLET_TRACE_LOWERING=1` is the only value that turns the trace on. */
   private[core] def traceEnabled(value: Option[String]): Boolean = value.contains("1")

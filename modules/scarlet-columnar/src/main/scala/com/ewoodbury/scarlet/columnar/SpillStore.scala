@@ -12,7 +12,7 @@ import java.util.{Arrays, UUID}
 import scala.annotation.{nowarn, tailrec}
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{DecimalRules, EngineConfig, QueryOptions}
+import com.ewoodbury.scarlet.core.{DecimalRules, EngineConfig, QueryOptions, QueryOptionsAccess}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -348,8 +348,8 @@ private[scarlet] object SpillStore:
     val options = QueryOptions.current
     new SpillStore(
       directory,
-      options.spillMaxFiles.getOrElse(maxFiles),
-      options.spillMaxBytes.getOrElse(maxBytes),
+      QueryOptionsAccess.spillMaxFiles(options).getOrElse(maxFiles),
+      QueryOptionsAccess.spillMaxBytes(options).getOrElse(maxBytes),
     )
 
   def open(directory: Path): SpillStore =

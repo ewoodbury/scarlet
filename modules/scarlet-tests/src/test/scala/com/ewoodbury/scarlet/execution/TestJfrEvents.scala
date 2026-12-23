@@ -10,7 +10,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngineAccess}
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -152,7 +152,7 @@ class TestJfrEvents
 
   "a wide group spill" should "emit one spill write event per published file" in {
     val dir = Files.createTempDirectory("scarlet-jfr-group-spill")
-    val engine = ScarletEngine(
+    val engine = ScarletEngineAccess(
       EngineConfig.get.copy(
         columnarExecution = true,
         columnarBatchSize = 4,
@@ -200,7 +200,7 @@ class TestJfrEvents
 
   "a wide sort spill" should "emit sort spill write events" in {
     val dir = Files.createTempDirectory("scarlet-jfr-sort-spill")
-    val engine = ScarletEngine(
+    val engine = ScarletEngineAccess(
       EngineConfig.get.copy(
         columnarExecution = false,
         columnarBatchSize = 1024,

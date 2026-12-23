@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.javaapi.ScarletEngine;
 import com.ewoodbury.scarlet.javaapi.Table;
 import com.ewoodbury.scarlet.javaapi.TableSource;
 import com.ewoodbury.scarlet.javaapi.io.Jdbc;
-import com.ewoodbury.scarlet.javaapi.sql.Sql;
+import com.ewoodbury.scarlet.javaapi.sql.Engine;
 
 import java.math.BigDecimal;
 import java.sql.Types;
@@ -145,9 +145,9 @@ public final class JdbcAdapterTest {
                         new Object[] {Integer.valueOf(4), "n4", Integer.valueOf(104)}));
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", Table.from(Jdbc.source(stub.resultSet())));
-        ScarletEngine engine = ScarletEngine.create();
+        Engine engine = Engine.create();
         try {
-            Row[] selected = Sql.run(engine, "select name from t limit 3", tables).rows();
+            Row[] selected = engine.sql("select name from t limit 3", tables).rows();
             checkEquals(3, selected.length, "limited rows");
             checkEquals("n0", selected[0].values()[0], "first name");
             checkEquals("n2", selected[2].values()[0], "third name");
@@ -212,6 +212,7 @@ public final class JdbcAdapterTest {
                         new Object[] {Integer.valueOf(1)},
                         new Object[] {Integer.valueOf(2)}));
         ScarletEngine engine = ScarletEngine.create();
+        Engine sqlEngine = Engine.create();
         try {
             Row[] found = engine.collect(Table.from(Jdbc.source(finished.resultSet())));
             checkEquals(3, found.length, "completed rows");
@@ -226,7 +227,7 @@ public final class JdbcAdapterTest {
                             new Object[] {Integer.valueOf(3)}));
             Map<String, Table> tables = new HashMap<>();
             tables.put("t", Table.from(Jdbc.source(early.resultSet())));
-            Row[] stopped = Sql.run(engine, "select id from t limit 2", tables).rows();
+            Row[] stopped = sqlEngine.sql("select id from t limit 2", tables).rows();
             checkEquals(2, stopped.length, "early rows");
             checkEquals(2, early.nextCalls, "early stop did not read past limit");
             checkEquals(1, early.closes, "early stop closed once");
@@ -247,6 +248,7 @@ public final class JdbcAdapterTest {
             checkEquals(1, broken.closes, "failure closed once");
         } finally {
             engine.close();
+            sqlEngine.close();
         }
     }
 
