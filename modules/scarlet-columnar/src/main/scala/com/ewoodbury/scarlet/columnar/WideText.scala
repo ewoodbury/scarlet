@@ -516,28 +516,77 @@ private[scarlet] object WideText:
     val rightSize = rightDict.length
     val product = leftDict.length.toLong * rightSize.toLong
     var row = 0
-    if product > 0L && product <= 4096L then
-      val matches = new Array[Boolean](product.toInt)
+    if rightWhole && rightSize == 1 then
+      val constant = rightDict(0)
+      val table = new Array[Byte](leftDict.length)
+      var code = 0
+      while code < leftDict.length do
+        if CompareOp.text(op, leftDict(code), constant) then table(code) = 1.toByte
+        code += 1
+      if leftWhole then
+        while row < count do
+          values(row) = table(leftCodes(row))
+          row += 1
+      else
+        var word = 0L
+        while row < count do
+          if Validity.isSet(leftWords, row) then
+            values(row) = table(leftCodes(row))
+            word |= 1L << (row & 63)
+          if (row & 63) == 63 then
+            words(row >>> 6) = word
+            word = 0L
+          row += 1
+        if (count & 63) != 0 then words(count >>> 6) = word
+    else if leftWhole && leftDict.length == 1 then
+      val constant = leftDict(0)
+      val table = new Array[Byte](rightSize)
+      var code = 0
+      while code < rightSize do
+        if CompareOp.text(op, constant, rightDict(code)) then table(code) = 1.toByte
+        code += 1
+      if rightWhole then
+        while row < count do
+          values(row) = table(rightCodes(row))
+          row += 1
+      else
+        var word = 0L
+        while row < count do
+          if Validity.isSet(rightWords, row) then
+            values(row) = table(rightCodes(row))
+            word |= 1L << (row & 63)
+          if (row & 63) == 63 then
+            words(row >>> 6) = word
+            word = 0L
+          row += 1
+        if (count & 63) != 0 then words(count >>> 6) = word
+    else if product > 0L && product <= 4096L then
+      val matches = new Array[Byte](product.toInt)
       var leftCode = 0
       while leftCode < leftDict.length do
         var rightCode = 0
         while rightCode < rightSize do
-          matches(leftCode * rightSize + rightCode) =
-            CompareOp.text(op, leftDict(leftCode), rightDict(rightCode))
+          if CompareOp.text(op, leftDict(leftCode), rightDict(rightCode)) then
+            matches(leftCode * rightSize + rightCode) = 1.toByte
           rightCode += 1
         leftCode += 1
       if bothWhole then
         while row < count do
-          if matches(leftCodes(row) * rightSize + rightCodes(row)) then values(row) = 1.toByte
+          values(row) = matches(leftCodes(row) * rightSize + rightCodes(row))
           row += 1
       else
+        var word = 0L
         while row < count do
           if (leftWhole || Validity.isSet(leftWords, row)) &&
             (rightWhole || Validity.isSet(rightWords, row))
           then
-            if matches(leftCodes(row) * rightSize + rightCodes(row)) then values(row) = 1.toByte
-            Validity.setBit(words, row)
+            values(row) = matches(leftCodes(row) * rightSize + rightCodes(row))
+            word |= 1L << (row & 63)
+          if (row & 63) == 63 then
+            words(row >>> 6) = word
+            word = 0L
           row += 1
+        if (count & 63) != 0 then words(count >>> 6) = word
     else if bothWhole then
       while row < count do
         if CompareOp.text(
@@ -548,18 +597,23 @@ private[scarlet] object WideText:
         then values(row) = 1.toByte
         row += 1
     else
+      var word = 0L
       while row < count do
         if (leftWhole || Validity.isSet(leftWords, row)) &&
           (rightWhole || Validity.isSet(rightWords, row))
         then
-          Validity.setBit(words, row)
+          word |= 1L << (row & 63)
           if CompareOp.text(
               op,
               leftDict(leftCodes(row)),
               rightDict(rightCodes(row)),
             )
           then values(row) = 1.toByte
+        if (row & 63) == 63 then
+          words(row >>> 6) = word
+          word = 0L
         row += 1
+      if (count & 63) != 0 then words(count >>> 6) = word
     val validity =
       if bothWhole then Validity.prefixValid(count, count)
       else Validity.fromWords(words, count)

@@ -83,6 +83,47 @@ class TestWideInputFromBatch extends AnyFlatSpec with Matchers:
       .isEmpty shouldBe true
   }
 
+  "decimal validation" should "accept the 18-digit boundary and refuse past it" in {
+    val limit = 1000000000000000000L
+    DecimalRules.fits(limit - 1L, 18) shouldBe true
+    DecimalRules.fits(-(limit - 1L), 18) shouldBe true
+    DecimalRules.fits(limit, 18) shouldBe false
+    DecimalRules.fits(-limit, 18) shouldBe false
+    DecimalRules.fits(0L, 1) shouldBe true
+    intercept[IllegalArgumentException] {
+      DecimalRules.fits(1L, 19)
+    }.getMessage should include("decimal precision 19")
+    val accepted = WideInput.nullableDecimals(
+      "d",
+      18,
+      2,
+      Array(limit - 1L, 0L, -(limit - 1L)),
+      Array(true, false, true),
+    )
+    WideColumns(Vector(accepted)).rows.map(_.cells) shouldBe Vector(
+      Vector(Cell.Decimal(18, 2, limit - 1L)),
+      Vector(Cell.Null),
+      Vector(Cell.Decimal(18, 2, -(limit - 1L))),
+    )
+    intercept[IllegalArgumentException] {
+      WideInput.nullableDecimals("d", 18, 2, Array(limit), Array(true))
+    }.getMessage should include("decimal value does not fit precision 18")
+    intercept[IllegalArgumentException] {
+      WideInput.ownedNullableDecimals("d", 18, 2, Array(-limit), Array(true))
+    }.getMessage should include("decimal value does not fit precision 18")
+    val withAbsent = WideInput.nullableDecimals(
+      "d",
+      18,
+      2,
+      Array(limit, 0L),
+      Array(false, true),
+    )
+    WideColumns(Vector(withAbsent)).rows.map(_.cells) shouldBe Vector(
+      Vector(Cell.Null),
+      Vector(Cell.Decimal(18, 2, 0L)),
+    )
+  }
+
   "allNull" should "fill every kind with nulls" in {
     val fields = Vector(
       ColumnField("i32", ColumnKind.Int32),
