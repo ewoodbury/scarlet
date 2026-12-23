@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, EngineConfig}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.ConfLifecycleNoClear
 
@@ -301,6 +301,53 @@ class TestHashJoin
     val build = pairs((0 until rows).map(row => (Some(row), Some(row))))
     HashJoin.innerSlotCount(HashJoin.JoinSide(build, key = 0, value = 1)) shouldBe
       ColumnHash.tableSize(rows)
+  }
+
+  it should "scatter an all-absent payload column as nulls" in {
+    val schema = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("v", ColumnKind.Int32),
+      ColumnField("s", ColumnKind.Utf8),
+    )
+    def batch(keys: Array[Int]): ColumnBatch =
+      val absent = Validity.pack(keys.length, _ => false)
+      new ColumnBatch(
+        Vector(LogicalType.Int32, LogicalType.Int32, LogicalType.Utf8Dict),
+        Vector(
+          Int32Column.of(keys, Validity.allValid(keys.length), keys.length),
+          Int32Column.of(new Array[Int](keys.length), absent, keys.length),
+          DictUtf8Column.of(Array.empty[String], new Array[Int](keys.length), absent, keys.length),
+        ),
+        keys.length,
+      )
+    val (fields, parts) =
+      WideJoin.hash(
+        Seq(batch(Array(1, 2, 3))),
+        Seq(batch(Array(1, 2))),
+        schema,
+        schema,
+        0,
+        0,
+        2,
+        EngineConfig.get,
+      )
+    fields shouldBe Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("v", ColumnKind.Int32),
+      ColumnField("s", ColumnKind.Utf8),
+      ColumnField("v", ColumnKind.Int32),
+      ColumnField("s", ColumnKind.Utf8),
+    )
+    val joined = parts.filter(_.length > 0)
+    joined.iterator.map(_.length.toLong).sum shouldBe 2L
+    joined.foreach { part =>
+      (0 until part.length).foreach { row =>
+        ColumnKernel.columnAt(part, 0).isValid(row) shouldBe true
+        (1 until 5).foreach { ordinal =>
+          ColumnKernel.columnAt(part, ordinal).isValid(row) shouldBe false
+        }
+      }
+    }
   }
 
   it should "reject a bad ordinal or a non-int key" in {

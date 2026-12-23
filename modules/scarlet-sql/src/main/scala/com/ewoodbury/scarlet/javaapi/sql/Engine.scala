@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.javaapi.sql
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
+import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
 import com.ewoodbury.scarlet.sql.Sql as ScalaSql
 

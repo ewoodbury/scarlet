@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.ExecutorService
 
-import com.ewoodbury.scarlet.api.ScarletEngineAccess
+import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{

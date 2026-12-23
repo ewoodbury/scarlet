@@ -393,6 +393,48 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     rows(pairBatch) shouldBe rows(pairExpected)
   }
 
+  it should "sum and count distinct longs through hash and set growth" in {
+    val count = 4000
+    val keyValues = (0 until count).map { i =>
+      if i % 23 == 0 then None
+      else if i % 3 == 0 then Some(1L)
+      else
+        Some(
+          if i % 29 == 0 then 0L
+          else if i % 31 == 0 then Long.MinValue
+          else (i % 500).toLong,
+        )
+    }
+    val measureValues = (0 until count).map { i =>
+      if i % 11 == 0 then None
+      else Some(if i % 13 == 0 then 0L else (i % 97).toLong - 40L)
+    }
+    val distinctValues = (0 until count).map { i =>
+      if i % 7 == 0 then None
+      else
+        val cycle = i % 40
+        Some(if cycle == 0 then 0L else if cycle == 1 then Long.MinValue else cycle.toLong)
+    }
+    val columns = Vector[Column](
+      Int64Column.fromNullable(keyValues),
+      Int64Column.fromNullable(measureValues),
+      Int64Column.fromNullable(distinctValues),
+    )
+    val all = new ColumnBatch(columns.map(_.logicalType), columns, count)
+    val input = ColumnBatches.slice(all, 1500)
+    val f = Vector(
+      ColumnField("k", ColumnKind.Int64),
+      ColumnField("v", ColumnKind.Int64),
+      ColumnField("d", ColumnKind.Int64),
+    )
+    val measures = Vector(Measure.Sum(1), Measure.Distinct(2))
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
+    val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
+  }
+
   /** The shipped group and [[GroupList]] agree, including first-seen order and NaN bits. */
   private def sameFold(
       input: Seq[ColumnBatch],

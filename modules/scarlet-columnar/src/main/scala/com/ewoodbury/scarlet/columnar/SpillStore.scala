@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.CRC32
 import java.util.{Arrays, UUID}
 
-import scala.annotation.{nowarn, tailrec}
+import scala.annotation.nowarn
+import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.{DecimalRules, EngineConfig, QueryOptions, QueryOptionsAccess}
@@ -105,12 +106,8 @@ private[scarlet] final class SpillStore private (
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
       }
       val records = published.get
-      if (records.length + 1 >= maxFiles) then
-        throw new IllegalStateException(s"spill maxFiles cap is $maxFiles")
-      val pid = ProcessHandle.current().pid
-      val id = UUID.randomUUID.toString
-      val temporary = directory.resolve(s"$id.$pid.tmp")
-      val destination = directory.resolve(s"$id.$pid.spill")
+      checkFileCap(records)
+      val (temporary, destination) = temporaryPaths()
       val channel =
         try SpillStore.openPrivateTemporary(temporary)
         catch
@@ -120,9 +117,7 @@ private[scarlet] final class SpillStore private (
       try SpillCodec.writeChannel(channel, tags)(emit)
       catch
         case thrown: Throwable =>
-          try channel.close()
-          catch case NonFatal(_) => ()
-          val _ = Files.deleteIfExists(temporary)
+          discard(channel, temporary)
           throw thrown
       try channel.close()
       catch
@@ -130,10 +125,11 @@ private[scarlet] final class SpillStore private (
           val _ = Files.deleteIfExists(temporary)
           throw thrown
       val size = Files.size(temporary)
-      val used = records.foldLeft(0L)((total, record) => total + record.bytes)
-      if (used >= maxBytes || size >= maxBytes - used) then
-        val _ = Files.deleteIfExists(temporary)
-        throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
+      try checkByteCap(records, size)
+      catch
+        case thrown: Throwable =>
+          val _ = Files.deleteIfExists(temporary)
+          throw thrown
       try
         Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE)
         SpillStore.syncDirectory(directory)
@@ -152,6 +148,25 @@ private[scarlet] final class SpillStore private (
       SpillPublish.note(size)
       new SpillFile(destination, forget)
     }
+
+  private def temporaryPaths(): (Path, Path) =
+    val pid = ProcessHandle.current().pid
+    val id = UUID.randomUUID.toString
+    (directory.resolve(s"$id.$pid.tmp"), directory.resolve(s"$id.$pid.spill"))
+
+  private def discard(channel: FileChannel, temporary: Path): Unit =
+    try channel.close()
+    catch case NonFatal(_) => ()
+    val _ = Files.deleteIfExists(temporary)
+
+  private def checkFileCap(records: Vector[SpillStore.Stored]): Unit =
+    if (records.length + 1 >= maxFiles) then
+      throw new IllegalStateException(s"spill maxFiles cap is $maxFiles")
+
+  private def checkByteCap(records: Vector[SpillStore.Stored], size: Long): Unit =
+    val used = records.foldLeft(0L)((total, record) => total + record.bytes)
+    if (used >= maxBytes || size >= maxBytes - used) then
+      throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
 
   /** Drops one published file and frees its share of the caps. */
   private def forget(location: Path): Unit =
@@ -197,10 +212,7 @@ private[scarlet] final class SpillStore private (
       tags.foreach { tag =>
         val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
       }
-      val pid = ProcessHandle.current().pid
-      val id = UUID.randomUUID.toString
-      val temporary = directory.resolve(s"$id.$pid.tmp")
-      val destination = directory.resolve(s"$id.$pid.spill")
+      val (temporary, destination) = temporaryPaths()
       val channel =
         try SpillStore.openPrivateTemporary(temporary)
         catch
@@ -214,9 +226,7 @@ private[scarlet] final class SpillStore private (
         writer
       catch
         case thrown: Throwable =>
-          try channel.close()
-          catch case NonFatal(_) => ()
-          val _ = Files.deleteIfExists(temporary)
+          discard(channel, temporary)
           throw thrown
     }
 
@@ -232,11 +242,8 @@ private[scarlet] final class SpillStore private (
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
       val records = published.get
-      if (records.length + 1 >= maxFiles) then
-        throw new IllegalStateException(s"spill maxFiles cap is $maxFiles")
-      val used = records.foldLeft(0L)((total, record) => total + record.bytes)
-      if (used >= maxBytes || size >= maxBytes - used) then
-        throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
+      checkFileCap(records)
+      checkByteCap(records, size)
       val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
       SpillPublish.note(size)
       new SpillFile(destination, forget)
@@ -407,9 +414,9 @@ private[scarlet] object SpillStore:
     schema
 
   private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
-    val trimmed = if (name.endsWith(".tmp")) then name.dropRight(4) else name
     val digits =
       if (name.endsWith(".tmp")) then
+        val trimmed = name.dropRight(4)
         trimmed.lastIndexOf('.') match
           case at if at >= 0 => Some(trimmed.substring(at + 1))
           case _ => None
@@ -417,11 +424,8 @@ private[scarlet] object SpillStore:
         name match
           case FinalName(_, found) => Some(found)
           case _ => None
-    digits.flatMap(parsePid) match
-      case Some(pid) => !pidIsAlive(pid)
-      case None =>
-        // A temp file without a pid cannot be attributed; leave it for a human.
-        false
+    // A file without a parseable pid cannot be attributed; leave it for a human.
+    digits.flatMap(parsePid).exists(pid => !pidIsAlive(pid))
 
   private def parsePid(digits: String): Option[Long] =
     if (digits.length > 19) then None
@@ -447,13 +451,8 @@ private[scarlet] object SpillStore:
     if (!Files.isDirectory(directory)) then Vector.empty
     else
       val stream = Files.newDirectoryStream(directory)
-      try collect(stream.iterator(), Vector.empty)
+      try stream.iterator().asScala.toVector
       finally stream.close()
-
-  @tailrec
-  private def collect(iterator: java.util.Iterator[Path], acc: Vector[Path]): Vector[Path] =
-    if (iterator.hasNext) then collect(iterator, acc :+ iterator.next())
-    else acc
 
 /** One published spill file. [[read]] and [[batches]] check checksums before they return rows. */
 private[scarlet] final class SpillFile private[columnar] (
@@ -752,7 +751,7 @@ private[columnar] object SpillCodec:
       length: Int,
   ): Long =
     val buffer = ByteBuffer.allocate(length * 4).order(ByteOrder.LITTLE_ENDIAN)
-    (0 until length).foreach(row => buffer.putInt(values(row)))
+    buffer.asIntBuffer().put(values, 0, length)
     writeFully(channel, crc, buffer.array(), checksum = true)
 
   private def writeLongs(
@@ -762,7 +761,7 @@ private[columnar] object SpillCodec:
       length: Int,
   ): Long =
     val buffer = ByteBuffer.allocate(length * 8).order(ByteOrder.LITTLE_ENDIAN)
-    (0 until length).foreach(row => buffer.putLong(values(row)))
+    buffer.asLongBuffer().put(values, 0, length)
     writeFully(channel, crc, buffer.array(), checksum = true)
 
   private def writeDoubles(
@@ -772,7 +771,7 @@ private[columnar] object SpillCodec:
       length: Int,
   ): Long =
     val buffer = ByteBuffer.allocate(length * 8).order(ByteOrder.LITTLE_ENDIAN)
-    (0 until length).foreach(row => buffer.putDouble(values(row)))
+    buffer.asDoubleBuffer().put(values, 0, length)
     writeFully(channel, crc, buffer.array(), checksum = true)
 
   private def writeFloats(
@@ -782,7 +781,7 @@ private[columnar] object SpillCodec:
       length: Int,
   ): Long =
     val buffer = ByteBuffer.allocate(length * 4).order(ByteOrder.LITTLE_ENDIAN)
-    (0 until length).foreach(row => buffer.putFloat(values(row)))
+    buffer.asFloatBuffer().put(values, 0, length)
     writeFully(channel, crc, buffer.array(), checksum = true)
 
   private def writeBytes(

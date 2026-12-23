@@ -309,6 +309,23 @@ private[scarlet] object WideJoin:
   )(
       inline build: (Array[A], Validity, Int) => Column,
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
+    if sources.forall(source => !Validity.anySet(validityOf(source).words, source.length)) then
+      Vector.tabulate(totals.length) { part =>
+        val total = totals(part)
+        build(new Array[A](total), Validity.fromWords(Validity.allocate(total), total), total)
+      }
+    else scatterPresent(sources, owned, totals, valuesOf, validityOf, mapValue)(build)
+
+  private inline def scatterPresent[C <: Column, A](
+      sources: Vector[C],
+      owned: Array[Array[Array[Int]]],
+      totals: Array[Int],
+      inline valuesOf: C => Array[A],
+      inline validityOf: C => Validity,
+      inline mapValue: A => A,
+  )(
+      inline build: (Array[A], Validity, Int) => Column,
+  )(using ClassTag[C], ClassTag[A]): Vector[Column] =
     val width = totals.length
     val sourceArray = sources.toArray
     val live = new Array[Boolean](sourceArray.length)
@@ -445,6 +462,24 @@ private[scarlet] object WideJoin:
         throw new IllegalArgumentException(s"unsupported join column ${other.logicalType}")
 
   private def scatterUtf8(
+      sources: Vector[DictUtf8Column],
+      owned: Array[Array[Array[Int]]],
+      totals: Array[Int],
+  ): Vector[DictUtf8Column] =
+    if sources.forall(source => !Validity.anySet(source.validity.words, source.length)) then
+      val empty = Array.empty[String]
+      Vector.tabulate(totals.length) { part =>
+        val total = totals(part)
+        DictUtf8Column.of(
+          empty,
+          new Array[Int](total),
+          Validity.fromWords(Validity.allocate(total), total),
+          total,
+        )
+      }
+    else scatterPresentUtf8(sources, owned, totals)
+
+  private def scatterPresentUtf8(
       sources: Vector[DictUtf8Column],
       owned: Array[Array[Array[Int]]],
       totals: Array[Int],

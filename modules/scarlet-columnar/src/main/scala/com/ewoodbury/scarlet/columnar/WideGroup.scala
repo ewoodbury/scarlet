@@ -547,12 +547,18 @@ private[scarlet] object WideGroup:
         if (!minOnly) then
           longMax(slot) = value
           longSums(slot) = value
-      else if (minOnly) then
-        if (value < longMin(slot)) then longMin(slot) = value
+      else if (minOnly) then longMin(slot) = math.min(longMin(slot), value)
       else
-        if (value < longMin(slot)) then longMin(slot) = value
-        if (value > longMax(slot)) then longMax(slot) = value
+        longMin(slot) = math.min(longMin(slot), value)
+        longMax(slot) = math.max(longMax(slot), value)
         longSums(slot) += value
+
+    /** One present key's long measure: count always, note only when the value is present. */
+    private[WideGroup] inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
+      counts(slot) += 1L
+      if present then
+        noteLong(slot, value)
+        if keepPresent then presents(slot) += 1L
 
     def noteText(slot: Int, value: String): Unit =
       if (!seen(slot)) then
@@ -856,8 +862,44 @@ private[scarlet] object WideGroup:
             pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(r => values(r).toLong)
           else
             val values = distinctLongs(distinctColumn, distinct)
-            pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(values(_))
+            if longMeasure(columnAt(batch, ordinal)) then
+              absorbLongDistinct(
+                batch,
+                ordinal,
+                keyValues,
+                keyWords,
+                values,
+                distinctWords,
+              )
+            else pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(values(_))
       }
+
+    /**
+     * Long key, long measure, long distinct. Same notes as [[pass]], without the batch closure.
+     */
+    private def absorbLongDistinct(
+        batch: ColumnBatch,
+        ordinal: Int,
+        keyValues: Array[Long],
+        keyWords: Array[Long],
+        distinctValues: Array[Long],
+        distinctWords: Array[Long],
+    ): Unit =
+      val measured = longColumn(batch, ordinal)
+      val measureValues = measured.values
+      val measureWords = measured.validity.words
+      val rows = batch.length
+      var row = 0
+      while row < rows do
+        if Validity.isSet(keyWords, row) then
+          val slot = slotOf(keyValues(row))
+          if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
+          measures.countLong(slot, measureValues(row), Validity.isSet(measureWords, row))
+        row += 1
+
+    private def longMeasure(column: Column): Boolean = column match
+      case _: Int64Column | _: TimestampColumn | _: TimeColumn => true
+      case _ => false
 
     private inline def pass(
         batch: ColumnBatch,
@@ -893,7 +935,8 @@ private[scarlet] object WideGroup:
     private def addDistinct(slot: Int, value: Long): Unit =
       var set = distinctSets(slot)
       if set == null then
-        set = new LongSet(32)
+        // Per-group distinct counts are small. A 32-slot table made one empty array per group.
+        set = new LongSet(8)
         distinctSets(slot) = set
       val _ = set.add(value)
 
@@ -1021,9 +1064,13 @@ private[scarlet] object WideGroup:
         found
 
     private def place(key: Long): Int =
-      var index = ColumnHash.mixLong(key) & (cap - 1)
+      val mask = cap - 1
+      var index = ColumnHash.mixLong(key) & mask
+      // Two probes per iteration. The first empty or equal slot is still the one returned.
       while (used(index) && keys(index) != key) {
-        index = (index + 1) & (cap - 1)
+        val next = (index + 1) & mask
+        if (!used(next) || keys(next) == key) then index = next
+        else index = (index + 2) & mask
       }
       if (!used(index)) then
         used(index) = true

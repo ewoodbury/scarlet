@@ -631,33 +631,33 @@ private[scarlet] object WideWindow:
 
   private def intDefault(default: Option[ColumnLiteral]): Option[Int] = default match
     case Some(ColumnLiteral.Int32(value)) => Some(value)
-    case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not an int")
+    case None => None
 
   private def longDefault(default: Option[ColumnLiteral]): Option[Long] = default match
     case Some(ColumnLiteral.Int64(value)) => Some(value)
-    case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a long")
+    case None => None
 
   private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] = default match
     case Some(ColumnLiteral.Float64(value)) => Some(value)
-    case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a double")
+    case None => None
 
   private def floatDefault(default: Option[ColumnLiteral]): Option[Float] = default match
+    case Some(ColumnLiteral.Float32(value)) => Some(value)
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a float")
     case None => None
-    case Some(other) =>
-      throw new IllegalArgumentException(s"lag default $other is not a float")
 
   private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] = default match
     case Some(ColumnLiteral.Bool(value)) => Some(value)
-    case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a bool")
+    case None => None
 
   private def utf8Default(default: Option[ColumnLiteral]): Option[String] = default match
     case Some(ColumnLiteral.Utf8(value)) => Some(value)
-    case None => None
     case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a string")
+    case None => None
 
   private def copyBinary(
       source: BinaryColumn,

@@ -352,25 +352,63 @@ private[columnar] object NarrowKernels:
             r => s.doubles(d)(r) = DecimalRules.toDouble(s.longs(a)(s.off(a) + r), scale),
           )
 
-  /** Three-valued `AND`/`OR`: a present false (`AND`) or true (`OR`) decides; else null. */
+  /**
+   * Three-valued `AND`/`OR`: a present false (`AND`) or true (`OR`) decides; else null. Null-free
+   * inputs skip the closure and combine the bytes directly.
+   */
   private[columnar] def bools(a: Int, b: Int, d: Int, and: Boolean): Kernel = s =>
     val (x, xo, y, yo, z) = (s.bytes(a), s.off(a), s.bytes(b), s.off(b), s.bytes(d))
     val (pa, pb, pd) = (s.pres(a), s.pres(b), s.pres(d))
     val decides: Byte = if and then 0 else 1
     if pa == null && pb == null then
-      if and then rows(s, r => z(r) = (x(xo + r) & y(yo + r)).toByte)
-      else rows(s, r => z(r) = (x(xo + r) | y(yo + r)).toByte)
+      val n = s.n
+      var i = 0
+      if s.dense then
+        if and then
+          while i < n do
+            z(i) = (x(xo + i) & y(yo + i)).toByte
+            i += 1
+        else
+          while i < n do
+            z(i) = (x(xo + i) | y(yo + i)).toByte
+            i += 1
+      else
+        val sel = s.sel
+        if and then
+          while i < n do
+            val r = sel(i)
+            z(r) = (x(xo + r) & y(yo + r)).toByte
+            i += 1
+        else
+          while i < n do
+            val r = sel(i)
+            z(r) = (x(xo + r) | y(yo + r)).toByte
+            i += 1
     else
-      rows(
-        s,
-        r =>
-          val (on, other) = (pa == null || pa(r), pb == null || pb(r))
+      val n = s.n
+      var i = 0
+      if s.dense then
+        while i < n do
+          val on = pa == null || pa(i)
+          val other = pb == null || pb(i)
+          pd(i) = (on && x(xo + i) == decides) || (other && y(yo + i) == decides) || (on && other)
+          z(i) =
+            if (on && x(xo + i) == decides) || (other && y(yo + i) == decides) then decides
+            else if on && other then (1 - decides).toByte
+            else 0
+          i += 1
+      else
+        val sel = s.sel
+        while i < n do
+          val r = sel(i)
+          val on = pa == null || pa(r)
+          val other = pb == null || pb(r)
           pd(r) = (on && x(xo + r) == decides) || (other && y(yo + r) == decides) || (on && other)
           z(r) =
             if (on && x(xo + r) == decides) || (other && y(yo + r) == decides) then decides
             else if on && other then (1 - decides).toByte
-            else 0,
-      )
+            else 0
+          i += 1
 
   private[columnar] def negate(a: Int, d: Int): Kernel = s =>
     val (x, xo, z, pa) = (s.bytes(a), s.off(a), s.bytes(d), s.pres(a))
