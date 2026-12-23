@@ -35,7 +35,7 @@ private[scarlet] object DecimalRules:
   /** True when `unscaled` has at most `precision` digits. Zero fits every precision. */
   def fits(unscaled: Long, precision: Int): Boolean =
     require(precision >= 1 && precision <= MaxPrecision, s"decimal precision $precision")
-    val limit = pow10(precision)
+    val limit = powers(precision)
     if (unscaled >= 0L) then unscaled < limit else unscaled > -limit
 
   /**

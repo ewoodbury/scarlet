@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.core
 
 import java.util.Arrays
 
+import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
 /**
@@ -180,10 +181,9 @@ private[scarlet] object WideInput:
               column(batch.bools(ordinal))(values => nullableBools(field.name, values, present))
             case ColumnKind.Utf8 =>
               column(batch.strings(ordinal)) { values =>
-                val cleaned = values.zipWithIndex.map { (value, row) =>
-                  if present(row) then value else ""
-                }
-                nullableStrings(field.name, cleaned, present)
+                val cleaned =
+                  Array.tabulate(values.length)(row => if present(row) then values(row) else "")
+                ownedNullableStrings(field.name, cleaned, present.clone())
               }
             case ColumnKind.Decimal(precision, scale) =>
               column(batch.longs(ordinal)) { values =>
@@ -199,10 +199,12 @@ private[scarlet] object WideInput:
               column(batch.times(ordinal))(values => nullableTimes(field.name, values, present))
             case ColumnKind.Binary =>
               column(batch.binaries(ordinal)) { values =>
-                val cleaned = values.zipWithIndex.map { (value, row) =>
-                  if present(row) then value else BinaryBytes.empty
+                val cleaned = Array.tabulate(values.length) { row =>
+                  if present(row) then values(row) else BinaryBytes.empty
                 }
-                nullableBinaries(field.name, cleaned, present)
+                requireLength(field.name, cleaned.length, present.length)
+                requireNoNull(field.name, cleaned)
+                new BinaryInput(field.name, cleaned, present.clone())
               }
             case ColumnKind.Uuid =>
               val msbs = batch.uuidMsbs(ordinal)
@@ -627,17 +629,31 @@ private[scarlet] object WideInput:
     ownedNullableDecimals(name, precision, scale, values, present)
 
   private def requireNoNull[A <: AnyRef](name: String, values: Array[A]): Unit =
-    require(
-      values.forall(value => Option(value).isDefined),
-      s"column $name stores null in the value array",
-    )
+    @tailrec
+    def check(index: Int): Unit =
+      if (index < values.length) then
+        if (!java.util.Objects.nonNull(values(index))) then
+          throw new IllegalArgumentException(
+            s"requirement failed: column $name stores null in the value array",
+          )
+        check(index + 1)
+    check(0)
 
   private def decimalsFit(
       values: Array[Long],
       present: Array[Boolean],
       precision: Int,
   ): Boolean =
-    values.indices.forall(index => !present(index) || DecimalRules.fits(values(index), precision))
+    val limit = DecimalRules.pow10(precision)
+    @tailrec
+    def loop(index: Int): Boolean =
+      if (index >= values.length) then true
+      else if (!present(index)) then loop(index + 1)
+      else
+        val value = values(index)
+        val fits = if (value >= 0L) then value < limit else value > -limit
+        if (fits) then loop(index + 1) else false
+    loop(0)
 
   private def requireDecimalsFit(
       values: Array[Long],

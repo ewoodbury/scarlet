@@ -191,7 +191,14 @@ private[scarlet] object Validity:
     require(capacity >= 0, s"capacity must be >= 0, got $capacity")
     val words = new Array[Long](wordCount(capacity))
     var row = 0
-    while (row < capacity) { if (present(row)) then setBit(words, row); row += 1 }
+    var word = 0L
+    while (row < capacity) do
+      if (present(row)) then word |= 1L << (row & 63)
+      if ((row & 63) == 63) then
+        words(row >>> 6) = word
+        word = 0L
+      row += 1
+    if ((capacity & 63) != 0) then words(capacity >>> 6) = word
     new Validity(words, capacity)
 
   /** One bit per flag: `bits(row)` set means row `row` is not null. */
