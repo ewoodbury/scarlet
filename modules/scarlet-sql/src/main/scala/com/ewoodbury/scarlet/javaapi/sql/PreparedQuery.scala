@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
 import com.ewoodbury.scarlet.api.ScarletEngine
+import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, Table}
 import com.ewoodbury.scarlet.sql.{PreparedQuery as ScalaPrepared, QueryResult as ScalaResult}
 
