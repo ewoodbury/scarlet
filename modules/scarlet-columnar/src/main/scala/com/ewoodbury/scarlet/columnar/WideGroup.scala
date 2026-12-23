@@ -905,6 +905,7 @@ private[scarlet] object WideGroup:
         distinct: Int,
         distinctKind: ColumnKind,
     ): Unit =
+      window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       hasDistinct = true
       distinctSets = new Array[LongSet](cap)
       val distinctInt = distinctKind == ColumnKind.Int32 || distinctKind == ColumnKind.Date
@@ -1048,7 +1049,6 @@ private[scarlet] object WideGroup:
         index += 1
       }
       this
-
     private def window(spans: Seq[(Column, Int, Int)]): Unit =
       var low = Long.MaxValue
       var high = Long.MinValue
@@ -1058,21 +1058,24 @@ private[scarlet] object WideGroup:
       val iterator = spans.iterator
       while iterator.hasNext do
         val (column, from, until) = iterator.next()
-        var row = from
-        while row < until do
-          if column.isValid(row) then
-            val value = column match
-              case c: Int32Column => c.values(row).toLong
-              case c: Int64Column => c.values(row)
-              case c: DateColumn => c.values(row).toLong
-              case c: TimestampColumn => c.values(row)
-              case c: TimeColumn => c.values(row)
-              case other => throw new IllegalStateException(s"key ${other.logicalType}")
-            if value < low then low = value
-            if value > high then high = value
-            val _ = sample.add(value)
-            sampled += 1
-          row += 64
+        // Sample 64-row blocks so clustered keys see their duplicates.
+        var block = from
+        while block < until do
+          val end = math.min(until, block + 64)
+          var row = block
+          while row < end do
+            if column.isValid(row) then
+              val value = column match
+                case c: Int32Column => c.values(row).toLong
+                case c: Int64Column => c.values(row)
+                case c: DateColumn => c.values(row).toLong
+                case c: TimestampColumn => c.values(row)
+                case c: TimeColumn => c.values(row)
+                case other => throw new IllegalStateException(s"key ${other.logicalType}")
+              low = math.min(low, value); high = math.max(high, value)
+              val _ = sample.add(value); sampled += 1
+            row += 1
+          block += 4096
         rows += until - from
       val span = high - low
       val denseFit = low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 21)
