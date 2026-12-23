@@ -94,6 +94,25 @@ class TestJpmsBoundary extends AnyFlatSpec with Matchers:
       "com.ewoodbury.scarlet.execution",
       "com.ewoodbury.scarlet.sql",
     )
+    targets(
+      module("com.ewoodbury.scarlet.api"),
+      "com.ewoodbury.scarlet.api.internal",
+    ) shouldBe Set("com.ewoodbury.scarlet.execution")
+  }
+
+  "module services" should "bind execution through the api service without an export" in {
+    val api = module("com.ewoodbury.scarlet.api")
+    api.uses().asScala.toSet should contain(
+      "com.ewoodbury.scarlet.api.internal.ExecutionModuleSpi",
+    )
+    val execution = module("com.ewoodbury.scarlet.execution")
+    val provides = execution
+      .provides()
+      .asScala
+      .find(_.service() == "com.ewoodbury.scarlet.api.internal.ExecutionModuleSpi")
+    provides.map(_.providers().asScala.toSet) shouldBe Some(
+      Set("com.ewoodbury.scarlet.execution.ExecutionModuleProvider"),
+    )
   }
 
   "module reads" should "follow the project graph and keep the execution cycle open" in {
@@ -110,6 +129,8 @@ class TestJpmsBoundary extends AnyFlatSpec with Matchers:
     parquetRead.map(_.modifiers().asScala.toSet) shouldBe Some(
       Set(ModuleDescriptor.Requires.Modifier.STATIC),
     )
+    requires(execution, "jdk.jfr") shouldBe true
     requires(module("com.ewoodbury.scarlet.sql"), "net.sf.jsqlparser") shouldBe true
+    requires(module("com.ewoodbury.scarlet.io"), "java.sql") shouldBe true
     requires(module("com.ewoodbury.scarlet.parquet"), "aircompressor") shouldBe true
   }

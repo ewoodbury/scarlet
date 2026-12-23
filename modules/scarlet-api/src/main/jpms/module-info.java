@@ -1,10 +1,12 @@
-// DatasetService loads com.ewoodbury.scarlet.execution.ExecutionModuleInit by Class.forName.
-// execution already requires this module, so this module cannot require it back. Classpath
-// callers still resolve that class. A module-path caller does not, until the loader moves.
+// DatasetService loads the execution module through this service: execution provides it and
+// requires api, so the edge stays one-way. The internal package is exported only to execution.
 module com.ewoodbury.scarlet.api {
   requires transitive com.ewoodbury.scarlet.core;
   requires transitive scala.library;
 
   exports com.ewoodbury.scarlet.api;
   exports com.ewoodbury.scarlet.javaapi;
+  exports com.ewoodbury.scarlet.api.internal to com.ewoodbury.scarlet.execution;
+
+  uses com.ewoodbury.scarlet.api.internal.ExecutionModuleSpi;
 }

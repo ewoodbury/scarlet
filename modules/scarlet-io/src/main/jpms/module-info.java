@@ -2,6 +2,7 @@
 module com.ewoodbury.scarlet.io {
   requires transitive com.ewoodbury.scarlet.api;
   requires com.ewoodbury.scarlet.core;
+  requires java.sql;
   requires transitive scala.library;
 
   exports com.ewoodbury.scarlet.io;
