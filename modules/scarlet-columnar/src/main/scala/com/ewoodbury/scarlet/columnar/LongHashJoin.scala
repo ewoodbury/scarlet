@@ -78,6 +78,7 @@ private[scarlet] object LongHashJoin:
     private var keyMin: Int = 0
     // A dense int range is addressed by `key - keyMin`. Empty means the open hash table.
     private var denseSlots: Array[Int] = Array.emptyIntArray
+    private var denseOffsets: Array[Int] = Array.emptyIntArray
     private var packedSlots: Array[Long] = Array.emptyLongArray
     private var slotKey: Array[Long] = Array.emptyLongArray
     private var head: Array[Int] = Array.emptyIntArray
@@ -120,7 +121,11 @@ private[scarlet] object LongHashJoin:
     Arrays.fill(next, -1)
 
     def insert(): Unit =
-      if (intKeys) then if (denseSlots.length > 0) then insertDense() else insertInt()
+      if (intKeys) then
+        if (denseSlots.length > 0) then
+          insertDense()
+          if (!uniqueKeys) then buildDenseChains()
+        else insertInt()
       else insertLong()
 
     private def insertDense(): Unit =
@@ -130,13 +135,38 @@ private[scarlet] object LongHashJoin:
       while (row < rows) do
         if (buildAllPresent || Validity.isSet(keyWords, row)) then
           val index = buildKeyValues(row).toInt - base
-          val previous = slots(index)
-          if (previous == -1) then slots(index) = row
-          else
-            next(row) = previous
-            slots(index) = row
-            uniqueKeys = false
+          if (slots(index) != -1) then uniqueKeys = false
+          slots(index) = row
         row += 1
+
+    /**
+     * Dense keys with duplicates are stored as one contiguous segment per key in `next`, in the
+     * same newest-first order the linked chain had. `denseOffsets(key)` and
+     * `denseOffsets(key + 1)` bound the segment, so walking a chain reads `next` sequentially.
+     */
+    private def buildDenseChains(): Unit =
+      val span = denseSlots.length
+      val offsets = new Array[Int](span + 1)
+      val base = keyMin
+      var row = 0
+      while (row < rows) do
+        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+          offsets(buildKeyValues(row).toInt - base + 1) += 1
+        row += 1
+      var key = 0
+      while (key < span) do
+        offsets(key + 1) += offsets(key)
+        denseSlots(key) = offsets(key)
+        key += 1
+      row = rows - 1
+      while (row >= 0) do
+        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+          val index = buildKeyValues(row).toInt - base
+          val at = denseSlots(index)
+          next(at) = row
+          denseSlots(index) = at + 1
+        row -= 1
+      denseOffsets = offsets
 
     private def insertInt(): Unit =
       var row = 0
@@ -194,10 +224,10 @@ private[scarlet] object LongHashJoin:
     private def writeIndicesDenseUnique(
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
-      var outCapacity = math.max(16, probeKeys.length)
+      val outCapacity = math.max(16, probeKeys.length)
       var filled = 0
-      var outBuild = new Array[Int](outCapacity)
-      var outProbe = new Array[Int](outCapacity)
+      val outBuild = new Array[Int](outCapacity)
+      val outProbe = new Array[Int](outCapacity)
       val probeKeyValues = probeKeys.values
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
@@ -224,10 +254,6 @@ private[scarlet] object LongHashJoin:
                 lastHead = found
                 found
             if (buildHead != -1) then
-              if (filled == outCapacity) then
-                outCapacity = ColumnHash.doubled(outCapacity)
-                outBuild = Arrays.copyOf(outBuild, outCapacity)
-                outProbe = Arrays.copyOf(outProbe, outCapacity)
               outBuild(filled) = buildHead
               outProbe(filled) = row
               filled += 1
@@ -239,10 +265,10 @@ private[scarlet] object LongHashJoin:
     private def writeIndicesIntUnique(
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
-      var outCapacity = math.max(16, probeKeys.length)
+      val outCapacity = math.max(16, probeKeys.length)
       var filled = 0
-      var outBuild = new Array[Int](outCapacity)
-      var outProbe = new Array[Int](outCapacity)
+      val outBuild = new Array[Int](outCapacity)
+      val outProbe = new Array[Int](outCapacity)
       val probeKeyValues = probeKeys.values
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
@@ -272,10 +298,6 @@ private[scarlet] object LongHashJoin:
                 lastSlot = if (entry == 0L) then -1 else found
                 lastSlot
             if (slot >= 0) then
-              if (filled == outCapacity) then
-                outCapacity = ColumnHash.doubled(outCapacity)
-                outBuild = Arrays.copyOf(outBuild, outCapacity)
-                outProbe = Arrays.copyOf(outProbe, outCapacity)
               outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
               outProbe(filled) = row
               filled += 1
@@ -295,47 +317,43 @@ private[scarlet] object LongHashJoin:
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
       val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
-      val slots = denseSlots
+      val offsets = denseOffsets
+      val rowsByKey = next
       val base = keyMin
-      val span = slots.length
+      val span = offsets.length - 1
       var row = 0
       var haveLast = false
       var lastKey = 0
-      var lastHead = -1
+      var lastStart = 0
+      var lastEnd = 0
       while (row < probeRows) do
         if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val keyLong = probeKeyValues(row)
           if (keyLong == keyLong.toInt.toLong) then
             val key = keyLong.toInt
-            val buildHead =
-              if (haveLast && key == lastKey) then lastHead
+            val start =
+              if (haveLast && key == lastKey) then lastStart
               else
                 val index = key - base
-                val found = if (index >= 0 && index < span) then slots(index) else -1
+                val foundStart = if (index >= 0 && index < span) then offsets(index) else 0
+                lastEnd = if (index >= 0 && index < span) then offsets(index + 1) else 0
                 haveLast = true
                 lastKey = key
-                lastHead = found
-                found
-            if (buildHead != -1) then
-              if (uniqueKeys) then
-                if (filled == outCapacity) then
-                  outCapacity = ColumnHash.doubled(outCapacity)
-                  outBuild = Arrays.copyOf(outBuild, outCapacity)
-                  outProbe = Arrays.copyOf(outProbe, outCapacity)
-                outBuild(filled) = buildHead
+                lastStart = foundStart
+                foundStart
+            val count = lastEnd - start
+            if (count > 0) then
+              val needed = filled + count
+              if (needed > outCapacity) then
+                while (outCapacity < needed) do outCapacity = ColumnHash.doubled(outCapacity)
+                outBuild = Arrays.copyOf(outBuild, outCapacity)
+                outProbe = Arrays.copyOf(outProbe, outCapacity)
+              var pos = start
+              while (pos < lastEnd) do
+                outBuild(filled) = rowsByKey(pos)
                 outProbe(filled) = row
                 filled += 1
-              else
-                var buildRow = buildHead
-                while (buildRow != -1) do
-                  if (filled == outCapacity) then
-                    outCapacity = ColumnHash.doubled(outCapacity)
-                    outBuild = Arrays.copyOf(outBuild, outCapacity)
-                    outProbe = Arrays.copyOf(outProbe, outCapacity)
-                  outBuild(filled) = buildRow
-                  outProbe(filled) = row
-                  filled += 1
-                  buildRow = next(buildRow)
+                pos += 1
         row += 1
       if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else if (filled == outCapacity) then (outBuild, outProbe, filled)
@@ -488,6 +506,8 @@ private[scarlet] object LongHashJoin:
       val probeRows = probeKeys.length
       val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
       val slots = denseSlots
+      val offsets = denseOffsets
+      val rowsByKey = next
       val base = keyMin
       val span = slots.length
       var row = 0
@@ -498,24 +518,31 @@ private[scarlet] object LongHashJoin:
             val key = keyLong.toInt
             val index = key - base
             if (index >= 0 && index < span) then
-              var buildRow = slots(index)
-              while (buildRow != -1) do
-                if (filled == outCapacity) then
-                  outCapacity = ColumnHash.doubled(outCapacity)
+              val start = if uniqueKeys then slots(index) else offsets(index)
+              val count =
+                if uniqueKeys then (if start == -1 then 0 else 1)
+                else offsets(index + 1) - start
+              if (count > 0) then
+                val needed = filled + count
+                if (needed > outCapacity) then
+                  while (outCapacity < needed) do outCapacity = ColumnHash.doubled(outCapacity)
                   outKeys = Arrays.copyOf(outKeys, outCapacity)
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
                   buildWords = Validity.growWords(buildWords, outCapacity)
                   probeWords = Validity.growWords(probeWords, outCapacity)
-                outKeys(filled) = buildKeyValues(buildRow)
-                if (Validity.isSet(buildValueWords, buildRow)) then
-                  outBuild(filled) = buildValueValues(buildRow)
-                  Validity.setBit(buildWords, filled)
-                if (Validity.isSet(probeValueWords, row)) then
-                  outProbe(filled) = probeValueValues(row)
-                  Validity.setBit(probeWords, filled)
-                filled += 1
-                buildRow = next(buildRow)
+                var pos = 0
+                while (pos < count) do
+                  val buildRow = if uniqueKeys then start else rowsByKey(start + pos)
+                  outKeys(filled) = buildKeyValues(buildRow)
+                  if (Validity.isSet(buildValueWords, buildRow)) then
+                    outBuild(filled) = buildValueValues(buildRow)
+                    Validity.setBit(buildWords, filled)
+                  if (Validity.isSet(probeValueWords, row)) then
+                    outProbe(filled) = probeValueValues(row)
+                    Validity.setBit(probeWords, filled)
+                  filled += 1
+                  pos += 1
         row += 1
       if (filled == 0) then ColumnBatches.emptyLongJoin
       else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
