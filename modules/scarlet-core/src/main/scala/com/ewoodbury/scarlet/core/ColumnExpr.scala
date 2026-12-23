@@ -168,8 +168,8 @@ private[scarlet] object ColumnExpr:
 
   /** Kind of the column `expr` appends, or [[None]] when `expr` does not apply. */
   def resultKind(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
-    case ColumnExpr.Add(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)
-    case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)
+    case ColumnExpr.Add(left, right) => arithmetic(fields, left, right, DecimalRules.addKindCapped)
+    case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKindCapped)
     case ColumnExpr.Mul(left, right) => arithmetic(fields, left, right, DecimalRules.mulKind)
     case ColumnExpr.Div(left, right) => arithmetic(fields, left, right, DecimalRules.divKind)
     case ColumnExpr.Lit(value) =>

@@ -56,6 +56,24 @@ private[scarlet] object DecimalRules:
     }
 
   /**
+   * `addKind`, falling back to precision 18 at the same scale when the declared precision passes
+   *   18. Declared precisions are loose bounds (a multiply caps at 18), so a sum of two capped
+   *       products can declare 21 digits while every actual value fits 18. A value that truly
+   *       needs a 19th digit still refuses at store time.
+   */
+  def addKindCapped(
+      leftPrecision: Int,
+      leftScale: Int,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): Option[ColumnKind] =
+    addKind(leftPrecision, leftScale, rightPrecision, rightScale).orElse(
+      checked(leftPrecision, leftScale, rightPrecision, rightScale) {
+        kindOf(MaxPrecision, math.max(leftScale, rightScale))
+      },
+    )
+
+  /**
    * Result kind of a multiply. Scale is the sum of the scales. Precision is the sum of the
    * precisions, capped at 18. [[None]] when that scale is past 18.
    */
@@ -108,6 +126,32 @@ private[scarlet] object DecimalRules:
       rightScale: Int,
   ): (Long, ColumnKind) =
     add(left, leftPrecision, leftScale, negate(right), rightPrecision, rightScale)
+
+  /** `add` at the capped kind; a value past 18 digits still refuses at store time. */
+  def addCapped(
+      left: Long,
+      leftPrecision: Int,
+      leftScale: Int,
+      right: Long,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): (Long, ColumnKind) =
+    apply(addKindCapped(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
+      val scale = scaleOf(kind)
+      val sum = addExact(align(left, scale - leftScale), align(right, scale - rightScale))
+      store(sum, kind)
+    }
+
+  /** `subtract` at the capped kind; a value past 18 digits still refuses at store time. */
+  def subtractCapped(
+      left: Long,
+      leftPrecision: Int,
+      leftScale: Int,
+      right: Long,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): (Long, ColumnKind) =
+    addCapped(left, leftPrecision, leftScale, negate(right), rightPrecision, rightScale)
 
   def multiply(
       left: Long,
