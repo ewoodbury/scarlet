@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -13,8 +14,9 @@ import com.ewoodbury.scarlet.runtime.api.{
 }
 
 /**
- * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.EngineConfig]]. Spill routing is
- * unchanged; leftover files from stores opened under this context are released with the job.
+ * Live view of the spill fields on a [[com.ewoodbury.scarlet.core.internal.EngineConfig]]. Spill
+ * routing is unchanged; leftover files from stores opened under this context are released with the
+ * job.
  */
 private[scarlet] final case class SpillSettings(
     enabled: Boolean,
@@ -52,12 +54,13 @@ private[scarlet] object JobId:
  * Per-query execution wiring: conf, task scheduler, shuffle, partitioner, broadcast, spill,
  * metrics, and a job id.
  *
- * [[QueryContext.compatibility]] reads process-global [[com.ewoodbury.scarlet.core.EngineConfig]]
- * live, so Dataset, Sql.run, and the public [[DefaultExecutionService]] methods keep their
- * signatures and the same mid-action `EngineConfig.set` behavior. The runtime components
- * (scheduler, shuffle, partitioner, broadcast) are resolved once when the context is created, so a
- * later `ScarletRuntime.set` or thread-local override is not visible to that action.
- * [[QueryContext.of]] holds the conf and runtime it was given.
+ * [[QueryContext.compatibility]] reads process-global
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig]] live, so Dataset, Sql.run, and the public
+ * [[DefaultExecutionService]] methods keep their signatures and the same mid-action
+ * `EngineConfig.set` behavior. The runtime components (scheduler, shuffle, partitioner, broadcast)
+ * are resolved once when the context is created, so a later `ScarletRuntime.set` or thread-local
+ * override is not visible to that action. [[QueryContext.of]] holds the conf and runtime it was
+ * given.
  *
  * The runtime reached through this context owns both the row [[scheduler]] pool and the
  * [[morsels]] pool. They stay two pools: a row task may wait on morsel work, and one shared fixed
@@ -68,15 +71,16 @@ private[scarlet] object JobId:
  * [[com.ewoodbury.scarlet.core.JobScope]] to [[jobId]] and then releases that job's shuffle,
  * broadcast, and leftover spill, including when the action fails with an [[Exception]] or an
  * [[Error]]. Writes on row or morsel workers inherit the same job id through
- * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
- * an explicit `clear()`. Row-scheduler submissions made through this context use [[retryPolicy]],
- * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
- * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
+ * [[com.ewoodbury.scarlet.core.internal.WorkerLocals]]. An untagged write (no active job) still
+ * lives until an explicit `clear()`. Row-scheduler submissions made through this context use
+ * [[retryPolicy]], which retries only transient failures. Permanent failures (cancellation, a
+ * closed morsel pool, a columnar decline or closed-kernel refusal, and a user
+ * [[ClassCastException]]) are never retried.
  *
- * Memory budget fields live on [[com.ewoodbury.scarlet.core.EngineConfig]]
+ * Memory budget fields live on [[com.ewoodbury.scarlet.core.internal.EngineConfig]]
  * (`broadcastBuildBudgetBytes`, `spillBudgetBytes`). [[memory]] is the one query-scoped account
  * for group, sort, and live column-batch working sets. Spill stays off unless
- * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set.
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set.
  *
  * A context also carries per-query `QueryOptions`: a memory limit on [[memory]], input and result
  * row limits, per-query spill caps that spill stores opened under the options use, a timeout, and

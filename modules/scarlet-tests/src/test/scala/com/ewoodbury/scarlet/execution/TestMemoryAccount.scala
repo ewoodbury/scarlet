@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{EngineConfig, MemoryLimitExceededException, NonRetryable}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, NonRetryable}
 
 class TestMemoryAccount extends AnyFlatSpec with Matchers:
 

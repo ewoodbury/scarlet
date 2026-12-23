@@ -11,7 +11,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.SpillStore
-import com.ewoodbury.scarlet.core.{EngineConfig, WideInput}
+import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.sql.Sql
 
 /**

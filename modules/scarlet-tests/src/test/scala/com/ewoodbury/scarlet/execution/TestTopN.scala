@@ -4,7 +4,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
+import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 

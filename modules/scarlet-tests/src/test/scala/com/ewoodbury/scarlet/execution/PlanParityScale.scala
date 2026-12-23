@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.core.{EngineConfig, Row, WideInput}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**

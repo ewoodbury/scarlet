@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Suite
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{Cell, EngineConfig, Row}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Cell, Row}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**

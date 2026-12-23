@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.columnar
-
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * `countByKey` over a long-pair [[LongPairProject]].

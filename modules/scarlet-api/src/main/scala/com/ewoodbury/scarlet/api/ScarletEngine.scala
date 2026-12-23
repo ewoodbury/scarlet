@@ -4,12 +4,13 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
- * An isolated, closeable engine: one immutable [[com.ewoodbury.scarlet.core.EngineConfig]] plus
- * its own runtime components (row scheduler, shuffle, partitioner, broadcast, morsel pool), so two
- * engines with different settings run concurrently in one JVM without racing on the process
- * globals.
+ * An isolated, closeable engine: one immutable
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig]] plus its own runtime components (row
+ * scheduler, shuffle, partitioner, broadcast, morsel pool), so two engines with different settings
+ * run concurrently in one JVM without racing on the process globals.
  *
  * Build collections with the [[Dataset]] companion. The actions run a collection under this
  * engine's conf and runtime on the calling thread, without writing the process `EngineConfig`, the

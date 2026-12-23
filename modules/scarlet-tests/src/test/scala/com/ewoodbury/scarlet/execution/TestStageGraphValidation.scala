@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 // Hand-built graphs use existential StageInfo values the production types erase.
 @SuppressWarnings(Array("org.wartremover.warts.Any"))

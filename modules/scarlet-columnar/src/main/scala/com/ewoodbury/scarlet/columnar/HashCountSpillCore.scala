@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared post-exchange countByKey spill shell. The caller supplies the byte estimate, the count

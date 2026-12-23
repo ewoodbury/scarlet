@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared conf snapshot, row-count fixtures, and the UTF-8 length helper for the spill suite

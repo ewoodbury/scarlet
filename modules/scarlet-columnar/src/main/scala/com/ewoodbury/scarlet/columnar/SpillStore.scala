@@ -13,7 +13,8 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{DecimalRules, EngineConfig, QueryOptions, QueryOptionsAccess}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, QueryOptionsAccess}
+import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions}
 
 /**
  * Writes column batches to a file and reads them back.

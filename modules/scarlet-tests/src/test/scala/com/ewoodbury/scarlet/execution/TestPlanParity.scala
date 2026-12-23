@@ -5,7 +5,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, NoOpSink}
-import com.ewoodbury.scarlet.core.{Cell, EngineConfig}
+import com.ewoodbury.scarlet.core.Cell
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**

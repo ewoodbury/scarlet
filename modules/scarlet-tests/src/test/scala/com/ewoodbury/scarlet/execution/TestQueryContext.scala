@@ -15,7 +15,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{DatasetPlans, TestDatasetSupport}
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{EngineConfig, Partition, PartitionId, Plan, WideInput}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService

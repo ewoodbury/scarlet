@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared post-exchange `groupByKey` spill. A kind supplies the estimate, the per-morsel prepare,

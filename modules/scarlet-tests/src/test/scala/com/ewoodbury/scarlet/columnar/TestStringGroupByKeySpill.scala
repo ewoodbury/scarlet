@@ -6,7 +6,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
   ExecutionModuleSupport,

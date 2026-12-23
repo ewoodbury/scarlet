@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong, AtomicReference}
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared shell of a rank split that spills when its input does not fit in the budget:
@@ -15,11 +15,12 @@ import com.ewoodbury.scarlet.core.EngineConfig
  * scatter loop stay in the kind's file and are not generic. This shell holds the gate, the run
  * writes, the fan-in passes, the counters, and the test hooks.
  *
- * Spill stays off unless [[EngineConfig.spillEnabled]] is set. An estimate at or under the budget
- * calls the kind's in-memory split and writes nothing. The estimate charges each non-empty input
- * batch on its own, because the in-memory split keeps one sorted batch per input batch, plus
- * [[HeaderAllowance]] for that batch's array headers. It is the only charge. It decides whether to
- * spill and does not bound the working set below. The caller's `batches` vector stays live.
+ * Spill stays off unless [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set.
+ * An estimate at or under the budget calls the kind's in-memory split and writes nothing. The
+ * estimate charges each non-empty input batch on its own, because the in-memory split keeps one
+ * sorted batch per input batch, plus [[HeaderAllowance]] for that batch's array headers. It is the
+ * only charge. It decides whether to spill and does not bound the working set below. The caller's
+ * `batches` vector stays live.
  *
  * Over the budget, each input batch is one source partition. It is sorted whole by the kind's
  * in-memory split on that batch alone and written as one spill file. The sorted batch is then
@@ -33,9 +34,10 @@ import com.ewoodbury.scarlet.core.EngineConfig
  *
  * [[SpillStore.splitCount]] is not used. A rank split already has one run per input partition, and
  * the output boundaries have to stay the rank split's. Runs are reduced the way [[SortMergeRuns]]
- * reduces a side: a pass merges at most [[EngineConfig.spillFanIn]] runs into a new sorted file
- * and deletes that group's input runs once the output file is published. A group of one run is
- * kept. Passes repeat until one run remains, and that run is scattered by rank with [[RankBounds]]
+ * reduces a side: a pass merges at most
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillFanIn]] runs into a new sorted file and
+ * deletes that group's input runs once the output file is published. A group of one run is kept.
+ * Passes repeat until one run remains, and that run is scattered by rank with [[RankBounds]]
  * boundaries. Ties break by input partition, then by row index inside that partition. A merge pass
  * holds at most `spillFanIn` open batches, one per run, plus `columnarBatchSize` accumulate
  * arrays. The rank scatter holds one input batch and every output partition.

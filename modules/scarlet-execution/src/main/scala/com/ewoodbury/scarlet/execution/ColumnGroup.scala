@@ -6,9 +6,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Folds staged column batches with the existing [[WideGroup]] / [[WideGroupList]] kernels and
  * [[ColumnSpill]]. A keyed group splits in memory with the [[HashExchange]] bucket rule and emits
- * one partition per [[EngineConfig.defaultPartitions]] bucket. A global group stays one partition.
- * Neither path writes through the job-scoped shuffle: on a single node the batches are already
- * local, and a prior hash-exchange would be extra work.
+ * one partition per [[com.ewoodbury.scarlet.core.internal.EngineConfig.defaultPartitions]] bucket.
+ * A global group stays one partition. Neither path writes through the job-scoped shuffle: on a
+ * single node the batches are already local, and a prior hash-exchange would be extra work.
  */
 private[execution] object ColumnGroup:
 

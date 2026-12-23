@@ -9,7 +9,7 @@ import scala.util.control.NonFatal
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SortMergeRuns, SumSpill}
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 
@@ -39,9 +39,9 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * evenly across two shuffle partitions, and each side of a partition is one morsel past that
  * fan-in, so the merge depth is two.
  *
- * The default budget is [[EngineConfig]]'s 64 MiB. These inputs fit in it, so that row is spill
- * turned on with nothing written. It runs at width 1. The 64 KiB row is the forced-spill case and
- * runs at widths 1 and 4.
+ * The default budget is [[com.ewoodbury.scarlet.core.internal.EngineConfig]]'s 64 MiB. These
+ * inputs fit in it, so that row is spill turned on with nothing written. It runs at width 1. The
+ * 64 KiB row is the forced-spill case and runs at widths 1 and 4.
  *
  * `runMain` executes in the sbt JVM by default, so absolute times carry sbt and JIT noise. The CI
  * spill job overrides `Test / fork` and runs this in a 128 MB JVM to check that the spill paths
@@ -89,7 +89,10 @@ object SpillBench:
   /** Spill off. The budget is the default and is not consulted. */
   private case object Off extends Mode
 
-  /** Spill on at [[EngineConfig]]'s default budget. Width 1 only. These inputs write nothing. */
+  /**
+   * Spill on at [[com.ewoodbury.scarlet.core.internal.EngineConfig]]'s default budget. Width 1
+   * only. These inputs write nothing.
+   */
   private case object DefaultBudget extends Mode
 
   /** Spill on at 64 KiB, so every measured bucket and sort-merge partition spills. */

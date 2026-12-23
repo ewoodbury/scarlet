@@ -7,7 +7,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Plan, Rel}
 
 /**
  * Count, sum, and take go through [[ColumnarQuery]]. A hand-built int filter tree counts the

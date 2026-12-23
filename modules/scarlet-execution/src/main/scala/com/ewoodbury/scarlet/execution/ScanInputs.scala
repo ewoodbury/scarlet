@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.BatchAccess
 
 /**
  * Owned wide inputs over a scan batch's columns. A cursor yields each batch once and the wide path

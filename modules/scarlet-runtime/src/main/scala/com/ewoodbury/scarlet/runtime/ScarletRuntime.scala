@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.runtime
 
-import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutor, MorselExecutors, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
+import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors}
 import com.ewoodbury.scarlet.runtime.api.*
 import com.ewoodbury.scarlet.runtime.local.*
 

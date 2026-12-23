@@ -5,6 +5,8 @@ import java.util.Arrays
 import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.internal.BatchAccess
+
 /**
  * Owned columns of one wide-row partition.
  *

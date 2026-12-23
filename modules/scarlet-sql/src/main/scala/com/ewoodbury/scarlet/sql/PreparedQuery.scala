@@ -9,6 +9,7 @@ import net.sf.jsqlparser.statement.Statement
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * One SQL statement, parsed once.
@@ -26,7 +27,7 @@ final class PreparedQuery private (
 
   /** Last converted result, keyed by table identity, parameters, and engine configuration. */
   private val cache =
-    new AtomicReference[Option[(CacheKey, QueryResult)]](None)
+    new AtomicReference[Option[(CacheKey, EngineConfig, QueryResult)]](None)
 
   /** Runs this statement over `tables`. */
   def run(tables: Map[String, Dataset[Row]]): QueryResult =
@@ -75,12 +76,11 @@ final class PreparedQuery private (
    * conversion, so a call that changes the current options does not store.
    */
   private final class CacheKey(
-      val tables: Vector[(String, Dataset[Row])],
-      val params: Vector[SqlParam],
-      val config: EngineConfig,
+      private val tables: Vector[(String, Dataset[Row])],
+      private val params: Vector[SqlParam],
   ):
     def matches(other: CacheKey): Boolean =
-      config == other.config && params == other.params && tables.length == other.tables.length &&
+      params == other.params && tables.length == other.tables.length &&
         tables.zip(other.tables).forall { case ((name, rows), (otherName, otherRows)) =>
           name == otherName && (rows eq otherRows)
         }
@@ -88,12 +88,12 @@ final class PreparedQuery private (
   private def cacheKey(
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
-  ): Option[CacheKey] =
+  ): Option[(CacheKey, EngineConfig)] =
     val normalized = tables.toVector
       .map((name, rows) => (name.toLowerCase(Locale.ROOT), rows))
       .sortBy(_._1)
     Option.when(normalized.forall((_, rows) => materialized(rows.plan)))(
-      new CacheKey(normalized, params.toVector, EngineConfig.get),
+      (new CacheKey(normalized, params.toVector), EngineConfig.get),
     )
 
   /** True when the table plan has no lazy table scan, so a cached scalar result stays valid. */
@@ -119,13 +119,18 @@ final class PreparedQuery private (
     def reusable =
       if QueryOptions.current == QueryOptions.default then cacheKey(tables, params)
       else None
-    reusable.flatMap { found =>
-      cache.get().collect { case (stored, result) if stored.matches(found) => result }
-    } match
+    val hit = reusable.flatMap { (found, config) =>
+      cache.get() match
+        case Some((stored, storedConfig, result))
+            if storedConfig == config && stored.matches(found) =>
+          Some(result)
+        case _ => None
+    }
+    hit match
       case Some(result) => result
       case None =>
         val result = converted(tables)
-        reusable.foreach(found => cache.set(Some((found, result))))
+        reusable.foreach((found, config) => cache.set(Some((found, config, result))))
         result
 
   private def described(tables: Map[String, Dataset[Row]], params: Seq[SqlParam]): String =

@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters.*
 
-import com.ewoodbury.scarlet.core.{EngineConfig, Partition, RetryPolicy, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
+import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
 
@@ -14,8 +15,9 @@ import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
  *
  * Tasks run on a fixed pool of `parallelism` threads. Each submission collects `Future`s in input
  * order and waits on them in that order. Normal submission reads the retry policy from
- * [[com.ewoodbury.scarlet.core.EngineConfig]] at submission time, so configuration changes apply
- * to subsequent submissions; an explicit policy override is available through `submitWithRetry`.
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig]] at submission time, so configuration
+ * changes apply to subsequent submissions; an explicit policy override is available through
+ * `submitWithRetry`.
  *
  * A thread-local runtime set on the submitting thread is installed on each worker for the body of
  * that task, then restored. [[shutdown]] stops accepting work and waits for the workers to exit.
@@ -51,7 +53,7 @@ private[scarlet] final class LocalTaskScheduler private (
   /**
    * Submits tasks and evaluates them in parallel, respecting the configured parallelism. Failed
    * tasks are retried according to the retry policy derived from the active
-   * [[com.ewoodbury.scarlet.core.EngineConfig]].
+   * [[com.ewoodbury.scarlet.core.internal.EngineConfig]].
    */
   def submit[A, B](tasks: Seq[RunnableTask[A, B]]): Seq[Partition[B]] = {
     val retryPolicy = EngineConfig.get.retryPolicy

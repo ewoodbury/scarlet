@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 import PlanNarrow.ElementStep
 
