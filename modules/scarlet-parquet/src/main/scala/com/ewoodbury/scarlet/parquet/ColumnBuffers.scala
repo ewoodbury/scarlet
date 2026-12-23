@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
+import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
@@ -20,6 +21,7 @@ private[parquet] trait ColumnBuffer:
 
 private[parquet] abstract class ValueBuffer(val name: String, initial: Int) extends ColumnBuffer:
   protected val presentRef = new Array[Array[Boolean]](1)
+  protected val absentRef = new Array[Boolean](1)
   protected val sizeRef = new Array[Int](1)
   presentRef(0) = new Array[Boolean](math.max(16, initial))
 
@@ -46,12 +48,16 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
     java.util.Arrays.copyOf(presentRef(0), rows)
 
   protected inline def eachRow(count: Int)(inline body: Int => Unit): Unit =
-    val index = new Array[Int](1)
-    while index(0) < count do
-      body(index(0))
-      index(0) = index(0) + 1
+    @tailrec def loop(index: Int): Unit =
+      if index < count then
+        body(index)
+        loop(index + 1)
+    loop(0)
+
+  protected final def anyAbsent: Boolean = absentRef(0)
 
   final def addAbsent(): Unit =
+    absentRef(0) = true
     val slot = reserve()
     writeAbsent(slot)
     onAbsent()
@@ -61,6 +67,8 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
 private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput
+  protected def buildDense(values: Array[Int]): WideInput =
+    build(values, Array.fill(values.length)(true))
   private val valuesRef = new Array[Array[Int]](1)
   valuesRef(0) = new Array[Int](math.max(16, initial))
 
@@ -83,21 +91,27 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[Int](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+      }
+      build(selectedValues, selectedPresent)
 
 private[parquet] final class Int32Buffer(name: String, initial: Int = 16)
     extends IntValueBuffer(name, initial):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableInts(name, values, present)
+  override protected def buildDense(values: Array[Int]): WideInput =
+    WideInput.ownedInts(name, values)
 
 private[parquet] final class DateBuffer(name: String, initial: Int = 16)
     extends IntValueBuffer(name, initial):
@@ -107,6 +121,8 @@ private[parquet] final class DateBuffer(name: String, initial: Int = 16)
 private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput
+  protected def buildDense(values: Array[Long]): WideInput =
+    build(values, Array.fill(values.length)(true))
   private val valuesRef = new Array[Array[Long]](1)
   valuesRef(0) = new Array[Long](math.max(16, initial))
 
@@ -129,21 +145,27 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[Long](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+      }
+      build(selectedValues, selectedPresent)
 
 private[parquet] final class Int64Buffer(name: String, initial: Int = 16)
     extends LongValueBuffer(name, initial):
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableLongs(name, values, present)
+  override protected def buildDense(values: Array[Long]): WideInput =
+    WideInput.ownedLongs(name, values)
 
 private[parquet] final class DecimalBuffer(
     name: String,
@@ -153,6 +175,8 @@ private[parquet] final class DecimalBuffer(
 ) extends LongValueBuffer(name, initial):
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+  override protected def buildDense(values: Array[Long]): WideInput =
+    WideInput.ownedDecimals(name, precision, scale, values)
 
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
@@ -172,6 +196,8 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
 private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput
+  protected def buildDense(values: Array[Double]): WideInput =
+    build(values, Array.fill(values.length)(true))
   private val valuesRef = new Array[Array[Double]](1)
   valuesRef(0) = new Array[Double](math.max(16, initial))
 
@@ -194,25 +220,33 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[Double](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+      }
+      build(selectedValues, selectedPresent)
 
 private[parquet] final class Float64Buffer(name: String, initial: Int = 16)
     extends DoubleValueBuffer(name, initial):
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDoubles(name, values, present)
+  override protected def buildDense(values: Array[Double]): WideInput =
+    WideInput.ownedDoubles(name, values)
 
 private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput
+  protected def buildDense(values: Array[Float]): WideInput =
+    build(values, Array.fill(values.length)(true))
   private val valuesRef = new Array[Array[Float]](1)
   valuesRef(0) = new Array[Float](math.max(16, initial))
 
@@ -235,25 +269,33 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[Float](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+      }
+      build(selectedValues, selectedPresent)
 
 private[parquet] final class Float32Buffer(name: String, initial: Int = 16)
     extends FloatValueBuffer(name, initial):
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableFloats(name, values, present)
+  override protected def buildDense(values: Array[Float]): WideInput =
+    WideInput.ownedFloats(name, values)
 
 private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput
+  protected def buildDense(values: Array[Boolean]): WideInput =
+    build(values, Array.fill(values.length)(true))
   private val valuesRef = new Array[Array[Boolean]](1)
   valuesRef(0) = new Array[Boolean](math.max(16, initial))
 
@@ -276,21 +318,27 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[Boolean](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+      }
+      build(selectedValues, selectedPresent)
 
 private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
     extends BoolValueBuffer(name, initial):
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableBools(name, values, present)
+  override protected def buildDense(values: Array[Boolean]): WideInput =
+    WideInput.ownedBools(name, values)
 
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
@@ -356,6 +404,8 @@ private[parquet] final class Utf8Buffer(
 
   protected def build(values: Array[String], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableStrings(name, values, present)
+  protected def buildDense(values: Array[String]): WideInput =
+    WideInput.ownedStrings(name, values)
 
   def input: WideInput =
     val n = rows
@@ -366,17 +416,21 @@ private[parquet] final class Utf8Buffer(
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[String](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-      else selectedValues(index) = ""
-    }
-    build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues)
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+        else selectedValues(index) = ""
+      }
+      build(selectedValues, selectedPresent)
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
 private[parquet] final case class CodedUtf8(

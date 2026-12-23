@@ -225,6 +225,31 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     ) shouldBe true
   }
 
+  "a pushed predicate select" should "match the compiled evaluator for a long range with nulls" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableLongs(
+          "id",
+          Array(1L, 5L, 10L, 15L, 20L, 0L),
+          Array(true, true, true, false, true, false),
+        ),
+      ),
+    )
+    val columns = table.columns.map(column => column.field.name -> column).toMap
+    val predicate = TablePredicate.And(
+      TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int64(5L)),
+      TablePredicate.Compare("id", TableCompareOp.Lt, Cell.Int64(20L)),
+    )
+    val rows = new Array[Int](table.length)
+    val count = ParquetPredicateEval.select(predicate, columns, rows, table.length)
+    val generic = ParquetPredicateEval.compiled(predicate, columns)
+    val expected =
+      (0 until table.length)
+        .filter(row => generic.eval(row) != ParquetPredicateEval.False)
+        .toVector
+    rows.take(count).toVector shouldBe expected
+  }
+
   private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 

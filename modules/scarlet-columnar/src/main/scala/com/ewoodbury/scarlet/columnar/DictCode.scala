@@ -53,9 +53,28 @@ private[columnar] object DictCode:
     require(present.length == length, s"presence length ${present.length} does not match $length")
     val codes = new Array[Int](length)
     val words = DictUtf8Column.Words.withExpected(length)
+    // A dictionary-decoded column repeats one String instance per value across rows; this small
+    // identity table resolves those references without hashing or comparing the text again.
+    val cacheMask = 127
+    val cacheLimit = 96
+    val refs = new Array[String](cacheMask + 1)
+    val cached = new Array[Int](cacheMask + 1)
+    var cachedCount = 0
     var row = 0
     while row < length do
-      if present(row) then codes(row) = words.intern(values(row))
+      if present(row) then
+        val text = values(row)
+        if cachedCount >= cacheLimit then codes(row) = words.intern(text)
+        else
+          var slot = System.identityHashCode(text) & cacheMask
+          while (refs(slot) ne null) && !(refs(slot) eq text) do slot = (slot + 1) & cacheMask
+          if refs(slot) eq text then codes(row) = cached(slot)
+          else
+            val code = words.intern(text)
+            refs(slot) = text
+            cached(slot) = code
+            cachedCount += 1
+            codes(row) = code
       row += 1
     DictUtf8Column.of(words.toArray, codes, Validity.packed(present), length)
 

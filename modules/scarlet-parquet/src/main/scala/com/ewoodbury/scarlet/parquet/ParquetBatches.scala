@@ -122,17 +122,18 @@ private[parquet] final class ParquetBatches private[parquet] (
         decode(group, leaves, predicateBuffers)
         val rows = predicateBuffers.headOption.map(_.rows).getOrElse(0)
         val survivors = new Array[Int](rows)
-        var count = 0
-        var row = 0
-        codedColumns(leaves, predicateBuffers).flatMap(coded =>
+        val count = codedColumns(leaves, predicateBuffers).flatMap(coded =>
           ParquetPredicateEval.coded(pushed, coded),
         ) match
           case Some(fast) =>
+            var found = 0
+            var row = 0
             while row < rows do
               if fast.eval(row) != ParquetPredicateEval.False then
-                survivors(count) = row
-                count += 1
+                survivors(found) = row
+                found += 1
               row += 1
+            found
           case None =>
             val columns: Map[String, WideColumn] =
               leaves
@@ -141,12 +142,7 @@ private[parquet] final class ParquetBatches private[parquet] (
                   schemaArray(leaf).name -> buffer.input.toColumn
                 }
                 .toMap
-            val evaluator = ParquetPredicateEval.compiled(pushed, columns)
-            while row < rows do
-              if evaluator.eval(row) != ParquetPredicateEval.False then
-                survivors(count) = row
-                count += 1
-              row += 1
+            ParquetPredicateEval.select(pushed, columns, survivors, rows)
         if count == 0 then None
         else
           val decoded = leaves.zip(predicateBuffers).toMap
