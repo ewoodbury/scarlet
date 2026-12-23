@@ -363,30 +363,29 @@ private object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[(Boolean, Int)] =
-    val table = column.getTable
-    val qualified = table != null && table.getName != null && table.getName.nonEmpty
-    if qualified && table.getName.equalsIgnoreCase(rightName) then
-      Some((false, ordinalIn(rightFields, column)))
-    else if qualified then
-      chain.sides.find(side => side.name.equalsIgnoreCase(table.getName)) match
-        case Some(side) => Some((true, ordinalOn(chain, side, column)))
-        case None => SqlConvert.unsupported(column)
-    else
-      val name = column.getColumnName
-      if name == null then SqlConvert.unsupported(column)
-      else
-        val leftHits = chain.sides.flatMap { side =>
-          ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
-        }
-        val rightHit = rightFields.zipWithIndex.collectFirst {
-          case (field, ordinal) if field.name.equalsIgnoreCase(name) => (false, ordinal)
-        }
-        val hits = leftHits ++ rightHit.toList
-        hits match
-          case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
-          case more if more.size > 1 =>
-            throw ScarletFailure.user(s"column $name is on both sides of the join")
-          case _ => throw ScarletFailure.user(s"column $name is not in the table")
+    qualifier(column) match
+      case Some(name) if name.equalsIgnoreCase(rightName) =>
+        Some((false, ordinalIn(rightFields, column)))
+      case Some(name) =>
+        chain.sides.find(side => side.name.equalsIgnoreCase(name)) match
+          case Some(side) => Some((true, ordinalOn(chain, side, column)))
+          case None => SqlConvert.unsupported(column)
+      case None =>
+        val name = column.getColumnName
+        if name == null then SqlConvert.unsupported(column)
+        else
+          val leftHits = chain.sides.flatMap { side =>
+            ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
+          }
+          val rightHit = rightFields.zipWithIndex.collectFirst {
+            case (field, ordinal) if field.name.equalsIgnoreCase(name) => (false, ordinal)
+          }
+          val hits = leftHits ++ rightHit.toList
+          hits match
+            case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
+            case more if more.size > 1 =>
+              throw ScarletFailure.user(s"column $name is on both sides of the join")
+            case _ => throw ScarletFailure.user(s"column $name is not in the table")
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = column.getColumnName
@@ -646,27 +645,30 @@ private object SqlFrom:
       rightName: String,
       rightFields: Vector[ColumnField],
   ): Option[(Boolean, Int)] =
-    val table = column.getTable
-    val qualified = table != null && table.getName != null && table.getName.nonEmpty
-    if qualified && table.getName.equalsIgnoreCase(rightName) then
-      fieldOrdinal(rightFields, column.getColumnName).map(ordinal => (false, ordinal))
-    else if qualified then
-      chain.sides.find(side => side.name.equalsIgnoreCase(table.getName)).flatMap { side =>
+    qualifier(column) match
+      case Some(name) if name.equalsIgnoreCase(rightName) =>
+        fieldOrdinal(rightFields, column.getColumnName).map(ordinal => (false, ordinal))
+      case Some(name) =>
+        chain.sides.find(side => side.name.equalsIgnoreCase(name)).flatMap { side =>
+          val columnName = column.getColumnName
+          if columnName == null then None
+          else ordinalNamed(chain, side, columnName).map(ordinal => (true, ordinal))
+        }
+      case None =>
         val name = column.getColumnName
         if name == null then None
-        else ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
-      }
-    else
-      val name = column.getColumnName
-      if name == null then None
-      else
-        val leftHits = chain.sides.flatMap { side =>
-          ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
-        }
-        val rightHit = fieldOrdinal(rightFields, name).map(ordinal => (false, ordinal))
-        (leftHits ++ rightHit.toList) match
-          case Vector(one) => Some(one)
-          case _ => None
+        else
+          val leftHits = chain.sides.flatMap { side =>
+            ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
+          }
+          val rightHit = fieldOrdinal(rightFields, name).map(ordinal => (false, ordinal))
+          (leftHits ++ rightHit.toList) match
+            case Vector(one) => Some(one)
+            case _ => None
+
+  /** The non-empty qualifier written on `column`, when it has one. */
+  private def qualifier(column: Column): Option[String] =
+    Option(column.getTable).flatMap(table => Option(table.getName)).filter(_.nonEmpty)
 
   private def fieldOrdinal(fields: Vector[ColumnField], name: String): Option[Int] =
     if name == null then None

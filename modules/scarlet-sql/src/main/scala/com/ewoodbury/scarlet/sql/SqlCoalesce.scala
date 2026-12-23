@@ -17,7 +17,7 @@ private[sql] object SqlCoalesce:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (SqlString.named(name, "coalesce") || SqlString.named(name, "nullif"))
+    SqlString.named(name, "coalesce") || SqlString.named(name, "nullif")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
@@ -86,5 +86,4 @@ private[sql] object SqlCoalesce:
     val (condFrame, cond) = bothFrame.bind(ColumnExpr.And(both, eqAt))
     condFrame.bind(ColumnExpr.Case(cond, None, Some(leftCol)))
 
-  private def nullArg(expr: Expression): Boolean =
-    SqlString.isNull(expr) || SqlParams.isNull(expr)
+  private def nullArg(expr: Expression): Boolean = SqlParams.isNull(expr)
