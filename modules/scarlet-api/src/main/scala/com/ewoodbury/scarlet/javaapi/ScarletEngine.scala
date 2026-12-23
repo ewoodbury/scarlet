@@ -113,31 +113,9 @@ object ScarletEngine:
   def create(): ScarletEngine =
     new ScarletEngine(Engine(EngineConfig()))
 
-  /** Creates an engine with `threadPoolSize` worker threads; it owns its pools. */
-  def create(threadPoolSize: Int): ScarletEngine =
-    new ScarletEngine(Engine(EngineConfig(threadPoolSize = threadPoolSize)))
-
-  /**
-   * Creates an engine with `threadPoolSize` worker threads and `columnarBatchSize`-row columnar
-   * batches; it owns its pools.
-   */
-  def create(threadPoolSize: Int, columnarBatchSize: Int): ScarletEngine =
-    new ScarletEngine(
-      Engine(
-        EngineConfig(threadPoolSize = threadPoolSize, columnarBatchSize = columnarBatchSize),
-      ),
-    )
-
   /**
    * Creates an engine that borrows `executor`: its row tasks run on that pool and the pool keeps
    * running when the engine closes. The engine still owns its morsel pool.
    */
   def create(executor: ExecutorService): ScarletEngine =
     new ScarletEngine(Engine(EngineConfig(), executor))
-
-  /**
-   * Like `create(executor)`, with `threadPoolSize`-worker morsel pools sized from the conf the
-   * engine owns.
-   */
-  def create(threadPoolSize: Int, executor: ExecutorService): ScarletEngine =
-    new ScarletEngine(Engine(EngineConfig(threadPoolSize = threadPoolSize), executor))

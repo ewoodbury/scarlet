@@ -81,21 +81,9 @@ object Engine:
   def create(): Engine =
     new Engine(ScarletEngine.create())
 
-  /** An engine with `threadPoolSize` worker threads. It owns its pools. */
-  def create(threadPoolSize: Int): Engine =
-    new Engine(ScarletEngine.create(threadPoolSize))
-
-  /** An engine with `threadPoolSize` workers and `columnarBatchSize`-row batches. */
-  def create(threadPoolSize: Int, columnarBatchSize: Int): Engine =
-    new Engine(ScarletEngine.create(threadPoolSize, columnarBatchSize))
-
   /**
    * An engine that borrows `executor` for row tasks. The pool keeps running after
    * [[Engine.close]].
    */
   def create(executor: ExecutorService): Engine =
     new Engine(ScarletEngine.create(executor))
-
-  /** Like [[create(executor)]] with `threadPoolSize`-worker morsel pools. */
-  def create(threadPoolSize: Int, executor: ExecutorService): Engine =
-    new Engine(ScarletEngine.create(threadPoolSize, executor))

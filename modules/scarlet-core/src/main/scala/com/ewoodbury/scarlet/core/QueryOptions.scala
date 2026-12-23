@@ -42,11 +42,11 @@ final case class QueryOptions(
     /**
      * Per-query exclusive cap on files one spill store may publish; None uses the process conf.
      */
-    spillMaxFiles: Option[Int] = None,
+    private[scarlet] spillMaxFiles: Option[Int] = None,
     /**
      * Per-query exclusive cap on bytes one spill store may publish; None uses the process conf.
      */
-    spillMaxBytes: Option[Long] = None,
+    private[scarlet] spillMaxBytes: Option[Long] = None,
     /** Query timeout; None never times out. The timeout fires the query's cancellation token. */
     timeout: Option[FiniteDuration] = None,
     /**

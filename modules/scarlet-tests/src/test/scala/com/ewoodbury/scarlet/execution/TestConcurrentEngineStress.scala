@@ -368,12 +368,12 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
 
   "the Java facade on one shared engine" should
     "run concurrent counts and collects that match the baseline" in {
-      val engine = JavaEngine.create(4)
+      val engine = JavaEngine.create()
       val table = Table
         .builder()
         .int32("n", Array(3, 1, 4, 1, 5))
         .utf8("s", Array("a", "b", "c", "d", "e"))
-        .build(2)
+        .build()
       val countBaseline = engine.count(table)
       val rowsBaseline = rowDigest(engine.collect(table))
       val failures = new AtomicReference[Option[Throwable]](None)

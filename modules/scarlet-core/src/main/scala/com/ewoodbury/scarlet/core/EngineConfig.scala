@@ -201,7 +201,7 @@ object EngineConfig {
   def get: EngineConfig = Option(threadLocal.get()).getOrElse(current)
 
   /** Overrides the active configuration at runtime. */
-  def set(conf: EngineConfig): Unit = {
+  private[scarlet] def set(conf: EngineConfig): Unit = {
     current = conf
   }
 

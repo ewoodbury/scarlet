@@ -27,8 +27,12 @@ import com.ewoodbury.scarlet.core.*
 final class ScarletEngine private[api] (
     /** The engine's immutable configuration. */
     val conf: EngineConfig,
-    private val runtime: ScarletEngine.EngineRuntime,
+    runtimeArg: AnyRef,
 ) extends AutoCloseable:
+
+  private val runtime: ScarletEngine.EngineRuntime = runtimeArg match
+    case found: ScarletEngine.EngineRuntime => found
+    case other => throw new IllegalArgumentException(s"expected an engine runtime, found $other")
 
   private val closed = new AtomicBoolean(false)
   private val poolsClosed = new AtomicBoolean(false)
