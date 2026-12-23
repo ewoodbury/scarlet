@@ -77,23 +77,12 @@ private[execution] object Executor:
         enter()
         try Some(JoinedSum.take(op, query, n))
         catch case _: ColumnarFallback => None
-      case TypedAction.Take(n) if CountByGroup.decodes(op) =>
-        // A typed count over a pair stack takes row prefixes like any typed plan: the rows are
-        // the prefix [[interpret]] already returns, not the wide rows the Columns arm publishes.
-        enter()
-        try RunAction.takeAccepted(plan, op, n)
-        catch case _: ColumnarFallback => None
-      case TypedAction.Take(n) if ExtremumByGroup.decodes(op) =>
-        // A typed min or max over a pair stack takes row prefixes like any typed plan: the rows
-        // are the prefix [[interpret]] already returns, not the wide rows the Columns arm
-        // publishes.
-        enter()
-        try RunAction.takeAccepted(plan, op, n)
-        catch case _: ColumnarFallback => None
-      case TypedAction.Take(n) if CountSumByGroup.decodes(op) =>
-        // A typed count-sum over a pair stack takes row prefixes like any typed plan: the rows
-        // are the prefix [[interpret]] already returns, not the wide rows the Columns arm
-        // publishes.
+      case TypedAction.Take(n)
+          if CountByGroup.decodes(op) || ExtremumByGroup.decodes(op) ||
+            CountSumByGroup.decodes(op) =>
+        // A typed count, extremum, or count-sum over a pair stack takes row prefixes like any
+        // typed plan: the rows are the prefix [[interpret]] already returns, not the wide rows
+        // the Columns arm publishes.
         enter()
         try RunAction.takeAccepted(plan, op, n)
         catch case _: ColumnarFallback => None
@@ -648,11 +637,13 @@ private[execution] object Executor:
           case None => narrowSlices(scan.partitions, Vector.empty, query)
       case Tree.Chain(input, pieces) =>
         input match
-          case Tree.Scan(scan)
-              if streamOf(scan.partitions).isDefined && simpleStreamPieces(pieces) =>
-            return evalStreamingChain(streamOf(scan.partitions).get, pieces, query)
-          case Tree.Scan(scan) if boundedColumns(scan.partitions, pieces) =>
-            return evalBoundedColumns(scan.partitions, pieces, query)
+          case Tree.Scan(scan) =>
+            streamOf(scan.partitions) match
+              case Some(stream) if simpleStreamPieces(pieces) =>
+                return evalStreamingChain(stream, pieces, query)
+              case _ => ()
+            if boundedColumns(scan.partitions, pieces) then
+              return evalBoundedColumns(scan.partitions, pieces, query)
           case _ => ()
         // A fold runs the scan's narrow pass and the pieces it names in one pass.
         val folded = (input, pieces) match
