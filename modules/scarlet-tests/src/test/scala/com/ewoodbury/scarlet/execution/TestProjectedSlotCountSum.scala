@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, IntPairProject}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -473,7 +473,7 @@ class TestProjectedSlotCountSum
   }
 
   private def pairs(): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+    DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
 
   private def atBatch(
       counted: Dataset[(Int, Int, Long)],

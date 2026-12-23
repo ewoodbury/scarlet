@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
@@ -65,7 +65,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
   }
 
   "spill disabled" should "match today and write no files even when the budget is zero" in {
-    val source = Dataset.ofLongPairs(Array(4L, 1L, 3L, 2L), Array(40L, 10L, 30L, 20L), 2)
+    val source = DatasetSource.ofLongPairs(Array(4L, 1L, 3L, 2L), Array(40L, 10L, 30L, 20L), 2)
 
     withConf(0L, enabled = false, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -84,7 +84,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
   }
 
   "a tiny budget" should "spill a small input, keep the boundaries, and decode only the prefix" in {
-    val source = Dataset.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
+    val source = DatasetSource.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
     // Two source partitions, one merge. Three files, one pass. Output widths are 1, 1, 1, 0.
     withConf(0L, batchSize = 2, fanIn = 8, shufflePartitions = 4) { dir =>
       val input = sourcePairs(source.plan)
@@ -294,7 +294,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       longPair(boxedLong(1L), noLong),
       longPair(boxedLong(1L), boxedLong(11L)),
     )
-    val source = Dataset(rows, 5)
+    val source = DatasetSource.fromIterable(rows, 5)
     val plan = source.sortByLongKey.plan
 
     val memoryParts = withMemory(plan, shufflePartitions = 2)

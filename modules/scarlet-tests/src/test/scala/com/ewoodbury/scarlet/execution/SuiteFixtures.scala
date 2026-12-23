@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
@@ -167,7 +167,7 @@ object SuiteFixtures extends Assertions:
 
   /** The whole sequence as a one-partition collection. */
   def pairs[T](rows: Seq[T]): Dataset[T] =
-    Dataset(rows, 1)
+    DatasetSource.fromIterable(rows, 1)
 
   /** The row path for one collection: columnar execution off, shuffle cleared around it. */
   def rowOf[A](collection: Dataset[A]): List[A] =

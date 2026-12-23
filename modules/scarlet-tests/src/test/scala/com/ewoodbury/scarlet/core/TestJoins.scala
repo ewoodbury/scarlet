@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, TestDatasetSupport}
 import com.ewoodbury.scarlet.execution.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -403,8 +403,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
       .toSet
 
   it should "join two typed int sorts" in {
-    val left = Dataset.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
-    val right = Dataset.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
+    val left = DatasetSource.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
+    val right = DatasetSource.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
     val joined = left.join(right)
     joined.plan match
       case Plan.RelOp(

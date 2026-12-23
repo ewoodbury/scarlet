@@ -9,7 +9,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -49,7 +49,7 @@ class TestValueCountResult
 
   "a value count" should "match the reference for the value-count shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      Dataset
+      DatasetSource
         .ofIntPairs(keys, values, parts)
         .filterValues((value: Int) => value >= 0)
         .count() shouldBe reference((_, value) => value >= 0)
@@ -58,7 +58,7 @@ class TestValueCountResult
 
   it should "match the reference for the filter-count shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      Dataset
+      DatasetSource
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0)
@@ -67,14 +67,14 @@ class TestValueCountResult
   }
 
   it should "match the reference under a key filter alone" in {
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .count() shouldBe reference((key, _) => key % 3 != 0)
   }
 
   it should "match the reference under a whole-row filter" in {
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, values, 2)
       .filter { case (key, value) => key % 3 != 0 && value >= 0 }
       .count() shouldBe reference((key, value) => key % 3 != 0 && value >= 0)
@@ -82,7 +82,7 @@ class TestValueCountResult
 
   it should "count an empty source as zero in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      Dataset
+      DatasetSource
         .ofIntPairs(Array.empty[Int], Array.empty[Int], parts)
         .filterValues((value: Int) => value >= 0)
         .count() shouldBe 0L
@@ -93,7 +93,7 @@ class TestValueCountResult
     /* The null value sits on key 2, which the key filter keeps: the count is the five present
      * keys. */
     // The value filter drops the null value and the one negative, leaving four.
-    val boxed = Dataset(
+    val boxed = DatasetSource.fromIterable(
       Seq(
         (1, 10),
         erased(Some(2), None),
@@ -111,7 +111,7 @@ class TestValueCountResult
   it should "visit each row range exactly once" in {
     List(1, 4).foreach { parts =>
       val (count, ranges) = tracedCount(
-        Dataset
+        DatasetSource
           .ofIntPairs(keys, values, parts)
           .filterKeys((key: Int) => key % 3 != 0)
           .filterValues((value: Int) => value >= 0),
@@ -120,7 +120,7 @@ class TestValueCountResult
       everyRangeVisitedOnce(ranges, partitionLengths(rows, parts))
     }
     val (emptyCount, emptyRanges) = tracedCount(
-      Dataset
+      DatasetSource
         .ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
         .filterValues((value: Int) => value >= 0),
     )
@@ -130,7 +130,7 @@ class TestValueCountResult
 
   it should "visit each row range exactly once under a whole-row filter" in {
     val (count, ranges) = tracedCount(
-      Dataset
+      DatasetSource
         .ofIntPairs(keys, values, 2)
         .filter { case (key, value) => key % 3 != 0 && value >= 0 },
     )
@@ -140,7 +140,7 @@ class TestValueCountResult
 
   it should "evaluate each row's keep exactly once" in {
     val calls = new AtomicInteger
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(keys, values, 4)
       .filterValues((value: Int) => {
         val _ = calls.incrementAndGet()

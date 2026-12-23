@@ -9,7 +9,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngine}
 import com.ewoodbury.scarlet.columnar.SpillStore
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
@@ -223,7 +223,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       val tables = salesTables
       val started = new CountDownLatch(1)
       val release = new CountDownLatch(1)
-      val slow = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
+      val slow = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).map { value =>
         val _ = started.countDown()
         val _ = release.await(60L, TimeUnit.SECONDS)
         value
@@ -405,7 +405,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
     }
 
   private def numbers: Dataset[Int] =
-    Dataset(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
+    DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
 
   private def widePairs: Dataset[CoreRow] =
     Dataset.ofColumns(

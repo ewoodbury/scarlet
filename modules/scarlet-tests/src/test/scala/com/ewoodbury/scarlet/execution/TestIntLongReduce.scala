@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.TypedAggregate
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
@@ -32,7 +32,7 @@ class TestIntLongReduce
     with IntLongPairSupport:
 
   "long addition" should "stay a sum and match the row path" in {
-    val widened = Dataset
+    val widened = DatasetSource
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 4, 5, 7), 2)
       .mapValues((value: Int) => value.toLong)
     val added = widened.reduceByKey[Int, Long]((left: Long, right: Long) => left + right)
@@ -43,7 +43,7 @@ class TestIntLongReduce
 
   "a non-adding reduce" should "run once per extra value and match one partition" in {
     val calls = new AtomicInteger
-    val source = Dataset
+    val source = DatasetSource
       .ofIntPairs(Array(1, 1, 1, 2), Array(10, 20, 30, 5), 1)
       .mapValues((value: Int) => value.toLong)
     val kept = source.reduceByKey[Int, Long] { (left: Long, right: Long) =>
@@ -58,7 +58,7 @@ class TestIntLongReduce
   }
 
   "other reducers" should "stay empty" in {
-    val widened = Dataset
+    val widened = DatasetSource
       .ofIntPairs(Array(1, 1), Array(10, 20), 1)
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
@@ -114,7 +114,7 @@ class TestIntLongReduce
   }
 
   "countSumByIntLongKey" should "lower the widening, a filter, and a long map" in {
-    val widened = Dataset
+    val widened = DatasetSource
       .ofIntPairs(Array(1, 2), Array(10, 20), 1)
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
@@ -152,7 +152,7 @@ class TestIntLongReduce
     calls.get() shouldBe 2
     byTriple(kept) shouldBe Seq((1, 1, 4L))
 
-    val present = Dataset
+    val present = DatasetSource
       .ofIntPairs(Array(1, 2, 1, 3, 2), Array(10, 20, 5, 7, 1), 4)
       .mapValues((value: Int) => value.toLong)
       .countSumByIntLongKey
@@ -160,7 +160,7 @@ class TestIntLongReduce
   }
 
   "other count sums" should "stay off the int-long kernel" in {
-    val ints = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 20, 5), 1).countSumByKey
+    val ints = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 20, 5), 1).countSumByKey
     // The int count-sum is the kindless wide group now; either way it stays off int-long.
     shapeOrNone(ints) shouldBe "WideGroup(Scan)"
     val projected = PhysicalOp.MapKey(

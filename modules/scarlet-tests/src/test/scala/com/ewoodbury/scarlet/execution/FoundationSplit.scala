@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, TestDatasetSupport}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -182,10 +182,10 @@ object FoundationSplit:
   private def intPairs(rows: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
-    Dataset.ofIntPairs(keys, values, 2)
+    DatasetSource.ofIntPairs(keys, values, 2)
 
   private def ints(rows: Int): Dataset[Int] =
-    Dataset.ofInts(Array.tabulate(rows)(i => i + 1), 2)
+    DatasetSource.ofInts(Array.tabulate(rows)(i => i + 1), 2)
 
   private def sumPairsString(rows: Seq[(Int, String)]): Long =
     rows.foldLeft(0L)((acc, row) => acc + row._1.toLong * 31L + row._2.hashCode.toLong)

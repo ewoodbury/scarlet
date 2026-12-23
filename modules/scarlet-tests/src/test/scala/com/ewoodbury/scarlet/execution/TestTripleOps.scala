@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -143,8 +143,8 @@ class TestTripleOps
   }
 
   "empty partitions" should "publish no row and call neither the predicate nor the map" in {
-    val left = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val right = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val left = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val right = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     val joined = left.join(right)
     val filterCalls = new AtomicInteger
     val mapCalls = new AtomicInteger
@@ -245,8 +245,8 @@ class TestTripleOps
   }
 
   "sort-merge and broadcast" should "run a whole-row filter and a same-type map" in {
-    val left = Dataset.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
-    val right = Dataset.ofIntPairs(Array(1, 2, 3), Array(100, 200, 300), 1)
+    val left = DatasetSource.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
+    val right = DatasetSource.ofIntPairs(Array(1, 2, 3), Array(100, 200, 300), 1)
     val broadcast = left.broadcastJoin(right)
     val merged = left.sortMergeJoin(right)
 
@@ -303,14 +303,14 @@ class TestTripleOps
   }
 
   "outer joins and long triples" should "stay on the row path" in {
-    val left = Dataset.ofIntPairs(Array(1), Array(10), 1)
-    val right = Dataset.ofIntPairs(Array(1), Array(100), 1)
+    val left = DatasetSource.ofIntPairs(Array(1), Array(10), 1)
+    val right = DatasetSource.ofIntPairs(Array(1), Array(100), 1)
     val outer = left.leftOuterJoin(right)
     val outerFilter = outer.filter((row: (Int, (Int, Option[Int]))) => row._2._2.isDefined)
     val outerMap = outer.map((row: (Int, (Int, Option[Int]))) => (row._1, row._2._1))
-    val longJoin = Dataset
+    val longJoin = DatasetSource
       .ofLongPairs(Array(1L), Array(10L), 1)
-      .join(Dataset.ofLongPairs(Array(1L), Array(100L), 1))
+      .join(DatasetSource.ofLongPairs(Array(1L), Array(100L), 1))
     val longMap = longJoin.map((row: (Long, (Long, Long))) => (row._1, (row._2._1, row._2._2)))
 
     PhysicalPlanner.lower(outerFilter.plan) shouldBe Option.empty[PhysicalOp]
@@ -389,12 +389,12 @@ class TestTripleOps
 
   private def presentJoin: Dataset[(Int, (Int, Int))] =
     val keys = Array(1, 2, 3, 4, 5, 6, 7, 8)
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, keys.map(_ * 10), 1)
-      .join(Dataset.ofIntPairs(keys, keys.map(_ * 100), 1))
+      .join(DatasetSource.ofIntPairs(keys, keys.map(_ * 100), 1))
 
   private def nullableJoin: Dataset[(Int, (Int, Int))] =
-    val left = Dataset(
+    val left = DatasetSource.fromIterable(
       Seq(
         pair(intRef(1), intRef(10)),
         pair(intRef(2), absent),
@@ -404,7 +404,7 @@ class TestTripleOps
       ),
       1,
     )
-    val right = Dataset(
+    val right = DatasetSource.fromIterable(
       Seq(
         pair(intRef(1), intRef(100)),
         pair(intRef(2), intRef(20)),

@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -42,7 +42,7 @@ class TestFusedPairFold
 
   "an empty owned partition" should "count and sum zero without calling the predicate" in {
     val calls = new AtomicInteger
-    val filtered = Dataset
+    val filtered = DatasetSource
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
       .filterKeys { (key: Int) =>
         val _ = calls.incrementAndGet()
@@ -65,10 +65,10 @@ class TestFusedPairFold
 
   "one owned row" should "count a match and drop a miss" in {
     arm(batch = 8, threads = 1)
-    val kept = Dataset
+    val kept = DatasetSource
       .ofIntPairs(Array(4), Array(5), 1)
       .filterValues((value: Int) => value >= 0)
-    val dropped = Dataset
+    val dropped = DatasetSource
       .ofIntPairs(Array(4), Array(-1), 1)
       .filterValues((value: Int) => value >= 0)
 
@@ -83,7 +83,7 @@ class TestFusedPairFold
   }
 
   "a widened int" should "add Int.MaxValue and a negative without wrapping" in {
-    val mixed = Dataset
+    val mixed = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(Int.MaxValue, -5, Int.MaxValue), 1)
       .filterKeys((key: Int) => key % 3 != 0)
     val mixedSum = Int.MaxValue.toLong - 5L
@@ -94,13 +94,13 @@ class TestFusedPairFold
     mixed.values.sum shouldBe twoPassSum(mixed, 1)
     mixed.keys.sum shouldBe twoPassSum(mixed, 0)
 
-    val both = Dataset
+    val both = DatasetSource
       .ofIntPairs(Array(1, 2), Array(Int.MaxValue, Int.MaxValue), 1)
       .filterValues((_: Int) => true)
     both.values.sum shouldBe Int.MaxValue.toLong * 2L
     both.values.sum shouldBe twoPassSum(both, 1)
 
-    val dropped = Dataset
+    val dropped = DatasetSource
       .ofIntPairs(Array(3), Array(Int.MaxValue), 1)
       .filterKeys((key: Int) => key % 3 != 0)
     dropped.values.sum shouldBe 0L
@@ -110,10 +110,10 @@ class TestFusedPairFold
   "an owned scan" should "keep every row or no row" in {
     val keys = Array(1, 2, 3, 4)
     val values = Array(10, -2, 0, 7)
-    val all = Dataset
+    val all = DatasetSource
       .ofIntPairs(keys, values, 1)
       .filterKeys((_: Int) => true)
-    val none = Dataset
+    val none = DatasetSource
       .ofIntPairs(keys, values, 1)
       .filterKeys((_: Int) => false)
 
@@ -211,7 +211,7 @@ class TestFusedPairFold
 
     List(1, 4).foreach { threads =>
       arm(batch, threads)
-      val filtered = Dataset
+      val filtered = DatasetSource
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0)
@@ -285,19 +285,19 @@ class TestFusedPairFold
 
       arm(batch, threads)
       val filtered = mode match
-        case 0 => Dataset.ofIntPairs(keys, values, parts).filterKeys(keepKey)
-        case 1 => Dataset.ofIntPairs(keys, values, parts).filterValues(keepValue)
+        case 0 => DatasetSource.ofIntPairs(keys, values, parts).filterKeys(keepKey)
+        case 1 => DatasetSource.ofIntPairs(keys, values, parts).filterValues(keepValue)
         case 2 =>
-          Dataset
+          DatasetSource
             .ofIntPairs(keys, values, parts)
             .filterKeys(keepKey)
             .filterValues(keepValue)
         case 3 =>
-          Dataset.ofIntPairs(keys, values, parts).filter { case (key, value) =>
+          DatasetSource.ofIntPairs(keys, values, parts).filter { case (key, value) =>
             keepRow(key, value)
           }
         case _ =>
-          Dataset
+          DatasetSource
             .ofIntPairs(keys, values, parts)
             .filterKeys(keepKey)
             .filterValues(keepValue)
@@ -353,7 +353,8 @@ class TestFusedPairFold
         else (keys(row), values(row))
       }
       arm(batch = 3, threads = if (seed % 2 == 0) then 1 else 4)
-      val filtered = Dataset(boxed, parts)
+      val filtered = DatasetSource
+        .fromIterable(boxed, parts)
         .filterKeys((key: Int) => key % 2 != 0)
         .filterValues((value: Int) => value >= 0)
 
@@ -377,7 +378,7 @@ class TestFusedPairFold
     arm(batch, threads = 4)
     val keys = Array.tabulate(rows)(row => row % 1024)
     val values = lcgValues(rows)
-    val filtered = Dataset
+    val filtered = DatasetSource
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -403,23 +404,21 @@ class TestFusedPairFold
   }
 
   "a non-int component" should "fall back to the row path" in {
-    val badValue = Dataset(
-      Seq((1, 2), erasedCells(Int.box(3), "nope")),
-      1,
-    ).filterKeys((_: Int) => true)
+    val badValue = DatasetSource
+      .fromIterable(Seq((1, 2), erasedCells(Int.box(3), "nope")), 1)
+      .filterKeys((_: Int) => true)
     TypedActs.tryCount(badValue.plan).shouldBeEmpty
     badValue.count() shouldBe 2L
 
-    val badKey = Dataset(
-      Seq((1, 2), erasedCells("nope", Int.box(4))),
-      1,
-    ).filterValues((_: Int) => true)
+    val badKey = DatasetSource
+      .fromIterable(Seq((1, 2), erasedCells("nope", Int.box(4))), 1)
+      .filterValues((_: Int) => true)
     badKey.values.sum shouldBe 6
   }
 
   /** Same rows as [[TestNullPairScan]]. The null value sits on a key the key filter keeps. */
   private def boxedSource: Dataset[(Int, Int)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         (1, 10),
         erased(Some(2), None),

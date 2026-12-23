@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -44,7 +44,7 @@ class TestDistinctKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: Dataset[Int] = Dataset(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
+  private def ints: Dataset[Int] = DatasetSource.fromIterable(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
 
   private def table: Dataset[Row] =
     Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 2, 3, 1, 4, 4, 4))), 3)
@@ -74,7 +74,7 @@ class TestDistinctKindlessParity
   }
 
   it should "stay empty when the input is empty" in {
-    Dataset(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
+    DatasetSource.fromIterable(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
   }
 
   private def relOf(collection: Dataset[?]): Rel =

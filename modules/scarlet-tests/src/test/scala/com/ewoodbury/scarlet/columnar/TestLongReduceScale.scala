@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -271,7 +271,7 @@ class TestLongReduceScale
   ): List[(Long, Long)] =
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    Dataset
+    DatasetSource
       .ofLongPairs(keys, values, parts)
       .filterKeys((key: Long) => key % 3L != 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -282,7 +282,7 @@ class TestLongReduceScale
   private def reduceAll(keys: Array[Long], values: Array[Long], parts: Int): List[(Long, Long)] =
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    Dataset
+    DatasetSource
       .ofLongPairs(keys, values, parts)
       .filterKeys((key: Long) => key >= 0L)
       .filterValues((value: Long) => value >= 0L)

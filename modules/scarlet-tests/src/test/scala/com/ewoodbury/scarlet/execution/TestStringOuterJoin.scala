@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
@@ -83,17 +83,17 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
   override protected def sortMergeSpillText: String = "string outer sort-merge spill"
 
   override protected def presentPairs: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 1, "b" -> 2), 4)
+    DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 4)
   override protected def otherPairs: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 10, "c" -> 3), 4)
+    DatasetSource.fromIterable(Seq("a" -> 10, "c" -> 3), 4)
   override protected def rowPathLeft: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
+    DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
   override protected def rowPathRight: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
+    DatasetSource.fromIterable(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
   override protected def emptyPairs: Dataset[(String, Int)] =
     presentPairs.filterKeys((_: String) => false)
   override protected def budgetRight: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 10), 4)
+    DatasetSource.fromIterable(Seq("a" -> 10), 4)
   override protected def nullValueLeft: Dataset[(String, Int)] =
     Dataset(
       Plan.Source(
@@ -155,8 +155,9 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
   }
 
   it should "stay deterministic across repeated and concurrent queries on the same string collection" in {
-    val left = Dataset((0 until 500).map(i => s"k${i % 120}" -> i), 4)
-    val right = Dataset((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
+    val left = DatasetSource.fromIterable((0 until 500).map(i => s"k${i % 120}" -> i), 4)
+    val right =
+      DatasetSource.fromIterable((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val leftPlan = TypedJoin.leftOuter(left.plan, right.plan, hint)
     val rightPlan = TypedJoin.rightOuter(left.plan, right.plan, hint)
@@ -177,7 +178,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
   it should "not return stale cached encodings for a mutable source partition" in {
     val box = new MutablePairIterable(Vector("a" -> 1, "b" -> 2))
     val left = Dataset(Plan.Source(Seq(Partition(box))))
-    val right = Dataset(Seq("a" -> 10, "c" -> 30), 2)
+    val right = DatasetSource.fromIterable(Seq("a" -> 10, "c" -> 30), 2)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val plan = TypedJoin.leftOuter(left.plan, right.plan, hint)
     same(Dataset(plan))

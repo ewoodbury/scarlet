@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
@@ -32,7 +32,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
       val _ = calls.incrementAndGet()
       if (value == 0) 1L << 40 else value.toLong
     }
-    val rows = Dataset.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
+    val rows = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
     val grouped = rows.mapValues(widen).groupByKey
     val lowered = PhysicalPlanner.lower(grouped.plan)
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")

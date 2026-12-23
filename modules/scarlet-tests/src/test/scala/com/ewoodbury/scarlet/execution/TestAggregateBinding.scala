@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -25,7 +25,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     Seq(Partition(Seq(1 -> 100)), Partition(Seq(2 -> 200))),
   )
   private val longPairs: Plan[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).plan
+    DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).plan
   private val stringPairs: Plan[(String, Int)] = Plan.Source(
     Seq(Partition(Seq("red" -> 1))),
   )

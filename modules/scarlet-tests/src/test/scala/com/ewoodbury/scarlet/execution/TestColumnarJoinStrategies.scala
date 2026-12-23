@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Sort-merge, broadcast, and hash inner joins on the same pairs. */
@@ -11,8 +11,8 @@ class TestColumnarJoinStrategies
     with ColumnarContractFixture:
 
   "the columnar contract" should "run sort-merge on the columnar path and broadcast beside it" in {
-    val left = Dataset(Seq(1 -> 10, 1 -> 11, 2 -> 20), 2)
-    val right = Dataset(Seq(1 -> 100, 1 -> 101, 3 -> 30), 2)
+    val left = DatasetSource.fromIterable(Seq(1 -> 10, 1 -> 11, 2 -> 20), 2)
+    val right = DatasetSource.fromIterable(Seq(1 -> 100, 1 -> 101, 3 -> 30), 2)
     val sortMerge = left.sortMergeJoin(right).plan
     val broadcast = left.broadcastJoin(right).plan
     val plain = left.join(right).plan

@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.execution.DefaultExecutionService
 
 /**
@@ -31,7 +31,7 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
     DefaultExecutionService.initialize()
 
     ExecutionService.get should be theSameInstanceAs custom
-    Dataset(Seq(1, 2, 3), 1).collect() shouldBe empty
+    DatasetSource.fromIterable(Seq(1, 2, 3), 1).collect() shouldBe empty
     ExecutionService.get should be theSameInstanceAs custom
   }
 

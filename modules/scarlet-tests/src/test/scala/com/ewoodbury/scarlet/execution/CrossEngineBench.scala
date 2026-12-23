@@ -3,7 +3,7 @@ import java.lang.management.ManagementFactory
 
 import com.sun.management.ThreadMXBean
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -284,12 +284,12 @@ object CrossEngineBench:
     if (nulls) then
       val pairs = nullableInts(rows, rowKeys(rows))
       val encodeMs = timed(BatchCodec.intPairsPreservingAbsence(pairs))
-      (filterInts(Dataset(pairs, sourcePartitions), filters), encodeMs)
+      (filterInts(DatasetSource.fromIterable(pairs, sourcePartitions), filters), encodeMs)
     else
       val keys = rowKeys(rows)
       val values = lcgValues(rows)
       val encodeMs = timed(BatchCodec.intPairs(keys, values))
-      val data = Dataset.ofIntPairs(keys, values, sourcePartitions)
+      val data = DatasetSource.ofIntPairs(keys, values, sourcePartitions)
       (filterInts(data, filters), encodeMs)
 
   private def filteredLongs(
@@ -300,12 +300,12 @@ object CrossEngineBench:
     if (nulls) then
       val pairs = nullableLongs(rows)
       val encodeMs = timed(BatchCodec.longPairs(pairs))
-      (filterLongs(Dataset(pairs, sourcePartitions), filters), encodeMs)
+      (filterLongs(DatasetSource.fromIterable(pairs, sourcePartitions), filters), encodeMs)
     else
       val keys = longKeys(rows)
       val values = lcgLongs(rows)
       val encodeMs = timed(BatchCodec.copiedLongPairs(keys, values))
-      val data = Dataset.ofLongPairs(keys, values, sourcePartitions)
+      val data = DatasetSource.ofLongPairs(keys, values, sourcePartitions)
       (filterLongs(data, filters), encodeMs)
 
   private def joinQuery(rows: Int, filters: Int, nulls: Boolean): Built =
@@ -326,7 +326,7 @@ object CrossEngineBench:
     val width = 10 * groups
     val joinKeys = Array.tabulate(width)(row => row % groups)
     val joinValues = Array.tabulate(width)(row => row % 100)
-    val side = Dataset.ofIntPairs(joinKeys, joinValues, sourcePartitions)
+    val side = DatasetSource.ofIntPairs(joinKeys, joinValues, sourcePartitions)
     val (filtered, encodeMs) =
       if (nulls) then
         val pairs = nullableInts(rows, rowKeys(rows))
@@ -334,7 +334,7 @@ object CrossEngineBench:
           BatchCodec.intPairsPreservingAbsence(pairs),
           BatchCodec.intPairs(joinKeys, joinValues),
         )
-        val data = Dataset(pairs, sourcePartitions)
+        val data = DatasetSource.fromIterable(pairs, sourcePartitions)
         (filterInts(data, filters), elapsed)
       else
         val keys = rowKeys(rows)
@@ -343,7 +343,7 @@ object CrossEngineBench:
           BatchCodec.intPairs(keys, values),
           BatchCodec.intPairs(joinKeys, joinValues),
         )
-        val data = Dataset.ofIntPairs(keys, values, sourcePartitions)
+        val data = DatasetSource.ofIntPairs(keys, values, sourcePartitions)
         (filterInts(data, filters), elapsed)
     val joined = filtered.join(side)
     Built(use(joined), encodeMs, joined.plan)
@@ -364,8 +364,8 @@ object CrossEngineBench:
       BatchCodec.intPairs(keys, values),
       BatchCodec.intPairs(joinKeys, joinValues),
     )
-    val left = Dataset.ofIntPairs(keys, values, sourcePartitions)
-    val right = Dataset.ofIntPairs(joinKeys, joinValues, sourcePartitions)
+    val left = DatasetSource.ofIntPairs(keys, values, sourcePartitions)
+    val right = DatasetSource.ofIntPairs(joinKeys, joinValues, sourcePartitions)
     val aggregated = CrossEngineShapes.joinAgg(left, right, filters)
     Built(
       () => CrossEngineShapes.sumChecksum(aggregated.collect()),
@@ -379,11 +379,11 @@ object CrossEngineBench:
     if (nulls) then
       val pairs = nullableInts(rows, order)
       val elapsed = timed(BatchCodec.intPairsPreservingAbsence(pairs))
-      (Dataset(pairs, sourcePartitions), elapsed)
+      (DatasetSource.fromIterable(pairs, sourcePartitions), elapsed)
     else
       val values = lcgValues(rows)
       val elapsed = timed(BatchCodec.intPairs(order, values))
-      (Dataset.ofIntPairs(order, values, sourcePartitions), elapsed)
+      (DatasetSource.ofIntPairs(order, values, sourcePartitions), elapsed)
 
   private def sortQuery(rows: Int, filters: Int, nulls: Boolean): Built =
     val (data, encodeMs) = sortSource(rows, nulls)

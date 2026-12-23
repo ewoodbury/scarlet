@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -125,7 +125,7 @@ class TestSelectionStringReduce
 
   it should "sum one hot key across morsels" in {
     val rows = 20
-    val hot = Dataset(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
+    val hot = DatasetSource.fromIterable(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
     val reduced = hot
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 0)

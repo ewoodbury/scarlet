@@ -3,7 +3,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.BatchCodec
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -67,18 +67,18 @@ trait ColumnarContractFixture extends Matchers:
     Seq(Partition(Seq(1.5 -> 1))),
   )
   protected val emptyPairSource: Plan[(Int, Int)] =
-    Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
+    DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
   protected val longPairSource: Plan[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
+    DatasetSource.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
   protected val emptyLongPairSource: Plan[(Long, Long)] =
-    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
+    DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
   protected val emptyIntSource: Plan[Int] = Plan.Source(Seq(Partition(Seq.empty[Int])))
-  protected val emptyLongSource: Plan[Long] = Dataset.ofLongs(Array.empty[Long], 2).plan
+  protected val emptyLongSource: Plan[Long] = DatasetSource.ofLongs(Array.empty[Long], 2).plan
   protected val boolSource: Plan[Boolean] = Plan.Source(
     Seq(Partition(Seq(true, false)), Partition(Seq(false, true))),
   )
   protected val emptyBoolSource: Plan[Boolean] =
-    Dataset.ofBools(Array.empty[Boolean], 2).plan
+    DatasetSource.ofBools(Array.empty[Boolean], 2).plan
   protected val nullText: String = BatchCodec.stringElement(None)
   protected val allNullStringSource: Plan[String] = Plan.Source(
     Seq(Partition(Seq(nullText, nullText))),

@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.sql.Sql
 class TestErrorContract extends AnyFunSuite with Matchers:
 
   private def sales: Dataset[Row] =
-    Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2))), 1)
+    Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2))))
 
   test("recursive UNION distinct is unsupported even though the message omits not supported") {
     val thrown = intercept[IllegalArgumentException] {

@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -47,7 +47,7 @@ class TestCountSumKindlessParity
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
   private def ints: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, 4)
+    DatasetSource.ofIntPairs(keys, values, 4)
 
   private def table: Dataset[Row] =
     Dataset.ofColumns(
@@ -92,11 +92,8 @@ class TestCountSumKindlessParity
   }
 
   it should "keep the extreme ints and the empty input" in {
-    val extremes = Dataset.ofIntPairs(
-      Array(1, 1, 2, 2),
-      Array(Int.MinValue, 1, Int.MaxValue, -1),
-      2,
-    )
+    val extremes =
+      DatasetSource.ofIntPairs(Array(1, 1, 2, 2), Array(Int.MinValue, 1, Int.MaxValue, -1), 2)
     groupsOf(extremes.countSumByKey.collect()) shouldBe
       Map(1 -> (2, Int.MinValue.toLong + 1L), 2 -> (2, Int.MaxValue.toLong - 1L))
     val empty = emptyPairs()
@@ -142,7 +139,7 @@ class TestCountSumKindlessParity
     Dataset(source.asInstanceOf[Plan[(Int, Int)]])
 
   private def twogroup(): Dataset[(Int, Int)] =
-    Dataset
+    DatasetSource
       .ofIntPairs(
         Array(0, 1, 2, 3, 4, 5, 1, 3, 6, 9),
         Array(4, -2, 5, 1, 0, 8, 3, 7, -4, 2),

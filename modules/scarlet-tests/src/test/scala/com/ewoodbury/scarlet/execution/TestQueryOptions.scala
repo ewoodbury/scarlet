@@ -17,7 +17,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
@@ -105,7 +105,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val token = CancellationToken()
     token.cancel()
     val ran = AtomicInteger(0)
-    val planned = Dataset(Seq(1, 2, 3), 2).map { value =>
+    val planned = DatasetSource.fromIterable(Seq(1, 2, 3), 2).map { value =>
       val _ = ran.incrementAndGet()
       value
     }
@@ -118,7 +118,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "a query cancelled from a user function" should "fail and return no result" in {
     val token = CancellationToken()
-    val planned = Dataset(Seq(1, 2, 3, 4, 5, 6, 7, 8), 2).map { value =>
+    val planned = DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5, 6, 7, 8), 2).map { value =>
       if value == 1 then token.cancel()
       value
     }
@@ -264,7 +264,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "a timeout-only QueryOptions" should "bind an internal token for checkpoints" in {
     val observed = AtomicReference[Option[CancellationToken]](None)
-    val planned = Dataset(Seq(1, 2, 3, 4), 2).mapPartitions { rows =>
+    val planned = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).mapPartitions { rows =>
       val active = QueryOptions.current.cancellation
       val _ = observed.compareAndSet(None, active)
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
@@ -284,7 +284,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "a pool worker" should "see the options bound on the submitting thread" in {
     val token = CancellationToken()
     val observed = AtomicReference[Option[CancellationToken]](None)
-    val planned = Dataset(Seq(1, 2, 3, 4), 2).map { value =>
+    val planned = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).map { value =>
       val _ = observed.compareAndSet(None, QueryOptions.current.cancellation)
       value
     }

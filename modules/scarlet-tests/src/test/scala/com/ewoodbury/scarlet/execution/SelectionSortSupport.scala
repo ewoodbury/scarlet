@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -39,7 +39,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
     ()
 
   protected def pairs: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, 2)
+    DatasetSource.ofIntPairs(keys, values, 2)
 
   protected def keepAll(source: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     source.filterKeys((_: Int) => true).filterValues((_: Int) => true)

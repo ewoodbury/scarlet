@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -401,7 +401,7 @@ class TestJoinSumColumn
       keys: Array[Int],
       values: Array[Int],
   ): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, partitions)
+    DatasetSource.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(

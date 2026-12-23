@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, Int64Column}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -115,11 +115,11 @@ object EngineParityBench:
     lazy val sideWidth = 10 * groups
     lazy val sideKeys = Array.tabulate(sideWidth)(row => row % groups)
     lazy val sideValues = Array.tabulate(sideWidth)(row => row % 100)
-    lazy val ints = Dataset.ofIntPairs(keys, values, sourcePartitions)
+    lazy val ints = DatasetSource.ofIntPairs(keys, values, sourcePartitions)
     lazy val longs =
-      Dataset.ofLongPairs(keys.map(_.toLong), values.map(_.toLong), sourcePartitions)
-    lazy val sorted = Dataset.ofIntPairs(order, values, sourcePartitions)
-    lazy val side = Dataset.ofIntPairs(sideKeys, sideValues, sourcePartitions)
+      DatasetSource.ofLongPairs(keys.map(_.toLong), values.map(_.toLong), sourcePartitions)
+    lazy val sorted = DatasetSource.ofIntPairs(order, values, sourcePartitions)
+    lazy val side = DatasetSource.ofIntPairs(sideKeys, sideValues, sourcePartitions)
     lazy val tTable = table(WideInput.ints("k", keys), WideInput.ints("v", values))
     lazy val lTable =
       table(WideInput.longs("k", keys.map(_.toLong)), WideInput.longs("v", values.map(_.toLong)))

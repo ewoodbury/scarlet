@@ -3,25 +3,25 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.{DatasetSource, TestDatasetSupport}
 
 class TestActionContracts extends AnyFlatSpec with Matchers {
 
   "take" should "return empty for take(0)" in {
-    val result = Dataset(Seq(1, 2, 3), 2).take(0)
+    val result = DatasetSource.fromIterable(Seq(1, 2, 3), 2).take(0)
 
     result shouldEqual List.empty[Int]
   }
 
   it should "preserve the first n elements across multiple partitions" in {
-    val result = Dataset(1 to 10, 3).take(7)
+    val result = DatasetSource.fromIterable(1 to 10, 3).take(7)
 
     result shouldEqual (1 to 7)
   }
 
   it should "work on union plans" in {
-    val left = Dataset(Seq(1, 2), 1)
-    val right = Dataset(Seq(3, 4), 1)
+    val left = DatasetSource.fromIterable(Seq(1, 2), 1)
+    val right = DatasetSource.fromIterable(Seq(3, 4), 1)
 
     val result = left.union(right).take(3)
 
@@ -29,7 +29,7 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "work on wide plans" in {
-    val dc = Dataset(Seq(1 -> "a", 2 -> "b", 1 -> "c"), 2)
+    val dc = DatasetSource.fromIterable(Seq(1 -> "a", 2 -> "b", 1 -> "c"), 2)
 
     val result = dc.groupByKey.take(2).toMap
 
@@ -39,20 +39,20 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "support first() on union plans" in {
-    val left = Dataset(Seq(1, 2), 1)
-    val right = Dataset(Seq(3, 4), 1)
+    val left = DatasetSource.fromIterable(Seq(1, 2), 1)
+    val right = DatasetSource.fromIterable(Seq(3, 4), 1)
 
     left.union(right).first() shouldEqual 1
   }
 
   it should "return empty for take(0) on an empty collection" in {
-    val result = Dataset(Seq.empty[Int], 2).take(0)
+    val result = DatasetSource.fromIterable(Seq.empty[Int], 2).take(0)
 
     result shouldEqual List.empty[Int]
   }
 
   it should "return empty for negative take" in {
-    val result = Dataset(Seq(1, 2, 3), 2).take(-1)
+    val result = DatasetSource.fromIterable(Seq(1, 2, 3), 2).take(-1)
 
     result shouldEqual List.empty[Int]
   }
@@ -61,28 +61,32 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
     val token = CancellationToken()
     token.cancel()
     an[ScarletCancelledException] should be thrownBy
-      Dataset(1 to 10, 2).take(3, QueryOptions(cancellation = Some(token)))
-    Dataset(1 to 10, 2).take(3, QueryOptions()) shouldEqual List(1, 2, 3)
+      DatasetSource.fromIterable(1 to 10, 2).take(3, QueryOptions(cancellation = Some(token)))
+    DatasetSource.fromIterable(1 to 10, 2).take(3, QueryOptions()) shouldEqual List(1, 2, 3)
   }
 
   "first" should "return the first element" in {
-    Dataset(Seq(7, 8, 9), 3).first() shouldEqual 7
+    DatasetSource.fromIterable(Seq(7, 8, 9), 3).first() shouldEqual 7
   }
 
   it should "throw on an empty collection" in {
-    an[NoSuchElementException] should be thrownBy Dataset(Seq.empty[Int], 2).first()
+    an[NoSuchElementException] should be thrownBy DatasetSource
+      .fromIterable(Seq.empty[Int], 2)
+      .first()
   }
 
   "reduce" should "throw on empty input" in {
-    an[NoSuchElementException] should be thrownBy Dataset(Seq.empty[Int], 2).reduce(_ + _)
+    an[NoSuchElementException] should be thrownBy DatasetSource
+      .fromIterable(Seq.empty[Int], 2)
+      .reduce(_ + _)
   }
 
   "fold" should "return the initial value for empty input" in {
-    Dataset(Seq.empty[Int], 3).collect().fold(10)(_ + _) shouldEqual 10
+    DatasetSource.fromIterable(Seq.empty[Int], 3).collect().fold(10)(_ + _) shouldEqual 10
   }
 
   "aggregate" should "apply seqOp per partition and combOp across partitions" in {
-    val dc = Dataset(Seq(1, 2, 3, 4), 2)
+    val dc = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2)
 
     val result = TestDatasetSupport.aggregate(dc, Vector.empty[String])(
       seqOp = (acc, element) => acc :+ s"s$element",
@@ -93,22 +97,24 @@ class TestActionContracts extends AnyFlatSpec with Matchers {
   }
 
   it should "return zero without invoking either function for empty input" in {
-    val result = TestDatasetSupport.aggregate(Dataset(Seq.empty[Int], 2), "zero")(
-      seqOp = (acc, element) => acc + element.toString,
-      combOp = (left, right) => s"$left+$right",
-    )
+    val result =
+      TestDatasetSupport.aggregate(DatasetSource.fromIterable(Seq.empty[Int], 2), "zero")(
+        seqOp = (acc, element) => acc + element.toString,
+        combOp = (left, right) => s"$left+$right",
+      )
 
     result shouldEqual "zero"
   }
 
   it should "aggregate correctly across many partitions" in {
-    val result = TestDatasetSupport.aggregate(Dataset(1 to 100, 4), 0)(_ + _, _ + _)
+    val result =
+      TestDatasetSupport.aggregate(DatasetSource.fromIterable(1 to 100, 4), 0)(_ + _, _ + _)
 
     result shouldEqual 5050
   }
 
   it should "aggregate over a wide plan" in {
-    val dc = Dataset(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
+    val dc = DatasetSource.fromIterable(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
 
     val result = TestDatasetSupport.aggregate(
       dc.groupByKey.flatMap { case (_, groupedValues) => groupedValues },

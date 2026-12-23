@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.column
@@ -278,13 +278,16 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
     val budget = LongKind.literal(half + 1)
     LongKind.literal(present.length + 1) should be > budget
     withSpill(LongKind, enabled = true, budget) { dir =>
-      val left = Dataset(
+      val left = DatasetSource.fromIterable(
         present
           .map((key, value) => pair(longRef(key), longRef(value))) :+ pair(longRef(0L), absent),
         width,
       )
       val right =
-        Dataset(Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))), width)
+        DatasetSource.fromIterable(
+          Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))),
+          width,
+        )
       val joined = left.shuffleHashJoin(right)
       PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
         "LongHashJoin(Exchange(Scan), Exchange(Scan))",
@@ -423,8 +426,9 @@ object TestHashJoinSpill:
       def ints(rows: Seq[(Long, Long)]) = rows.map((key, value) => (key.toInt, value.toInt))
       rowPath {
         joinedRows(
-          Dataset(ints(build), width)
-            .join(Dataset(ints(probe), width))
+          DatasetSource
+            .fromIterable(ints(build), width)
+            .join(DatasetSource.fromIterable(ints(probe), width))
             .collect()
             .toSeq,
           _.toLong,
@@ -480,7 +484,11 @@ object TestHashJoinSpill:
     rowJoin = (build, probe) =>
       rowPath {
         joinedRows(
-          Dataset(build, width).join(Dataset(probe, width)).collect().toSeq,
+          DatasetSource
+            .fromIterable(build, width)
+            .join(DatasetSource.fromIterable(probe, width))
+            .collect()
+            .toSeq,
           identity,
         )
       },

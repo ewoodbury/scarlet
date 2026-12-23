@@ -7,7 +7,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.{Column, Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.RuntimeFilter
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.parquet.{ParquetCountingSource, ParquetWriter}
@@ -154,8 +154,9 @@ final class TestRuntimeJoinFilter
 
   "a typed string join" should "filter the probe batches before probing" in {
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
-    val build = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2)
-    val probe = Dataset(Seq("a" -> 10, "b" -> 20, "c" -> 30, "a" -> 40, "z" -> 50), 2)
+    val build = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2)
+    val probe =
+      DatasetSource.fromIterable(Seq("a" -> 10, "b" -> 20, "c" -> 30, "a" -> 40, "z" -> 50), 2)
     val joined = build.join(probe).collect().toVector.sortBy { case (key, (left, right)) =>
       (key, left, right)
     }
@@ -177,8 +178,8 @@ final class TestRuntimeJoinFilter
 
   "a typed int join" should "filter the probe batches before probing" in {
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
-    val build = Dataset(Seq(1 -> 10, 2 -> 20, 2 -> 21), 2)
-    val probe = Dataset(Seq(2 -> 100, 3 -> 200, 2 -> 300), 2)
+    val build = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 2 -> 21), 2)
+    val probe = DatasetSource.fromIterable(Seq(2 -> 100, 3 -> 200, 2 -> 300), 2)
     val joined = build.join(probe).collect().toVector.sortBy { case (key, (left, right)) =>
       (key, left, right)
     }

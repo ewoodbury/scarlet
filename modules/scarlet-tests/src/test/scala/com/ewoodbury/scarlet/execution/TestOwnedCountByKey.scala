@@ -7,7 +7,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -115,7 +115,7 @@ class TestOwnedCountByKey
 
   it should "skip the value function and the encode when mapValues is peeled" in {
     val calls = new AtomicInteger
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(Array(1, 2, 1), Array(3, 4, 5), 2)
       .mapValues { (value: Int) =>
         val _ = calls.incrementAndGet()
@@ -130,7 +130,7 @@ class TestOwnedCountByKey
   }
 
   it should "fold a boxed pair scan that is not an owned array" in {
-    val source = Dataset(Seq(1 -> 4, 1 -> 5, 2 -> 6), 2)
+    val source = DatasetSource.fromIterable(Seq(1 -> 4, 1 -> 5, 2 -> 6), 2)
     source.plan match
       case Plan.Source(partitions, _) =>
         partitions.foreach { partition =>
@@ -149,7 +149,7 @@ class TestOwnedCountByKey
   }
 
   it should "refuse an over-budget owned filter and accept an empty source at budget zero" in {
-    val source = Dataset
+    val source = DatasetSource
       .ofIntPairs(Array(1, 1, 2), Array(4, 5, 6), 2)
       .filterKeys((key: Int) => key > 0)
     List(false, true).foreach { enabled =>
@@ -180,7 +180,7 @@ class TestOwnedCountByKey
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    val empty = Dataset
+    val empty = DatasetSource
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
       .filterKeys((key: Int) => key > 0)
       .countByKey
@@ -194,7 +194,7 @@ class TestOwnedCountByKey
       values: Array[Int],
       parts: Int,
   ): Map[Int, Int] =
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

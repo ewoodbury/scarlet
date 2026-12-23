@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -193,7 +193,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
   }
 
   it should "leave a two-field case class on the row path" in {
-    val labels = Dataset(Seq(Label("red", 1), Label("blue", 2)), 1)
+    val labels = DatasetSource.fromIterable(Seq(Label("red", 1), Label("blue", 2)), 1)
 
     PhysicalPlanner.lower(labels.plan).shouldBeEmpty
   }

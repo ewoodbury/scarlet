@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.*
  * @tparam A
  *   The type of elements in the collection.
  */
-final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
+final class Dataset[A] private (private[scarlet] val plan: Plan[A])
     extends DatasetSorts[A],
       DatasetJoins[A],
       DatasetActions[A]:
@@ -36,15 +36,107 @@ final class Dataset[A] private[scarlet] (private[scarlet] val plan: Plan[A])
    * Transformation: Applies a mapping function lazily. Returns a new Dataset representing the
    * result of the map. Does not trigger computation.
    */
-  def map[B](f: A => B)(using input: ElemKind[A], output: ElemKind[B]): Dataset[B] =
-    Dataset(ElemChain.map(this.plan, f).getOrElse(Plan.MapOp(this.plan, f)))
+  def map[B](f: A => B): Dataset[B] =
+    val kind = columnOfMap(f)
+    val in = elementWitness[A](kind, mapped = kind.nonEmpty)
+    val out = elementWitness[B](kind, mapped = kind.nonEmpty)
+    Dataset(ElemChain.map(this.plan, f)(using in, out).getOrElse(Plan.MapOp(this.plan, f)))
 
   /**
    * Transformation: Applies a filter predicate lazily. Returns a new Dataset representing the
    * filtered result. Does not trigger computation.
    */
-  def filter(p: A => Boolean)(using ElemKind[A]): Dataset[A] =
-    Dataset(ElemChain.filter(this.plan, p).getOrElse(Plan.FilterOp(this.plan, p)))
+  def filter(p: A => Boolean): Dataset[A] =
+    val kind = columnOfPredicate(p)
+    val in = elementWitness[A](kind, mapped = false, predicated = kind.nonEmpty)
+    Dataset(ElemChain.filter(this.plan, p)(using in).getOrElse(Plan.FilterOp(this.plan, p)))
+
+  /**
+   * The column kind `function` specialises, or none when it stays on the row path. The same
+   * signatures [[ElemKind]] accepts. Chosen from the closure so [[map]] does not take an
+   * [[ElemKind]].
+   */
+  private def columnOfMap(function: AnyRef): Option[ColumnKind] =
+    if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcII$sp",
+        classOf[Int],
+        classOf[Int],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Int32)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcJJ$sp",
+        classOf[Long],
+        classOf[Long],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Int64)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcDD$sp",
+        classOf[Double],
+        classOf[Double],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Float64)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply",
+        classOf[String],
+        classOf[String],
+        allowBridge = true,
+      )
+    then Some(ColumnKind.Utf8)
+    else None
+
+  /** Like [[columnOfMap]] for a predicate. A string predicate returns boxed `Boolean`. */
+  private def columnOfPredicate(function: AnyRef): Option[ColumnKind] =
+    if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcZI$sp",
+        classOf[Int],
+        classOf[Boolean],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Int32)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcZJ$sp",
+        classOf[Long],
+        classOf[Boolean],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Int64)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply$mcZD$sp",
+        classOf[Double],
+        classOf[Boolean],
+        allowBridge = false,
+      )
+    then Some(ColumnKind.Float64)
+    else if FunctionWitness.declaredSignature(
+        function,
+        "apply",
+        classOf[String],
+        classOf[java.lang.Boolean],
+        allowBridge = true,
+      )
+    then Some(ColumnKind.Utf8)
+    else None
+
+  /** A witness whose answers are already decided, so the chain sees the closure's kind. */
+  private def elementWitness[T](
+      kind: Option[ColumnKind],
+      mapped: Boolean,
+      predicated: Boolean = false,
+  ): ElemKind[T] =
+    new ElemKind[T]:
+      def column: Option[ColumnKind] = kind
+      def declaresMap(function: Any): Boolean = mapped
+      def declaresPredicate(function: Any): Boolean = predicated
 
   /**
    * Filters one wide-row column against a constant. A null in that column is dropped. A compare
@@ -566,119 +658,68 @@ object Dataset:
   private def service: ExecutionService = DatasetService.get
 
   /**
-   * Creates a Dataset from an existing Iterable data source, splitting it into exactly
-   * `numPartitions` partitions. Records are distributed deterministically: input order is
-   * preserved within each partition, and earlier records land in earlier partitions. Empty inputs
-   * produce exactly `numPartitions` empty partitions.
-   *
-   * @param data
-   *   The source data.
-   * @param numPartitions
-   *   The desired number of partitions; must be positive.
-   * @return
-   *   A new Dataset.
-   */
-  /**
    * Wraps a plan. Callers outside `com.ewoodbury.scarlet` build datasets with [[from]] and the
    * typed factories, not from a plan.
    */
   private[scarlet] def apply[A](plan: Plan[A]): Dataset[A] =
     new Dataset(plan)
 
-  /** Like [[apply]] with one partition, the same default the readers use. */
+  /**
+   * One partition of `data`, in input order. Empty input is one empty partition. The same default
+   * the readers use.
+   */
   def from[A](data: Iterable[A]): Dataset[A] =
-    apply(data, 1)
-
-  private[scarlet] def apply[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
-    DatasetSource.fromIterable(data, numPartitions)
+    DatasetSource.fromIterable(data, 1)
 
   /**
-   * Partitions a primitive `Int` array. Each partition is an
-   * [[com.ewoodbury.scarlet.core.IntArrays]] copy of its range. The caller's array is not
-   * retained, and the partition array is not publicly mutable.
+   * One partition copied from a primitive `Int` array. The caller's array is not retained, and the
+   * partition array is not publicly mutable.
    */
-  /** Like [[ofInts]] with one partition, the same default the readers use. */
   def ofInts(values: Array[Int]): Dataset[Int] =
-    ofInts(values, 1)
-
-  private[scarlet] def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
-    DatasetSource.ofInts(values, numPartitions)
+    DatasetSource.ofInts(values, 1)
 
   /**
-   * Partitions a primitive `Long` array. Each partition is a
-   * [[com.ewoodbury.scarlet.core.LongArrays]] copy of its range. The caller's array is not
-   * retained, and the partition array is not publicly mutable.
+   * One partition copied from a primitive `Long` array. The caller's array is not retained, and
+   * the partition array is not publicly mutable.
    */
-  /** Like [[ofLongs]] with one partition. */
   def ofLongs(values: Array[Long]): Dataset[Long] =
-    ofLongs(values, 1)
-
-  private[scarlet] def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
-    DatasetSource.ofLongs(values, numPartitions)
+    DatasetSource.ofLongs(values, 1)
 
   /**
-   * Partitions a primitive `Boolean` array. Each partition is a
-   * [[com.ewoodbury.scarlet.core.BoolArrays]] copy of its range. The caller's array is not
-   * retained, and the partition array is not publicly mutable.
+   * One partition copied from a primitive `Boolean` array. The caller's array is not retained, and
+   * the partition array is not publicly mutable.
    */
-  /** Like [[ofBools]] with one partition. */
   def ofBools(values: Array[Boolean]): Dataset[Boolean] =
-    ofBools(values, 1)
-
-  private[scarlet] def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
-    DatasetSource.ofBools(values, numPartitions)
+    DatasetSource.ofBools(values, 1)
 
   /**
-   * Partitions a `String` array. Each partition is a [[com.ewoodbury.scarlet.core.StringArrays]]
-   * copy of its range. The caller's array is not retained, and the partition array is not publicly
-   * mutable. An empty array keeps the string source. [[apply]] on an `Iterable[String]` does not.
+   * One partition copied from a `String` array. The caller's array is not retained, and the
+   * partition array is not publicly mutable. An empty array keeps the string source. [[from]] on
+   * an `Iterable[String]` does not.
    */
-  /** Like [[ofStrings]] with one partition. */
   def ofStrings(values: Array[String]): Dataset[String] =
-    ofStrings(values, 1)
-
-  private[scarlet] def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
-    DatasetSource.ofStrings(values, numPartitions)
+    DatasetSource.ofStrings(values, 1)
 
   /**
-   * Partitions a primitive `Double` array. Each partition is a
-   * [[com.ewoodbury.scarlet.core.DoubleArrays]] copy of its range. The caller's array is not
-   * retained, and the partition array is not publicly mutable.
+   * One partition copied from a primitive `Double` array. The caller's array is not retained, and
+   * the partition array is not publicly mutable.
    */
-  /** Like [[ofDoubles]] with one partition. */
   def ofDoubles(values: Array[Double]): Dataset[Double] =
-    ofDoubles(values, 1)
-
-  private[scarlet] def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
-    DatasetSource.ofDoubles(values, numPartitions)
+    DatasetSource.ofDoubles(values, 1)
 
   /**
-   * Partitions a primitive `Float` array. Each partition is a
-   * [[com.ewoodbury.scarlet.core.FloatArrays]] copy of its range. The caller's array is not
-   * retained, and the partition array is not publicly mutable.
+   * One partition copied from a primitive `Float` array. The caller's array is not retained, and
+   * the partition array is not publicly mutable.
    */
-  /** Like [[ofFloats]] with one partition. */
   def ofFloats(values: Array[Float]): Dataset[Float] =
-    ofFloats(values, 1)
-
-  private[scarlet] def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
-    DatasetSource.ofFloats(values, numPartitions)
+    DatasetSource.ofFloats(values, 1)
 
   /**
-   * Partitions primitive `(Int, Int)` keys and values. Each partition is an
-   * [[com.ewoodbury.scarlet.core.IntPairArrays]] copy of its range and does not expose those
-   * arrays.
+   * One partition copied from primitive `(Int, Int)` keys and values. The partition does not
+   * expose those arrays.
    */
-  /** Like [[ofIntPairs]] with one partition. */
   def ofIntPairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    ofIntPairs(keys, values, 1)
-
-  private[scarlet] def ofIntPairs(
-      keys: Array[Int],
-      values: Array[Int],
-      numPartitions: Int,
-  ): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, numPartitions)
+    DatasetSource.ofIntPairs(keys, values, 1)
 
   /**
    * A table of case-class values. Columns are the fields of `A`, in declaration order, including
@@ -697,10 +738,7 @@ object Dataset:
    * retained.
    */
   def fromColumns(columns: Vector[Column]): Dataset[Row] =
-    fromColumns(columns, 1)
-
-  private[scarlet] def fromColumns(columns: Vector[Column], numPartitions: Int): Dataset[Row] =
-    ofColumns(columns.map(_.input), numPartitions)
+    DatasetSource.ofColumns(columns.map(_.input), 1)
 
   /** Like [[fromColumns]] with one partition. In-package code may pass [[WideInput]] directly. */
   private[scarlet] def ofColumns(inputs: Vector[WideInput]): Dataset[Row] =
@@ -718,19 +756,10 @@ object Dataset:
     Dataset(Plan.TableScan(source))
 
   /**
-   * Partitions primitive `(Long, Long)` keys and values. Each partition is a
-   * [[com.ewoodbury.scarlet.core.LongPairArrays]] copy of its range and does not expose those
-   * arrays. An empty pair of arrays keeps the long-pair source.
+   * One partition copied from primitive `(Long, Long)` keys and values. The partition does not
+   * expose those arrays. An empty pair of arrays keeps the long-pair source.
    */
-  /** Like [[ofLongPairs]] with one partition. */
   def ofLongPairs(keys: Array[Long], values: Array[Long]): Dataset[(Long, Long)] =
-    ofLongPairs(keys, values, 1)
-
-  private[scarlet] def ofLongPairs(
-      keys: Array[Long],
-      values: Array[Long],
-      numPartitions: Int,
-  ): Dataset[(Long, Long)] =
-    DatasetSource.ofLongPairs(keys, values, numPartitions)
+    DatasetSource.ofLongPairs(keys, values, 1)
 
 end Dataset

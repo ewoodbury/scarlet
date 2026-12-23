@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -18,11 +18,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
   override protected def testSpillEnabled: Boolean = true
 
   "countSumByLongKey" should "fold an owned scan, including zero and a negative key" in {
-    val data = Dataset.ofLongPairs(
-      Array(1L, 0L, 1L, -2L, 0L),
-      Array(4L, 1L, 5L, 3L, -1L),
-      3,
-    )
+    val data = DatasetSource.ofLongPairs(Array(1L, 0L, 1L, -2L, 0L), Array(4L, 1L, 5L, 3L, -1L), 3)
     // The typed long count-sum is the kindless group now, so the scan lowers to the wide group.
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
@@ -35,7 +31,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
   }
 
   it should "drop a null key and count a null value without adding it" in {
-    val data = Dataset(
+    val data = DatasetSource.fromIterable(
       Seq(
         pair(longRef(1L), longRef(4L)),
         pair(longRef(1L), absentLong),
@@ -70,7 +66,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
   }
 
   "countSumByKey" should "still lower an owned int pair scan" in {
-    val data = Dataset.ofIntPairs(Array(1, 1, 2), Array(4, 5, 3), 2)
+    val data = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(4, 5, 3), 2)
     // The typed int count-sum is the kindless group now, so the scan lowers to the wide group.
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
@@ -78,7 +74,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
   }
 
   "groupByKey.map" should "not lower to a long count-sum" in {
-    val data = Dataset.ofLongPairs(Array(1L, 1L), Array(4L, 5L), 2)
+    val data = DatasetSource.ofLongPairs(Array(1L, 1L), Array(4L, 5L), 2)
     val mapped = data.groupByKey.map { row =>
       val folded = row._2.iterator.foldLeft((0, 0L)) { (acc, value) =>
         (acc._1 + 1, acc._2 + value)
@@ -94,7 +90,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def stringSource(): Dataset[(String, Int)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         stringPair("a", Integer.valueOf(3)),
         stringPair("a", Integer.valueOf(4)),

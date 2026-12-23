@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{LongHashCount, LongPairProject, Selection}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, columnar, longRef, pair}
@@ -67,11 +67,8 @@ class TestLongPairFilter
   }
 
   "present rows" should "match the row path for both filters" in {
-    val source = Dataset.ofLongPairs(
-      Array(-2L, 0L, 5L, aboveIntMax),
-      Array(4L, -1L, 0L, 8L),
-      1,
-    )
+    val source =
+      DatasetSource.ofLongPairs(Array(-2L, 0L, 5L, aboveIntMax), Array(4L, -1L, 0L, 8L), 1)
     val keyed = source.filterKeys[Long, Long](_ >= 0L)
     val valued = source.filterValues[Long, Long](_ >= 0L)
 
@@ -82,11 +79,7 @@ class TestLongPairFilter
   }
 
   "two filters" should "chain in either order" in {
-    val source = Dataset.ofLongPairs(
-      Array(1L, 2L, -4L, 8L),
-      Array(10L, -3L, 9L, 1L),
-      1,
-    )
+    val source = DatasetSource.ofLongPairs(Array(1L, 2L, -4L, 8L), Array(10L, -3L, 9L, 1L), 1)
     val keyThenValue = source.filterKeys[Long, Long](_ > 0L).filterValues[Long, Long](_ > 0L)
     val valueThenKey = source.filterValues[Long, Long](_ > 0L).filterKeys[Long, Long](_ > 0L)
 
@@ -172,7 +165,7 @@ class TestLongPairFilter
   }
 
   "a whole-row filter" should "lower to FilterRow(Scan)" in {
-    val source = Dataset.ofLongPairs(Array(-1L, 2L, 0L), Array(5L, -6L, 7L), 1)
+    val source = DatasetSource.ofLongPairs(Array(-1L, 2L, 0L), Array(5L, -6L, 7L), 1)
     val filtered = source.filter((pair: (Long, Long)) => pair._1 >= 0L)
     val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("row filter did not lower"))
     val compiled =
@@ -193,7 +186,7 @@ class TestLongPairFilter
   }
 
   "a long row filter and a long key filter" should "share one step vector" in {
-    val source = Dataset.ofLongPairs(Array(-1L, 2L, 0L, 4L), Array(5L, -6L, 7L, 1L), 1)
+    val source = DatasetSource.ofLongPairs(Array(-1L, 2L, 0L, 4L), Array(5L, -6L, 7L, 1L), 1)
     val filtered = source
       .filter((pair: (Long, Long)) => pair._2 > 0L)
       .filterKeys[Long, Long](_ >= 0L)
@@ -221,7 +214,7 @@ class TestLongPairFilter
   }
 
   "filterValues above mapValues" should "lower to FilterValue(MapValue(Scan))" in {
-    val source = Dataset.ofLongPairs(Array(1L, 2L, 3L), Array(10L, -2L, 0L), 1)
+    val source = DatasetSource.ofLongPairs(Array(1L, 2L, 3L), Array(10L, -2L, 0L), 1)
     val filtered = source.mapValues[Long, Long, Long](_ + 1L).filterValues[Long, Long](_ > 0L)
 
     columnar(filtered) shouldBe row(filtered.collect().toList)
@@ -229,7 +222,7 @@ class TestLongPairFilter
   }
 
   "filterKeys above reduceByKey" should "lower to FilterKey(LongHashAggregate(Exchange(Scan)))" in {
-    val source = Dataset.ofLongPairs(Array(1L, 1L, -3L, 4L), Array(10L, 5L, 7L, 2L), 2)
+    val source = DatasetSource.ofLongPairs(Array(1L, 1L, -3L, 4L), Array(10L, 5L, 7L, 2L), 2)
     val filtered = source.reduceByKey[Long, Long](_ + _).filterKeys[Long, Long](_ > 0L)
 
     columnar(filtered) should contain theSameElementsAs row(filtered.collect().toList)
@@ -237,7 +230,7 @@ class TestLongPairFilter
   }
 
   "filterKeys above a map, a long sort, or a long join" should "lower one slot above the map" in {
-    val source = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+    val source = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1, pair._2))
     val sorted = source.sortByLongKey
     val joined = source.join(source)
@@ -262,7 +255,7 @@ class TestLongPairFilter
   }
 
   "countByKey above one long pair project" should "count the slot without a pair batch" in {
-    val source = Dataset.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = DatasetSource.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val keyed = mapped.filterKeys[Long, Long]((key: Long) => key > 2L).countByKey
     val valued = mapped.filterValues[Long, Long]((value: Long) => value >= 20L).countByKey
@@ -413,7 +406,7 @@ class TestLongPairFilter
   }
 
   "an empty input" should "lower and call nothing" in {
-    val empty = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2)
+    val empty = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 2)
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
     val keyed = empty.filterKeys[Long, Long] { key =>
@@ -434,7 +427,7 @@ class TestLongPairFilter
   }
 
   "a rejecting predicate" should "drop every row" in {
-    val source = Dataset.ofLongPairs(Array(1L, aboveIntMax), Array(10L, 20L), 1)
+    val source = DatasetSource.ofLongPairs(Array(1L, aboveIntMax), Array(10L, 20L), 1)
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
     val keyed = source.filterKeys[Long, Long] { _ =>
@@ -455,11 +448,7 @@ class TestLongPairFilter
   }
 
   "an accepting predicate" should "keep every present row" in {
-    val source = Dataset.ofLongPairs(
-      Array(-5L, 0L, aboveIntMax),
-      Array(1L, 2L, 3L),
-      1,
-    )
+    val source = DatasetSource.ofLongPairs(Array(-5L, 0L, aboveIntMax), Array(1L, 2L, 3L), 1)
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
     val keyed = source.filterKeys[Long, Long] { _ =>
@@ -481,7 +470,7 @@ class TestLongPairFilter
   }
 
   "a negative key" should "fail a non-negative key predicate" in {
-    val source = Dataset.ofLongPairs(Array(-8L, 0L, 3L), Array(1L, 2L, 4L), 1)
+    val source = DatasetSource.ofLongPairs(Array(-8L, 0L, 3L), Array(1L, 2L, 4L), 1)
     val filtered = source.filterKeys[Long, Long](_ >= 0L)
 
     columnar(filtered) shouldBe Seq((0L, 2L), (3L, 4L))
@@ -490,11 +479,8 @@ class TestLongPairFilter
 
   "a key above Int.MaxValue" should "pass a Long predicate" in {
     val ceiling = Int.MaxValue.toLong
-    val source = Dataset.ofLongPairs(
-      Array(1L, ceiling, aboveIntMax),
-      Array(10L, 20L, 30L),
-      1,
-    )
+    val source =
+      DatasetSource.ofLongPairs(Array(1L, ceiling, aboveIntMax), Array(10L, 20L, 30L), 1)
     val filtered = source.filterKeys[Long, Long]((key: Long) => key > Int.MaxValue)
 
     columnar(filtered) shouldBe Seq((aboveIntMax, 30L))
@@ -503,7 +489,7 @@ class TestLongPairFilter
 
   /** Present zero, a null value, and a null key. One partition, input order. */
   private def nullable: Dataset[(Long, Long)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(longRef(0L), longRef(1L)),
         pair(longRef(2L), absent),
@@ -581,7 +567,7 @@ class TestLongPairFilter
   private def nullKeyRows(): Dataset[(Long, Long)] =
     def cell(key: Any, value: Long): (Long, Long) =
       Tuple2(key, Long.box(value)).asInstanceOf[(Long, Long)]
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(cell(longRef(1L), 4L), cell(null, 9L), cell(longRef(1L), 5L), cell(longRef(2L), 6L)),
       1,
     )
@@ -596,4 +582,4 @@ class TestLongPairFilter
   private def nullValueRows(): Dataset[(Long, Long)] =
     def cell(key: Long, value: Any): (Long, Long) =
       Tuple2(Long.box(key), value).asInstanceOf[(Long, Long)]
-    Dataset(Seq(cell(4L, longRef(4L)), cell(1L, null)), 1)
+    DatasetSource.fromIterable(Seq(cell(4L, longRef(4L)), cell(1L, null)), 1)

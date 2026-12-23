@@ -3,7 +3,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -46,7 +46,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(0), boxedInt(7)),
       intPair(noInt, noInt),
     )
-    val source = Dataset(rows, 3)
+    val source = DatasetSource.fromIterable(rows, 3)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)
@@ -66,11 +66,14 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(1), boxedInt(10)),
       intPair(boxedInt(2), noInt),
     )
-    val sorted = Dataset(rows, 2).mapIntKey { (key: Int) =>
-      val _ = calls.incrementAndGet()
-      key + 1
-    }.sortByIntKey
-    val onStack = Dataset
+    val sorted = DatasetSource
+      .fromIterable(rows, 2)
+      .mapIntKey { (key: Int) =>
+        val _ = calls.incrementAndGet()
+        key + 1
+      }
+      .sortByIntKey
+    val onStack = DatasetSource
       .ofIntPairs(Array(3, 1, 2, 0), Array(30, 10, 20, -1), 2)
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 15)
@@ -101,7 +104,8 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(2), noInt),
       intPair(boxedInt(3), boxedInt(0)),
     )
-    val byKey = Dataset(rows, 2)
+    val byKey = DatasetSource
+      .fromIterable(rows, 2)
       .mapIntKey { (key: Int) =>
         val _ = calls.incrementAndGet()
         key + 1
@@ -111,18 +115,21 @@ class TestSortByIntKey extends SortByKeyLifecycle:
         key > 0
       }
       .sortByIntKey
-    val byValue = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(noInt, boxedInt(5)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-      ),
-      2,
-    ).mapIntKey { (key: Int) =>
-      val _ = calls.incrementAndGet()
-      key + 1
-    }.filterValues((value: Int) => value > 0)
+    val byValue = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(noInt, boxedInt(5)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+        ),
+        2,
+      )
+      .mapIntKey { (key: Int) =>
+        val _ = calls.incrementAndGet()
+        key + 1
+      }
+      .filterValues((value: Int) => value > 0)
       .sortByIntKey
 
     PhysicalPlanner.lower(byKey.plan).map(_.shape) shouldBe Some(
@@ -163,7 +170,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(2), boxedInt(21)),
       intPair(boxedInt(0), boxedInt(1)),
     )
-    val source = Dataset(rows, 2)
+    val source = DatasetSource.fromIterable(rows, 2)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
 
@@ -173,7 +180,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "sort an empty int-pair source into empty output partitions" in {
-    val source = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
+    val source = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
     val sorted = source.sortByIntKey
     val parts = sortedParts(sorted.plan)
 
@@ -188,7 +195,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
 
   it should "split ranks so partition sizes differ by at most one" in {
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 8))
-    val source = Dataset.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
+    val source = DatasetSource.ofIntPairs(Array(2, 0, 1), Array(20, 0, 10), 2)
     val parts = sortedParts(source.sortByIntKey.plan)
 
     parts.map(_.length) shouldBe Vector(1, 0, 1, 0, 0, 1, 0, 0)
@@ -197,7 +204,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "report range distribution, ascending order, and SortByIntKey(Scan)" in {
-    val source = Dataset.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
+    val source = DatasetSource.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
     val sorted = source.sortByIntKey
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
@@ -211,11 +218,8 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "decode the same prefix as the row path, including zero and past the end" in {
-    val source = Dataset.ofIntPairs(
-      Array(3, -1, 3, 0, 2, 8, -4, 1),
-      Array(1, 2, 3, 4, 5, 6, 7, 8),
-      3,
-    )
+    val source =
+      DatasetSource.ofIntPairs(Array(3, -1, 3, 0, 2, 8, -4, 1), Array(1, 2, 3, 4, 5, 6, 7, 8), 3)
     val sorted = source.sortByIntKey
     val full = rowCollect(sorted)
     Seq(0, 1, 2, full.length, full.length + 5).foreach { count =>
@@ -234,7 +238,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(noInt, noInt),
       intPair(boxedInt(2), noInt),
     )
-    val source = Dataset(rows, 3)
+    val source = DatasetSource.fromIterable(rows, 3)
     val sorted = source.sortByIntKey
     val full = rowCollect(sorted)
     Seq(0, 2, 4, full.length).foreach { count =>
@@ -283,7 +287,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "filter one row predicate over the sort and match the row path" in {
-    val source = Dataset.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
+    val source = DatasetSource.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
     val above = source.sortByIntKey.filter((pair: (Int, Int)) => pair._2 != 20)
     val below = source.filter((pair: (Int, Int)) => pair._1 > 0).sortByIntKey
 
@@ -306,7 +310,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       intPair(boxedInt(0), boxedInt(8)),
     )
     val filtered =
-      Dataset(rows, 2).sortByIntKey.filter((pair: (Int, Int)) => pair._2 < 20)
+      DatasetSource.fromIterable(rows, 2).sortByIntKey.filter((pair: (Int, Int)) => pair._2 < 20)
     val row = rowCollect(filtered)
     val keptNull = row.lift(1).getOrElse(fail("missing null-key row"))
 
@@ -324,7 +328,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   it should "leave other parents of the sort, and a second filter, on the row path" in {
-    val source = Dataset.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
+    val source = DatasetSource.ofIntPairs(Array(3, 1, 2, 2), Array(30, 10, 20, 21), 2)
     val sorted = source.sortByIntKey
     val mapped = source.map((pair: (Int, Int)) => (pair._1, pair._2)).sortByIntKey
     val rewritten = source.mapValues((value: Int) => value + 1).sortByIntKey
@@ -361,7 +365,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     try
       EngineConfig.set(saved.copy(columnarExecution = true, spillEnabled = true))
       RankSplitRuns.resetForTest()
-      val source = Dataset.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
+      val source = DatasetSource.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       val filtered = source.sortByIntKey.filter((pair: (Int, Int)) => pair._2 != 20)
       collect(filtered) shouldBe Seq(1 -> 10, 3 -> 30)
       // Zero files does not prove the filter ran after the sort.
@@ -513,7 +517,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   }
 
   private def agree(rows: Seq[(Int, Int)]): Unit =
-    val source = Dataset(rows, 4)
+    val source = DatasetSource.fromIterable(rows, 4)
     val sorted = source.sortByIntKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)

@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -44,7 +44,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ()
 
   "sortByIntValueDesc" should "sort one int mapValues through IntTopN" in {
-    val shifted = Dataset
+    val shifted = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapValues((value: Int) => value + 1)
       .sortByIntValueDesc
@@ -55,7 +55,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     shifted.take(2) shouldBe row(shifted.take(2))
     collectAt(shifted, 1) shouldBe collectAt(shifted, 8192)
 
-    val under = Dataset
+    val under = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -95,19 +95,22 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntTopN.batchCallsForTest should be > 0
 
     val calls = new AtomicInteger
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-        intPair(boxedInt(4), boxedInt(-1)),
-        intPair(noInt, boxedInt(5)),
-      ),
-      2,
-    ).mapValues { (value: Int) =>
-      val _ = calls.incrementAndGet()
-      value + 1
-    }.sortByIntValueDesc
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+          intPair(boxedInt(4), boxedInt(-1)),
+          intPair(noInt, boxedInt(5)),
+        ),
+        2,
+      )
+      .mapValues { (value: Int) =>
+        val _ = calls.incrementAndGet()
+        value + 1
+      }
+      .sortByIntValueDesc
     shape(nulls) shouldBe "SortByIntValueDesc(MapValue(Scan))"
     calls.set(0)
     val nullFound = collect(nulls)
@@ -122,14 +125,17 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     nullFound.exists(pair => !present(pair, 1)) shouldBe true
 
     // A null key is not unboxed by mapValues. It orders as zero and stays null on both paths.
-    val nullKey = Dataset(
-      Seq(
-        intPair(boxedInt(2), boxedInt(1)),
-        intPair(noInt, boxedInt(5)),
-        intPair(boxedInt(1), boxedInt(5)),
-      ),
-      2,
-    ).mapValues((value: Int) => value + 1).sortByIntValueDesc
+    val nullKey = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(2), boxedInt(1)),
+          intPair(noInt, boxedInt(5)),
+          intPair(boxedInt(1), boxedInt(5)),
+        ),
+        2,
+      )
+      .mapValues((value: Int) => value + 1)
+      .sortByIntValueDesc
     val nullKeyFound = collect(nullKey)
     shown(nullKeyFound) shouldBe Seq("null:6", "1:6", "2:2")
     shown(nullKeyFound) shouldBe shown(row(nullKey.collect().toSeq))
@@ -138,7 +144,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "sort one slot above an int pair project through IntTopN" in {
-    val valueSlot = Dataset
+    val valueSlot = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterKeys((key: Int) => key > 1)
@@ -150,7 +156,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     valueSlot.take(1) shouldBe row(valueSlot.take(1))
     collectAt(valueSlot, 1) shouldBe collectAt(valueSlot, 8192)
 
-    val byValue = Dataset
+    val byValue = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterValues((value: Int) => value > 20)
@@ -180,15 +186,17 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntPairProject.publishedForTest should be > 0
     IntTopN.batchCallsForTest should be > 0
 
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-        intPair(boxedInt(4), boxedInt(-1)),
-      ),
-      2,
-    ).map((pair: (Int, Int)) => copyPair(pair))
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+          intPair(boxedInt(4), boxedInt(-1)),
+        ),
+        2,
+      )
+      .map((pair: (Int, Int)) => copyPair(pair))
       .filterKeys((key: Int) => key > 0)
       .sortByIntValueDesc
     shape(nulls) shouldBe "SortByIntValueDesc(FilterKey(Project(Scan)))"

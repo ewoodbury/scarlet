@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -30,10 +30,10 @@ class TestKeyValueComposition
     ScarletRuntime.get.shuffle.clear()
 
   private def pairs: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)
+    DatasetSource.ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)
 
   private def other: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(1, 2, 9), Array(100, 200, 900), 2)
+    DatasetSource.ofIntPairs(Array(1, 2, 9), Array(100, 200, 900), 2)
 
   private def bothOn[S, A](
       source: Dataset[S],
@@ -80,7 +80,7 @@ class TestKeyValueComposition
   }
 
   it should "agree on empty, distinct, set, and join compositions" in {
-    val empty = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     bothOn(empty)(_.keys) shouldBe List.empty[Int]
     bothOn(empty)(_.values) shouldBe List.empty[Int]
     bothWays(_.keys.distinct()).sorted shouldBe List(1, 2, 3)
@@ -94,7 +94,8 @@ class TestKeyValueComposition
   }
 
   it should "agree on a string key with a null" in {
-    val strings = Dataset(Seq(("a", 1), (null: String, 2), ("a", 3), ("b", 4)), 2)
+    val strings =
+      DatasetSource.fromIterable(Seq(("a", 1), (null: String, 2), ("a", 3), ("b", 4)), 2)
     bothOn(strings)(data => data.keys.map(key => Option(key).getOrElse("NULL"))).sorted shouldBe
       List("NULL", "a", "a", "b")
   }

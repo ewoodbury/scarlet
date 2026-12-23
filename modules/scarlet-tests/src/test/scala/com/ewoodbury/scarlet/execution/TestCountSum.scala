@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey, IntPairProject}
 import com.ewoodbury.scarlet.core.{EngineConfig, IntPairArrays, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -97,7 +97,7 @@ class TestCountSum
     val patternValue = Array(4, -3, 5)
     val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
     val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
-    val dense = Dataset.ofIntPairs(denseKeys, denseValues, partitions)
+    val dense = DatasetSource.ofIntPairs(denseKeys, denseValues, partitions)
     PhysicalPlanner.lower(dense.countSumByKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -137,7 +137,7 @@ class TestCountSum
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
-    val data = Dataset
+    val data = DatasetSource
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filter((pair: (Int, Int)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
@@ -153,7 +153,7 @@ class TestCountSum
   }
 
   it should "leave a generic groupByKey map on GroupedDecode" in {
-    val data = Dataset
+    val data = DatasetSource
       .ofIntPairs(Array(1, 2, 1), Array(4, 5, 6), partitions)
       .filterKeys((key: Int) => key % 3 != 0)
     val mapped = data.groupByKey.map { case (key, grouped) => (key, grouped.size) }
@@ -163,7 +163,7 @@ class TestCountSum
   }
 
   it should "fold mapIntKey without publishing the pair batch" in {
-    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.mapIntKey((key: Int) => key + 1).countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "WideGroup(MapKey(Scan))",
@@ -192,7 +192,7 @@ class TestCountSum
   }
 
   it should "fold a pair project without publishing the pair batch" in {
-    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.map { case (key, value) => (key + 1, value) }.countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "WideGroup(Project(Scan))",
@@ -221,7 +221,7 @@ class TestCountSum
   }
 
   it should "fold a filtered pair project from the source morsels" in {
-    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -249,7 +249,7 @@ class TestCountSum
   }
 
   it should "keep a second pair map and a whole-row filter on the interpreted path" in {
-    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val twice = data
       .map { case (key, value) => (key + 1, value) }
       .map { case (key, value) => (key * 2, value) }
@@ -318,7 +318,7 @@ class TestCountSum
 
   it should "fold a filtered mapIntKey from the source columns" in {
     val calls = new AtomicInteger
-    val data = Dataset.ofIntPairs(Array(1, 2, 3, 4, 6), Array(10, -1, 20, 0, 5), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 3, 4, 6), Array(10, -1, 20, 0, 5), partitions)
     val counted = data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -398,7 +398,7 @@ class TestCountSum
   }
 
   it should "keep a second map and a whole-row filter on the interpreted path" in {
-    val data = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
+    val data = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val twice =
       data.mapIntKey((key: Int) => key + 1).mapIntKey((key: Int) => key * 2).countSumByKey
     PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
@@ -447,7 +447,7 @@ class TestCountSum
   private val expectedGroups = Map(1 -> (1, 3L), 2 -> (1, 5L), 4 -> (1, 0L), 5 -> (1, 8L))
 
   private def twogroup(): Dataset[(Int, Int)] =
-    Dataset
+    DatasetSource
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

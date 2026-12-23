@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, Int32Column}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -105,7 +105,7 @@ class TestNullPairScan
   }
 
   "join" should "keep a null value when neither side is filtered" in {
-    val right = Dataset(Seq((2, 200), (5, 50)), 1)
+    val right = DatasetSource.fromIterable(Seq((2, 200), (5, 50)), 1)
     val joined = source.join(right)
     val (rows, batches, _) = measured(shownJoin(joined.collect()).sorted)
 
@@ -126,7 +126,7 @@ class TestNullPairScan
   }
 
   "an owned array" should "fold a filtered count without a primitive encode" in {
-    val owned = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val owned = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val (counted, batches, encodes) = measured(owned.filterKeys((key: Int) => key > 0).count())
 
     counted shouldBe 2L
@@ -136,7 +136,7 @@ class TestNullPairScan
   }
 
   private def source: Dataset[(Int, Int)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         (1, 10),
         erased(Some(2), None),

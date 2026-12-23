@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, TestDatasetSupport}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -176,7 +176,7 @@ class TestRowBoundary
 
   "a null key on one cogroup side" should "refuse the whole cogroup" in {
     val left = nullKey.filterKeys((key: Int) => key >= 0)
-    val right = Dataset.ofIntPairs(Array(1), Array(40), 1)
+    val right = DatasetSource.ofIntPairs(Array(1), Array(40), 1)
     val grouped = TestDatasetSupport.cogroup(left, right)
     PhysicalPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
     grouped.plan match
@@ -189,7 +189,7 @@ class TestRowBoundary
   "a scan beside a row map under cogroup" should "publish the scan and match the row groups" in {
     val left = pairScan
     val right =
-      Dataset.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
+      DatasetSource.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
     val grouped = TestDatasetSupport.cogroup(left, right)
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
     PhysicalPlanner.lower(right.plan).isDefined shouldBe false

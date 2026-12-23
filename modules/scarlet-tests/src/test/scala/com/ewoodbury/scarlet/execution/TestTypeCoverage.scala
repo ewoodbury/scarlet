@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.LogicalType
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -89,7 +89,7 @@ class TestTypeCoverage
 
   "long sum" should "wrap Long.MaxValue + 1 to Long.MinValue on both paths" in {
     val values = Array(Long.MaxValue, 1L)
-    val wrapped = Dataset.ofLongs(values, Partitions)
+    val wrapped = DatasetSource.ofLongs(values, Partitions)
     wrapped.plan match
       case Plan.Source(partitions, descriptor) =>
         descriptor shouldBe Plan.SourceDescriptor.Longs
@@ -104,7 +104,7 @@ class TestTypeCoverage
   }
 
   "int take" should "read past the end and through an empty partition" in {
-    val source = Dataset.ofInts(intRows, Partitions)
+    val source = DatasetSource.ofInts(intRows, Partitions)
     val pastEnd = intRows.length + 3
     val beyond = source.take(pastEnd)
     beyond shouldBe List(1, 2, 3, 4)
@@ -177,7 +177,7 @@ class TestTypeCoverage
   }
 
   "grouped sum" should "fold int pairs and scan long pairs without summing them" in {
-    val pairs = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 5, 20), Partitions)
+    val pairs = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 5, 20), Partitions)
     val summed = rowPath(pairs.groupedSum)
     summed shouldBe 35L
     pairs.groupedSum shouldBe summed
@@ -188,10 +188,10 @@ class TestTypeCoverage
     TypedActs.trySumDouble(pairs.plan) shouldBe Option.empty[Double]
 
     // `(Long, Int)` is not a long-pair column. It stays on the row path.
-    val mixed = Dataset(Seq((1L, 10), (1L, 5)), Partitions)
+    val mixed = DatasetSource.fromIterable(Seq((1L, 10), (1L, 5)), Partitions)
     refuse(mixed.plan)
 
-    val longPairs = Dataset(Seq((1L, 10L), (1L, 5L)), Partitions)
+    val longPairs = DatasetSource.fromIterable(Seq((1L, 10L), (1L, 5L)), Partitions)
     PhysicalPlanner.lower(longPairs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
     PhysicalPlanner.partitioning(longPairs.plan).isDefined shouldBe true
     TypedActs.tryRun(longPairs.plan).isDefined shouldBe true
@@ -207,7 +207,7 @@ class TestTypeCoverage
   }
 
   "string keys" should "lower groupByKey and hash the inner join" in {
-    val keyed = Dataset(Seq("a" -> 1, "b" -> 2, "a" -> 4), Partitions)
+    val keyed = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 4), Partitions)
     val grouped = keyed.groupByKey
     grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap shouldBe rowPath(
       grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap,
@@ -225,7 +225,7 @@ class TestTypeCoverage
   }
 
   "ofStrings" should "select an empty array and leave an empty iterable unknown" in {
-    val owned = Dataset.ofStrings(Array.empty[String], 3)
+    val owned = DatasetSource.ofStrings(Array.empty[String], 3)
     descriptor(owned) shouldBe Plan.SourceDescriptor.Strings
     PhysicalPlanner.partitioning(owned.plan).isDefined shouldBe true
     PhysicalPlanner.lower(owned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
@@ -237,17 +237,17 @@ class TestTypeCoverage
     rowPath(owned.take(Prefix)) shouldBe Nil
 
     val input = Array("a", "bb", "c")
-    val copied = Dataset.ofStrings(input, Partitions)
+    val copied = DatasetSource.ofStrings(input, Partitions)
     input(0) = "z"
     copied.collect().toVector shouldBe Vector("a", "bb", "c")
     rowPath(copied.collect().toVector) shouldBe Vector("a", "bb", "c")
 
-    val present = Dataset(Seq("a", "bb"), Partitions)
+    val present = DatasetSource.fromIterable(Seq("a", "bb"), Partitions)
     descriptor(present) shouldBe Plan.SourceDescriptor.Unknown
     PhysicalPlanner.lower(present.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
     present.collect().toVector shouldBe Vector("a", "bb")
 
-    val emptyIterable = Dataset(Seq.empty[String], 3)
+    val emptyIterable = DatasetSource.fromIterable(Seq.empty[String], 3)
     descriptor(emptyIterable) shouldBe Plan.SourceDescriptor.Unknown
     PhysicalPlanner.partitioning(emptyIterable.plan).isDefined shouldBe false
     emptyIterable.collect().toVector shouldBe Vector.empty[String]
@@ -264,7 +264,7 @@ class TestTypeCoverage
     case (CoverageType.Strings, _) => strings(op, gates)
 
   private def ints(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofInts(intRows, Partitions)
+    val source = DatasetSource.ofInts(intRows, Partitions)
     op match
       case CoverageOp.Source =>
         val summed = rowPath(source.sum)
@@ -315,7 +315,7 @@ class TestTypeCoverage
         mapped.take(Prefix) shouldBe List(2, 3)
 
   private def longs(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofLongs(longRows, Partitions)
+    val source = DatasetSource.ofLongs(longRows, Partitions)
     op match
       case CoverageOp.Source =>
         val summed = rowPath(source.sum)
@@ -366,7 +366,7 @@ class TestTypeCoverage
         mapped.take(Prefix) shouldBe List(2L, 3L)
 
   private def doubles(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofDoubles(doubleRows, Partitions)
+    val source = DatasetSource.ofDoubles(doubleRows, Partitions)
     op match
       case CoverageOp.Source =>
         val summed = rowPath(source.sum)
@@ -417,7 +417,7 @@ class TestTypeCoverage
         mapped.take(Prefix) shouldBe List(2.0, 3.0)
 
   private def floats(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofFloats(floatRows, Partitions)
+    val source = DatasetSource.ofFloats(floatRows, Partitions)
     op match
       case CoverageOp.Source =>
         val summed = rowPath(source.sum)
@@ -468,7 +468,7 @@ class TestTypeCoverage
         mapped.take(Prefix) shouldBe List(2.0f, 3.0f)
 
   private def booleans(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofBools(boolRows, Partitions)
+    val source = DatasetSource.ofBools(boolRows, Partitions)
     op match
       case CoverageOp.Source =>
         check(source, gates, None, None, None)
@@ -510,7 +510,7 @@ class TestTypeCoverage
         mapped.take(Prefix) shouldBe List(false, true)
 
   private def strings(op: CoverageOp, gates: Gates): Unit =
-    val source = Dataset.ofStrings(stringRows, Partitions)
+    val source = DatasetSource.ofStrings(stringRows, Partitions)
     op match
       case CoverageOp.Source =>
         check(source, gates, None, None, None)
