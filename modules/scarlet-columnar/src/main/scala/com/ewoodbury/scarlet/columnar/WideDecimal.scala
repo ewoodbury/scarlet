@@ -50,6 +50,8 @@ private[scarlet] object WideDecimal:
     val rightColumn = decimal(right)
     val leftValues = leftColumn.values
     val rightValues = rightColumn.values
+    val out = new Array[Byte](length)
+    if length == 0 then return BoolColumn.of(out, Validity.prefixValid(0, 0), 0)
     val leftWhole = Validity.livePresent(leftColumn.validity, leftColumn.length)
     val rightWhole = Validity.livePresent(rightColumn.validity, rightColumn.length)
     val bothWhole = leftWhole && rightWhole
@@ -58,39 +60,112 @@ private[scarlet] object WideDecimal:
     val scale = math.max(leftColumn.scale, rightColumn.scale)
     val leftFactor = DecimalRules.pow10(scale - leftColumn.scale)
     val rightFactor = DecimalRules.pow10(scale - rightColumn.scale)
-    val out = new Array[Byte](length)
+    val leftMax = if leftFactor == 1L then Long.MaxValue else Long.MaxValue / leftFactor
+    val leftMin = if leftFactor == 1L then Long.MinValue else Long.MinValue / leftFactor
+    val rightMax = if rightFactor == 1L then Long.MaxValue else Long.MaxValue / rightFactor
+    val rightMin = if rightFactor == 1L then Long.MinValue else Long.MinValue / rightFactor
     val words = if bothWhole then Array.emptyLongArray else Validity.allocate(length)
     var row = 0
+    var rightConst = rightWhole
+    var scan = 1
+    while (rightConst && scan < length) do
+      if rightValues(scan) != rightValues(0) then rightConst = false
+      scan += 1
+    if rightConst then
+      val rightRaw = rightValues(0)
+      if rightRaw > rightMax || rightRaw < rightMin then overflow()
+      val rightValue = rightRaw * rightFactor
+      if leftWhole then
+        while row < length do
+          val leftRaw = leftValues(row)
+          if leftRaw > leftMax || leftRaw < leftMin then overflow()
+          if keep(op, java.lang.Long.compare(leftRaw * leftFactor, rightValue)) then
+            out(row) = 1.toByte
+          row += 1
+        return BoolColumn.of(out, Validity.prefixValid(length, length), length)
+      var word = 0L
+      while row < length do
+        if Validity.isSet(leftWords, row) then
+          val leftRaw = leftValues(row)
+          if leftRaw > leftMax || leftRaw < leftMin then overflow()
+          if keep(op, java.lang.Long.compare(leftRaw * leftFactor, rightValue)) then
+            out(row) = 1.toByte
+          word |= 1L << (row & 63)
+        if (row & 63) == 63 then
+          words(row >>> 6) = word
+          word = 0L
+        row += 1
+      if (length & 63) != 0 then words(length >>> 6) = word
+      return BoolColumn.of(out, Validity.fromWords(words, length), length)
+    var leftConst = leftWhole
+    scan = 1
+    while (leftConst && scan < length) do
+      if leftValues(scan) != leftValues(0) then leftConst = false
+      scan += 1
+    if leftConst then
+      val leftRaw = leftValues(0)
+      if leftRaw > leftMax || leftRaw < leftMin then overflow()
+      val leftValue = leftRaw * leftFactor
+      if rightWhole then
+        while row < length do
+          val rightRaw = rightValues(row)
+          if rightRaw > rightMax || rightRaw < rightMin then overflow()
+          if keep(op, java.lang.Long.compare(leftValue, rightRaw * rightFactor)) then
+            out(row) = 1.toByte
+          row += 1
+        return BoolColumn.of(out, Validity.prefixValid(length, length), length)
+      var word = 0L
+      while row < length do
+        if Validity.isSet(rightWords, row) then
+          val rightRaw = rightValues(row)
+          if rightRaw > rightMax || rightRaw < rightMin then overflow()
+          if keep(op, java.lang.Long.compare(leftValue, rightRaw * rightFactor)) then
+            out(row) = 1.toByte
+          word |= 1L << (row & 63)
+        if (row & 63) == 63 then
+          words(row >>> 6) = word
+          word = 0L
+        row += 1
+      if (length & 63) != 0 then words(length >>> 6) = word
+      return BoolColumn.of(out, Validity.fromWords(words, length), length)
     if bothWhole then
       while row < length do
-        val leftValue = scaled(leftValues(row), leftFactor)
-        val rightValue = scaled(rightValues(row), rightFactor)
+        val leftRaw = leftValues(row)
+        if leftRaw > leftMax || leftRaw < leftMin then overflow()
+        val rightRaw = rightValues(row)
+        if rightRaw > rightMax || rightRaw < rightMin then overflow()
+        val leftValue = leftRaw * leftFactor
+        val rightValue = rightRaw * rightFactor
         if keep(op, java.lang.Long.compare(leftValue, rightValue)) then out(row) = 1.toByte
         row += 1
     else
+      var word = 0L
       while row < length do
         if (leftWhole || Validity.isSet(leftWords, row)) &&
           (rightWhole || Validity.isSet(rightWords, row))
         then
-          val leftValue = scaled(leftValues(row), leftFactor)
-          val rightValue = scaled(rightValues(row), rightFactor)
+          val leftRaw = leftValues(row)
+          if leftRaw > leftMax || leftRaw < leftMin then overflow()
+          val rightRaw = rightValues(row)
+          if rightRaw > rightMax || rightRaw < rightMin then overflow()
+          val leftValue = leftRaw * leftFactor
+          val rightValue = rightRaw * rightFactor
           if keep(op, java.lang.Long.compare(leftValue, rightValue)) then out(row) = 1.toByte
-          Validity.setBit(words, row)
+          word |= 1L << (row & 63)
+        if (row & 63) == 63 then
+          words(row >>> 6) = word
+          word = 0L
         row += 1
+      if (length & 63) != 0 then words(length >>> 6) = word
     val validity =
       if bothWhole then Validity.prefixValid(length, length)
       else Validity.fromWords(words, length)
     BoolColumn.of(out, validity, length)
 
-  private def scaled(value: Long, factor: Long): Long =
-    if factor == 1L then value
-    else
-      try Math.multiplyExact(value, factor)
-      catch
-        case _: ArithmeticException =>
-          throw new IllegalArgumentException(
-            s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-          )
+  private def overflow(): Nothing =
+    throw new IllegalArgumentException(
+      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+    )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def castFrom(column: Column, precision: Int, scale: Int, length: Int): Column =
