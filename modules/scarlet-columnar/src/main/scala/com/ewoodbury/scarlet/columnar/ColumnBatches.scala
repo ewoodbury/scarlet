@@ -868,21 +868,43 @@ private[scarlet] object ColumnBatches:
       capacity: Int,
   ): Column =
     val whole = Validity.livePresent(column.validity, column.length)
-    val src = column.validity.words
-    val dst = if (whole) then Array.emptyLongArray else Validity.allocate(capacity)
-    inline def fillAll(inline put: (Int, Int) => Unit): Unit =
+    column match
+      case source: Int32Column => gatherInt32(source, rows, count, capacity, whole)
+      case source: Int64Column => gatherInt64(source, rows, count, capacity, whole)
+      case source: Float64Column => gatherFloat64(source, rows, count, capacity, whole)
+      case source: Float32Column => gatherFloat32(source, rows, count, capacity, whole)
+      case source: BoolColumn => gatherBool(source, rows, count, capacity, whole)
+      case source: DictUtf8Column => gatherUtf8(source, rows, count, capacity, whole)
+      case source: DecimalColumn => DecimalColumn.gather(source, rows, count, capacity)
+      case source: DateColumn => gatherDate(source, rows, count, capacity, whole)
+      case source: TimestampColumn => gatherTimestamp(source, rows, count, capacity, whole)
+      case source: TimeColumn => gatherTime(source, rows, count, capacity, whole)
+      case source: BinaryColumn => BinaryColumn.gather(source, rows, count, capacity)
+      case source: UuidColumn => UuidColumn.gather(source, rows, count, capacity)
+
+  private inline def gatherValidity(
+      source: Validity,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  )(inline present: (Int, Int) => Unit): Validity =
+    if whole then
       var slot = 0
       while (slot < count) do
-        put(slot, rows(slot))
+        present(slot, rows(slot))
         slot += 1
-    inline def fillSome(inline put: (Int, Int) => Unit): Unit =
+      Validity.prefixValid(capacity, count)
+    else
+      val dst = Validity.allocate(capacity)
+      val src = source.words
       var slot = 0
       var word = 0L
       var wordAt = 0
       while (slot < count) do
         val row = rows(slot)
         if (Validity.isSet(src, row)) then
-          put(slot, row)
+          present(slot, row)
           word |= 1L << (slot & 63)
         if (slot & 63) == 63 then
           dst(wordAt) = word
@@ -890,70 +912,130 @@ private[scarlet] object ColumnBatches:
           wordAt += 1
         slot += 1
       if (count & 63) != 0 then dst(wordAt) = word
-    def validity =
-      if (whole) then Validity.prefixValid(capacity, count) else Validity.fromWords(dst, capacity)
-    column match
-      case source: Int32Column =>
-        val values = new Array[Int](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        Int32Column.of(values, validity, count)
-      case source: Int64Column =>
-        val values = new Array[Long](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        Int64Column.of(values, validity, count)
-      case source: Float64Column =>
-        val values = new Array[Double](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        Float64Column.of(values, validity, count)
-      case source: Float32Column =>
-        val values = new Array[Float](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        Float32Column.of(values, validity, count)
-      case source: BoolColumn =>
-        val values = new Array[Byte](capacity)
-        val sourceValues = source.values
-        if (whole) then
-          fillAll((slot, row) => values(slot) = if (sourceValues(row) != 0) 1.toByte else 0.toByte)
-        else
-          fillSome((slot, row) =>
-            values(slot) = if (sourceValues(row) != 0) 1.toByte else 0.toByte,
-          )
-        BoolColumn.of(values, validity, count)
-      case source: DictUtf8Column =>
-        val codes = new Array[Int](capacity)
-        val sourceCodes = source.codes
-        if (whole) then fillAll((slot, row) => codes(slot) = sourceCodes(row))
-        else fillSome((slot, row) => codes(slot) = sourceCodes(row))
-        DictUtf8Column.of(source.dictionary, codes, validity, count)
-      case source: DecimalColumn =>
-        DecimalColumn.gather(source, rows, count, capacity)
-      case source: DateColumn =>
-        val values = new Array[Int](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        DateColumn.of(values, validity, count)
-      case source: TimestampColumn =>
-        val values = new Array[Long](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        TimestampColumn.of(values, validity, count)
-      case source: TimeColumn =>
-        val values = new Array[Long](capacity)
-        val sourceValues = source.values
-        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
-        else fillSome((slot, row) => values(slot) = sourceValues(row))
-        TimeColumn.of(values, validity, count)
-      case source: BinaryColumn =>
-        BinaryColumn.gather(source, rows, count, capacity)
-      case source: UuidColumn =>
-        UuidColumn.gather(source, rows, count, capacity)
+      Validity.fromWords(dst, capacity)
+
+  private def gatherInt32(
+      source: Int32Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): Int32Column =
+    val values = new Array[Int](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    Int32Column.of(values, validity, count)
+
+  private def gatherInt64(
+      source: Int64Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): Int64Column =
+    val values = new Array[Long](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    Int64Column.of(values, validity, count)
+
+  private def gatherFloat64(
+      source: Float64Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): Float64Column =
+    val values = new Array[Double](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    Float64Column.of(values, validity, count)
+
+  private def gatherFloat32(
+      source: Float32Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): Float32Column =
+    val values = new Array[Float](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    Float32Column.of(values, validity, count)
+
+  private def gatherBool(
+      source: BoolColumn,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): BoolColumn =
+    val values = new Array[Byte](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = if (src(row) != 0) 1.toByte else 0.toByte
+    }
+    BoolColumn.of(values, validity, count)
+
+  private def gatherUtf8(
+      source: DictUtf8Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): DictUtf8Column =
+    val codes = new Array[Int](capacity)
+    val src = source.codes
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      codes(slot) = src(row)
+    }
+    DictUtf8Column.of(source.dictionary, codes, validity, count)
+
+  private def gatherDate(
+      source: DateColumn,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): DateColumn =
+    val values = new Array[Int](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    DateColumn.of(values, validity, count)
+
+  private def gatherTimestamp(
+      source: TimestampColumn,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): TimestampColumn =
+    val values = new Array[Long](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    TimestampColumn.of(values, validity, count)
+
+  private def gatherTime(
+      source: TimeColumn,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  ): TimeColumn =
+    val values = new Array[Long](capacity)
+    val src = source.values
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    TimeColumn.of(values, validity, count)
