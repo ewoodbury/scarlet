@@ -5,11 +5,11 @@ import com.ewoodbury.scarlet.core.*
 
 /** Column constructors and the input accessor. Not part of [[Column]] or `Column$`. */
 private[scarlet] object ColumnPlans:
-  extension (column: Column) def input: WideInput = ColumnAccess.input(column)
+  extension (column: Column) def input: WideInput = ColumnHandles.input(column)
 
   /** A column of `cells` of `field`'s kind. A null cell is absent; any other kind refuses. */
   def ofCells(field: ColumnField, cells: Vector[Cell]): Column =
-    ColumnAccess.make(WideInput.ofCells(field, cells))
+    ColumnHandles.make(WideInput.ofCells(field, cells))
 
   /**
    * The public view of an internal column iterator. Callers see [[Column]] values. The raw
@@ -24,5 +24,5 @@ private[scarlet] object ColumnPlans:
       extends Iterator[Vector[Column]]
       with AutoCloseable:
     def hasNext: Boolean = raw.hasNext
-    def next(): Vector[Column] = raw.next().map(input => ColumnAccess.make(input))
+    def next(): Vector[Column] = raw.next().map(input => ColumnHandles.make(input))
     def close(): Unit = raw.close()
