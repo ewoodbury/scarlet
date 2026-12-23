@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.SpillStore
 import com.ewoodbury.scarlet.core.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.sql.Sql
@@ -157,7 +158,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "explain" should "run no user function, be deterministic, and honor columnar off" in {
     val ran = AtomicInteger(0)
-    val planned = DatasetSource.fromIterable(Seq(1, 2, 3), 2).map { value =>
+    val planned = DatasetPlans.fromIterable(Seq(1, 2, 3), 2).map { value =>
       val _ = ran.incrementAndGet()
       value + 1
     }
@@ -243,13 +244,13 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
   }
 
   private def typedChain: Dataset[Int] =
-    DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
+    DatasetPlans.fromIterable(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
 
   private def rowFallback: Dataset[Int] =
-    DatasetSource.fromIterable(Seq(1, 2, 3), 2).mapPartitions(rows => rows.map(_ * 2))
+    DatasetPlans.fromIterable(Seq(1, 2, 3), 2).mapPartitions(rows => rows.map(_ * 2))
 
   private def wideGroup: Dataset[com.ewoodbury.scarlet.core.Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -261,7 +262,7 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private def salesTables: Map[String, Dataset[com.ewoodbury.scarlet.core.Row]] =
     Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),

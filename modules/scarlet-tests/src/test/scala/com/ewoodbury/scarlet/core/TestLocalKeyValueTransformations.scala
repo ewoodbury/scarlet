@@ -3,11 +3,12 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 
 class TestLocalKeyValueTransformations extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
-    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   "Executor" should "execute a simple keys operation" in {
     val source = toDataset(Seq(1 -> "one", 2 -> "two"))

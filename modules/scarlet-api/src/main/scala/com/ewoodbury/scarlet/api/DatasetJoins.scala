@@ -9,69 +9,6 @@ private[scarlet] trait DatasetJoins[A]:
   self: Dataset[A] =>
 
   /**
-   * Inner join on one int or long column. The right side is the build. A known build count at or
-   * under the broadcast threshold broadcasts. Anything else hashes. A null key is dropped. A null
-   * payload stays. Output is every left column, then every right column except the key.
-   */
-  private[scarlet] def joinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
-      ev: A =:= Row,
-  ): Dataset[Row] = wideJoin(right, leftKey, rightKey, None, outer = false)
-
-  /** Inner hash join on one int or long column. The right side is the build. */
-  private[scarlet] def hashJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
-      ev: A =:= Row,
-  ): Dataset[Row] =
-    wideJoin(right, leftKey, rightKey, Some(false), outer = false)
-
-  /**
-   * Broadcasts `right` as the build and probes this collection. The matched rows are the same
-   * multiset as [[hashJoinColumns]].
-   */
-  private[scarlet] def broadcastJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
-      ev: A =:= Row,
-  ): Dataset[Row] =
-    wideJoin(right, leftKey, rightKey, Some(true), outer = false)
-
-  /**
-   * Left outer join on one int or long column. The right side is the build. A known build count at
-   * or under the broadcast threshold broadcasts. Anything else hashes. A null key is dropped. Each
-   * unmatched left row is kept once. A missing partner is invalid. A stored zero stays present.
-   */
-  private[scarlet] def leftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
-      ev: A =:= Row,
-  ): Dataset[Row] = wideJoin(right, leftKey, rightKey, None, outer = true)
-
-  /** Left outer hash join on one int or long column. The right side is the build. */
-  private[scarlet] def hashLeftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(using
-      ev: A =:= Row,
-  ): Dataset[Row] =
-    wideJoin(right, leftKey, rightKey, Some(false), outer = true)
-
-  /**
-   * Broadcasts `right` as the build and keeps unmatched rows of this collection. The rows are the
-   * same multiset as [[hashLeftJoinColumns]].
-   */
-  private[scarlet] def broadcastLeftJoinColumns(right: Dataset[Row], leftKey: Int, rightKey: Int)(
-      using ev: A =:= Row,
-  ): Dataset[Row] =
-    wideJoin(right, leftKey, rightKey, Some(true), outer = true)
-
-  private def wideJoin(
-      right: Dataset[Row],
-      leftOrdinal: Int,
-      rightOrdinal: Int,
-      broadcast: Option[Boolean],
-      outer: Boolean,
-  )(using ev: A =:= Row): Dataset[Row] =
-    val leftPlan = DatasetErasure.widePlan(plan)
-    val left = JoinKey(leftOrdinal)
-    val key = JoinKey(rightOrdinal)
-    val joined = WideRel.join(leftPlan, right.plan) { (leftRel, rightRel) =>
-      Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
-    }
-    Dataset(joined)
-
-  /**
    * Transformation: Joins this collection with another collection by key, requiring a shuffle
    * operation. A null key is dropped on both sides and does not match, for every strategy. Returns
    * a new Dataset representing the joined data. Does not trigger computation.
@@ -79,8 +16,13 @@ private[scarlet] trait DatasetJoins[A]:
   def join[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (V, W))] =
-    Dataset(
-      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Inner, None),
+    DatasetBridge.make(
+      TypedJoin.plan(
+        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
+        DatasetBridge.plan(other),
+        JoinPlace.Inner,
+        None,
+      ),
     )
 
   /**
@@ -95,8 +37,13 @@ private[scarlet] trait DatasetJoins[A]:
   def leftOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (V, Option[W]))] =
-    Dataset(
-      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Left, None),
+    DatasetBridge.make(
+      TypedJoin.plan(
+        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
+        DatasetBridge.plan(other),
+        JoinPlace.Left,
+        None,
+      ),
     )
 
   /**
@@ -111,8 +58,13 @@ private[scarlet] trait DatasetJoins[A]:
   def rightOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (Option[V], W))] =
-    Dataset(
-      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Right, None),
+    DatasetBridge.make(
+      TypedJoin.plan(
+        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
+        DatasetBridge.plan(other),
+        JoinPlace.Right,
+        None,
+      ),
     )
 
   /**
@@ -129,115 +81,11 @@ private[scarlet] trait DatasetJoins[A]:
   def fullOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (Option[V], Option[W]))] =
-    Dataset(
-      TypedJoin.plan(DatasetErasure.kvPlan(plan), other.plan, JoinPlace.Full, None),
-    )
-
-  /**
-   * Transformation: Joins this collection with another collection by key using shuffle-hash join.
-   * A null key is dropped on both sides and does not match. Returns a new Dataset representing the
-   * joined data. Does not trigger computation.
-   */
-  private[scarlet] def shuffleHashJoin[K, V, W](other: Dataset[(K, W)])(using
-      ev: A =:= (K, V),
-  ): Dataset[(K, (V, W))] =
-    Dataset(
+    DatasetBridge.make(
       TypedJoin.plan(
-        DatasetErasure.kvPlan(plan),
-        other.plan,
-        JoinPlace.Inner,
-        Some(JoinHint.ShuffleHash),
+        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
+        DatasetBridge.plan(other),
+        JoinPlace.Full,
+        None,
       ),
     )
-
-  /**
-   * Transformation: Joins this collection with another collection by key using sort-merge join. A
-   * null key is dropped on both sides before ordering and does not match. Returns a new Dataset
-   * representing the joined data. Does not trigger computation.
-   */
-  private[scarlet] def sortMergeJoin[K, V, W](other: Dataset[(K, W)])(using
-      ev: A =:= (K, V),
-  ): Dataset[(K, (V, W))] =
-    Dataset(
-      TypedJoin.plan(
-        DatasetErasure.kvPlan(plan),
-        other.plan,
-        JoinPlace.Inner,
-        Some(JoinHint.SortMerge),
-      ),
-    )
-
-  /**
-   * Transformation: Joins this collection with another collection by key using broadcast-hash
-   * join. The result matches a shuffle-hash join in multiplicity, values, and null semantics.
-   * Order is unspecified. Returns a new Dataset representing the joined data. Does not trigger
-   * computation.
-   */
-  private[scarlet] def broadcastJoin[K, V, W](other: Dataset[(K, W)])(using
-      ev: A =:= (K, V),
-  ): Dataset[(K, (V, W))] =
-    Dataset(
-      TypedJoin.plan(
-        DatasetErasure.kvPlan(plan),
-        other.plan,
-        JoinPlace.Inner,
-        Some(JoinHint.Broadcast),
-      ),
-    )
-
-  /**
-   * Sums the left value of an int inner join once per match, grouped by the join key.
-   *
-   * The plan stores the sum as a [[com.ewoodbury.scarlet.core.Rel.Aggregate]] over the wide
-   * [[com.ewoodbury.scarlet.core.Rel.Join]] of the two pair scans, so the column path lowers it
-   * onto the wide join and grouped sums SQL runs, and the per-side aggregates run on the int-key
-   * group kernel. An explicit broadcast hint keeps the broadcast join; every other hint joins by
-   * shuffle hash. A null key was already dropped by the join and never matches. A null left value
-   * that matches adds as zero, and a group whose matched values were all null publishes the zero a
-   * hand-written `toLong` unboxes to. A plan that is not an int inner join, and any kernel that
-   * declines, stays on the row path.
-   */
-  private[scarlet] def sumJoinLeft(using ev: A =:= (Int, (Int, Int))): Dataset[(Int, Long)] =
-    sumJoinColumn(JoinSumColumn.Left)
-
-  /** Sums the right value of an int inner join once per match, grouped by the join key. */
-  private[scarlet] def sumJoinRight(using ev: A =:= (Int, (Int, Int))): Dataset[(Int, Long)] =
-    sumJoinColumn(JoinSumColumn.Right)
-
-  private def sumJoinColumn(column: JoinSumColumn)(using
-      ev: A =:= (Int, (Int, Int)),
-  ): Dataset[(Int, Long)] =
-    plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, false, JoinPlace.Inner, hint), sources)
-          if sources.size == 2 =>
-        val pair =
-          Schema(
-            Vector(
-              ColumnField("k", ColumnKind.Int32),
-              ColumnField("v", ColumnKind.Int32),
-            ),
-          )
-        Dataset(
-          Plan.RelOp(
-            Rel.Aggregate(
-              Rel.Join(
-                Rel.Scan(pair),
-                Rel.Scan(pair),
-                JoinKey(0),
-                JoinKey(0),
-                Option.when(hint.contains(JoinHint.Broadcast))(true),
-                outer = false,
-                JoinPlace.Wide,
-                None,
-              ),
-              Vector(0),
-              Vector(Measure.Sum(if column eq JoinSumColumn.Left then 1 else 2)),
-              None,
-            ),
-            sources,
-          ),
-        )
-      case _ =>
-        Dataset(
-          TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
-        )

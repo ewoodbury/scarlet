@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -17,7 +18,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
   private val rows = 4096
 
   "a wide product" should "sum the same longs on both paths" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableLongs("price", Array(10L, 0L, 4L, 2L), Array(true, false, true, true)),
@@ -71,7 +72,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "reject a string factor before the job starts" in {
-    val source = Dataset.ofColumns(
+    val source = DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("k", Array(1L, 2L)),
         WideInput.strings("s", Array("a", "b")),
@@ -81,7 +82,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
     an[IllegalArgumentException] should be thrownBy {
       source.compute(ColumnExpr.Mul(0, 1), "bad")
     }
-    val planned = Dataset(
+    val planned = DatasetPlans(
       WideRel.map(source.plan)(rel =>
         Rel.Project(
           rel,
@@ -103,7 +104,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
       quantity: Array[Long],
       ship: Array[Long],
   ): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.longs("ship", ship),

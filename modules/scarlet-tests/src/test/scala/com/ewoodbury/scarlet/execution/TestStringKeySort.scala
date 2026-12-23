@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -87,7 +88,7 @@ class TestStringKeySort
   }
 
   it should "leave an empty source on the row path and split empty batches in the kernel" in {
-    val empty = DatasetSource.fromIterable(Seq.empty[(String, Int)], 4).sortByStringKey
+    val empty = DatasetPlans.fromIterable(Seq.empty[(String, Int)], 4).sortByStringKey
     PhysicalPlanner.lower(empty.plan).shouldBeEmpty
     collect(empty) shouldBe List.empty[(String, Int)]
     rowOf(empty) shouldBe List.empty[(String, Int)]
@@ -110,7 +111,7 @@ class TestStringKeySort
   }
 
   it should "put one row in the first output partition" in {
-    val source = Dataset(Plan.Source(Seq(Partition(Seq("solo" -> 7)))))
+    val source = DatasetPlans(Plan.Source(Seq(Partition(Seq("solo" -> 7)))))
     val parts = sortedParts(source.sortByStringKey.plan)
 
     parts.map(_.length) shouldBe Vector(1, 0, 0, 0)
@@ -137,7 +138,7 @@ class TestStringKeySort
 
   it should "balance a prime partition count" in {
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 5))
-    val source = Dataset(
+    val source = DatasetPlans(
       Plan.Source(Seq(Partition(primeRows.take(6)), Partition(primeRows.drop(6)))),
     )
     val parts = sortedParts(source.sortByStringKey.plan)
@@ -159,7 +160,7 @@ class TestStringKeySort
   }
 
   it should "lower one present-key filter above the sort and leave null keys on the row path" in {
-    val present = DatasetSource.fromIterable(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
+    val present = DatasetPlans.fromIterable(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
     val above = present.sortByStringKey.filter((pair: (String, Int)) => pair._2 != 1)
     val twice = above.filter((pair: (String, Int)) => pair._2 != 2)
     val sorted = mixed.sortByStringKey
@@ -304,7 +305,7 @@ class TestStringKeySort
   }
 
   private def mixed: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(leftRows),

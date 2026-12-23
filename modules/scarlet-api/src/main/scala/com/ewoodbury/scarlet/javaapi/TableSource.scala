@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.{Column, Dataset, SchemaProjection}
+import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, SchemaProjection}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 
 /**
@@ -164,7 +164,7 @@ private[javaapi] object TableSources:
 
     private def pack(rows: java.util.List[Array[Object]]): ColumnarBatch =
       val columns = fields.zipWithIndex.map { (field, ordinal) =>
-        Column.ofCells(
+        ColumnPlans.ofCells(
           field,
           Vector.tabulate(rows.size())(index => cell(field, rows.get(index)(ordinal))),
         )

@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -187,7 +188,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         defaultPartitions = 4,
       ),
     )
-    val source = DatasetSource.ofIntPairs(keys, values, 4)
+    val source = DatasetPlans.ofIntPairs(keys, values, 4)
     val sorted = source.filterKeys((key: Int) => key % 3 != 0).sortByIntKey
     RadixPass.resetForTest()
     val columnar = sorted.collect().toSeq
@@ -293,7 +294,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "match the row sort on filtered long pairs" in {
     val keys = Array.tabulate(180)(index => (index.toLong * 13L) % 40L - 15L)
     val values = Array.tabulate(180)(index => index.toLong)
-    val source = DatasetSource.ofLongPairs(keys, values, 3)
+    val source = DatasetPlans.ofLongPairs(keys, values, 3)
     val sorted = source.filterKeys((key: Long) => key % 3L != 0L).sortByLongKey
     RadixPass.resetForTest()
     val columnar = sorted.collect().toSeq

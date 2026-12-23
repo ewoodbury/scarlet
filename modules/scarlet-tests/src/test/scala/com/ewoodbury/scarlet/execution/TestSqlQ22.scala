@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -58,4 +58,4 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     )
 
   private def columns(inputs: WideInput*): Dataset[Row] =
-    Dataset.ofColumns(inputs.toVector, 2)
+    DatasetPlans.ofColumns(inputs.toVector, 2)

@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.BatchFold
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql, SqlParam}
@@ -367,13 +368,13 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     case _ => false
 
   private def doubles: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.doubles("f", Array(Double.NaN, 1.0, 2.0))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.doubles("f", Array(Double.NaN, 1.0, 2.0))), 2)
 
   private def floats: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.floats("f", Array(Float.NaN, 1.0f, 2.0f))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.floats("f", Array(Float.NaN, 1.0f, 2.0f))), 2)
 
   private def numbers: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.nullableInts("n", Array(1, 0, -1, 0), Array(true, true, true, false)),
@@ -383,7 +384,7 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
 
   private def lefts: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.nullableInts("n", Array(1, 2, 0, 4), Array(true, true, false, true)),
@@ -392,7 +393,7 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
 
   private def rights: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(1, 0, 9), Array(true, false, true)),
         WideInput.nullableInts("m", Array(20, 30, 40), Array(true, true, false)),

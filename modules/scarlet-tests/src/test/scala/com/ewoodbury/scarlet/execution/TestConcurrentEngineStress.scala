@@ -9,7 +9,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngineAccess}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans, ScarletEngineAccess}
 import com.ewoodbury.scarlet.columnar.SpillStore
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
@@ -58,7 +59,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         )
         val parquetPath = dir.resolve("data.parquet")
         ParquetWriter.write(
-          Dataset.ofColumns(
+          DatasetPlans.ofColumns(
             Vector(
               WideInput.ints("id", Array(1, 2, 3)),
               WideInput.strings("name", Array("ada", "bob", "cleo")),
@@ -145,28 +146,28 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
     "match the non-spill baseline and each report its own spill" in {
       withTempDir("scarlet-concurrent-spill") { dir =>
         val groups = Vector(
-          Dataset.ofColumns(
+          DatasetPlans.ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 1, 2, 2)),
               WideInput.ints("v", Array(10, 20, 30, 40)),
             ),
             2,
           ),
-          Dataset.ofColumns(
+          DatasetPlans.ofColumns(
             Vector(
               WideInput.ints("k", Array(3, 3, 4, 4, 5)),
               WideInput.ints("v", Array(50, 60, 70, 80, 90)),
             ),
             2,
           ),
-          Dataset.ofColumns(
+          DatasetPlans.ofColumns(
             Vector(
               WideInput.ints("k", Array(7, 7, 8, 8, 9, 9)),
               WideInput.ints("v", Array(70, 80, 90, 100, 110, 120)),
             ),
             2,
           ),
-          Dataset.ofColumns(
+          DatasetPlans.ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7)),
               WideInput.ints("v", Array(5, 4, 3, 2, 1, 0, 9)),
@@ -223,7 +224,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
       val tables = salesTables
       val started = new CountDownLatch(1)
       val release = new CountDownLatch(1)
-      val slow = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).map { value =>
+      val slow = DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2).map { value =>
         val _ = started.countDown()
         val _ = release.await(60L, TimeUnit.SECONDS)
         value
@@ -272,7 +273,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
   "concurrent measured actions of different shapes" should
     "keep query ids, row counts, and spill counters separate" in {
       withTempDir("scarlet-concurrent-metrics") { dir =>
-        val spillingA = Dataset
+        val spillingA = DatasetPlans
           .ofColumns(
             Vector(
               WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -281,7 +282,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
             2,
           )
           .groupColumns(0, 1)
-        val spillingB = Dataset
+        val spillingB = DatasetPlans
           .ofColumns(
             Vector(
               WideInput.ints("k", Array(5, 5, 6, 6, 7)),
@@ -405,10 +406,10 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
     }
 
   private def numbers: Dataset[Int] =
-    DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
+    DatasetPlans.fromIterable(Seq(1, 2, 3, 4, 5, 6), 2).map(_ + 1).filter(_ > 2)
 
   private def widePairs: Dataset[CoreRow] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2)),
         WideInput.ints("v", Array(10, 20, 30, 40)),
@@ -420,7 +421,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
 
   private def salesTables: Map[String, Dataset[CoreRow]] =
     Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),

@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.ConfLifecycleNoClear
@@ -19,9 +19,9 @@ class TestHashJoin
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val buildRows = Seq((1, 10), (1, 11), (2, 20), (4, 1), (Int.MinValue, 7), (0, -1))
     val probeRows = Seq((1, 100), (3, 30), (2, 200), (1, 101), (0, 5), (Int.MinValue, 8))
-    val fromEngine = DatasetSource
+    val fromEngine = DatasetPlans
       .fromIterable(buildRows, 4)
-      .join(DatasetSource.fromIterable(probeRows, 3))
+      .join(DatasetPlans.fromIterable(probeRows, 3))
       .collect()
       .map { case (key, (buildValue, probeValue)) => (key, Some(buildValue), Some(probeValue)) }
       .toSeq
@@ -45,9 +45,9 @@ class TestHashJoin
       val key = if (row % 13 == 0) row % 64 else row * 17
       (key, -row)
     }
-    val fromEngine = DatasetSource
+    val fromEngine = DatasetPlans
       .fromIterable(buildRows, 4)
-      .join(DatasetSource.fromIterable(probeRows, 4))
+      .join(DatasetPlans.fromIterable(probeRows, 4))
       .collect()
       .map { case (key, (buildValue, probeValue)) => (key, Some(buildValue), Some(probeValue)) }
       .toSeq

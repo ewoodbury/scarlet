@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -45,12 +46,12 @@ class TestJoinMatchCount
     val copies = 10
     val keys = Array.tabulate(rows)(row => row % groups)
     val values = Array.tabulate(rows)(row => row - 2000)
-    val left = DatasetSource
+    val left = DatasetPlans
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
     val width = copies * groups
-    val right = DatasetSource.ofIntPairs(
+    val right = DatasetPlans.ofIntPairs(
       Array.tabulate(width)(row => row % groups),
       Array.tabulate(width)(row => row % 100),
       2,
@@ -65,10 +66,10 @@ class TestJoinMatchCount
   }
 
   it should "count an empty build, a miss, and duplicate build keys" in {
-    val present = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
-    val empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val miss = DatasetSource.ofIntPairs(Array(8, 9), Array(1, 2), 2)
-    val duplicated = DatasetSource.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val present = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
+    val empty = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val miss = DatasetPlans.ofIntPairs(Array(8, 9), Array(1, 2), 2)
+    val duplicated = DatasetPlans.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     empty.join(present).count() shouldBe 0L
     empty.join(present).count() shouldBe row(empty.join(present).count())
@@ -86,11 +87,11 @@ class TestJoinMatchCount
   }
 
   it should "count a null build value as a match" in {
-    val left = DatasetSource.fromIterable(
+    val left = DatasetPlans.fromIterable(
       Seq(intPair(boxedInt(1), boxedInt(10)), intPair(boxedInt(1), absentInt)),
       1,
     )
-    val right = DatasetSource.ofIntPairs(Array(1), Array(7), 1)
+    val right = DatasetPlans.ofIntPairs(Array(1), Array(7), 1)
     val joined = left.join(right)
 
     joined.count() shouldBe 2L

@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -76,8 +77,8 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a join" should "match the hand plan" in {
-    val orders = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 2)
-    val lines = Dataset.ofColumns(
+    val orders = DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 2)
+    val lines = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("rid", Array(2, 3, 3)),
         WideInput.ints("amount", Array(10, 20, 30)),
@@ -96,21 +97,21 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a join chain" should "keep the written order" in {
-    val customer = Dataset.ofColumns(
+    val customer = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(1, 2)),
         WideInput.strings("segment", Array("BUILDING", "AUTO")),
       ),
       1,
     )
-    val orders = Dataset.ofColumns(
+    val orders = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10, 11, 12)),
         WideInput.ints("custkey", Array(1, 1, 2)),
       ),
       1,
     )
-    val lines = Dataset.ofColumns(
+    val lines = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10, 11, 11, 12)),
         WideInput.ints("qty", Array(1, 2, 3, 4)),
@@ -241,7 +242,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a negative epoch" should "floor to the previous minute" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.longs("EventTime", Array(-1L, 0L, 61L))),
       1,
     )
@@ -296,7 +297,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a date literal" should "compare an int64 epoch to midnight" in {
     val midnight = dayOf("2013-07-01").toLong * 86400L
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.longs("EventTime", Array(midnight - 1L, midnight, midnight + 1L))),
       1,
     )
@@ -315,7 +316,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a date literal" should "compare an int32 column to the day count" in {
     val start = dayOf("2013-07-01")
     val end = dayOf("2013-07-31")
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("EventDate", Array(start - 1, start, end, end + 1))),
       1,
     )
@@ -412,7 +413,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a group by ordinal" should "stay on the two-key kernel" in {
     val sql = "select 1, URL, count(*) as c from hits group by 1, URL"
     val tables = Map(
-      "hits" -> Dataset.ofColumns(
+      "hits" -> DatasetPlans.ofColumns(
         Vector(WideInput.strings("URL", Array("b", "a", "a"))),
         1,
       ),
@@ -441,7 +442,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "three group keys" should "count each triple" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.strings("a", Array("x", "x", "y")),
           WideInput.ints("b", Array(1, 1, 2)),
@@ -553,14 +554,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a left join" should "keep an unmatched row" in {
-    val customers = Dataset.ofColumns(
+    val customers = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(1, 2)),
         WideInput.longs("balance", Array(0L, 20L)),
       ),
       1,
     )
-    val orders = Dataset.ofColumns(
+    val orders = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(10)),
         WideInput.ints("custkey", Array(1)),
@@ -781,7 +782,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "not like" should "drop a null and a match" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "URL",
@@ -841,7 +842,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "the host replace" should "keep the host" in {
-    val hits = Dataset.ofColumns(
+    val hits = DatasetPlans.ofColumns(
       Vector(
         WideInput.strings(
           "Referer",
@@ -944,7 +945,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a float distinct" should "name the kind" in {
-    val table = Dataset.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
     refused(
       "select count(distinct w) from t",
       "distinct of Float64 is not supported",
@@ -953,7 +954,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a bool distinct" should "name the kind" in {
-    val table = Dataset.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
     refused(
       "select count(distinct b) from t",
       "distinct of Bool is not supported",
@@ -962,7 +963,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a decimal distinct" should "count each present value" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.decimals("d", 4, 0, Array(1L, 2L))),
       2,
     )
@@ -1107,14 +1108,14 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       },
       Array.tabulate(rows)(index => !Check.same(index % 5, 1)),
     )
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       ClickBenchSlice.scanInputs() :+ phrase,
       ClickBenchSlice.partitions,
     )
 
   private def lineitem(): Dataset[Row] =
     val rows = TpchSlice.lineitemRows
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(rows)(index => 50L + (index % 200).toLong)),
         WideInput.longs("discount", Array.tabulate(rows)(index => (index % 11).toLong)),

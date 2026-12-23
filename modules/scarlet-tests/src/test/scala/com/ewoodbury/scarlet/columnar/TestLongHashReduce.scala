@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 
@@ -274,7 +275,7 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       EngineConfig.set(
         saved.copy(columnarExecution = true, threadPoolSize = 1, defaultPartitions = 1),
       )
-      val reduced = DatasetSource
+      val reduced = DatasetPlans
         .ofLongPairs(Array(1L, 1L, 2L, 3L, 2L), Array(10L, 1L, 4L, 5L, 6L), 1)
         .filterKeys((key: Long) => key > 0L)
         .filterValues((value: Long) => value >= 0L)

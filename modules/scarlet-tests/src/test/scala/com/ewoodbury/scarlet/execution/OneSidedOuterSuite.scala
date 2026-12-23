@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -119,13 +120,13 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       val (present, noRows) =
         if broadcast then
           (
-            DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2),
-            DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
+            DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2),
+            DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
           )
         else
           (
-            DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
-            DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
+            DatasetPlans.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
+            DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
           )
       // The shuffle-hash case runs under the suite's default conf and the four-partition conf.
       (if broadcast then Seq(runningConf) else Seq(runningConf, shuffledConf)).foreach { chosen =>
@@ -135,7 +136,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     }
 
     it should "keep a null value columnar and match the row path" in {
-      val noRows = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
+      val noRows = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
       val cases =
         if broadcast then commonNull :+ droppedNull
         else commonNull :+ droppedNull :+ duplicateNullProbe
@@ -185,7 +186,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   it should "emit only the preserved side when a side is empty" in {
-    val noRows = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val left = source(Seq(spreadKeys(100, 7)))
     val right = source(Seq(spreadKeys(500, 9)))
     val budget = SortMergeRuns.retainedBytes(1)
@@ -234,7 +235,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   it should "keep a null value columnar and match the row path" in {
-    val noRows = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val sortShape = side.shape(Plan.JoinStrategy.SortMerge)
     val cases = commonNull ++ Seq(
       "null key on the preserved side" -> (
@@ -259,8 +260,8 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   }
 
   s"${side.label} join lowering" should "record no build side and give each strategy its own node" in {
-    val left = DatasetSource.fromIterable(Seq(1 -> 10), 2).plan
-    val right = DatasetSource.fromIterable(Seq(1 -> 20, 2 -> 30), 1).plan
+    val left = DatasetPlans.fromIterable(Seq(1 -> 10), 2).plan
+    val right = DatasetPlans.fromIterable(Seq(1 -> 20, 2 -> 30), 1).plan
     def lowered(strategy: Option[Plan.JoinStrategy]): Option[PhysicalOp] =
       PhysicalPlanner.lower(side.byInputs(left, right, strategy))
     lowered(Some(Plan.JoinStrategy.Broadcast)) match

@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -44,7 +45,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ()
 
   "sortByIntValueDesc" should "sort one int mapValues through IntTopN" in {
-    val shifted = DatasetSource
+    val shifted = DatasetPlans
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapValues((value: Int) => value + 1)
       .sortByIntValueDesc
@@ -55,7 +56,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     shifted.take(2) shouldBe row(shifted.take(2))
     collectAt(shifted, 1) shouldBe collectAt(shifted, 8192)
 
-    val under = DatasetSource
+    val under = DatasetPlans
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -95,7 +96,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntTopN.batchCallsForTest should be > 0
 
     val calls = new AtomicInteger
-    val nulls = DatasetSource
+    val nulls = DatasetPlans
       .fromIterable(
         Seq(
           intPair(boxedInt(1), boxedInt(5)),
@@ -125,7 +126,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     nullFound.exists(pair => !present(pair, 1)) shouldBe true
 
     // A null key is not unboxed by mapValues. It orders as zero and stays null on both paths.
-    val nullKey = DatasetSource
+    val nullKey = DatasetPlans
       .fromIterable(
         Seq(
           intPair(boxedInt(2), boxedInt(1)),
@@ -144,7 +145,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "sort one slot above an int pair project through IntTopN" in {
-    val valueSlot = DatasetSource
+    val valueSlot = DatasetPlans
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterKeys((key: Int) => key > 1)
@@ -156,7 +157,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     valueSlot.take(1) shouldBe row(valueSlot.take(1))
     collectAt(valueSlot, 1) shouldBe collectAt(valueSlot, 8192)
 
-    val byValue = DatasetSource
+    val byValue = DatasetPlans
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .filterValues((value: Int) => value > 20)
@@ -186,7 +187,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     IntPairProject.publishedForTest should be > 0
     IntTopN.batchCallsForTest should be > 0
 
-    val nulls = DatasetSource
+    val nulls = DatasetPlans
       .fromIterable(
         Seq(
           intPair(boxedInt(1), boxedInt(5)),

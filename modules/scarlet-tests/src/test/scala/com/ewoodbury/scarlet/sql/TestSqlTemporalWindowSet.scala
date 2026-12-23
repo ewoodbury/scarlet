@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -30,7 +30,7 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
   private val timeTie: Cell = Cell.Time(noon)
   private val timeOnly: Cell = Cell.Time(late)
 
-  private val marks: Dataset[Row] = Dataset.ofColumns(
+  private val marks: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4, 5)),
       WideInput.ints("q", Array(10, 1, 4, 7, 2)),
@@ -49,7 +49,7 @@ class TestSqlTemporalWindowSet extends AnyFlatSpec with SqlBatch with SqlQueryCh
     1,
   )
 
-  private val more: Dataset[Row] = Dataset.ofColumns(
+  private val more: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableDates("d", Array(5, 7, 0, 0), Array(true, true, false, false)),
       WideInput.nullableTimestamps(

@@ -7,7 +7,7 @@ import java.util.UUID
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -292,7 +292,7 @@ object Table:
     /** Builds the table over one partition. Requires at least one column. */
     def build(): Table =
       require(inputs.nonEmpty, "a table needs at least one column")
-      new Table(Dataset.ofColumns(inputs, 1), fields)
+      new Table(DatasetPlans.ofColumns(inputs, 1), fields)
 
     private def add(field: ColumnField, input: WideInput): Builder =
       new Builder(inputs :+ input, fields :+ field)

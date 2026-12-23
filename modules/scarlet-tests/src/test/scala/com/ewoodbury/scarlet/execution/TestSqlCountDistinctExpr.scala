@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -53,13 +54,13 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixture
   protected def tables: Map[String, Dataset[Row]] =
     Map(
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
-      "nullable_ids" -> Dataset.ofColumns(
+      "nullable_ids" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(1, 1, 2, 0), Array(true, true, true, false)),
         ),
         1,
       ),
-      "pairs" -> Dataset.ofColumns(
+      "pairs" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 1, 2, 2)),
           WideInput.ints("v", Array(10, 10, 20, 30, 30)),

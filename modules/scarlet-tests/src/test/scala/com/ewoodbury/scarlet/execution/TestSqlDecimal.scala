@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
@@ -105,7 +106,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "refuse a total that needs a 19th digit" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("price", 18, 0, Array(600000000000000000L, 600000000000000000L)),
         ),
@@ -148,7 +149,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "compare a negative unscaled value as the least" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("price", 4, 2, Array(-250L, 0L, 150L)),
         ),
@@ -166,14 +167,14 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep each outer row at the inner minimum, not the sum" in {
     val tables = Map(
-      "offer" -> Dataset.ofColumns(
+      "offer" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
         ),
         2,
       ),
-      "supply" -> Dataset.ofColumns(
+      "supply" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
@@ -224,7 +225,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
   "a decimal group key" should "count each present price once" in {
     val sql = "select price, count(*) as n from t group by price"
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.nullableDecimals(
             "price",
@@ -253,14 +254,14 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a decimal join key" should "keep matching prices on both paths" in {
     val tables = Map(
-      "offer" -> Dataset.ofColumns(
+      "offer" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 2, 3)),
           WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
         ),
         2,
       ),
-      "supply" -> Dataset.ofColumns(
+      "supply" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("cost", 4, 2, Array(50L, 150L)),
           WideInput.ints("qty", Array(8, 9)),
@@ -330,7 +331,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep a null dividend and refuse a present zero" in {
     val mixed = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.nullableDecimals("price", 15, 2, Array(100L, 0L), Array(true, false)),
           WideInput.decimals("cut", 12, 2, Array(400L, 400L)),
@@ -346,7 +347,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Null),
     )
     val zero = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("price", 15, 2, Array(100L)),
           WideInput.decimals("cut", 12, 2, Array(0L)),
@@ -388,7 +389,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def one(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1))),
         2,
       ),
@@ -416,7 +417,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def priced(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("price", 15, 2, Array(100L)),
           WideInput.decimals("cut", 12, 2, Array(6L)),
@@ -433,7 +434,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def emptyPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.decimals("price", 15, 2, Array.emptyLongArray)),
         2,
       ),
@@ -441,7 +442,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def absentPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.nullableDecimals("price", 15, 2, Array(0L), Array(false)),
         ),
@@ -451,7 +452,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def groupedPrices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 2)),
           WideInput.nullableDecimals(
@@ -468,7 +469,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def prices(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.decimals("price", 15, 2, Array(6L, 1L)),

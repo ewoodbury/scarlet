@@ -16,6 +16,7 @@ import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -355,7 +356,7 @@ private object SqlConvert:
   private def groupedExtremum(frame: Frame, ordinal: Int, least: Boolean): Long =
     val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
     val stem = if least then "min" else "max"
-    val grouped = frame.rows.groupColumns(Vector.empty, Vector(measure))
+    val grouped = frame.rows.groupColumns(Vector.empty[Int], Vector(measure))
     val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
     if at < 0 then throw ScarletFailure.user(s"a group did not emit $stem")

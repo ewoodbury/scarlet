@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 
 /**
  * Owned column builders stay inside `com.ewoodbury.scarlet`. The assertions moved here from
@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.api.Dataset
 class TestOwnedColumnBuilders extends AnyFunSuite with Matchers:
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ownedInts("id", Array(1, 2, 3, 4)),
         WideInput.ownedNullableLongs(
@@ -71,13 +71,13 @@ class TestOwnedColumnBuilders extends AnyFunSuite with Matchers:
     val ids = Array(1, 2, 3)
     val copied = WideInput.ints("id", ids)
     ids(0) = 99
-    val rows = Dataset.ofColumns(Vector(copied), 1).collect().map(_.cells).toVector
+    val rows = DatasetPlans.ofColumns(Vector(copied), 1).collect().map(_.cells).toVector
     rows shouldBe Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
     )
-    val dense = Dataset
+    val dense = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ownedLongs("l", Array(1L, 2L)),

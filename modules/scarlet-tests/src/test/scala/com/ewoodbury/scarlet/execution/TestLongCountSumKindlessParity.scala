@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -49,10 +50,10 @@ class TestLongCountSumKindlessParity
     Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
 
   private def longs: Dataset[(Long, Long)] =
-    DatasetSource.ofLongPairs(keys, values, 4)
+    DatasetPlans.ofLongPairs(keys, values, 4)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.longs("k", keys), WideInput.longs("v", values)),
       4,
     )
@@ -96,7 +97,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep the extreme longs and the empty input" in {
-    val extremes = DatasetSource.ofLongPairs(
+    val extremes = DatasetPlans.ofLongPairs(
       Array(Long.MinValue, 1L, Long.MaxValue, -1L),
       Array(4L, 1L, -5L, Long.MaxValue),
       2,
@@ -108,7 +109,7 @@ class TestLongCountSumKindlessParity
         Long.MaxValue -> (1, -5L),
         -1L -> (1, Long.MaxValue),
       )
-    val wide = DatasetSource.ofLongPairs(Array(1L, 1L), Array(1L << 40, 1L << 41), 2)
+    val wide = DatasetPlans.ofLongPairs(Array(1L, 1L), Array(1L << 40, 1L << 41), 2)
     // The sum stays a `Long` past the `Int` range; the count narrows with the two's-complement
     // wrap the contract documents.
     groupsOf(wide.countSumByLongKey.collect()) shouldBe Map(1L -> (2, (1L << 40) + (1L << 41)))
@@ -132,7 +133,7 @@ class TestLongCountSumKindlessParity
     val patternValue = Array(4L, -3L, 5L)
     val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
     val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
-    val dense = DatasetSource.ofLongPairs(denseKeys, denseValues, 4)
+    val dense = DatasetPlans.ofLongPairs(denseKeys, denseValues, 4)
     PhysicalPlanner.lower(dense.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -164,7 +165,7 @@ class TestLongCountSumKindlessParity
       Partition(LongPairArrays.fromOwned(Array.empty[Long], Array.empty[Long])),
       Partition(LongPairArrays.fromOwned(Array.fill(reps)(2L), Array.fill(reps)(7L))),
     )
-    val data = Dataset(Plan.Source(parts, Plan.SourceDescriptor.LongPairs))
+    val data = DatasetPlans(Plan.Source(parts, Plan.SourceDescriptor.LongPairs))
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -173,7 +174,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
-    val data = DatasetSource
+    val data = DatasetPlans
       .ofLongPairs(keys, values, 4)
       .filter((pair: (Long, Long)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
@@ -192,7 +193,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "match the row fold on the filtered long two-group fixture" in {
-    val data = DatasetSource
+    val data = DatasetPlans
       .ofLongPairs(
         Array(0L, 1L, 2L, 3L, 4L, 5L, 1L, 3L, 6L, 9L),
         Array(4L, -2L, 5L, 1L, 0L, 8L, 3L, 7L, -4L, 2L),
@@ -225,12 +226,12 @@ class TestLongCountSumKindlessParity
         Partition(Seq(cell(5L, 3L), cell(2L, null), cell(null, 8L), cell(7L, 4L))),
       ),
     )
-    Dataset(source.asInstanceOf[Plan[(Long, Long)]])
+    DatasetPlans(source.asInstanceOf[Plan[(Long, Long)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def emptyPairs(): Dataset[(Long, Long)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    Dataset(source.asInstanceOf[Plan[(Long, Long)]])
+    DatasetPlans(source.asInstanceOf[Plan[(Long, Long)]])
 
   private def groupsOf(triples: Iterable[(Long, Int, Long)]): Map[Long, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap

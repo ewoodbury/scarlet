@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
@@ -133,7 +134,7 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
   private def same(plan: Plan[?]): Unit =
     // These plans do not share one result type. Collect only needs the plan tree.
     val columnarRows = seen(columnar(plan))
-    val rowRows = seen(row(Dataset(plan.asInstanceOf[Plan[Any]]).collect().toList))
+    val rowRows = seen(row(DatasetPlans(plan.asInstanceOf[Plan[Any]]).collect().toList))
     columnarRows shouldBe rowRows
 
   private final case class Shapes(

@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, HashJoin}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -221,7 +222,7 @@ class TestMixedTake
     outcome
 
   private def right: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
+    DatasetPlans.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
 
   private def pass(values: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     values.mapPartitions((rows: Iterator[(Int, Int)]) => rows)

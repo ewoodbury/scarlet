@@ -1,13 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /** Shared small tables for [[TestPlanParity]]. */
 private[execution] object PlanParityFixtures:
 
   def sales: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
         WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
@@ -16,13 +17,13 @@ private[execution] object PlanParityFixtures:
     )
 
   def salesPairs: Dataset[(Int, Int)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 5, 3 -> 7, 4 -> 8),
       PlanParityChecksums.SourcePartitions,
     )
 
   def priced: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.ints("price", Array(10, 4, 7, 8)),
@@ -32,13 +33,13 @@ private[execution] object PlanParityFixtures:
     )
 
   def pricedPairs: Dataset[(Int, Int)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(10 -> 2, 4 -> 5, 7 -> 1, 8 -> 3),
       PlanParityChecksums.SourcePartitions,
     )
 
   def left: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2)),
         WideInput.ints("q", Array(10, 1, 4, 8)),
@@ -47,7 +48,7 @@ private[execution] object PlanParityFixtures:
     )
 
   def right: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 2)),
         WideInput.ints("p", Array(100, 5, 0)),
@@ -56,13 +57,13 @@ private[execution] object PlanParityFixtures:
     )
 
   def leftPairs: Dataset[(Int, Int)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 8),
       PlanParityChecksums.SourcePartitions,
     )
 
   def rightPairs: Dataset[(Int, Int)] =
-    DatasetSource.fromIterable(Seq(1 -> 100, 2 -> 5, 2 -> 0), PlanParityChecksums.SourcePartitions)
+    DatasetPlans.fromIterable(Seq(1 -> 100, 2 -> 5, 2 -> 0), PlanParityChecksums.SourcePartitions)
 
   def wideFilter: Dataset[Row] =
     sales.filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(5)))

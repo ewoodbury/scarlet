@@ -8,6 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -81,7 +82,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       ParquetPages.reset()
       val mins = Dataset
         .fromSource(source)
-        .groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
+        .groupColumns(Vector.empty[Int], Vector(Measure.Min(0), Measure.Max(0)))
       mins.count() shouldBe 1L
       ParquetPages.count shouldBe 0
       val summed = Vector(Measure.Sum(0))
@@ -409,7 +410,9 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       writeEmpty(path)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
       ParquetPages.reset()
-      cellsOf(Sql.run("select min(id), max(id), count(*) from t", Map("t" -> Dataset.fromSource(source)))) shouldBe
+      cellsOf(
+        Sql.run("select min(id), max(id), count(*) from t", Map("t" -> Dataset.fromSource(source))),
+      ) shouldBe
         Vector(Vector(Cell.Null, Cell.Null, Cell.Int64(0L)))
       ParquetPages.count shouldBe 0
     }

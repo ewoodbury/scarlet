@@ -9,7 +9,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -25,7 +25,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     super.beforeEach()
     ExecutionModuleSupport.initialize()
 
-  private val sample = Dataset.ofColumns(
+  private val sample = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableInts("id", Array(1, 2, 3), Array(true, false, true)),
       WideInput.nullableStrings("name", Array("ada", "bob", "ca\"ry"), Array(true, true, false)),
@@ -58,14 +58,14 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "refuse a non-finite float and write finite ones round-trip" in {
-    val wide = Dataset.ofColumns(
+    val wide = DatasetPlans.ofColumns(
       Vector(
         WideInput.doubles("d", Array(1.5, -2.25, 1.0e10)),
         WideInput.nullableFloats("f", Array(0.5f, Float.NaN, 1.0f), Array(true, true, true)),
       ),
       1,
     )
-    val good = Dataset.ofColumns(
+    val good = DatasetPlans.ofColumns(
       Vector(WideInput.doubles("d", Array(1.5, -2.25, 1.0e10))),
       1,
     )
@@ -78,7 +78,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "write nothing for an empty collection" in {
-    val empty = Dataset.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 1)
+    val empty = DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 1)
     output(out => CsvWriter.write(empty, out, ',', includeHeader = true)) shouldBe ""
   }
 
@@ -97,7 +97,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ColumnField("day", ColumnKind.Date),
       ColumnField("clock", ColumnKind.Time),
     )
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("n", Array(-5, 6)),
         WideInput.decimals("d", 6, 2, Array(-125L, 250L)),
@@ -135,7 +135,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "escape control characters as unicode escapes" in {
-    val control = Dataset.ofColumns(
+    val control = DatasetPlans.ofColumns(
       Vector(WideInput.strings("s", Array("a\u0001b\bc\td\u001Fe"))),
       1,
     )
@@ -144,7 +144,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "refuse a non-finite float" in {
-    val wide = Dataset.ofColumns(
+    val wide = DatasetPlans.ofColumns(
       Vector(WideInput.doubles("d", Array(java.lang.Double.POSITIVE_INFINITY))),
       1,
     )
@@ -253,7 +253,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "refuse a temporal value whose year has no text form" in {
     val tenThousandDay = LocalDate.of(10000, 1, 1).toEpochDay.toInt
-    val dates = Dataset.ofColumns(Vector(WideInput.dates("day", Array(tenThousandDay))), 1)
+    val dates = DatasetPlans.ofColumns(Vector(WideInput.dates("day", Array(tenThousandDay))), 1)
     val csv = the[IllegalArgumentException] thrownBy
       CsvWriter.write(dates, new ByteArrayOutputStream, ',', false)
     csv.getMessage should include("row 1, column 1")
@@ -266,7 +266,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val tenThousandMicros =
       LocalDateTime.of(10000, 1, 1, 0, 0).toInstant(ZoneOffset.UTC).getEpochSecond * 1_000_000L
     val stamps =
-      Dataset.ofColumns(Vector(WideInput.timestamps("moment", Array(tenThousandMicros))), 1)
+      DatasetPlans.ofColumns(Vector(WideInput.timestamps("moment", Array(tenThousandMicros))), 1)
     val stampCsv = the[IllegalArgumentException] thrownBy
       CsvWriter.write(stamps, new ByteArrayOutputStream, ',', false)
     stampCsv.getMessage should include("has no CSV form")
@@ -297,7 +297,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnField("dec", ColumnKind.Decimal(18, 2)),
   )
 
-  private val matrix = Dataset.ofColumns(
+  private val matrix = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableInts("i32", Array(-1, 0, Int.MaxValue), Array(true, true, true)),
       WideInput
@@ -358,7 +358,7 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnField("moment", ColumnKind.Timestamp),
   )
 
-  private val temporal = Dataset.ofColumns(
+  private val temporal = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
       WideInput.nullableTimestamps(

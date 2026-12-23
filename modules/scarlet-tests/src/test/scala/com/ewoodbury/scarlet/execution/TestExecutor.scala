@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
@@ -83,7 +84,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a two-key sort" should "order ties by the second key" in {
     withShuffleWidth(4) {
-      val tied = Dataset.ofColumns(
+      val tied = DatasetPlans.ofColumns(
         Vector(WideInput.ints("k", Array(2, 1, 2, 1)), WideInput.ints("p", Array(21, 11, 20, 10))),
         2,
       )
@@ -235,14 +236,14 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a decimal-key hash join" should "match equal decimal keys" in {
     withShuffleWidth(4) {
-      val left = Dataset.ofColumns(
+      val left = DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("k", 4, 2, Array(100L, 200L, 200L, 300L)),
           WideInput.ints("p", Array(10, 20, 21, 30)),
         ),
         2,
       )
-      val right = Dataset.ofColumns(
+      val right = DatasetPlans.ofColumns(
         Vector(
           WideInput.decimals("k", 4, 2, Array(200L, 300L, 400L)),
           WideInput.ints("b", Array(200, 300, 400)),
@@ -293,7 +294,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val valued = Array.tabulate(rows)(row => row % 13 != 0)
     val gate = Array.tabulate(rows)(row => (row * 17) % 100)
     val kept = (0 until rows).filter(row => gate(row) < 60).toArray
-    val fused = Dataset
+    val fused = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableLongs("k", keys, keyed),
@@ -304,7 +305,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(60)))
       .groupColumns(0, 1)
-    val staged = Dataset
+    val staged = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableLongs("k", kept.map(keys), kept.map(keyed)),
@@ -344,7 +345,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "an empty keyed group" should "emit one empty partition per shuffle bucket" in {
     withShuffleWidth(4) {
-      val empty = Dataset.ofColumns(
+      val empty = DatasetPlans.ofColumns(
         Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
         1,
       )
@@ -356,7 +357,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a global group" should "stay one partition and count every row" in {
     withShuffleWidth(4) {
-      val staged = stage(keyed.groupColumns(Vector.empty, Vector(Measure.Sum(1))))
+      val staged = stage(keyed.groupColumns(Vector.empty[Int], Vector(Measure.Sum(1))))
       staged.size shouldBe 1
       rows(staged) shouldBe Vector(Vector(l(6), l(126)))
     }
@@ -364,7 +365,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a decimal-key group" should "group equal decimal keys" in {
     withShuffleWidth(4) {
-      val planned = Dataset
+      val planned = DatasetPlans
         .ofColumns(
           Vector(
             WideInput.decimals("k", 4, 2, Array(100L, 100L, 250L, 1000L)),
@@ -404,15 +405,15 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     try
       EngineConfig.set(saved.copy(columnarExecution = true))
       collected(source.filterColumn(0, greater)) shouldBe Vector(i(2), i(1), i(4)).map(Vector(_))
-      val empty = Dataset.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
+      val empty = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
       collected(empty.filterColumn(0, greater)) shouldBe Vector.empty[Vector[Cell]]
-      val withNull = Dataset.ofColumns(
+      val withNull = DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("n", Array(0, 2, 0, 3), Array(false, true, true, true))),
         1,
       )
       collected(withNull.filterColumn(0, greater)) shouldBe Vector(i(2), i(3)).map(Vector(_))
       val money =
-        Dataset.ofColumns(Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))), 1)
+        DatasetPlans.ofColumns(Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))), 1)
       collected(money.projectColumns(Vector(0 -> "v"))) shouldBe
         Vector(dec(100L), dec(-250L)).map(Vector(_))
       collected(source.sortColumn(0, descending = true)) shouldBe
@@ -488,7 +489,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     finally EngineConfig.set(saved)
 
   private def keyed: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput
           .nullableInts("k", Array(1, 1, 0, 2, 2, 3), Array(true, true, false, true, true, true)),
@@ -498,7 +499,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def probes: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 2, 3)),
         WideInput.ints("p", Array(10, 20, 21, 30)),
@@ -507,7 +508,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def builds: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 3, 4)),
         WideInput.ints("b", Array(200, 300, 400)),
@@ -516,7 +517,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def emptyProbes: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array.empty[Int]),
         WideInput.ints("p", Array.empty[Int]),
@@ -525,7 +526,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def emptyBuilds: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array.empty[Int]),
         WideInput.ints("b", Array.empty[Int]),
@@ -534,7 +535,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def nullable: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(2, 0, 0, -1, 4), Array(true, true, false, true, true)),
         WideInput.ints("id", Array(0, 1, 2, 3, 4)),
@@ -543,10 +544,10 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def phrases: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.strings("s", Array("b", "a", "c", "a", "d"))),
       2,
     )
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)

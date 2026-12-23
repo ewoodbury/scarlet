@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
@@ -95,7 +96,7 @@ class TestSelectionJoin
     val valueCalls = new AtomicInteger
     // Eight source partitions keep every build batch within the batch size, so the dense slice
     // publishes nothing and the batch-count gap is the probe compact.
-    val build = DatasetSource.ofIntPairs(buildKeys, buildValues, 8)
+    val build = DatasetPlans.ofIntPairs(buildKeys, buildValues, 8)
     val probe = probePairs
     val filtered = probe
       .filterKeys { (key: Int) =>
@@ -169,7 +170,7 @@ class TestSelectionJoin
     val narrowCalls = new AtomicInteger
     // The first row witnesses `(Int, Int)`. The null value shares that batch and fails the key
     // filter, so the selection never reads it.
-    val build = DatasetSource
+    val build = DatasetPlans
       .fromIterable(Seq((1, 10), erased(Some(0), None), (4, 40)), 2)
       .filterKeys { (key: Int) =>
         val _ = keyCalls.incrementAndGet()
@@ -179,7 +180,7 @@ class TestSelectionJoin
         val _ = narrowCalls.incrementAndGet()
         key < 100
       }
-    val joined = build.join(DatasetSource.ofIntPairs(Array(1, 4), Array(100, 8), 2))
+    val joined = build.join(DatasetPlans.ofIntPairs(Array(1, 4), Array(100, 8), 2))
     val expected = Seq((1, (10, 100)), (4, (40, 8)))
 
     shape(joined) shouldBe "BroadcastJoin(FilterKey(FilterKey(Scan)), Scan)"
@@ -194,7 +195,7 @@ class TestSelectionJoin
   it should "keep a null value on a selected row" in {
     val keyCalls = new AtomicInteger
     val narrowCalls = new AtomicInteger
-    val build = DatasetSource
+    val build = DatasetPlans
       .fromIterable(Seq((1, 10), erased(Some(2), None)), 2)
       .filterKeys { (key: Int) =>
         val _ = keyCalls.incrementAndGet()
@@ -204,7 +205,7 @@ class TestSelectionJoin
         val _ = narrowCalls.incrementAndGet()
         key < 100
       }
-    val joined = build.join(DatasetSource.ofIntPairs(Array(1, 2), Array(100, 200), 2))
+    val joined = build.join(DatasetPlans.ofIntPairs(Array(1, 2), Array(100, 200), 2))
 
     shape(joined) shouldBe "BroadcastJoin(FilterKey(FilterKey(Scan)), Scan)"
     val found = shown(joined.collect())
@@ -219,7 +220,7 @@ class TestSelectionJoin
   it should "keep a null value on the dense side of a mixed join" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val build = DatasetSource
+    val build = DatasetPlans
       .ofIntPairs(Array(1, 4), Array(10, 40), 2)
       .filterKeys { (key: Int) =>
         val _ = keyCalls.incrementAndGet()
@@ -229,7 +230,7 @@ class TestSelectionJoin
         val _ = valueCalls.incrementAndGet()
         value > 0
       }
-    val probe = DatasetSource.fromIterable(Seq((1, 100), erased(Some(4), None)), 2)
+    val probe = DatasetPlans.fromIterable(Seq((1, 100), erased(Some(4), None)), 2)
     val joined = build.join(probe)
 
     shape(joined) shouldBe broadcastBuildShape
@@ -243,11 +244,11 @@ class TestSelectionJoin
   }
 
   it should "drop a null key on a selected row" in {
-    val build = DatasetSource
+    val build = DatasetPlans
       .fromIterable(Seq((1, 10), erased(None, Some(99)), (4, 40)), 2)
       .filterValues((_: Int) => true)
       .filterValues((value: Int) => value > 0)
-    val probe = DatasetSource.fromIterable(Seq((1, 100), erased(None, Some(7)), (4, 8)), 2)
+    val probe = DatasetPlans.fromIterable(Seq((1, 100), erased(None, Some(7)), (4, 8)), 2)
     val joined = build.join(probe)
     val expected = Seq((1, (10, 100)), (4, (40, 8)))
 
@@ -288,11 +289,11 @@ class TestSelectionJoin
   }
 
   it should "join an empty source" in {
-    val joined = DatasetSource
+    val joined = DatasetPlans
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
-      .join(DatasetSource.ofIntPairs(Array(1), Array(2), 2))
+      .join(DatasetPlans.ofIntPairs(Array(1), Array(2), 2))
 
     shape(joined) shouldBe broadcastBuildShape
     joined.collect() shouldBe empty
@@ -301,8 +302,8 @@ class TestSelectionJoin
   }
 
   it should "keep every row when both filters pass" in {
-    val build = DatasetSource.ofIntPairs(Array(1, 2, -1), Array(10, 20, 30), 2)
-    val probe = DatasetSource.ofIntPairs(Array(1, -1, 3), Array(100, 300, 9), 2)
+    val build = DatasetPlans.ofIntPairs(Array(1, 2, -1), Array(10, 20, 30), 2)
+    val probe = DatasetPlans.ofIntPairs(Array(1, -1, 3), Array(100, 300, 9), 2)
     val joined = build
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
@@ -318,11 +319,11 @@ class TestSelectionJoin
 
   it should "join one hot key across morsels" in {
     val rows = 20
-    val build = DatasetSource
+    val build = DatasetPlans
       .ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
       .filterKeys((key: Int) => key == 7)
       .filterValues((value: Int) => value > 0)
-    val joined = build.join(DatasetSource.ofIntPairs(Array(7), Array(100), 2))
+    val joined = build.join(DatasetPlans.ofIntPairs(Array(7), Array(100), 2))
     val expected = (1 to rows).map(value => (7, (value, 100)))
 
     shape(joined) shouldBe broadcastBuildShape
@@ -333,11 +334,11 @@ class TestSelectionJoin
   }
 
   it should "emit the cartesian product of duplicate keys" in {
-    val build = DatasetSource
+    val build = DatasetPlans
       .ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 0)
-    val probe = DatasetSource
+    val probe = DatasetPlans
       .ofIntPairs(Array(1, 1, 3), Array(100, 101, 7), 2)
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 0)
@@ -424,10 +425,10 @@ class TestSelectionJoin
   }
 
   private def buildPairs: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(buildKeys, buildValues, 4)
+    DatasetPlans.ofIntPairs(buildKeys, buildValues, 4)
 
   private def probePairs: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(probeKeys, probeValues, 4)
+    DatasetPlans.ofIntPairs(probeKeys, probeValues, 4)
 
   private def keepBuild(source: Dataset[(Int, Int)]): Dataset[(Int, Int)] =
     source.filterKeys((key: Int) => key > 0).filterValues((value: Int) => value > 20)

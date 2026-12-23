@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
 /** Empty typed sources keep a descriptor; a disagreeing descriptor is refused. */
@@ -12,16 +13,16 @@ class TestColumnarEmptySources
     with ColumnarContractFixture:
 
   "the columnar contract" should "use source descriptors for empty primitive sources without changing empty results" in {
-    val emptyInts = DatasetSource.ofInts(Array.empty[Int], 2)
-    val emptyDoubles = DatasetSource.ofDoubles(Array.empty[Double], 2)
+    val emptyInts = DatasetPlans.ofInts(Array.empty[Int], 2)
+    val emptyDoubles = DatasetPlans.ofDoubles(Array.empty[Double], 2)
     val emptyStrings = Plan.Source(
       Seq(Partition(Seq.empty[String]), Partition(Seq.empty[String])),
       Plan.SourceDescriptor.Strings,
     )
-    val emptyStringCollection = Dataset(emptyStrings)
+    val emptyStringCollection = DatasetPlans(emptyStrings)
 
-    val emptyLongs = DatasetSource.ofLongs(Array.empty[Long], 2)
-    val emptyBools = DatasetSource.ofBools(Array.empty[Boolean], 2)
+    val emptyLongs = DatasetPlans.ofLongs(Array.empty[Long], 2)
+    val emptyBools = DatasetPlans.ofBools(Array.empty[Boolean], 2)
     PhysicalPlanner.partitioning(emptyInts.plan).map(_.layout) shouldBe Some(columnarLayout)
     emptyInts.sum shouldBe 0L
     emptyInts.count() shouldBe 0L
@@ -58,5 +59,5 @@ class TestColumnarEmptySources
 
     PhysicalPlanner.partitioning(wrongDescriptor) shouldBe Option.empty[PartitioningInfo]
     PhysicalPlanner.lower(wrongDescriptor) shouldBe Option.empty[PhysicalOp]
-    Dataset(wrongDescriptor).sum shouldBe 3L
+    DatasetPlans(wrongDescriptor).sum shouldBe 3L
   }

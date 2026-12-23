@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 
@@ -18,8 +19,8 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   behavior of "broadcast right outer join"
 
   it should "follow the right input's partition count" in {
-    val left = DatasetSource.ofIntPairs(Array(1), Array(10), 2).plan
-    val right = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
+    val left = DatasetPlans.ofIntPairs(Array(1), Array(10), 2).plan
+    val right = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
@@ -159,7 +160,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   override protected def bitJoin(strategy: Plan.JoinStrategy): BitJoin =
     val width = if strategy == Plan.JoinStrategy.Broadcast then 1 else 4
     def input(rows: Seq[Row]): Plan[(Int, Int)] =
-      if rows.isEmpty then DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
+      if rows.isEmpty then DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
       else source(Seq(rows.map((key, value) => pair(key, value))))
     (probe, build) =>
       val plan = OuterSide.Right.join(input(probe), input(build), Some(strategy))

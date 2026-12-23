@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -72,7 +73,7 @@ class TestUngroupedExtremum
   }
 
   it should "read a filtered column" in {
-    val table = Dataset
+    val table = DatasetPlans
       .ofColumns(Vector(WideInput.ints("n", Array(1, 2, 3, 4))), 2)
       .filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(2)))
     WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(3)
@@ -93,7 +94,7 @@ class TestUngroupedExtremum
   }
 
   "the wrong kind" should "stay off the int kernel" in {
-    val table = Dataset.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
     WideExtremum.minInt(table.plan, 0, QueryContext.compatibility).shouldBeEmpty
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     an[IllegalArgumentException] should be thrownBy table.minIntColumn(0)
@@ -102,10 +103,10 @@ class TestUngroupedExtremum
   }
 
   private def ints(values: Array[Int], present: Array[Boolean]): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.nullableInts("n", values, present)), 4)
+    DatasetPlans.ofColumns(Vector(WideInput.nullableInts("n", values, present)), 4)
 
   private def longs(values: Array[Long], present: Array[Boolean]): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.nullableLongs("n", values, present)), 4)
+    DatasetPlans.ofColumns(Vector(WideInput.nullableLongs("n", values, present)), 4)
 
   private def agreeInt(table: Dataset[Row], least: Int, greatest: Int): Unit =
     val (minColumnar, minRows) = both(table.minIntColumn(0))

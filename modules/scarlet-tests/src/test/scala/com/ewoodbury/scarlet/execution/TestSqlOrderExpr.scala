@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
@@ -102,7 +102,7 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3)), WideInput.ints("v", Array(30, 10, 20))),
         1,
       ),

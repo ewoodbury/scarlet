@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
  */
 class TestSqlNotExistsNullOuterKey extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
-  private val l: Dataset[Row] = Dataset.ofColumns(
+  private val l: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("lid", Array(3, 4, 5)),
       WideInput.nullableInts("k", Array(2, 3, 0), Array(true, true, false)),
@@ -23,7 +23,7 @@ class TestSqlNotExistsNullOuterKey extends AnyFlatSpec with SqlBatch with SqlQue
     2,
   )
 
-  private val r: Dataset[Row] = Dataset.ofColumns(
+  private val r: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableInts("k", Array(1, 1, 4, 0), Array(true, true, true, false)),
       WideInput.ints("v", Array(10, 20, 30, 40)),
@@ -31,7 +31,7 @@ class TestSqlNotExistsNullOuterKey extends AnyFlatSpec with SqlBatch with SqlQue
     2,
   )
 
-  private val rClean: Dataset[Row] = Dataset.ofColumns(
+  private val rClean: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 1, 4)),
       WideInput.ints("v", Array(10, 20, 30)),
@@ -39,7 +39,7 @@ class TestSqlNotExistsNullOuterKey extends AnyFlatSpec with SqlBatch with SqlQue
     2,
   )
 
-  private val rEmpty: Dataset[Row] = Dataset.ofColumns(
+  private val rEmpty: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array.empty[Int]),
       WideInput.ints("v", Array.empty[Int]),

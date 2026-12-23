@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.exceptions.TestFailedException
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.WideGroup
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,7 +26,7 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
   override protected def counters: Map[String, () => Long] =
     Map("WideGroup.emitCallsForTest" -> (() => WideGroup.emitCallsForTest.toLong))
 
-  private def pairs = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
+  private def pairs = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
 
   private val counted = TypedCase(
     "count",

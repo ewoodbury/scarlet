@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -25,7 +26,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     Seq(Partition(Seq(1 -> 100)), Partition(Seq(2 -> 200))),
   )
   private val longPairs: Plan[(Long, Long)] =
-    DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).plan
+    DatasetPlans.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).plan
   private val stringPairs: Plan[(String, Int)] = Plan.Source(
     Seq(Partition(Seq("red" -> 1))),
   )
@@ -115,7 +116,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
       (left: Int, right: Int) => left + right,
     )
     lowered(filtered).shape shouldBe "HashAggregate(Exchange(FilterValue(Scan)))"
-    val probe = Dataset(joined).sumJoinLeft.plan
+    val probe = DatasetPlans(joined).sumJoinLeft.plan
     val root = lowered(probe)
     root.shape shouldBe "WideCompute(WideHashJoin(WideGroupList(Scan),WideGroupList(WideProject(Scan))))"
   }

@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -48,7 +49,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a pair not in" should "keep extra columns and repeated misses" in {
-    val wide = Dataset.ofColumns(
+    val wide = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("a", Array(1, 2, 2)),
         WideInput.ints("b", Array(10, 20, 20)),
@@ -90,7 +91,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   private def outer: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("a", Array(1, 0, 2, 3), Array(true, false, true, true)),
         WideInput.nullableInts("b", Array(10, 0, 20, 30), Array(true, false, true, true)),
@@ -99,7 +100,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
     )
 
   private def inner: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("x", Array(1, 3, 1)),
         WideInput.ints("y", Array(10, 30, 10)),
@@ -108,7 +109,7 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
     )
 
   private def innerNull: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("x", Array(1, 3, 4)),
         WideInput.nullableInts("y", Array(10, 0, 40), Array(true, false, true)),

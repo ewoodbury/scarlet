@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -79,7 +80,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def asciiCodes: Map[String, Dataset[Row]] =
     Map(
-      "codes" -> Dataset.ofColumns(
+      "codes" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -99,7 +100,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def asciiLongs: Map[String, Dataset[Row]] =
     Map(
-      "longs" -> Dataset.ofColumns(
+      "longs" -> DatasetPlans.ofColumns(
         Vector(WideInput.longs("b", Array(65L))),
         1,
       ),
@@ -147,7 +148,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def leftEnds: Map[String, Dataset[Row]] =
     Map(
-      "ends" -> Dataset.ofColumns(
+      "ends" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -167,7 +168,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def leftLongEnds: Map[String, Dataset[Row]] =
     Map(
-      "long_ends" -> Dataset.ofColumns(
+      "long_ends" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.strings("w", Array("hello", "hello")),
@@ -250,7 +251,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def padPads: Map[String, Dataset[Row]] =
     Map(
-      "pads" -> Dataset.ofColumns(
+      "pads" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)),
           WideInput.nullableStrings(
@@ -288,7 +289,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def padLongPads: Map[String, Dataset[Row]] =
     Map(
-      "long_pads" -> Dataset.ofColumns(
+      "long_pads" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.strings("w", Array("hi")),
           WideInput.longs("c", Array(5L)),
@@ -357,7 +358,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def repeatRepeats: Map[String, Dataset[Row]] =
     Map(
-      "repeats" -> Dataset.ofColumns(
+      "repeats" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -377,7 +378,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def repeatLongRepeats: Map[String, Dataset[Row]] =
     Map(
-      "long_repeats" -> Dataset.ofColumns(
+      "long_repeats" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.strings("w", Array("ab", "ab")),
@@ -479,7 +480,7 @@ class TestSqlSliceTables extends SqlStringFixture:
 
   private def splitParts: Map[String, Dataset[Row]] =
     Map(
-      "parts" -> Dataset.ofColumns(
+      "parts" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints(
             "k",
@@ -713,7 +714,7 @@ class TestSqlSliceTables extends SqlStringFixture:
     refused(sql, node, Map("customer" -> substringPhones()))
 
   private def substringPhones(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5)),
         WideInput.nullableStrings(
@@ -726,7 +727,7 @@ class TestSqlSliceTables extends SqlStringFixture:
     )
 
   private def substringUnits(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2)),
         WideInput.strings("phone", Array("e\u0301", "é")),
@@ -735,4 +736,4 @@ class TestSqlSliceTables extends SqlStringFixture:
     )
 
   private def substringOnePhone(phone: String): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.strings("phone", Array(phone))), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.strings("phone", Array(phone))), 1)

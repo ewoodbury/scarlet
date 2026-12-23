@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -147,7 +147,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def mixed: Map[String, Dataset[Row]] =
     Map(
-      "mixed" -> Dataset.ofColumns(
+      "mixed" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.longs("n", Array(-1L, 9000000000L)),
@@ -160,7 +160,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def prices: Map[String, Dataset[Row]] =
     Map(
-      "prices" -> Dataset.ofColumns(
+      "prices" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.decimals("price", 12, 2, Array(150L, 250L, 200L)),

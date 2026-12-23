@@ -12,7 +12,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{DatasetPlans, TestDatasetSupport}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, PartitionId, Plan, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -93,11 +94,11 @@ class TestQueryContext
         defaultPartitions = 2,
       ),
     )
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.longs("v", Array(10L, 20L))),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(2, 3)), WideInput.longs("p", Array(7L, 8L))),
       1,
     )
@@ -124,7 +125,7 @@ class TestQueryContext
 
   "PhysicalPlanner.lower" should "honor an explicit context's columnarExecution flag" in {
     EngineConfig.set(original.copy(columnarExecution = true))
-    val plan = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).plan
+    val plan = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).plan
     PhysicalPlanner.lower(plan).isDefined shouldBe true
     val query = QueryContext.of(original.copy(columnarExecution = false), ScarletRuntime.get)
     PhysicalPlanner.lower(plan, query) shouldBe Option.empty[PhysicalOp]
@@ -135,7 +136,7 @@ class TestQueryContext
 
   "StageBuilder" should "use defaultPartitions from the explicit context" in {
     EngineConfig.set(original.copy(columnarExecution = false, defaultPartitions = 4))
-    val plan = DatasetSource.fromIterable(Seq(1, 2, 2, 3, 1), 2).distinct().plan
+    val plan = DatasetPlans.fromIterable(Seq(1, 2, 2, 3, 1), 2).distinct().plan
     val query = QueryContext.of(
       EngineConfig.get.copy(defaultPartitions = 7),
       ScarletRuntime.get,
@@ -146,7 +147,7 @@ class TestQueryContext
 
   "DefaultExecutionService" should "execute a row distinct at the context shuffle width" in {
     EngineConfig.set(original.copy(columnarExecution = false, defaultPartitions = 4))
-    val plan = DatasetSource.fromIterable(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
+    val plan = DatasetPlans.fromIterable(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
@@ -162,7 +163,7 @@ class TestQueryContext
 
   it should "mint exactly one job id per public action" in {
     val service = new DefaultExecutionService()
-    val numbers = DatasetSource.fromIterable(Seq(1, 2, 3), 1)
+    val numbers = DatasetPlans.fromIterable(Seq(1, 2, 3), 1)
     def minted(run: => Unit): Long =
       val before = QueryContext.compatibility.jobId.toLong
       run
@@ -176,7 +177,7 @@ class TestQueryContext
 
   it should "execute a columnar distinct at the context shuffle width" in {
     EngineConfig.set(original.copy(columnarExecution = true, defaultPartitions = 4))
-    val plan = DatasetSource.fromIterable(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
+    val plan = DatasetPlans.fromIterable(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(
@@ -191,8 +192,8 @@ class TestQueryContext
 
   it should "use the context shuffle width for a mixed join and cogroup" in {
     EngineConfig.set(original.copy(columnarExecution = true, defaultPartitions = 4))
-    val left = DatasetSource.fromIterable(Seq((1, 10), (2, 20), (3, 30)), 2)
-    val right = DatasetSource.fromIterable(Seq((1, "a"), (2, "b"), (3, "c")), 2)
+    val left = DatasetPlans.fromIterable(Seq((1, 10), (2, 20), (3, 30)), 2)
+    val right = DatasetPlans.fromIterable(Seq((1, "a"), (2, "b"), (3, "c")), 2)
     PhysicalPlanner.lower(left.plan).isDefined shouldBe true
     PhysicalPlanner.lower(right.plan).isDefined shouldBe false
     val joinPlan = left.join(right).plan
@@ -297,8 +298,8 @@ class TestQueryContext
         broadcastJoinThreshold = 0L,
       ),
     )
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 3), Array(100, 30), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 3), Array(100, 30), 1)
     val plan = left.join(right).plan
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
@@ -314,7 +315,7 @@ class TestQueryContext
   }
 
   it should "gate LoweringTrace on the query conf, not the process flag" in {
-    val refused = DatasetSource
+    val refused = DatasetPlans
       .fromIterable(Seq(1 -> 2, 3 -> 4), 1)
       .reduceByKey[Int, Int](_ + _)
       .sortByIntKey
@@ -340,8 +341,8 @@ class TestQueryContext
   }
 
   it should "honor the query broadcast build budget" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
     val plan = left.broadcastJoin(right).plan
     val rows = 3
     val estimate = HashJoin.retainedBuildBytes(rows)
@@ -368,7 +369,7 @@ class TestQueryContext
         spillDirectory = dir.toString,
       ),
     )
-    val plan = DatasetSource
+    val plan = DatasetPlans
       .ofIntPairs(Array(4, 1, 3, 1, 2, 0, 5, 2), Array(1, 2, 3, 4, 5, 6, 7, 8), 2)
       .sortByIntKey
       .plan
@@ -406,7 +407,7 @@ class TestQueryContext
     val process = new CountingSink
     ColumnMetrics.withSink(process) {
       val query = QueryContext.of(original.copy(columnarExecution = true), ScarletRuntime.get)
-      val plan = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
+      val plan = DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
       val rows = TypedActs
         .tryRun(plan, query)
         .getOrElse(fail("map should lower"))
@@ -421,8 +422,8 @@ class TestQueryContext
 
   it should "keep concurrent query sinks isolated" in {
     EngineConfig.set(original.copy(columnarExecution = true))
-    val small = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).plan
-    val large = DatasetSource.fromIterable(1 to 256, 4).map(_ + 1).plan
+    val small = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).plan
+    val large = DatasetPlans.fromIterable(1 to 256, 4).map(_ + 1).plan
     val first = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     val second = QueryContext.of(EngineConfig.get, ScarletRuntime.get)
     val failed = new AtomicReference[Option[Throwable]](None)

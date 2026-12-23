@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -29,9 +30,9 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     EngineConfig.set(running)
 
   "numeric folds" should "match the row action and interpret" in {
-    val ints = DatasetSource.fromIterable(Seq(1, -2, 3, 0, 4), 2)
-    val longs = DatasetSource.fromIterable(Seq(1L, -2L, 3L, 0L, 8L), 2)
-    val doubles = DatasetSource.fromIterable(Seq(1.0, -2.0, 3.0, 0.0, 8.0), 2)
+    val ints = DatasetPlans.fromIterable(Seq(1, -2, 3, 0, 4), 2)
+    val longs = DatasetPlans.fromIterable(Seq(1L, -2L, 3L, 0L, 8L), 2)
+    val doubles = DatasetPlans.fromIterable(Seq(1.0, -2.0, 3.0, 0.0, 8.0), 2)
 
     agreeInt("int scan", ints, "Scan")
     agreeLong("long scan", longs, "Scan")
@@ -61,7 +62,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "string folds" should "agree on an empty string, a null cell, and contradicted literals" in {
     val rows = texts()
-    val source = DatasetSource.fromIterable(rows, 1)
+    val source = DatasetPlans.fromIterable(rows, 1)
 
     agreeTexts("empty string", source.filterStringIn(""), Seq("", ""))
     val calls = new AtomicInteger
@@ -93,7 +94,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   }
 
   "a boolean chain" should "match the row count and interpret" in {
-    val flags = DatasetSource
+    val flags = DatasetPlans
       .fromIterable(Seq(true, false, true, false), 1)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value || !value)
@@ -103,7 +104,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "grouped sum" should "match the row action for filters, a pair map, and null components" in {
     val rows = Seq(1 -> 4, 1 -> 5, 2 -> 6, 1 -> 1)
-    val source = DatasetSource.fromIterable(rows, 2)
+    val source = DatasetPlans.fromIterable(rows, 2)
 
     agreeGrouped("duplicate keys", source)
     agreeGrouped("filter", source.filter { case (key, value) => key == 1 && value > 1 })
@@ -116,7 +117,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     ran.flatMap(_.data).toList shouldBe row(mapped.collect()).toList
     agreeGrouped("pair map", mapped)
 
-    val projected = DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), 2)
+    val projected = DatasetPlans.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), 2)
     agreeInt(
       "two value filters",
       projected.filterValues[Int, Int](_ > 0).filterValues[Int, Int](_ % 2 == 0).values,
@@ -154,7 +155,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       erased(Some(-1), Some(8)),
       erased(Some(3), None),
     )
-    val source = DatasetSource.fromIterable(rows, 1)
+    val source = DatasetPlans.fromIterable(rows, 1)
     val byKey = source.filterKeys[Int, Int](_ > 0)
     val byValue = source.filterValues[Int, Int](_ > 4)
     val byRow = source.filter { case (key, value) => key > 0 && value > 0 }
@@ -170,19 +171,19 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   it should "skip the key predicate when the other ordinal is null" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val nullKey = DatasetSource
+    val nullKey = DatasetPlans
       .fromIterable(Seq(erased(None, Some(9)), erased(Some(1), Some(2)), erased(None, None)), 1)
       .filterKeys { (key: Int) =>
         keyCalls.incrementAndGet()
         key > 0
       }
-    val nullValue = DatasetSource
+    val nullValue = DatasetPlans
       .fromIterable(Seq(erased(Some(4), None), erased(Some(2), Some(5))), 1)
       .filterValues { (value: Int) =>
         valueCalls.incrementAndGet()
         value > 0
       }
-    val otherOrdinal = DatasetSource
+    val otherOrdinal = DatasetPlans
       .fromIterable(Seq(erased(Some(4), None), erased(Some(2), Some(5))), 1)
       .filterKeys { (key: Int) =>
         keyCalls.incrementAndGet()

@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -30,7 +31,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a time column" should "round-trip microseconds and a null slot of zero" in {
     val present = Array(true, false, true)
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes(
           "t",
@@ -56,7 +57,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "copy the caller's array" in {
     val micros = Array(3L, 4L)
-    val table = Dataset.ofColumns(Vector(WideInput.times("t", micros)), 1)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.times("t", micros)), 1)
     micros(0) = 9L
     table.collect().toVector match
       case Vector(first, second) =>
@@ -79,7 +80,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     nullable.getMessage should include("outside 0..86399999999")
     val nullSlot = WideInput.nullableTimes("t", Array(86_400_000_000L), Array(false))
-    Dataset.ofColumns(Vector(nullSlot), 1).collect().map(_.cells).toVector shouldBe
+    DatasetPlans.ofColumns(Vector(nullSlot), 1).collect().map(_.cells).toVector shouldBe
       Vector(Vector(Cell.Null))
     val column = the[IllegalArgumentException] thrownBy {
       val _ = TimeColumn.of(Array(-1L), Validity.allValid(1), 1)
@@ -178,7 +179,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "grouping a time" should "sum the int measure and drop a null key" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes(
           "t",
@@ -196,7 +197,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "min and max of a time" should "emit count without a sum" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 2)),
         WideInput.nullableTimes(
@@ -214,7 +215,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a time min" should "group through the list fold" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes(
           "t",
@@ -232,7 +233,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a sum of a time" should "refuse by name" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1)), WideInput.times("t", Array(1L))),
       1,
     )
@@ -257,7 +258,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Array(0, 1, 2, 3),
     )
     table.countDistinctColumn(0) shouldBe 2L
-    val grouped = Dataset.ofColumns(
+    val grouped = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 1)),
         WideInput.ints("n", Array(10, 20, 30, 40)),
@@ -282,7 +283,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a time key" should "join and skip a null key" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes(
           "k",
@@ -293,7 +294,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.times("k", Array(0L, 3_723_000_000L)),
         WideInput.ints("b", Array(100, 200)),
@@ -311,7 +312,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val present = Array(true, true, false)
     // The id column keeps the null-time row from becoming an empty CSV line, which the scanner
     // skips; the time null itself still rides both formats.
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.nullableTimes(
@@ -411,7 +412,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "Parquet" should "refuse a TIME column by name in the writer and reader" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1)),
         WideInput.times("t", Array(0L)),
@@ -496,7 +497,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       present: Array[Boolean],
       ids: Array[Int],
   ): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes("t", micros, present),
         WideInput.ints("id", ids),

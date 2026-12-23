@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -29,7 +30,7 @@ class TestPairFilterScans
     val rows = 10
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row * 10)
-    val pairs = DatasetSource.ofIntPairs(keys, values, 1).filter { case (key, _) => key % 2 == 0 }
+    val pairs = DatasetPlans.ofIntPairs(keys, values, 1).filter { case (key, _) => key % 2 == 0 }
     val cuts = ColumnBatches.cuts(rows, batchSize)
 
     arm(threads = 1)
@@ -54,7 +55,7 @@ class TestPairFilterScans
   }
 
   it should "visit one zero-length morsel when the partition is empty" in {
-    val pairs = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1).filter(_ => true)
+    val pairs = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1).filter(_ => true)
 
     arm(threads = 1)
     val collected = measure(pairs.collect().toSeq)
@@ -71,7 +72,7 @@ class TestPairFilterScans
     val rows = 15
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row * 10)
-    val pairs = DatasetSource.ofIntPairs(keys, values, 2).filter { case (_, value) =>
+    val pairs = DatasetPlans.ofIntPairs(keys, values, 2).filter { case (_, value) =>
       value % 20 == 0
     }
     val lengths = Seq(8, 7)
@@ -100,8 +101,8 @@ class TestPairFilterScans
   "a triple filter" should "visit each morsel of the join output and publish no slice batch" in {
     val rows = 10
     val keys = Array.tabulate(rows)(identity)
-    val build = DatasetSource.ofIntPairs(keys, Array.fill(rows)(1), 1)
-    val probe = DatasetSource.ofIntPairs(keys, Array.fill(rows)(2), 1)
+    val build = DatasetPlans.ofIntPairs(keys, Array.fill(rows)(1), 1)
+    val probe = DatasetPlans.ofIntPairs(keys, Array.fill(rows)(2), 1)
     val joined = build.shuffleHashJoin(probe)
     val filtered = joined.filterJoinKey(key => key % 2 == 0)
     val cuts = ColumnBatches.cuts(rows, batchSize)
@@ -130,8 +131,8 @@ class TestPairFilterScans
   it should "keep partition order when morsels split a triple filter" in {
     val rows = 9
     val keys = Array.tabulate(rows)(_ + 1)
-    val build = DatasetSource.ofIntPairs(keys, Array.tabulate(rows)(row => row * 10), 1)
-    val probe = DatasetSource.ofIntPairs(keys, Array.tabulate(rows)(row => row + 3), 2)
+    val build = DatasetPlans.ofIntPairs(keys, Array.tabulate(rows)(row => row * 10), 1)
+    val probe = DatasetPlans.ofIntPairs(keys, Array.tabulate(rows)(row => row + 3), 2)
     val joined = build.join(probe)
     val filtered = joined.filterJoinLeft(left => left % 20 == 0)
     // Even keys fill a 4-row partition (one morsel). Odd keys fill a 5-row partition (two).

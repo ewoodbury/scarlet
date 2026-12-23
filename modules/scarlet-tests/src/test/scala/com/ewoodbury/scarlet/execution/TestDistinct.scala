@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel, SortKind}
 
@@ -19,13 +20,13 @@ import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel, SortKind}
 class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   private def columnar(values: Seq[Int], partitions: Int): Seq[Int] =
-    DatasetSource.fromIterable(values, partitions).distinct().collect().toSeq.sorted
+    DatasetPlans.fromIterable(values, partitions).distinct().collect().toSeq.sorted
 
   "a columnar distinct" should "keep one of each value across partitions" in {
     // Values 1 and 4 sit in different source partitions, so a per-partition dedupe would keep
     // both copies. Global distinct must return each once.
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
-    val rows = DatasetSource.fromIterable(values, 3)
+    val rows = DatasetPlans.fromIterable(values, 3)
     rows.distinct().plan match
       case Plan.RelOp(
             Rel.Distinct(Rel.ElemScan(_)),
@@ -40,13 +41,13 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
 
   it should "keep one copy when distinct follows another distinct or a typed sort" in {
     val values = Seq(1, 1, 2, 3, 3, 2)
-    val rows = DatasetSource.fromIterable(values, 2)
+    val rows = DatasetPlans.fromIterable(values, 2)
     rows.distinct().distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.sortBy(identity).distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.distinct().distinct().plan match
       case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), _) => ()
       case other => fail(s"expected an element distinct, got $other")
-    val pairs = DatasetSource.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
+    val pairs = DatasetPlans.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
     val overSort = pairs.sortByIntKey.distinct()
     overSort.plan match
       case Plan.RelOp(
@@ -81,7 +82,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
 
   it should "refuse take as not partition-preserving" in {
     val lowered =
-      PhysicalPlanner.lower(DatasetSource.fromIterable(Seq(1, 2, 2), 2).distinct().plan).get
+      PhysicalPlanner.lower(DatasetPlans.fromIterable(Seq(1, 2, 2), 2).distinct().plan).get
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
   }
@@ -98,11 +99,11 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       java.lang.Long.valueOf(Long.MinValue),
       java.lang.Long.valueOf(Long.MinValue),
     )
-    val distinct = DatasetSource.fromIterable(rows, 3).distinct()
+    val distinct = DatasetPlans.fromIterable(rows, 3).distinct()
     val columnar = distinct.collect()
     distinct.count() shouldBe 4L
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
-    val row = DatasetSource.fromIterable(rows, 3).distinct().collect()
+    val row = DatasetPlans.fromIterable(rows, 3).distinct().collect()
     longProfile(columnar) shouldBe longProfile(row)
     longProfile(columnar) shouldBe (1, Seq(Long.MinValue, 0L, 1L))
 
@@ -127,11 +128,11 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       Double.PositiveInfinity,
       Double.NegativeInfinity,
     )
-    val distinct = DatasetSource.ofDoubles(values, 3).distinct()
+    val distinct = DatasetPlans.ofDoubles(values, 3).distinct()
     val columnar = distinct.collect()
     distinct.count() shouldBe 7L
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
-    val row = DatasetSource.ofDoubles(values, 3).distinct().collect()
+    val row = DatasetPlans.ofDoubles(values, 3).distinct().collect()
     doubleProfile(columnar) shouldBe doubleProfile(row)
     doubleProfile(columnar) shouldBe (
       3,
@@ -146,11 +147,11 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       absent,
     )
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
-    val kept = DatasetSource.fromIterable(boxed, 2).distinct()
+    val kept = DatasetPlans.fromIterable(boxed, 2).distinct()
     val keptRows = kept.collect()
     kept.count() shouldBe 2L
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
-    nullsOf(keptRows) shouldBe nullsOf(DatasetSource.fromIterable(boxed, 2).distinct().collect())
+    nullsOf(keptRows) shouldBe nullsOf(DatasetPlans.fromIterable(boxed, 2).distinct().collect())
     nullsOf(keptRows) shouldBe 1
   }
 
@@ -159,7 +160,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
    * source partitions. Global distinct still returns two values, and the row graph hash-shuffles.
    */
   it should "drop a duplicate that lands in another partition" in {
-    val bools = DatasetSource.ofBools(Array(true, false, true, false), 2)
+    val bools = DatasetPlans.ofBools(Array(true, false, true, false), 2)
     assert(PhysicalPlanner.lower(bools.distinct().plan).isEmpty)
     bools.distinct().count() shouldBe 2L
     val graph = StageBuilder.buildStageGraph(bools.distinct().plan)
@@ -177,26 +178,26 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
       Distribution.Unknown(EngineConfig.get.defaultPartitions),
     )
 
-    val pairs = DatasetSource.ofIntPairs(Array(1, 2, 1, 2), Array(10, 20, 10, 20), 2)
+    val pairs = DatasetPlans.ofIntPairs(Array(1, 2, 1, 2), Array(10, 20, 10, 20), 2)
     pairs.distinct().count() shouldBe 2L
     pairs.distinct().collect().toSet shouldBe Set((1, 10), (2, 20))
-    val floats = DatasetSource.fromIterable(Seq(1.0f, 2.0f, 1.0f, 2.0f), 2)
+    val floats = DatasetPlans.fromIterable(Seq(1.0f, 2.0f, 1.0f, 2.0f), 2)
     floats.distinct().count() shouldBe 2L
     // Each source partition is already unique, so only a shuffle drops the second copy.
     val nullKey =
-      DatasetSource.fromIterable(Seq[(String, Int)]((null, 1), ("k", 2), (null, 1), ("k", 2)), 2)
+      DatasetPlans.fromIterable(Seq[(String, Int)]((null, 1), ("k", 2), (null, 1), ("k", 2)), 2)
     nullKey.distinct().count() shouldBe 2L
     nullKey.distinct().collect().toSet shouldBe Set((null, 1), ("k", 2))
 
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
-    val ints = DatasetSource.fromIterable(values, 3).distinct()
+    val ints = DatasetPlans.fromIterable(values, 3).distinct()
     ints.count() shouldBe 6L
     ints.collect().toSeq.sorted shouldBe Seq(-1, 0, 1, 2, 3, 4)
-    DatasetSource.fromIterable(Seq.empty[Int], 3).distinct().collect() shouldBe empty
-    DatasetSource.fromIterable(Seq(7, 7, 7), 1).distinct().collect().toSeq shouldBe Seq(7)
-    DatasetSource.ofLongs(Array(1L, 1L, 2L), 2).distinct().collect().toSet shouldBe Set(1L, 2L)
-    val words = DatasetSource.fromIterable(Seq[String]("a", null, "b", null, "a"), 2).distinct()
+    DatasetPlans.fromIterable(Seq.empty[Int], 3).distinct().collect() shouldBe empty
+    DatasetPlans.fromIterable(Seq(7, 7, 7), 1).distinct().collect().toSeq shouldBe Seq(7)
+    DatasetPlans.ofLongs(Array(1L, 1L, 2L), 2).distinct().collect().toSet shouldBe Set(1L, 2L)
+    val words = DatasetPlans.fromIterable(Seq[String]("a", null, "b", null, "a"), 2).distinct()
     words.count() shouldBe 3L
     words.collect().toSet shouldBe Set[String]("a", "b", null)
   }

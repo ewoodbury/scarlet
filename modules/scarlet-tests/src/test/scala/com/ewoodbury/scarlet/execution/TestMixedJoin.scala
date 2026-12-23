@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, HashJoin}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -110,7 +111,7 @@ class TestMixedJoin
 
   "a null value on the columnar side" should "fall back and match the row join" in {
     TypedActs.tryRun(nullValue.plan).shouldBeEmpty
-    val joined = DatasetSource.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
+    val joined = DatasetPlans.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
@@ -126,7 +127,7 @@ class TestMixedJoin
 
   "filterKeys of a null value" should "keep the value the row join keeps" in {
     val filtered = nullValue.filterKeys((key: Int) => key >= 0)
-    val joined = DatasetSource.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(filtered)
+    val joined = DatasetPlans.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(filtered)
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
@@ -155,10 +156,10 @@ class TestMixedJoin
     found
 
   private def pairs: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2, 1), Array(10, 20, 30), 2)
+    DatasetPlans.ofIntPairs(Array(1, 2, 1), Array(10, 20, 30), 2)
 
   private def others: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 3), Array(100, 300), 2)
+    DatasetPlans.ofIntPairs(Array(1, 3), Array(100, 300), 2)
 
   private def none(row: (Int, Int)): Seq[(Int, Int)] =
     val _ = row

@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -47,7 +48,7 @@ class TestGroupByKeyKeys
     ()
 
   "keys of int groupByKey" should "match the row path for duplicates on one partition" in {
-    val source = DatasetSource.ofIntPairs(Array(5, 5, 1, 5, 6), Array(1, 2, 3, 4, 5), 1)
+    val source = DatasetPlans.ofIntPairs(Array(5, 5, 1, 5, 6), Array(1, 2, 3, 4, 5), 1)
     val keys = source.groupByKey.keys
 
     PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
@@ -59,7 +60,7 @@ class TestGroupByKeyKeys
   }
 
   it should "match the row path across four input partitions" in {
-    val source = DatasetSource.ofIntPairs(
+    val source = DatasetPlans.ofIntPairs(
       Array(5, 1, 5, 2, 1, 6, 9, Int.MinValue),
       Array(1, 2, 3, 4, 5, 6, 7, 8),
       4,
@@ -73,7 +74,7 @@ class TestGroupByKeyKeys
 
   it should "keep one key that lands on two input partitions" in {
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 2))
-    val source = DatasetSource.ofIntPairs(Array(5, 6, 5, 7), Array(1, 2, 3, 4), 2)
+    val source = DatasetPlans.ofIntPairs(Array(5, 6, 5, 7), Array(1, 2, 3, 4), 2)
     val keys = source.groupByKey.keys
 
     assertSameOrder(keys)
@@ -106,7 +107,7 @@ class TestGroupByKeyKeys
     keys.collect().toList.map(_.asInstanceOf[Int]) shouldBe List(1, 5, 2)
 
   it should "lower keys of a value filter without building value lists" in {
-    val source = DatasetSource.ofIntPairs(Array(5, 1, 5, 2), Array(1, 30, 3, 4), 2)
+    val source = DatasetPlans.ofIntPairs(Array(5, 1, 5, 2), Array(1, 30, 3, 4), 2)
     val grouped = source.filterValues((value: Int) => value > 2).groupByKey
     val keys = grouped.keys
 
@@ -120,7 +121,7 @@ class TestGroupByKeyKeys
   }
 
   it should "leave values and take on the row path and decode a map" in {
-    val grouped = DatasetSource.ofIntPairs(Array(5, 1, 5), Array(1, 2, 3), 2).groupByKey
+    val grouped = DatasetPlans.ofIntPairs(Array(5, 1, 5), Array(1, 2, 3), 2).groupByKey
     val mapped = grouped.map((row: (Int, Iterable[Int])) => row._1)
 
     PhysicalPlanner.partitioning(grouped.values.plan).shouldBeEmpty
@@ -135,7 +136,7 @@ class TestGroupByKeyKeys
   }
 
   it should "build value lists for the group and none for keys" in {
-    val grouped = DatasetSource.ofIntPairs(Array(5, 1, 5, 2), Array(1, 2, 3, 4), 2)
+    val grouped = DatasetPlans.ofIntPairs(Array(5, 1, 5, 2), Array(1, 2, 3, 4), 2)
 
     GroupByKey.resetValueListsBuilt()
     val _ = grouped.groupByKey.collect()
@@ -152,7 +153,7 @@ class TestGroupByKeyKeys
 
   "keys of long groupByKey" should "match the row path for duplicates on one partition" in {
     val source =
-      DatasetSource.ofLongPairs(Array(5L, 5L, 1L, 5L, 6L), Array(1L, 2L, 3L, 4L, 5L), 1)
+      DatasetPlans.ofLongPairs(Array(5L, 5L, 1L, 5L, 6L), Array(1L, 2L, 3L, 4L, 5L), 1)
     val keys = source.groupByKey.keys
 
     PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
@@ -164,7 +165,7 @@ class TestGroupByKeyKeys
   }
 
   it should "match the row path across four input partitions" in {
-    val source = DatasetSource.ofLongPairs(
+    val source = DatasetPlans.ofLongPairs(
       Array(5L, 1L, 5L, 2L, 1L, 6L, 9L, Long.MinValue),
       Array(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L),
       4,
@@ -178,7 +179,7 @@ class TestGroupByKeyKeys
 
   it should "keep hash-colliding longs distinct" in {
     val collided = 1L << 32
-    val source = DatasetSource.ofLongPairs(
+    val source = DatasetPlans.ofLongPairs(
       Array(1L, collided, Long.MinValue, 1L, collided),
       Array(1L, 2L, 3L, 4L, 5L),
       4,
@@ -194,7 +195,7 @@ class TestGroupByKeyKeys
   }
 
   it should "lower keys of a value filter without building value lists" in {
-    val source = DatasetSource.ofLongPairs(Array(5L, 1L, 5L, 2L), Array(1L, 30L, 3L, 4L), 2)
+    val source = DatasetPlans.ofLongPairs(Array(5L, 1L, 5L, 2L), Array(1L, 30L, 3L, 4L), 2)
     val keys = source.filterValues((value: Long) => value > 2L).groupByKey.keys
 
     PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
@@ -207,7 +208,7 @@ class TestGroupByKeyKeys
   }
 
   it should "build value lists for the group and none for keys" in {
-    val grouped = DatasetSource.ofLongPairs(Array(5L, 1L, 5L, 2L), Array(1L, 2L, 3L, 4L), 2)
+    val grouped = DatasetPlans.ofLongPairs(Array(5L, 1L, 5L, 2L), Array(1L, 2L, 3L, 4L), 2)
 
     GroupByKey.resetValueListsBuilt()
     val _ = grouped.groupByKey.collect()
@@ -225,7 +226,7 @@ class TestGroupByKeyKeys
   "keys of string groupByKey" should "keep an empty string and distinct accents" in {
     val accent = "é"
     val decomposed = "e\u0301"
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq("" -> 1, accent -> 2, decomposed -> 3, "red" -> 4, "" -> 5, accent -> 6),
       4,
     )
@@ -249,7 +250,7 @@ class TestGroupByKeyKeys
   }
 
   it should "lower keys of a value filter without building value lists" in {
-    val source = DatasetSource.fromIterable(Seq("red" -> 1, "blue" -> 4, "red" -> 2, "" -> 9), 2)
+    val source = DatasetPlans.fromIterable(Seq("red" -> 1, "blue" -> 4, "red" -> 2, "" -> 9), 2)
     val keys = source.filterValues((value: Int) => value > 2).groupByKey.keys
 
     PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
@@ -262,7 +263,7 @@ class TestGroupByKeyKeys
   }
 
   it should "build value lists for the group and none for keys" in {
-    val grouped = DatasetSource.fromIterable(Seq("red" -> 1, "blue" -> 2, "red" -> 3), 2)
+    val grouped = DatasetPlans.fromIterable(Seq("red" -> 1, "blue" -> 2, "red" -> 3), 2)
 
     GroupByKey.resetValueListsBuilt()
     val _ = grouped.groupByKey.collect()
@@ -297,7 +298,7 @@ class TestGroupByKeyKeys
     ),
   )
   private def assertNullLongKey(): Unit =
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         (1L, 4L),
         erasedLong(None, Some(9L)),
@@ -329,7 +330,7 @@ class TestGroupByKeyKeys
     ),
   )
   private def assertNullStringKey(): Unit =
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         "a" -> 1,
         erasedString(None, Some(9)),
@@ -377,7 +378,7 @@ class TestGroupByKeyKeys
   )
   private def nullKeySource(): Dataset[(Any, Any)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(5, 1), cell(1, 5))),

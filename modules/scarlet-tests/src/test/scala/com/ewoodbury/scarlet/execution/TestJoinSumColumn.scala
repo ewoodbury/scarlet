@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -192,14 +193,14 @@ class TestJoinSumColumn
     val left = declaredPairs(Seq(cell(1, 4), cell(null, 9), cell(2, 5)))
     val right = declaredPairs(Seq(cell(2, 7), cell(null, 8), cell(3, 1)))
     val summed =
-      Dataset(TypedJoin.inner[Int, Int, Int](left.plan, right.plan, None)).sumJoinLeft
+      DatasetPlans(TypedJoin.inner[Int, Int, Int](left.plan, right.plan, None)).sumJoinLeft
     summed.collect().toMap shouldBe rowMap(summed)
     summed.collect().toMap shouldBe Map(2 -> 5L)
 
     val nullValue = declaredPairs(Seq(cell(1, 4), cell(2, null)))
     val other = declaredPairs(Seq(cell(1, 2), cell(2, 1)))
     val joined =
-      Dataset(TypedJoin.inner[Int, Int, Int](nullValue.plan, other.plan, None)).sumJoinLeft
+      DatasetPlans(TypedJoin.inner[Int, Int, Int](nullValue.plan, other.plan, None)).sumJoinLeft
     joined.collect().toMap shouldBe Map(1 -> 4L, 2 -> 0L)
     joined.collect().toMap shouldBe rowMap(joined)
   }
@@ -401,7 +402,7 @@ class TestJoinSumColumn
       keys: Array[Int],
       values: Array[Int],
   ): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, partitions)
+    DatasetPlans.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(
@@ -411,7 +412,7 @@ class TestJoinSumColumn
     ),
   )
   private def boxedPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
-    Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+    DatasetPlans(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
 
   @SuppressWarnings(
     Array(
@@ -421,7 +422,7 @@ class TestJoinSumColumn
     ),
   )
   private def declaredPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan
         .Source(Seq(Partition(rows)), Plan.SourceDescriptor.Pairs)
         .asInstanceOf[Plan[(Int, Int)]],
@@ -439,9 +440,9 @@ class TestJoinSumColumn
       right: Seq[(Any, Any)],
   ): Dataset[(Int, (Int, Int))] =
     def source(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
-      Dataset(
+      DatasetPlans(
         Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]],
       )
-    Dataset(
+    DatasetPlans(
       TypedJoin.inner[Int, Int, Int](source(left).plan, source(right).plan, None),
     )

@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -67,7 +68,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
 
   it should "keep the extreme int" in {
     val data =
-      DatasetSource.ofIntPairs(Array(1, 1, 2, 2), Array(Int.MinValue, 1, Int.MaxValue, -1), 2)
+      DatasetPlans.ofIntPairs(Array(1, 1, 2, 2), Array(Int.MinValue, 1, Int.MaxValue, -1), 2)
     data.minByKey.collect().toMap shouldBe Map(1 -> Int.MinValue, 2 -> -1)
     data.maxByKey.collect().toMap shouldBe Map(1 -> 1, 2 -> Int.MaxValue)
   }
@@ -84,7 +85,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   }
 
   private def pairs(): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2, 1, 3, 2, 1), Array(5, 8, 3, 0, -4, 9), 2)
+    DatasetPlans.ofIntPairs(Array(1, 2, 1, 3, 2, 1), Array(5, 8, 3, 0, -4, 9), 2)
 
   @SuppressWarnings(
     Array(
@@ -101,7 +102,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
         Partition(Seq(cell(5, 3), cell(2, null), cell(null, 8), cell(7, null))),
       ),
     )
-    Dataset(source.asInstanceOf[Plan[(Int, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(Int, Int)]])
 
   private def onRows[A](body: => A): A =
     val saved = EngineConfig.get

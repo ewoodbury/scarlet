@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedDistinct}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
@@ -91,7 +92,7 @@ class TestStringDistinct
     StringHash.hash(leftCode) shouldBe StringHash.hash(rightCode)
 
     val values = Seq(leftCode, rightCode, leftCode, rightCode, leftCode)
-    val distinct = DatasetSource.fromIterable(values, 2).distinct()
+    val distinct = DatasetPlans.fromIterable(values, 2).distinct()
     expect(distinct, values)
     val parts = stringBatches(distinct.plan)
     val home = Math.floorMod(StringHash.hash(leftCode), parts.length)
@@ -103,7 +104,7 @@ class TestStringDistinct
   }
 
   it should "return empty for empty input, including one partition and a prime width" in {
-    val emptySource = DatasetSource.ofStrings(Array.empty[String], 3)
+    val emptySource = DatasetPlans.ofStrings(Array.empty[String], 3)
     PhysicalPlanner.lower(emptySource.distinct().plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Scan))",
     )
@@ -118,7 +119,7 @@ class TestStringDistinct
 
     val values = Seq("red", "red", accent, "", absent, accent, emoji, "red")
     withWidth(1) {
-      val distinct = DatasetSource.fromIterable(values, 1).distinct()
+      val distinct = DatasetPlans.fromIterable(values, 1).distinct()
       expect(distinct, values)
       stringBatches(distinct.plan).length shouldBe 1
     }
@@ -130,7 +131,7 @@ class TestStringDistinct
   }
 
   it should "keep one null key and one empty key" in {
-    val rows = Dataset(
+    val rows = DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("" -> 1, nullKey(2), accent -> 3, "" -> 4)),
@@ -150,7 +151,7 @@ class TestStringDistinct
 
   it should "lower a string filter then distinct" in {
     val values = Seq("red", "blue", "red", "green", "blue")
-    val distinct = DatasetSource
+    val distinct = DatasetPlans
       .fromIterable(values, 2)
       .filter((text: String) => !Check.same(text, "green"))
       .distinct()
@@ -161,7 +162,7 @@ class TestStringDistinct
   }
 
   it should "refuse take because distinct is not partition-preserving" in {
-    val plan = DatasetSource.fromIterable(Seq("a", "a", "b"), 2).distinct().plan
+    val plan = DatasetPlans.fromIterable(Seq("a", "a", "b"), 2).distinct().plan
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("distinct stayed on rows"))
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
@@ -176,16 +177,16 @@ class TestStringDistinct
     PhysicalPlanner.lower(source).shouldBeEmpty
     PhysicalPlanner.lower(TypedDistinct.plan[String](source)).shouldBeEmpty
     PhysicalPlanner
-      .lower(DatasetSource.fromIterable(Seq(1L, 1L), 2).distinct().plan)
+      .lower(DatasetPlans.fromIterable(Seq(1L, 1L), 2).distinct().plan)
       .map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
     PhysicalPlanner
-      .lower(DatasetSource.ofBools(Array(true, true), 2).distinct().plan)
+      .lower(DatasetPlans.ofBools(Array(true, true), 2).distinct().plan)
       .shouldBeEmpty
   }
 
   private def strings(left: Seq[String], right: Seq[String]): Dataset[String] =
-    Dataset(Plan.Source(Seq(Partition(left), Partition(right))))
+    DatasetPlans(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def expect(distinct: Dataset[String], values: Seq[String]): Unit =
     val got = distinct.collect()

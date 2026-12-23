@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -59,7 +60,7 @@ class TestWideRowChildStages
   private def checkChild(child: Dataset[Row]): Unit =
     val grouped = child.groupColumns(0, 1)
     // sortColumn needs WideFields.known, which does not walk typed row ops.
-    val sorted = Dataset(
+    val sorted = DatasetPlans(
       WideRel.map(child.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
     )
     val hashed = child.hashJoinColumns(more, 0, 0)
@@ -79,7 +80,7 @@ class TestWideRowChildStages
     left.hashJoinColumns(right, 0, 0)
 
   private def otherJoined: Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
@@ -90,7 +91,7 @@ class TestWideRowChildStages
       .hashJoinColumns(right, 0, 0)
 
   private def left: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 1, 0, 2, 2), Array(true, true, false, true, true)),
         WideInput.nullableInts("q", Array(10, 0, 7, 4, 8), Array(true, false, true, true, true)),
@@ -99,7 +100,7 @@ class TestWideRowChildStages
     )
 
   private def right: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),
@@ -108,7 +109,7 @@ class TestWideRowChildStages
     )
 
   private def more: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("r", Array(9, 8))),
       2,
     )

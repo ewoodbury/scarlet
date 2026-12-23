@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -83,19 +84,19 @@ class TestJoinValueSum
   }
 
   it should "skip a null value and keep a present partner" in {
-    val left = DatasetSource.fromIterable(
+    val left = DatasetPlans.fromIterable(
       Seq(intPair(boxedInt(1), boxedInt(10)), intPair(boxedInt(1), absentInt)),
       1,
     )
-    val right = DatasetSource.ofIntPairs(Array(1), Array(7), 1)
+    val right = DatasetPlans.ofIntPairs(Array(1), Array(7), 1)
     val joined = left.join(right)
 
     // A null left value is a match. SUM skips it. The row path would unbox that null to 0.
     JoinValueSum.of(joined) shouldBe 10L * 31L + 7L
     joined.count() shouldBe 2L
 
-    val present = DatasetSource.ofIntPairs(Array(1), Array(10), 1)
-    val probe = DatasetSource.fromIterable(
+    val present = DatasetPlans.ofIntPairs(Array(1), Array(10), 1)
+    val probe = DatasetPlans.fromIterable(
       Seq(intPair(boxedInt(1), boxedInt(7)), intPair(boxedInt(1), absentInt)),
       1,
     )
@@ -105,11 +106,11 @@ class TestJoinValueSum
   }
 
   it should "sum duplicate build keys" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(10, 11, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     JoinValueSum.of(left.join(right)) shouldBe 1704L
-    val empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    val empty = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
     JoinValueSum.of(left.join(empty)) shouldBe 0L
   }
 

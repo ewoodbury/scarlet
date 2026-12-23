@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -76,8 +77,8 @@ class TestIntLongHashJoin
   it should "keep an int-pair join on the int class" in {
     val left = widened(Array(1, 2), Array(10, 20))
     val right = widened(Array(2, 3), Array(5, 6))
-    val ints = DatasetSource.ofIntPairs(Array(1, 2), Array(3, 4), 1)
-    val other = DatasetSource.ofIntPairs(Array(2), Array(5), 1)
+    val ints = DatasetPlans.ofIntPairs(Array(1, 2), Array(3, 4), 1)
+    val other = DatasetPlans.ofIntPairs(Array(2), Array(5), 1)
 
     shape(left.broadcastJoin(right)) shouldBe
       "IntLongBroadcastJoin(IntLongMapValue(Scan), IntLongMapValue(Scan))"
@@ -101,7 +102,7 @@ class TestIntLongHashJoin
     "IntLongHashJoin(Exchange(IntLongMapValue(Scan)), Exchange(IntLongMapValue(Scan)))"
 
   private def widened(keys: Array[Int], values: Array[Int]): Dataset[(Int, Long)] =
-    DatasetSource.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
+    DatasetPlans.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
 
   private def shape(collection: Dataset[?]): String = shape(collection.plan)
 

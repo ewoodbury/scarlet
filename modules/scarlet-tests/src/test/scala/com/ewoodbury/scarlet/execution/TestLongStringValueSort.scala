@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
@@ -15,15 +16,15 @@ class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
 
   override protected def testSpillEnabled: Boolean = true
 
-  private def owned = DatasetSource.ofLongPairs(
+  private def owned = DatasetPlans.ofLongPairs(
     Array(5L, 1L, 3L, 8L, 2L, 0L, 7L, 4L, 6L, 9L),
     Array(1L, 9L, 9L, 0L, 4L, 4L, -1L, 9L, 2L, 1L),
     3,
   )
-  private def longs = DatasetSource.ofLongPairs(Array(1L, 2L, 3L), Array(3L, 1L, 2L), 2)
+  private def longs = DatasetPlans.ofLongPairs(Array(1L, 2L, 3L), Array(3L, 1L, 2L), 2)
   private def projected = longs.map((pair: (Long, Long)) => (pair._1, pair._2))
   private def mapped = longs.mapValues((value: Long) => value + 1L)
-  private def strings = DatasetSource.fromIterable(Seq("b" -> 1, "a" -> 3), 2)
+  private def strings = DatasetPlans.fromIterable(Seq("b" -> 1, "a" -> 3), 2)
   private def copied(data: Dataset[(String, Int)]) =
     data.map((pair: (String, Int)) => (pair._1, pair._2))
   private val desc = Seq(1L -> 3L, 3L -> 2L, 2L -> 1L)
@@ -97,7 +98,7 @@ class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
       "SortByStringValueDesc(Scan)",
       Seq("a" -> 3, "aa" -> 3, "c" -> 3, "" -> 2, "b" -> 1, "d" -> 0),
     )(
-      DatasetSource
+      DatasetPlans
         .fromIterable(Seq("b" -> 1, "a" -> 3, "c" -> 3, "" -> 2, "d" -> 0, "aa" -> 3), 3)
         .sortByStringValueDesc,
     ),
@@ -126,7 +127,7 @@ class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
 
   table("sortByIntValueDesc")(
     lowers("int pair scan", "SortByIntValueDesc(Scan)", Seq(1 -> 2, 2 -> 1))(
-      DatasetSource.ofIntPairs(Array(1, 2), Array(2, 1), 2).sortByIntValueDesc,
+      DatasetPlans.ofIntPairs(Array(1, 2), Array(2, 1), 2).sortByIntValueDesc,
     ),
   )
 
@@ -136,7 +137,7 @@ class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def longNulls(): Dataset[(Long, Long)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absentLong, longRef(7L)),
@@ -149,7 +150,7 @@ class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
 
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.AsInstanceOf"))
   private def stringNulls(): Dataset[(String, Int)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(
         stringPair("b", intRef(4)),
         stringPair(null, intRef(2)),

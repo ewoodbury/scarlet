@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
@@ -67,7 +68,7 @@ class TestWideStageSpill
 
   "a global wide group over a tiny budget" should "spill and emit one row" in {
     withConf(enabled = true, budget = 64L) { dir =>
-      val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+      val planned = numbers.groupColumns(Vector.empty[Int], Vector(Measure.Sum(1)))
       checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
@@ -210,7 +211,7 @@ class TestWideStageSpill
       val _ = Files.deleteIfExists(dir)
 
   private def numbers: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -223,7 +224,7 @@ class TestWideStageSpill
     )
 
   private def ties: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 0, 1, 0, 2, 2)),
         WideInput.ints("id", Array(10, 11, 12, 13, 14, 15)),
@@ -232,7 +233,7 @@ class TestWideStageSpill
     )
 
   private def emptySource: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
       4,
     )
@@ -240,7 +241,7 @@ class TestWideStageSpill
   private def repeated(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),
       4,
     )
@@ -249,7 +250,7 @@ class TestWideStageSpill
     val keys = Array.tabulate(rows)(i => i % 97)
     val present = Array.tabulate(rows)(i => i % 20 != 0)
     val values = Array.tabulate(rows)(i => i)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.nullableInts("k", keys, present), WideInput.ints("q", values)),
       4,
     )
@@ -257,13 +258,13 @@ class TestWideStageSpill
   private def repeatedDates(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.dates("d", keys), WideInput.ints("q", values)),
       4,
     )
 
   private def dated: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates(
           "d",
@@ -278,7 +279,7 @@ class TestWideStageSpill
   private def hot(rows: Int): Dataset[Row] =
     val keys = Array.fill(rows)(7)
     val values = Array.tabulate(rows)(i => i)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),
       4,
     )

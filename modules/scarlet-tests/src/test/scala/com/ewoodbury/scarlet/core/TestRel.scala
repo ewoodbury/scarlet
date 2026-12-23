@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /** A wide plan reads as Rel. The wrapper is not an execution path. */
@@ -37,10 +38,10 @@ class TestRel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a wrapped scan" should "keep its schema and refuse execution" in {
-    val planned = Dataset[Row](Plan.RelOp(scan))
+    val planned = DatasetPlans[Row](Plan.RelOp(scan))
     WideFields.known(planned.plan) shouldBe Some(fields)
     an[IllegalArgumentException] should be thrownBy planned.count()
   }
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 0))), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(1, 0))), 1)

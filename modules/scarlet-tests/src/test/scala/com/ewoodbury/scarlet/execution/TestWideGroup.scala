@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -182,7 +183,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "group one string across batches" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("a", "a")),
@@ -200,7 +201,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "drop a null string key and keep an empty one" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableStrings("k", Array("a", "", "b"), Array(true, true, false)),
@@ -218,7 +219,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "group a long with a string" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.longs("n", Array(7L, 7L, 8L)),
@@ -251,7 +252,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "group an int with a string and two strings" in {
-    val rows = Dataset.ofColumns(
+    val rows = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 1, 2)),
         WideInput.strings("s", Array("a", "b", "a")),
@@ -319,7 +320,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a wide int group" should "append the sum of a second column" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableInts(
@@ -362,7 +363,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "keep the second sum when the table grows" in {
     val keys = Array.tabulate(12)(identity)
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", keys),
@@ -389,7 +390,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "refuse a second sum of a string" in {
-    val input = Dataset.ofColumns(
+    val input = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1)),
         WideInput.ints("q", Array(1)),
@@ -403,4 +404,4 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   private def table(key: WideInput, measure: WideInput): Dataset[Row] =
-    Dataset.ofColumns(Vector(key, measure), 2)
+    DatasetPlans.ofColumns(Vector(key, measure), 2)

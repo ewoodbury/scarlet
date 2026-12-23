@@ -6,7 +6,8 @@ import net.sf.jsqlparser.expression.LongValue
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -103,7 +104,7 @@ private[sql] object SqlUnion:
     result match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(value, _) =>
-        Dataset.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
+        DatasetPlans.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
 
   private def valueName(plain: PlainSelect): String =
     SqlConvert.itemsOf(plain) match
@@ -138,7 +139,7 @@ private[sql] object SqlUnion:
             (next, keys :+ key)
         }
       val sorted =
-        Dataset(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+        DatasetPlans(WideRel.map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
       if SqlConvert.fieldsOf(ready).size == output.size then sorted
       else sorted.projectColumns(SqlConvert.identitySpec(output))
 

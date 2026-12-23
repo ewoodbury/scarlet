@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -33,7 +34,7 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
   "a folded equality" should "prune a row group the literal cannot meet" in {
     withTempPath { path =>
       val ids = (1 to 10).toArray ++ (100 to 109).toArray
-      val data = Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1)
+      val data = DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1)
       ParquetWriter.write(data, path, rowGroupRows = 10)
       val source = ParquetReader.source(path, schema)
       val sql = "select id from t where 1 = 0 or id = 1 order by id"
@@ -47,7 +48,7 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
       ParquetReader.PredicatePrune.mayMatch(predicate, schema, Vector(high)) shouldBe false
       val found = cells(optimized)
       EngineConfig.set(original.copy(optimize = false, spillEnabled = false))
-      val plain = Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1)
+      val plain = DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1)
       val unoptimized = Sql.run(sql, Map("t" -> plain))
       found shouldBe cells(unoptimized)
       found shouldBe Vector(Vector(Cell.Int32(1)))

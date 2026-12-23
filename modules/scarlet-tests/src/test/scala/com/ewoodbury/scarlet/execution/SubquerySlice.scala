@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
@@ -56,7 +57,7 @@ object SubquerySlice:
 
   private def q16Tables(): Map[String, Dataset[Row]] =
     Map(
-      "supplier" -> Dataset.ofColumns(
+      "supplier" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 2, 4)),
           WideInput.strings("comment", Array("ready", "ready", "Customer Complaints")),
@@ -68,7 +69,7 @@ object SubquerySlice:
 
   private def q17Tables(): Map[String, Dataset[Row]] =
     Map(
-      "line" -> Dataset.ofColumns(
+      "line" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3, 4, 5, 6, 7)),
           WideInput.ints("part", Array(1, 1, 1, 2, 2, 2, 3, 4)),
@@ -76,7 +77,7 @@ object SubquerySlice:
         ),
         partitions,
       ),
-      "hist" -> Dataset.ofColumns(
+      "hist" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 1, 2, 2, 2, 3, 4)),
           WideInput.nullableInts(
@@ -92,7 +93,7 @@ object SubquerySlice:
   private def q18Tables(): Map[String, Dataset[Row]] =
     Map(
       "orders" -> ints("orderkey", Array(1, 2, 3)),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(1, 1, 2, 3)),
           WideInput.ints("qty", Array(6, 6, 3, 11)),
@@ -104,7 +105,7 @@ object SubquerySlice:
   private def q20Tables(): Map[String, Dataset[Row]] =
     Map(
       "supplier" -> ints("suppkey", Array(1, 2, 3, 4)),
-      "partsupp" -> Dataset.ofColumns(
+      "partsupp" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 1, 2, 3, 4)),
           WideInput.nullableInts(
@@ -120,7 +121,7 @@ object SubquerySlice:
   private def q21Tables(): Map[String, Dataset[Row]] =
     Map(
       "supplier" -> ints("suppkey", Array(1, 2, 3, 4)),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 1, 2, 3)),
           WideInput.longs("commit", Array(1L, 5L, 3L, 1L)),
@@ -221,4 +222,4 @@ object SubquerySlice:
     case _ => throw new IllegalArgumentException("expected an int column")
 
   private def ints(name: String, values: Array[Int]): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints(name, values)), partitions)
+    DatasetPlans.ofColumns(Vector(WideInput.ints(name, values)), partitions)

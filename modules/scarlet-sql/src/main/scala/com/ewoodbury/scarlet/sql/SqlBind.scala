@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.BatchFold
 import com.ewoodbury.scarlet.core.*
 
@@ -24,13 +25,13 @@ private[sql] object SqlBind:
       val (rel, sources) = WideRel.of(rows.plan)
       val simplified = Optimize.simplify(rel)
       if simplified == rel then rows
-      else Dataset(Plan.RelOp(simplified, sources))
+      else DatasetPlans(Plan.RelOp(simplified, sources))
 
   def apply(result: QueryResult): QueryResult =
     result match
-      case QueryResult.Rows(rows) => QueryResult.Rows(Dataset(rebuild(rows.plan)))
+      case QueryResult.Rows(rows) => QueryResult.Rows(DatasetPlans(rebuild(rows.plan)))
       case QueryResult.Value(value, rows) =>
-        QueryResult.Value(value, Dataset(rebuild(rows.plan)))
+        QueryResult.Value(value, DatasetPlans(rebuild(rows.plan)))
 
   private def rebuild(plan: Plan[Row]): Plan[Row] =
     BatchFold.bind()

@@ -3,11 +3,11 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 
 class TestLocalTransformations extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
-    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
   val sourceInt: Dataset[Int] = toDataset(Seq(1, 2, 3, 4, 5))
 
   "Executor" should "execute a simple map operation" in {

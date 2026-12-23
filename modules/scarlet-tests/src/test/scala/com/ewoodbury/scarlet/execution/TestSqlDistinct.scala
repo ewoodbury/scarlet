@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -107,11 +107,11 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "dups" -> Dataset.ofColumns(
+      "dups" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 1, 3, 2))),
         1,
       ),
-      "pairs" -> Dataset.ofColumns(
+      "pairs" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 1, 2)),
           WideInput.strings("name", Array("a", "b", "a", "a")),
@@ -122,7 +122,7 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def nullable: Map[String, Dataset[Row]] =
     Map(
-      "nullable_ids" -> Dataset.ofColumns(
+      "nullable_ids" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("id", Array(1, 0, 1, 0), Array(true, false, true, false))),
         1,
       ),
@@ -130,7 +130,7 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_ids" -> Dataset.ofColumns(
+      "split_ids" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 1, 3, 2, 3))),
         2,
       ),

@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
 import com.ewoodbury.scarlet.core.{BroadcastId, EngineConfig, Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -40,7 +40,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "leave storedCount at zero after N shuffle jobs" in {
     Vector.range(0, 8).foreach { round =>
       val rows =
-        DatasetSource.fromIterable((0 until 32).map(value => (value % 4, value + round)), 2)
+        DatasetPlans.fromIterable((0 until 32).map(value => (value % 4, value + round)), 2)
       rows.reduceByKey[Int, Int](_ + _).collect().size should be > 0
     }
     shuffleStored shouldBe 0
@@ -48,7 +48,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "leave storedCount at zero after a job that shuffles and then fails" in {
     val failed = intercept[RuntimeException] {
-      DatasetSource
+      DatasetPlans
         .fromIterable(Seq[(Int, Int)]((1, 1), (1, 2), (2, 3)), 2)
         .reduceByKey[Int, Int](_ + _)
         .map { (pair: (Int, Int)) =>

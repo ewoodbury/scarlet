@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
@@ -32,7 +33,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
       val _ = calls.incrementAndGet()
       if (value == 0) 1L << 40 else value.toLong
     }
-    val rows = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
+    val rows = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
     val grouped = rows.mapValues(widen).groupByKey
     val lowered = PhysicalPlanner.lower(grouped.plan)
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")
@@ -156,7 +157,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
   private def nullValue: Dataset[(Int, Int)] =
     def cell(key: Int, value: Any): (Int, Int) =
       Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(Partition(Seq(cell(1, Int.box(4)), cell(1, null)))),
       ),

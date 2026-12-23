@@ -82,7 +82,7 @@ private[scarlet] object Products:
   ): List[A] =
     if names.isEmpty then RecordValues.needsField("a case class")
     val fields = WideFields
-      .known(rows.plan)
+      .known(DatasetPlans.plan(rows))
       .getOrElse(throw ScarletFailure.user("the result schema is not known"))
     val indexes = ColumnCodec.align(names, codecs, fields)
     rows

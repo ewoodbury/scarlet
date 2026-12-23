@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /** A wide join and group rebuild the physical nodes the planner already emits. */
@@ -73,9 +74,9 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
 
   "a smaller decimal key of another scale" should "keep the left key kind" in {
     ExecutionModuleSupport.initialize()
-    val left = Dataset.ofColumns(Vector(WideInput.decimals("k", 4, 2, Array(100L))), 1)
+    val left = DatasetPlans.ofColumns(Vector(WideInput.decimals("k", 4, 2, Array(100L))), 1)
     val right =
-      Dataset.ofColumns(Vector(WideInput.decimals("k", 6, 4, Array(10000L, 20000L))), 1)
+      DatasetPlans.ofColumns(Vector(WideInput.decimals("k", 6, 4, Array(10000L, 20000L))), 1)
     val rows = left.joinColumns(right, 0, 0).collect()
     val kinds = rows.flatMap(row => row.fields.headOption.map(_.kind)).toList.distinct
     val cells = rows.flatMap(row => row.cells.headOption)
@@ -84,10 +85,10 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
   }
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1))), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1))), 1)
 
   private def pair: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array(2, 0, 1)), WideInput.ints("m", Array(1, 2, 0))),
       1,
     )

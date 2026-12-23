@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -74,7 +74,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "a filtered read" should "skip only the groups the statistics prove empty, keeping whole groups" in {
     val rows = (1 to 200).toArray
-    val data = Dataset.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    val data = DatasetPlans.ofColumns(Vector(WideInput.ints("id", rows)), 1)
     withTempPath { path =>
       ParquetWriter.write(data, path, rowGroupRows = 100)
       // Groups: ids 1..100 (max 100 < 150, skipped) and 101..200 (kept whole, even below 150).
@@ -93,7 +93,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val ids = (1 to 200).toArray
     val scores = Array.tabulate(200)(i => i.toDouble)
     val present = Array.tabulate(200)(i => i >= 100)
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", ids),
         WideInput.nullableDoubles("score", scores, present),
@@ -117,7 +117,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "filter on a column it does not project" in {
     val rows = (1 to 200).toArray
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", rows),
         WideInput.strings("name", rows.map(i => s"name$i")),
@@ -142,7 +142,7 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "keep every group when the range covers the file" in {
     val rows = (1 to 50).toArray
-    val data = Dataset.ofColumns(Vector(WideInput.ints("id", rows)), 1)
+    val data = DatasetPlans.ofColumns(Vector(WideInput.ints("id", rows)), 1)
     withTempPath { path =>
       ParquetWriter.write(data, path, rowGroupRows = 10)
       val filtered = ParquetReader.read(
