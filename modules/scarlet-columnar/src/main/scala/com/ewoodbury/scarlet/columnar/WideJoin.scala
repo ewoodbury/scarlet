@@ -258,6 +258,47 @@ private[scarlet] object WideJoin:
       throw new IllegalArgumentException(s"column $ordinal is not $kind")
     found
 
+  /**
+   * Copy `rows` into the output starting at `atStart`. A fully present source writes every row. A
+   * hole still takes an output slot and leaves that bit clear. Returns the next output index.
+   */
+  private inline def scatterSpan(
+      rows: Array[Int],
+      count: Int,
+      atStart: Int,
+      whole: Boolean,
+      sourceWords: Array[Long],
+      sourceLength: Int,
+  )(inline write: (Int, Int) => Unit, inline mark: Int => Unit): Int =
+    if whole then
+      var index = 0
+      var at = atStart
+      while index < count do
+        write(at, rows(index))
+        at += 1
+        index += 1
+      at
+    else if Validity.livePresent(sourceWords, sourceLength) then
+      var index = 0
+      var at = atStart
+      while index < count do
+        write(at, rows(index))
+        mark(at)
+        at += 1
+        index += 1
+      at
+    else
+      var index = 0
+      var at = atStart
+      while index < count do
+        val row = rows(index)
+        if Validity.isSet(sourceWords, row) then
+          write(at, row)
+          mark(at)
+        at += 1
+        index += 1
+      at
+
   private inline def scatterValues[C <: Column, A](
       sources: Vector[C],
       owned: Array[Array[Array[Int]]],
@@ -288,28 +329,10 @@ private[scarlet] object WideJoin:
           val source = sourceArray(batchIndex)
           val values = valuesOf(source)
           val sourceWords = validityOf(source).words
-          if whole then
-            var index = 0
-            while index < count do
-              out(at) = mapValue(values(rows(index)))
-              at += 1
-              index += 1
-          else if Validity.livePresent(sourceWords, source.length) then
-            var index = 0
-            while index < count do
-              out(at) = mapValue(values(rows(index)))
-              Validity.setBit(words, at)
-              at += 1
-              index += 1
-          else
-            var index = 0
-            while index < count do
-              val row = rows(index)
-              if Validity.isSet(sourceWords, row) then
-                out(at) = mapValue(values(row))
-                Validity.setBit(words, at)
-              at += 1
-              index += 1
+          at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+            (output, row) => out(output) = mapValue(values(row)),
+            output => Validity.setBit(words, output),
+          )
         batchIndex += 1
       part += 1
     Vector.tabulate(width) { part =>
@@ -446,70 +469,25 @@ private[scarlet] object WideJoin:
           val source = sourceArray(batchIndex)
           val codes = source.codes
           val sourceWords = source.validity.words
-          val sourceWhole = whole || Validity.livePresent(sourceWords, source.length)
           if same then
-            if whole then
-              var index = 0
-              while index < count do
-                out(at) = codes(rows(index))
-                at += 1
-                index += 1
-            else if sourceWhole then
-              var index = 0
-              while index < count do
-                out(at) = codes(rows(index))
-                Validity.setBit(words, at)
-                at += 1
-                index += 1
-            else
-              var index = 0
-              while index < count do
-                val row = rows(index)
-                if Validity.isSet(sourceWords, row) then
-                  out(at) = codes(row)
-                  Validity.setBit(words, at)
-                at += 1
-                index += 1
+            at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+              (output, row) => out(output) = codes(row),
+              output => Validity.setBit(words, output),
+            )
           else
             val dictionary = source.dictionary
             val remap = new Array[Int](dictionary.length)
-            if whole then
-              var index = 0
-              while index < count do
-                val oldCode = codes(rows(index))
+            at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+              (output, row) =>
+                val oldCode = codes(row)
                 var mapped = remap(oldCode)
                 if mapped == 0 then
                   mapped = builder.intern(dictionary(oldCode)) + 1
                   remap(oldCode) = mapped
-                out(at) = mapped - 1
-                at += 1
-                index += 1
-            else if sourceWhole then
-              var index = 0
-              while index < count do
-                val oldCode = codes(rows(index))
-                var mapped = remap(oldCode)
-                if mapped == 0 then
-                  mapped = builder.intern(dictionary(oldCode)) + 1
-                  remap(oldCode) = mapped
-                out(at) = mapped - 1
-                Validity.setBit(words, at)
-                at += 1
-                index += 1
-            else
-              var index = 0
-              while index < count do
-                val row = rows(index)
-                if Validity.isSet(sourceWords, row) then
-                  val oldCode = codes(row)
-                  var mapped = remap(oldCode)
-                  if mapped == 0 then
-                    mapped = builder.intern(dictionary(oldCode)) + 1
-                    remap(oldCode) = mapped
-                  out(at) = mapped - 1
-                  Validity.setBit(words, at)
-                at += 1
-                index += 1
+                out(output) = mapped - 1
+              ,
+              output => Validity.setBit(words, output),
+            )
         batchIndex += 1
       dictionaries(part) = if same then head else builder.toArray
       part += 1
@@ -762,6 +740,55 @@ private[scarlet] object WideJoin:
           },
         )
 
+  /** Row lists per part. `counts` is zero on entry and holds each part's row count on return. */
+  private def partitionRows(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      kind: ColumnKind,
+      width: Int,
+      mask: Int,
+      counts: Array[Int],
+  ): Array[Array[Int]] =
+    val rows = batch.length
+    val of = new Array[Int](rows)
+    kind match
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        val key = longHashKey(batch, keyOrdinal, kind)
+        fillBuckets(rows, key.validity.words, width, mask, of, counts, true) { row =>
+          val value = key.values(row)
+          (value ^ (value >>> 32)).toInt
+        }
+      case ColumnKind.Decimal(_, _) =>
+        val key = ColumnHash.decimalAt(batch, keyOrdinal)
+        fillBuckets(rows, key.validity.words, width, mask, of, counts, false)(row =>
+          DecimalRules.hash(key.values(row), key.scale),
+        )
+      case ColumnKind.Binary =>
+        val key = binaryAt(batch, keyOrdinal)
+        fillBuckets(rows, key.validity.words, width, mask, of, counts, false)(row =>
+          BinaryKey.hashBinary(key.bytes, key.offsets(row), key.offsets(row + 1)),
+        )
+      case ColumnKind.Uuid =>
+        val key = uuidAt(batch, keyOrdinal)
+        fillBuckets(rows, key.validity.words, width, mask, of, counts, false)(row =>
+          BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)),
+        )
+      case _ =>
+        val key = intHashKey(batch, keyOrdinal, kind)
+        fillBuckets(rows, key.validity.words, width, mask, of, counts, true)(row =>
+          key.values(row),
+        )
+    val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
+    val filled = new Array[Int](width)
+    var row = 0
+    while row < rows do
+      val part = of(row)
+      if part >= 0 then
+        owned(part)(filled(part)) = row
+        filled(part) += 1
+      row += 1
+    owned
+
   private def splitLegacy(
       batches: Vector[ColumnBatch],
       keyOrdinal: Int,
@@ -769,50 +796,14 @@ private[scarlet] object WideJoin:
       width: Int,
   ): Array[Seq[ColumnBatch]] =
     val parts = Array.fill(width)(Seq.empty[ColumnBatch])
+    val mask = if (width & (width - 1)) == 0 then width - 1 else -1
     batches.foreach { batch =>
-      val rows = batch.length
-      val of = new Array[Int](rows)
       val counts = new Array[Int](width)
-      val mask = if (width & (width - 1)) == 0 then width - 1 else -1
-      kind match
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-          val key = longHashKey(batch, keyOrdinal, kind)
-          fillLongBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
-        case ColumnKind.Decimal(_, _) =>
-          val key = ColumnHash.decimalAt(batch, keyOrdinal)
-          fillDecimalBuckets(
-            key.values,
-            key.scale,
-            key.validity.words,
-            rows,
-            width,
-            mask,
-            of,
-            counts,
-          )
-        case ColumnKind.Binary =>
-          val key = binaryAt(batch, keyOrdinal)
-          fillBinaryBuckets(key, rows, width, mask, of, counts)
-        case ColumnKind.Uuid =>
-          val key = uuidAt(batch, keyOrdinal)
-          fillUuidBuckets(key, rows, width, mask, of, counts)
-        case _ =>
-          val key = intHashKey(batch, keyOrdinal, kind)
-          fillIntBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
-      val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
-      val filled = new Array[Int](width)
-      var row = 0
-      while (row < rows) do
-        val part = of(row)
-        if (part >= 0) then
-          owned(part)(filled(part)) = row
-          filled(part) += 1
-        row += 1
+      val owned = partitionRows(batch, keyOrdinal, kind, width, mask, counts)
       var part = 0
-      while (part < width) {
-        if (counts(part) > 0) then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
+      while part < width do
+        if counts(part) > 0 then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
         part += 1
-      }
     }
     parts
 
@@ -837,37 +828,8 @@ private[scarlet] object WideJoin:
     var batchIndex = 0
     while batchIndex < batchArray.length do
       val batch = batchArray(batchIndex)
-      val rows = batch.length
-      val of = new Array[Int](rows)
       val counts = new Array[Int](width)
-      kind match
-        case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-          val key = longHashKey(batch, keyOrdinal, kind)
-          fillLongBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
-        case ColumnKind.Decimal(_, _) =>
-          val key = ColumnHash.decimalAt(batch, keyOrdinal)
-          fillDecimalBuckets(
-            key.values,
-            key.scale,
-            key.validity.words,
-            rows,
-            width,
-            mask,
-            of,
-            counts,
-          )
-        case _ =>
-          val key = intHashKey(batch, keyOrdinal, kind)
-          fillIntBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
-      val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
-      val filled = new Array[Int](width)
-      var row = 0
-      while row < rows do
-        val part = of(row)
-        if part >= 0 then
-          owned(part)(filled(part)) = row
-          filled(part) += 1
-        row += 1
+      val owned = partitionRows(batch, keyOrdinal, kind, width, mask, counts)
       ownedByBatch(batchIndex) = owned
       var part = 0
       while part < width do
@@ -890,118 +852,31 @@ private[scarlet] object WideJoin:
   private inline def bucketOf(hash: Int, width: Int, mask: Int): Int =
     if mask >= 0 then hash & mask else Math.floorMod(hash, width)
 
-  private def fillIntBuckets(
-      values: Array[Int],
-      words: Array[Long],
+  private inline def fillBuckets(
       rows: Int,
+      words: Array[Long],
       width: Int,
       mask: Int,
       of: Array[Int],
       counts: Array[Int],
-  ): Unit =
-    if (Validity.livePresent(words, rows)) then
+      dense: Boolean,
+  )(inline hashAt: Int => Int): Unit =
+    if dense && Validity.livePresent(words, rows) then
       var row = 0
-      while (row < rows) do
-        val part = bucketOf(values(row), width, mask)
+      while row < rows do
+        val part = bucketOf(hashAt(row), width, mask)
         of(row) = part
         counts(part) += 1
         row += 1
     else
       var row = 0
-      while (row < rows) do
-        if (Validity.isSet(words, row)) then
-          val part = bucketOf(values(row), width, mask)
+      while row < rows do
+        if Validity.isSet(words, row) then
+          val part = bucketOf(hashAt(row), width, mask)
           of(row) = part
           counts(part) += 1
         else of(row) = -1
         row += 1
-
-  private def fillLongBuckets(
-      values: Array[Long],
-      words: Array[Long],
-      rows: Int,
-      width: Int,
-      mask: Int,
-      of: Array[Int],
-      counts: Array[Int],
-  ): Unit =
-    if (Validity.livePresent(words, rows)) then
-      var row = 0
-      while (row < rows) do
-        val value = values(row)
-        val part = bucketOf((value ^ (value >>> 32)).toInt, width, mask)
-        of(row) = part
-        counts(part) += 1
-        row += 1
-    else
-      var row = 0
-      while (row < rows) do
-        if (Validity.isSet(words, row)) then
-          val value = values(row)
-          val part = bucketOf((value ^ (value >>> 32)).toInt, width, mask)
-          of(row) = part
-          counts(part) += 1
-        else of(row) = -1
-        row += 1
-
-  private def fillDecimalBuckets(
-      values: Array[Long],
-      scale: Int,
-      words: Array[Long],
-      rows: Int,
-      width: Int,
-      mask: Int,
-      of: Array[Int],
-      counts: Array[Int],
-  ): Unit =
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val part = bucketOf(DecimalRules.hash(values(row), scale), width, mask)
-        of(row) = part
-        counts(part) += 1
-      else of(row) = -1
-      row += 1
-
-  private def fillBinaryBuckets(
-      key: BinaryColumn,
-      rows: Int,
-      width: Int,
-      mask: Int,
-      of: Array[Int],
-      counts: Array[Int],
-  ): Unit =
-    val words = key.validity.words
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val part = bucketOf(
-          BinaryKey.hashBinary(key.bytes, key.offsets(row), key.offsets(row + 1)),
-          width,
-          mask,
-        )
-        of(row) = part
-        counts(part) += 1
-      else of(row) = -1
-      row += 1
-
-  private def fillUuidBuckets(
-      key: UuidColumn,
-      rows: Int,
-      width: Int,
-      mask: Int,
-      of: Array[Int],
-      counts: Array[Int],
-  ): Unit =
-    val words = key.validity.words
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val part = bucketOf(BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)), width, mask)
-        of(row) = part
-        counts(part) += 1
-      else of(row) = -1
-      row += 1
 
   /** Present probe keys with no build hit. Right non-key columns are invalid. */
   private def preserve(
