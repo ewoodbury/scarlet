@@ -15,8 +15,9 @@ import com.ewoodbury.scarlet.core.*
  * does not replace [[WideGroup]].
  *
  * One int, long, or string key whose measures include a float sum and that column's present count
- * stays on this order and skips the per-row cell vector. A bare float sum, a second key, and every
- * other list still fold cells, so a later stable sort keeps the same ties.
+ * stays on this order and skips the per-row cell vector. Count-only int, long, and string keys,
+ * including several keys, hash in that same order and skip the cell vector. A bare float sum and
+ * every other list still fold cells, so a later stable sort keeps the same ties.
  */
 private[scarlet] object WideGroupList:
 
@@ -31,15 +32,88 @@ private[scarlet] object WideGroupList:
         s"columns $keys of ${fields.map(_.kind)} do not group",
       )
     }
-    averaged(batches, fields, keys, measures, out).getOrElse {
-      val folded = GroupList.fold(
-        fields,
-        keys,
-        measures,
-        batches.flatMap(batch => read(batch, fields, keys, measures)),
-      )
-      (out, write(out, folded))
+    averaged(batches, fields, keys, measures, out)
+      .orElse(counted(batches, fields, keys, measures, out))
+      .getOrElse {
+        val folded = GroupList.fold(
+          fields,
+          keys,
+          measures,
+          batches.flatMap(batch => read(batch, fields, keys, measures)),
+        )
+        (out, write(out, folded))
+      }
+
+  /**
+   * First-seen count for int, long, and string keys. None leaves the cell fold: a measure, a
+   * decimal, or any other kind stays there so its tie order does not move. A null key part drops
+   * the row. No keys is one group whose count is the input row count, including zero.
+   */
+  private def counted(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    if measures.nonEmpty then None
+    else
+      val kinds = keys.map(ordinal => fields.lift(ordinal).map(_.kind))
+      if !kinds.forall(_.isDefined) then None
+      else
+        val flat = kinds.flatten
+        val plain = flat.forall {
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+          case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) |
+              ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+              ColumnKind.Binary | ColumnKind.Uuid =>
+            false
+        }
+        val rows = batches.foldLeft(0) { (sum, batch) =>
+          val next = sum + batch.length
+          require(next >= sum, s"group input rows overflowed at $sum + ${batch.length}")
+          next
+        }
+        if !plain || (rows > 0 && ColumnHash.tableSize(rows) <= rows) then None
+        else Some(countRun(batches, keys, flat, out, rows))
+
+  private def countRun(
+      batches: Seq[ColumnBatch],
+      keys: Vector[Int],
+      kinds: Vector[ColumnKind],
+      out: Vector[ColumnField],
+      rows: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    if keys.isEmpty then
+      val count = new Array[Long](1)
+      count(0) = rows.toLong
+      val column = Int64Column.of(count, Validity.allValid(1), 1)
+      (out, new ColumnBatch(Vector(column.logicalType), Vector(column), 1))
+    else if rows == 0 then (out, emptyCount(out))
+    else
+      val tags = kinds.map {
+        case ColumnKind.Int32 => 1
+        case ColumnKind.Int64 => 2
+        case ColumnKind.Utf8 => 3
+        case other =>
+          throw new IllegalArgumentException(s"count group does not hash $other")
+      }.toArray
+      val table = new CountKeys(rows, keys.toArray, tags)
+      batches.foreach(table.absorb)
+      (out, table.emit(out))
+
+  private def emptyCount(out: Vector[ColumnField]): ColumnBatch =
+    val columns = out.map { field =>
+      field.kind match
+        case ColumnKind.Int32 =>
+          Int32Column.of(new Array[Int](0), Validity.allValid(0), 0)
+        case ColumnKind.Int64 =>
+          Int64Column.of(new Array[Long](0), Validity.allValid(0), 0)
+        case ColumnKind.Utf8 => DictUtf8Column.allValid(new Array[String](0))
+        case other =>
+          throw new IllegalArgumentException(s"count group does not emit $other")
     }
+    new ColumnBatch(columns.map(_.logicalType), columns, 0)
 
   /**
    * First-seen groups for one key and a float average. None leaves the cell fold, including a
@@ -387,3 +461,188 @@ private[scarlet] object WideGroupList:
         if !(hashes(index) == hash && texts(index) == text) then walk((index + 1) & mask)
         else index
       walk(ColumnHash.mixHash(hash) & mask)
+
+  /**
+   * Open-addressed count of int, long, and string keys. Groups are dense and first-seen. The hash
+   * table is at least twice the input rows, so a probe finds an empty slot.
+   */
+  private final class CountKeys(rows: Int, ordinals: Array[Int], tags: Array[Int]):
+    private val intTag = 1
+    private val longTag = 2
+    private val textTag = 3
+    private val width = ordinals.length
+    private val cap = ColumnHash.tableSize(rows)
+    private val mask = cap - 1
+    private val slots = new Array[Int](cap)
+    private val used = new Array[Int](1)
+    private val counts = new Array[Long](rows)
+    private val numbers = Array.tabulate(width) { key =>
+      if tags(key) == textTag then new Array[Long](0) else new Array[Long](rows)
+    }
+    private val texts = Array.tabulate(width) { key =>
+      if tags(key) == textTag then new Array[String](rows) else new Array[String](0)
+    }
+    private val scratchNum = new Array[Long](width)
+    private val scratchText = new Array[String](width)
+    private val emptyInts = new Array[Int](0)
+    private val emptyLongs = new Array[Long](0)
+    private val emptyText = new Array[String](0)
+
+    def absorb(batch: ColumnBatch): Unit =
+      val prepared = prepare(batch)
+      note(prepared, batch.length, 0)
+
+    def emit(out: Vector[ColumnField]): ColumnBatch =
+      val n = used(0)
+      require(out.length == width + 1, s"count output width ${out.length} is not ${width + 1}")
+      checkFields(out, 0)
+      val columns = new Array[Column](width + 1)
+      writeKeys(columns, n, 0)
+      val count = Arrays.copyOf(counts, n)
+      columns(width) = Int64Column.of(count, Validity.allValid(n), n)
+      val listed = columns.toVector
+      new ColumnBatch(listed.map(_.logicalType), listed, n)
+
+    @tailrec
+    private def note(prepared: Prepared, live: Int, row: Int): Unit =
+      if row < live then
+        if load(prepared, row, 0) then place()
+        note(prepared, live, row + 1)
+
+    private def place(): Unit =
+      val index = probe(mixParts(0, 0) & mask)
+      val occupied = slots(index)
+      if occupied == 0 then insert(index)
+      else counts(occupied - 1) += 1L
+
+    @tailrec
+    private def probe(index: Int): Int =
+      val occupied = slots(index)
+      if occupied == 0 || sameGroup(occupied - 1, 0) then index
+      else probe((index + 1) & mask)
+
+    private def insert(index: Int): Unit =
+      val group = used(0)
+      copyParts(group, 0)
+      counts(group) = 1L
+      used(0) = group + 1
+      slots(index) = group + 1
+
+    @tailrec
+    private def load(prepared: Prepared, row: Int, key: Int): Boolean =
+      if key == width then true
+      else if !Validity.isSet(prepared.words(key), row) then false
+      else
+        remember(prepared, row, key)
+        load(prepared, row, key + 1)
+
+    private def remember(prepared: Prepared, row: Int, key: Int): Unit =
+      if tags(key) == textTag then scratchText(key) = prepared.dict(key)(prepared.codes(key)(row))
+      else if tags(key) == intTag then scratchNum(key) = prepared.ints(key)(row).toLong
+      else scratchNum(key) = prepared.longs(key)(row)
+
+    @tailrec
+    private def mixParts(key: Int, acc: Int): Int =
+      if key == width then acc
+      else
+        val piece =
+          if tags(key) == textTag then scratchText(key).hashCode
+          else ColumnHash.mixLong(scratchNum(key))
+        mixParts(key + 1, ColumnHash.mixHash(acc ^ piece))
+
+    @tailrec
+    private def sameGroup(group: Int, key: Int): Boolean =
+      if key == width then true
+      else if tags(key) == textTag && texts(key)(group) != scratchText(key) then false
+      else if tags(key) != textTag && numbers(key)(group) != scratchNum(key) then false
+      else sameGroup(group, key + 1)
+
+    @tailrec
+    private def copyParts(group: Int, key: Int): Unit =
+      if key < width then
+        if tags(key) == textTag then texts(key)(group) = scratchText(key)
+        else numbers(key)(group) = scratchNum(key)
+        copyParts(group, key + 1)
+
+    private def prepare(batch: ColumnBatch): Prepared =
+      val words = new Array[Array[Long]](width)
+      val ints = new Array[Array[Int]](width)
+      val longs = new Array[Array[Long]](width)
+      val dict = new Array[Array[String]](width)
+      val codes = new Array[Array[Int]](width)
+      fill(batch, words, ints, longs, dict, codes, 0)
+      new Prepared(words, ints, longs, dict, codes)
+
+    @tailrec
+    private def fill(
+        batch: ColumnBatch,
+        words: Array[Array[Long]],
+        ints: Array[Array[Int]],
+        longs: Array[Array[Long]],
+        dict: Array[Array[String]],
+        codes: Array[Array[Int]],
+        key: Int,
+    ): Unit =
+      if key < width then
+        words(key) = WideGroup.columnAt(batch, ordinals(key)).validity.words
+        if tags(key) == intTag then
+          ints(key) = WideGroup.intColumn(batch, ordinals(key)).values
+          longs(key) = emptyLongs
+          dict(key) = emptyText
+          codes(key) = emptyInts
+        else if tags(key) == longTag then
+          ints(key) = emptyInts
+          longs(key) = WideGroup.longColumn(batch, ordinals(key)).values
+          dict(key) = emptyText
+          codes(key) = emptyInts
+        else
+          val text = WideGroupText.textColumn(batch, ordinals(key))
+          ints(key) = emptyInts
+          longs(key) = emptyLongs
+          dict(key) = text.dictionary
+          codes(key) = text.codes
+        fill(batch, words, ints, longs, dict, codes, key + 1)
+
+    @tailrec
+    private def checkFields(out: Vector[ColumnField], key: Int): Unit =
+      if key < width then
+        val kind = out.lift(key).map(_.kind).getOrElse {
+          throw new IllegalArgumentException(s"count output missing key $key")
+        }
+        val ok =
+          if tags(key) == intTag then kind == ColumnKind.Int32
+          else if tags(key) == longTag then kind == ColumnKind.Int64
+          else kind == ColumnKind.Utf8
+        require(ok, s"count output $kind does not match key $key")
+        checkFields(out, key + 1)
+      else
+        val kind = out.lift(width).map(_.kind).getOrElse {
+          throw new IllegalArgumentException("count output missing the count")
+        }
+        require(kind == ColumnKind.Int64, "count output is not a long")
+
+    @tailrec
+    private def writeKeys(columns: Array[Column], n: Int, key: Int): Unit =
+      if key < width then
+        columns(key) = if tags(key) == intTag then
+          val values = new Array[Int](n)
+          copyInts(key, values, n, 0)
+          Int32Column.of(values, Validity.allValid(n), n)
+        else if tags(key) == longTag then
+          Int64Column.of(Arrays.copyOf(numbers(key), n), Validity.allValid(n), n)
+        else DictUtf8Column.allValid(Arrays.copyOf(texts(key), n))
+        writeKeys(columns, n, key + 1)
+
+    @tailrec
+    private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =
+      if row < n then
+        into(row) = numbers(key)(row).toInt
+        copyInts(key, into, n, row + 1)
+
+    private final class Prepared(
+        val words: Array[Array[Long]],
+        val ints: Array[Array[Int]],
+        val longs: Array[Array[Long]],
+        val dict: Array[Array[String]],
+        val codes: Array[Array[Int]],
+    )
