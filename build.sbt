@@ -66,6 +66,18 @@ lazy val checkFileLength = taskKey[Unit](
   "Fail if a hand-written Scala source exceeds maxScalaFileLines",
 )
 
+lazy val compileModuleInfo = taskKey[Unit](
+  "Compile src/main/jpms/module-info.java into the Compile class directory",
+)
+
+lazy val jpmsExtraModules = taskKey[Seq[File]](
+  "Class directories required statically that are not on this project's classpath",
+)
+
+lazy val dropStaleModuleInfo = taskKey[Unit](
+  "Remove module-info.class so a later javac of ordinary sources is not a modular compile",
+)
+
 lazy val licenseMappings = Def.setting {
   val license = (ThisBuild / baseDirectory).value / "LICENSE"
   if (license.exists) Seq(license -> "META-INF/LICENSE") else Seq.empty[(File, String)]
@@ -143,11 +155,75 @@ lazy val commonSettings = Seq(
   // Every published jar carries the repository license.
   Compile / packageBin / mappings ++= licenseMappings.value,
   Compile / packageSrc / mappings ++= licenseMappings.value,
-  Compile / compile := (Compile / compile).dependsOn(checkFileLength).value,
+  // A leftover module-info.class makes javac compile the next Java source as that module,
+  // without the module path this build passes only to compileModuleInfo.
+  dropStaleModuleInfo := {
+    val info = (Compile / classDirectory).value / "module-info.class"
+    if (info.exists) IO.delete(info)
+  },
+  Compile / compile := (Compile / compile).dependsOn(checkFileLength, dropStaleModuleInfo).value,
   Test / compile := (Test / compile).dependsOn(checkFileLength).value,
+  // Projects that ship a descriptor override this. The default refuses a forgotten file.
+  compileModuleInfo := {
+    val src = baseDirectory.value / "src" / "main" / "jpms" / "module-info.java"
+    if (src.exists)
+      sys.error(s"${src.getPath} exists but this project did not define compileModuleInfo")
+  },
+  jpmsExtraModules := Seq.empty,
+  Compile / packageBin := (Compile / packageBin).dependsOn(compileModuleInfo).value,
 )
 
 lazy val scalatest = "org.scalatest" %% "scalatest" % "3.2.17"
+
+// Scala compiles first. module-info.java is not a normal source: javac would see it before the
+// Scala classes exist and would treat the compile as a module with empty packages. This task
+// patches the class directory and resolves dependencies as modules.
+def jpmsModuleInfo(moduleName: String): Def.Initialize[Task[Unit]] = Def.task {
+  val log = streams.value.log
+  val classDir = (Compile / classDirectory).value
+  val deps = (Compile / dependencyClasspath).value.map(_.data)
+  val _ = (Compile / compile).value
+  val src = baseDirectory.value / "src" / "main" / "jpms" / "module-info.java"
+  if (!src.exists) sys.error(s"missing ${src.getPath} for $moduleName")
+  val own = classDir.getCanonicalFile
+  val entries = deps.map(_.getCanonicalFile).filter { file =>
+    file != own && (
+      (file.isDirectory && (file / "module-info.class").exists) ||
+        (file.isFile && file.getName.endsWith(".jar"))
+    )
+  }
+  val missing = deps.filter { file =>
+    file.isDirectory && file.getCanonicalFile != own && !(file / "module-info.class").exists
+  }
+  if (missing.nonEmpty)
+    sys.error(
+      "JPMS dependency class directories have no module-info.class: " + missing.mkString(", "),
+    )
+  val extra = jpmsExtraModules.value.map(_.getCanonicalFile).filter { file =>
+    (file / "module-info.class").exists
+  }
+  val wanted = jpmsExtraModules.value
+  if (extra.size != wanted.size)
+    sys.error("JPMS static module is missing module-info.class: " + wanted.mkString(", "))
+  val modulePath =
+    (entries ++ extra).distinct.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)
+  val javac = new File(sys.props("java.home"), "bin/javac")
+  val cmd = Seq(
+    javac.getAbsolutePath,
+    "--release",
+    "17",
+    "--patch-module",
+    s"$moduleName=${classDir.getAbsolutePath}",
+    "--module-path",
+    modulePath,
+    "-d",
+    classDir.getAbsolutePath,
+    src.getAbsolutePath,
+  )
+  log.info(s"Compiling module-info for $moduleName")
+  val exit = scala.sys.process.Process(cmd).run().exitValue()
+  if (exit != 0) sys.error(s"module-info compile failed for $moduleName (exit $exit)")
+}
 
 // User-facing API (clean interface)
 lazy val `scarlet-api` = (project in file("modules/scarlet-api"))
@@ -155,8 +231,14 @@ lazy val `scarlet-api` = (project in file("modules/scarlet-api"))
     name := "scarlet-api",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.api"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.api",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-core` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.api"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-core`)
 
@@ -166,8 +248,9 @@ lazy val `scarlet-core` = (project in file("modules/scarlet-core"))
     name := "scarlet-core",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.core"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.core",
     ),
+    compileModuleInfo := jpmsModuleInfo("com.ewoodbury.scarlet.core").value,
   )
 
 // Runtime SPI (RunnableTask, TaskScheduler, ExecutorBackend, Partitioner, ShuffleService)
@@ -176,8 +259,14 @@ lazy val `scarlet-runtime` = (project in file("modules/scarlet-runtime"))
     name := "scarlet-runtime",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.runtime"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.runtime",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-core` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.runtime"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-core`)
 
@@ -187,8 +276,21 @@ lazy val `scarlet-execution` = (project in file("modules/scarlet-execution"))
     name := "scarlet-execution",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.execution"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.execution",
     ),
+    // Parquet is not a project dependency. requires static still needs its module-info on the
+    // javac module path. Point at the class directory, not a dependsOn.
+    jpmsExtraModules := Seq((`scarlet-parquet` / Compile / classDirectory).value),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-core` / compileModuleInfo,
+        `scarlet-api` / compileModuleInfo,
+        `scarlet-runtime` / compileModuleInfo,
+        `scarlet-columnar` / compileModuleInfo,
+        `scarlet-parquet` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.execution"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-api`, `scarlet-core`, `scarlet-runtime`, `scarlet-columnar`)
 
@@ -199,8 +301,14 @@ lazy val `scarlet-columnar` = (project in file("modules/scarlet-columnar"))
     name := "scarlet-columnar",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.columnar"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.columnar",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-core` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.columnar"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-core`)
 
@@ -210,8 +318,15 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
     name := "scarlet-sql",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.sql"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.sql",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-api` / compileModuleInfo,
+        `scarlet-columnar` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.sql"),
+      )
+      .value,
     libraryDependencies += "com.github.jsqlparser" % "jsqlparser" % "5.3",
   )
   .dependsOn(`scarlet-api`, `scarlet-columnar`)
@@ -223,8 +338,14 @@ lazy val `scarlet-io` = (project in file("modules/scarlet-io"))
     name := "scarlet-io",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.io"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.io",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-api` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.io"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
@@ -240,8 +361,14 @@ lazy val `scarlet-parquet` = (project in file("modules/scarlet-parquet"))
     // Pure-Java Snappy and Zstd page codecs; no JNI or native libraries.
     libraryDependencies += "io.airlift" % "aircompressor" % "2.0.3",
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.parquet"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet.parquet",
     ),
+    compileModuleInfo := Def
+      .sequential(
+        `scarlet-api` / compileModuleInfo,
+        jpmsModuleInfo("com.ewoodbury.scarlet.parquet"),
+      )
+      .value,
   )
   .dependsOn(`scarlet-api`, `scarlet-core`)
 
@@ -295,6 +422,19 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
         }
         .toSeq
     },
+    Test / compile := (Test / compile)
+      .dependsOn(
+        checkFileLength,
+        `scarlet-core` / compileModuleInfo,
+        `scarlet-api` / compileModuleInfo,
+        `scarlet-runtime` / compileModuleInfo,
+        `scarlet-columnar` / compileModuleInfo,
+        `scarlet-execution` / compileModuleInfo,
+        `scarlet-sql` / compileModuleInfo,
+        `scarlet-io` / compileModuleInfo,
+        `scarlet-parquet` / compileModuleInfo,
+      )
+      .value,
   )
   .dependsOn(
     `scarlet-api`,
@@ -328,7 +468,7 @@ lazy val scarlet = (project in file("modules/scarlet"))
     name := "scarlet",
     commonSettings,
     Compile / packageBin / packageOptions += Package.ManifestAttributes(
-      "Automatic-Module-Name" -> "com.ewoodbury.scarlet"
+      "Automatic-Module-Name" -> "com.ewoodbury.scarlet",
     ),
   )
   .dependsOn(`scarlet-api`, `scarlet-sql`, `scarlet-execution`)
