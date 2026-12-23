@@ -9,6 +9,8 @@ import jdk.jfr.{Configuration, Recording}
 
 import scala.util.Try
 
+import org.duckdb.{DuckDBAppender, DuckDBConnection}
+
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{
   Cell,
@@ -250,33 +252,28 @@ object DuckDbProfile:
   private def intsTable(keys: Array[Int], values: Array[Int]): Dataset[Row] =
     Dataset.ofColumns(Vector(WideInput.ints("k", keys), WideInput.ints("v", values)), 1)
 
-  private def loadInts(connection: Connection, keys: Array[Int], values: Array[Int]): Unit =
+  private def openIngest(connection: Connection): DuckDBAppender =
     execute(connection, "DROP TABLE IF EXISTS ingest")
     execute(connection, "CREATE TABLE ingest(k INTEGER, v INTEGER)")
-    val insert = connection.prepareStatement("INSERT INTO ingest VALUES (?, ?)")
+    connection
+      .unwrap(classOf[DuckDBConnection])
+      .createAppender(DuckDBConnection.DEFAULT_SCHEMA, "ingest")
+
+  private def loadInts(connection: Connection, keys: Array[Int], values: Array[Int]): Unit =
+    val appender = openIngest(connection)
     try
       keys.indices.foreach { index =>
-        insert.setInt(1, keys(index))
-        insert.setInt(2, values(index))
-        insert.addBatch()
-        if index % 1024 == 1023 then
-          val _ = insert.executeBatch()
+        val _ = appender.beginRow().append(keys(index)).append(values(index)).endRow()
       }
-      val _ = insert.executeBatch()
-    finally insert.close()
+    finally appender.close()
 
   private def loadRecords(connection: Connection, records: Vector[ProfileIntPair]): Unit =
-    execute(connection, "DROP TABLE IF EXISTS ingest")
-    execute(connection, "CREATE TABLE ingest(k INTEGER, v INTEGER)")
-    val insert = connection.prepareStatement("INSERT INTO ingest VALUES (?, ?)")
+    val appender = openIngest(connection)
     try
       records.foreach { row =>
-        insert.setInt(1, row.k)
-        insert.setInt(2, row.v)
-        insert.addBatch()
+        val _ = appender.beginRow().append(row.k).append(row.v).endRow()
       }
-      val _ = insert.executeBatch()
-    finally insert.close()
+    finally appender.close()
 
   private def tpch(connection: Connection, settings: Settings): Unit =
     println("SUITE tpch")
@@ -875,7 +872,8 @@ object DuckDbProfile:
       .map(_ => readRow(rs))
       .take(100001)
       .toVector
-    if found.length > 100000 then throw new IllegalStateException("result has more than 100000 rows")
+    if found.length > 100000 then
+      throw new IllegalStateException("result has more than 100000 rows")
     found
 
   private def readRow(rs: ResultSet): Vector[String] =
