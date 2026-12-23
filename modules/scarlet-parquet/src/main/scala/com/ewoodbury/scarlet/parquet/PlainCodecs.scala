@@ -90,7 +90,10 @@ private[parquet] object PlainCodecs:
       read: Cursor => A,
       sink: A => Unit,
   ): Unit =
-    (0 until count).foreach { _ => sink(read(cursor)) }
+    var i = 0
+    while i < count do
+      sink(read(cursor))
+      i += 1
 
   def readInt32(cursor: Cursor, count: Int, sink: Int => Unit): Unit =
     each(cursor, count, cursor => cursor.littleEndian(4).toInt, sink)
@@ -117,13 +120,14 @@ private[parquet] object PlainCodecs:
     cursor.advance((count + 7) / 8)
 
   def readByteArray(cursor: Cursor, count: Int, sink: Array[Byte] => Unit): Unit =
-    (0 until count).foreach { _ =>
+    var i = 0
+    while i < count do
       val length = cursor.littleEndian(4).toInt
       val value =
         java.util.Arrays.copyOfRange(cursor.bytes, cursor.position, cursor.position + length)
       cursor.advance(length)
       sink(value)
-    }
+      i += 1
 
   /** A two's-complement big-endian FIXED value; refuses anything wider than a long. */
   def readFixedLong(cursor: Cursor, byteLength: Int): Long =

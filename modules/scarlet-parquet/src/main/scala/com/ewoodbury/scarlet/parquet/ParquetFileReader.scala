@@ -522,11 +522,11 @@ private[parquet] final class ParquetFileReader(
         if leaf.kind == ColumnKind.Utf8 then
           val values = new Array[String](entries)
           var at = 0
-          PlainCodecs.readByteArray(
-            cursor,
-            entries,
-            v => { values(at) = new String(v, StandardCharsets.UTF_8); at += 1 },
-          )
+          while at < entries do
+            val length = cursor.littleEndian(4).toInt
+            values(at) = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
+            cursor.advance(length)
+            at += 1
           Dictionary.Strings(values)
         else
           val values = new Array[Array[Byte]](entries)
@@ -590,13 +590,16 @@ private[parquet] final class ParquetFileReader(
           length
         else 0
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1)
-        else
-          val all = new Array[Int](count)
-          java.util.Arrays.fill(all, 1)
-          all
+        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+      var nonNull = 0
+      if leaf.optional then
+        var index = 0
+        while index < count do
+          if levels(index) == 1 then nonNull += 1
+          index += 1
+      else nonNull = count
+      val allPresent = nonNull == count
       val valueStart = if leaf.optional then 4 + defLength else 0
-      val nonNull = levels.count(_ == 1)
       header.encoding match
         case ParquetFormat.Plain =>
           leaf.physical match
@@ -606,10 +609,14 @@ private[parquet] final class ParquetFileReader(
               var at = 0
               val cursor = Cursor(page, valueStart)
               PlainCodecs.readBool(cursor, nonNull, v => { values(at) = v; at += 1 })
-              walkLevels(buffer, levels)(slot => addBool(where, buffer, values(slot)))
+              if allPresent then
+                var row = 0
+                while row < count do
+                  addBool(where, buffer, values(row))
+                  row += 1
+              else walkLevels(buffer, levels)(slot => addBool(where, buffer, values(slot)))
             case _ =>
-              val cursor = Cursor(page, valueStart)
-              walkLevels(buffer, levels)(_ => decodeOne(where, leaf, buffer, cursor))
+              decodePlain(where, leaf, buffer, page, valueStart, levels, allPresent, nonNull)
         case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
           val dict = dictionary.getOrElse(
             throw new IllegalArgumentException(
@@ -628,22 +635,255 @@ private[parquet] final class ParquetFileReader(
               s"$where: dictionary index bit width $indexWidth is above 32",
             )
           val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
-          var check = 0
-          while check < nonNull do
-            val index = indices(check)
-            if index < 0 || index >= dict.size then
-              throw new IllegalArgumentException(
-                s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
-              )
-            check += 1
-          walkLevels(buffer, levels)(slot =>
-            addFromDictionary(where, leaf, buffer, dict, indices(slot)),
-          )
+          writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
         case other =>
           throw new IllegalArgumentException(
             s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
               "RLE_DICTIONARY pages",
           )
+
+  /** Writes dictionary indices into the matching typed buffer, validating each index. */
+  private inline def emitDictionary(
+      where: String,
+      buffer: ColumnBuffer,
+      size: Int,
+      indices: Array[Int],
+      levels: Array[Int],
+      allPresent: Boolean,
+      nonNull: Int,
+  )(inline emit: Int => Unit): Unit =
+    if allPresent then
+      var slot = 0
+      while slot < nonNull do
+        val index = indices(slot)
+        if index < 0 || index >= size then
+          throw new IllegalArgumentException(
+            s"$where: dictionary index $index is outside the $size-entry dictionary",
+          )
+        emit(index)
+        slot += 1
+    else
+      var slot = 0
+      var row = 0
+      while row < levels.length do
+        if levels(row) == 0 then buffer.addAbsent()
+        else
+          val index = indices(slot)
+          if index < 0 || index >= size then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $index is outside the $size-entry dictionary",
+            )
+          emit(index)
+          slot += 1
+        row += 1
+
+  private def writeDictionary(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      dict: Dictionary,
+      indices: Array[Int],
+      levels: Array[Int],
+      allPresent: Boolean,
+      nonNull: Int,
+  ): Unit =
+    (leaf.physical, dict, buffer) match
+      case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: Int32Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index).toInt),
+        )
+      case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DecimalBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DateBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index).toInt),
+        )
+      case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: Int64Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: DecimalBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: TimestampBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeDouble, Dictionary.Doubles(values), typed: Float64Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeFloat, Dictionary.Floats(values), typed: Float32Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeBoolean, Dictionary.Bools(values), typed: BoolBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.addFromDictionary(values, index),
+        )
+      case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: BinaryBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(BinaryBytes(values(index))),
+        )
+      case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: Utf8Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(new String(values(index), StandardCharsets.UTF_8)),
+        )
+      case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: Int64Buffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: DecimalBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: TimestampBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(values(index)),
+        )
+      case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs), typed: UuidBuffer) =>
+        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+          typed.add(msbs(index), lssbs(index)),
+        )
+      case _ =>
+        var check = 0
+        while check < nonNull do
+          val index = indices(check)
+          if index < 0 || index >= dict.size then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
+            )
+          check += 1
+        if allPresent then
+          var slot = 0
+          while slot < nonNull do
+            addFromDictionary(where, leaf, buffer, dict, indices(slot))
+            slot += 1
+        else
+          walkLevels(buffer, levels)(slot =>
+            addFromDictionary(where, leaf, buffer, dict, indices(slot)),
+          )
+
+  private inline def forPlain(
+      buffer: ColumnBuffer,
+      levels: Array[Int],
+      allPresent: Boolean,
+      nonNull: Int,
+  )(inline readOne: => Unit): Unit =
+    if allPresent then
+      var slot = 0
+      while slot < nonNull do
+        readOne
+        slot += 1
+    else
+      var row = 0
+      while row < levels.length do
+        if levels(row) == 0 then buffer.addAbsent()
+        else readOne
+        row += 1
+
+  private def decodePlain(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      page: Array[Byte],
+      valueStart: Int,
+      levels: Array[Int],
+      allPresent: Boolean,
+      nonNull: Int,
+  ): Unit =
+    val cursor = Cursor(page, valueStart)
+    leaf.physical match
+      case ParquetFormat.TypeInt32 =>
+        buffer match
+          case typed: Int32Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4).toInt))
+          case typed: DecimalBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(cursor.littleEndian(4).toInt.toLong),
+            )
+          case typed: DateBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4).toInt))
+          case _ => addInt(where, buffer, 0)
+      case ParquetFormat.TypeInt64 =>
+        buffer match
+          case typed: Int64Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+          case typed: DecimalBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+          case typed: TimestampBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+          case _ => addLong(where, buffer, 0L)
+      case ParquetFormat.TypeDouble =>
+        buffer match
+          case typed: Float64Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
+            )
+          case _ => addDouble(where, buffer, 0.0)
+      case ParquetFormat.TypeFloat =>
+        buffer match
+          case typed: Float32Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
+            )
+          case _ => addFloat(where, buffer, 0.0f)
+      case ParquetFormat.TypeByteArray =>
+        buffer match
+          case typed: BinaryBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull) {
+              val length = cursor.littleEndian(4).toInt
+              val bytes =
+                java.util.Arrays.copyOfRange(
+                  cursor.bytes,
+                  cursor.position,
+                  cursor.position + length,
+                )
+              cursor.advance(length)
+              typed.add(BinaryBytes.ofStored(bytes))
+            }
+          case typed: Utf8Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull) {
+              val length = cursor.littleEndian(4).toInt
+              val value = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
+              cursor.advance(length)
+              typed.add(value)
+            }
+          case _ => addText(where, buffer, "")
+      case ParquetFormat.TypeFixed =>
+        val byteLength = leaf.typeLength.getOrElse(
+          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
+        )
+        buffer match
+          case typed: UuidBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull) {
+              val bytes = PlainCodecs.readFixedBytes(cursor, byteLength)
+              typed.add(bigEndian(bytes, 0), bigEndian(bytes, 8))
+            }
+          case typed: Int64Buffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
+            )
+          case typed: DecimalBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
+            )
+          case typed: TimestampBuffer =>
+            forPlain(buffer, levels, allPresent, nonNull)(
+              typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
+            )
+          case _ => addLong(where, buffer, 0L)
+      case other =>
+        throw new IllegalArgumentException(
+          s"$where: PLAIN values of physical type $other are not supported",
+        )
 
   /**
    * Walks the definition levels: absent levels add null slots, present levels run `present` with
@@ -660,47 +900,6 @@ private[parquet] final class ParquetFileReader(
         present(slot)
         slot += 1
       index += 1
-
-  /** One PLAIN value of the leaf's physical type, straight into the buffer. */
-  private def decodeOne(
-      where: String,
-      leaf: LeafSchema,
-      buffer: ColumnBuffer,
-      cursor: Cursor,
-  ): Unit =
-    leaf.physical match
-      case ParquetFormat.TypeInt32 => addInt(where, buffer, cursor.littleEndian(4).toInt)
-      case ParquetFormat.TypeInt64 => addLong(where, buffer, cursor.littleEndian(8))
-      case ParquetFormat.TypeDouble =>
-        addDouble(where, buffer, java.lang.Double.longBitsToDouble(cursor.littleEndian(8)))
-      case ParquetFormat.TypeFloat =>
-        addFloat(where, buffer, java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt))
-      case ParquetFormat.TypeBoolean =>
-        throw new IllegalArgumentException(
-          s"$where: BOOLEAN values decode through the bit-packed pass",
-        )
-      case ParquetFormat.TypeByteArray =>
-        val length = cursor.littleEndian(4).toInt
-        val bytes =
-          java.util.Arrays.copyOfRange(cursor.bytes, cursor.position, cursor.position + length)
-        cursor.advance(length)
-        buffer match
-          case _: BinaryBuffer => addBinary(where, buffer, BinaryBytes.ofStored(bytes))
-          case _ => addText(where, buffer, new String(bytes, StandardCharsets.UTF_8))
-      case ParquetFormat.TypeFixed =>
-        val byteLength = leaf.typeLength.getOrElse(
-          throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
-        )
-        if leaf.kind == ColumnKind.Uuid then
-          // A uuid leaf is FIXED(16): the first eight bytes are the most-significant long, the
-          // last eight the least-significant, both big-endian.
-          val bytes = PlainCodecs.readFixedBytes(cursor, byteLength)
-          addUuid(where, buffer, bigEndian(bytes, 0), bigEndian(bytes, 8))
-        else addLong(where, buffer, PlainCodecs.readFixedLong(cursor, byteLength))
-      case other =>
-        throw new IllegalArgumentException(
-          s"$where: PLAIN values of physical type $other are not supported",
-        )
 
   private def addFromDictionary(
       where: String,
