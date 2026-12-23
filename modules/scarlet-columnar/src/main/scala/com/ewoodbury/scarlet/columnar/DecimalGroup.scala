@@ -1,0 +1,89 @@
+package com.ewoodbury.scarlet.columnar
+
+import com.ewoodbury.scarlet.core.DecimalRules
+
+/**
+ * Decimal measure notes for [[WideGroup]].
+ *
+ * A null measure counts and is not a sum, min, or max. Sum keeps the unscaled long, skips nulls,
+ * and refuses a 19th digit. Min and max compare the unscaled long and do not sum, so a min of
+ * values that would overflow a sum still succeeds.
+ */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.MutableDataStructures",
+  ),
+)
+private[columnar] object DecimalGroup:
+
+  inline def rows(
+      batch: ColumnBatch,
+      ordinal: Int,
+      inline counts: Array[Long],
+      inline seen: Array[Boolean],
+      inline low: Array[Long],
+      inline high: Array[Long],
+      inline sums: Array[Long],
+      inline presents: Array[Long],
+      keepPresent: Boolean,
+      sumWanted: Boolean,
+  )(inline slotAt: Int => Int): Unit =
+    val column = WideGroup.columnAt(batch, ordinal) match
+      case found: DecimalColumn => found
+      case other =>
+        throw new IllegalStateException(
+          s"column $ordinal is ${other.logicalType}, expected a decimal",
+        )
+    val words = column.validity.words
+    val values = column.values
+    var row = 0
+    while (row < batch.length) {
+      val slot = slotAt(row)
+      if (slot >= 0) then
+        // Finding the slot can grow the key table and replace these arrays.
+        val countsNow = counts
+        val seenNow = seen
+        val lowNow = low
+        val highNow = high
+        val sumsNow = sums
+        val presentsNow = presents
+        countsNow(slot) += 1L
+        if (Validity.isSet(words, row)) then
+          note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted)
+          if (keepPresent) then presentsNow(slot) += 1L
+      row += 1
+    }
+
+  private def note(
+      slot: Int,
+      value: Long,
+      seen: Array[Boolean],
+      low: Array[Long],
+      high: Array[Long],
+      sums: Array[Long],
+      sumWanted: Boolean,
+  ): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      low(slot) = value
+      high(slot) = value
+      if (sumWanted) then
+        if (!DecimalRules.fits(value, DecimalRules.MaxPrecision)) then refuse()
+        sums(slot) = value
+    else
+      if (value < low(slot)) then low(slot) = value
+      if (value > high(slot)) then high(slot) = value
+      if (sumWanted) then add(slot, value, sums)
+
+  private def add(slot: Int, value: Long, sums: Array[Long]): Unit =
+    val total =
+      try Math.addExact(sums(slot), value)
+      catch case _: ArithmeticException => refuse()
+    if (!DecimalRules.fits(total, DecimalRules.MaxPrecision)) then refuse()
+    sums(slot) = total
+
+  private def refuse(): Nothing =
+    throw new IllegalArgumentException(
+      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+    )

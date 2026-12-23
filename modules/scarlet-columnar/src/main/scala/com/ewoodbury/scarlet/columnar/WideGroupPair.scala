@@ -50,7 +50,7 @@ private[scarlet] object WideGroupPair:
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
         sides.lazyZip(ordinals).foreach { (side, ordinal) =>
-          side.rows(batch, ordinal) { row =>
+          side.take(batch, ordinal) { row =>
             if (left.present(row) && right.present(row)) then
               slotOf(left.values(row), right.values(row))
             else -1

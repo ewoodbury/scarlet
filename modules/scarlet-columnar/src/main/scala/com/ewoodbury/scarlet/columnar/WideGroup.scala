@@ -127,7 +127,11 @@ private[scarlet] object WideGroup:
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
-    val sides = kinds.map(new Measures(_, present))
+    val sides = kinds.zipWithIndex.map { (kind, index) =>
+      val side = new Measures(kind, present)
+      if (!sumKept(kind, index, picks)) then side.skipSum()
+      side
+    }
     val many = keys.exists(at => wideKey(fieldKind(fields, at)))
     keys match
       case Vector(at) if !many =>
@@ -138,6 +142,7 @@ private[scarlet] object WideGroup:
           present,
           temporalKey(keyKind),
         )
+        table.keepRequestedSums(picks)
         table.absorb(batches, at, columns)
         table.emit(picks)
       case Vector(at, other) if !many =>
@@ -180,11 +185,12 @@ private[scarlet] object WideGroup:
     table.emit(picks)
 
   /**
-   * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
-   * on the same table as the one-measure kernel: one accumulator per measure column, filled column
-   * by column. One int or long key with no measures is a count-only list on the same table. With
-   * no key the list is one group on those accumulators, without the table. None for any other
-   * list, which [[WideGroupList]] folds instead.
+   * A list of sums, mins, maxes, and present counts of int, long, or decimal columns, on the same
+   * table as the one-measure kernel: one accumulator per measure column, filled column by column.
+   * One int or long key with no measures is a count-only list on the same table. With no key the
+   * list is one group on those accumulators, without the table. A decimal sum keeps the source
+   * scale, skips nulls, and refuses a 19th digit. None for a decimal key, a distinct beside a
+   * decimal measure, or any other list, which [[WideGroupList]] folds instead.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -215,11 +221,18 @@ private[scarlet] object WideGroup:
       (if columns.isEmpty then keys.take(1) else columns).map(fieldKind(fields, _))
     val simpleCount =
       !countedKinds.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
+    val decimalBody = columns.exists { at =>
+      kindAt(at).exists {
+        case ColumnKind.Decimal(_, _) => true
+        case _ => false
+      }
+    }
     val keyed =
       if keys.isEmpty then Option.when(distinct.isEmpty)(keys)
       else
         val distinctKeys = keys.distinct.size == keys.size && keys.forall(groups)
-        Option.when(distinctKeys && (distinct.isEmpty || keys.size <= 2) && simpleCount)(keys)
+        val distinctOk = distinct.isEmpty || keys.size <= 2 && !decimalBody
+        Option.when(distinctKeys && distinctOk && simpleCount)(keys)
     for
       key <- keyed
       if (columns.nonEmpty ||
@@ -234,6 +247,7 @@ private[scarlet] object WideGroup:
         picks.forall(_.isDefined) && columns.forall { at =>
           kindAt(at).exists {
             case ColumnKind.Utf8 => !body.contains(Measure.Sum(at))
+            case ColumnKind.Decimal(_, _) => true
             case other => other == ColumnKind.Int32 || other == ColumnKind.Int64
           }
         }
@@ -246,9 +260,13 @@ private[scarlet] object WideGroup:
       val chosen = picks.flatten
       key.headOption match
         case None =>
-          val sides = kinds.map(new Measures(_, present))
+          val sides = kinds.zipWithIndex.map { (kind, index) =>
+            val side = new Measures(kind, present)
+            if (!sumKept(kind, index, chosen)) then side.skipSum()
+            side
+          }
           batches.foreach(b =>
-            sides.lazyZip(columns).foreach((side, col) => side.rows(b, col)(_ => 0)),
+            sides.lazyZip(columns).foreach((side, col) => side.take(b, col)(_ => 0)),
           )
           (out, laid(Vector.empty, sides, Array(0), chosen))
         case Some(at) =>
@@ -300,15 +318,24 @@ private[scarlet] object WideGroup:
     case Ints, Longs, Doubles, Floats, Strings
 
   /**
-   * Date reuses the int accumulators. Timestamp and Time reuse the long accumulators. None sums.
+   * Date reuses the int accumulators. Timestamp, Time, and a decimal reuse the long accumulators.
+   * Timestamp and Time are not summed. A decimal sum refuses a 19th digit.
    */
   private def family(kind: ColumnKind): Family = kind match
     case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
-    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time => Family.Longs
+    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+      Family.Longs
     case ColumnKind.Float64 => Family.Doubles
     case ColumnKind.Float32 => Family.Floats
     case ColumnKind.Utf8 => Family.Strings
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  /** A decimal sum is kept only when this list asks for it. Min and max must not sum. */
+  private def sumKept(kind: ColumnKind, index: Int, picks: Vector[(Int, Int)]): Boolean =
+    kind match
+      case ColumnKind.Decimal(_, _) =>
+        picks.isEmpty || picks.exists((side, at) => side == index && at == 1)
+      case _ => true
 
   private def temporalKey(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => Some(kind)
@@ -325,6 +352,10 @@ private[scarlet] object WideGroup:
       minOnly: Boolean = false,
   ):
     private val familyKind = family(kind)
+    private val (decimal, decimalPrecision, decimalScale) = kind match
+      case ColumnKind.Decimal(precision, scale) => (true, precision, scale)
+      case _ => (false, 0, 0)
+    private var sumWanted = true
     private val keepInt = familyKind == Family.Ints
     private val keepLong = familyKind == Family.Longs
     private val keepDouble = familyKind == Family.Doubles
@@ -363,6 +394,29 @@ private[scarlet] object WideGroup:
 
     private def floats(keep: Boolean, width: Int): Array[Float] =
       if (keep) then new Array[Float](width) else Array.empty[Float]
+
+    /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
+    private[WideGroup] def skipSum(): Unit = sumWanted = false
+
+    /**
+     * Decimal sums read the scaled long. The int and long loops stay in [[rows]] so a distinct
+     * pass does not inline this decimal loop.
+     */
+    inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
+      if (decimal) then
+        DecimalGroup.rows(
+          batch,
+          ordinal,
+          counts,
+          seen,
+          longMin,
+          longMax,
+          longSums,
+          presents,
+          keepPresent,
+          sumWanted,
+        )(slotAt)
+      else rows(batch, ordinal)(slotAt)
 
     /**
      * Counts each row of `batch` whose `slotAt(row)` is a slot (not `-1`, a null or skipped key)
@@ -499,7 +553,7 @@ private[scarlet] object WideGroup:
      * and the sum is corrected by the wrapping difference, so it stays exact.
      */
     def merge(other: Measures, from: Int, into: Int): Unit =
-      require(longSum, "only int and long measures merge")
+      require(!decimal && longSum, "only int and long measures merge")
       counts(into) += other.counts(from)
       if (keepPresent) then presents(into) += other.presents(from)
       if (other.seen(from)) then
@@ -657,14 +711,23 @@ private[scarlet] object WideGroup:
 
     private def sumColumn(slots: Array[Int], validity: Validity): Column =
       val rows = slots.length
-      familyKind match
-        case Family.Ints | Family.Longs =>
-          val values = picked(slots, longSums)
-          Int64Column.of(values, validity, rows)
-        case Family.Doubles | Family.Floats =>
-          val values = picked(slots, doubleSums)
-          Float64Column.of(values, validity, rows)
-        case Family.Strings => dense(slots, validity, minimum = true)
+      if (decimal) then
+        DecimalColumn.of(
+          DecimalRules.MaxPrecision,
+          decimalScale,
+          picked(slots, longSums),
+          validity,
+          rows,
+        )
+      else
+        familyKind match
+          case Family.Ints | Family.Longs =>
+            val values = picked(slots, longSums)
+            Int64Column.of(values, validity, rows)
+          case Family.Doubles | Family.Floats =>
+            val values = picked(slots, doubleSums)
+            Float64Column.of(values, validity, rows)
+          case Family.Strings => dense(slots, validity, minimum = true)
 
     private def minColumn(slots: Array[Int], validity: Validity): Column =
       dense(slots, validity, minimum = true)
@@ -681,7 +744,9 @@ private[scarlet] object WideGroup:
           else Int32Column.of(values, validity, rows)
         case Family.Longs =>
           val values = picked(slots, if (minimum) then longMin else longMax)
-          if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
+          if (decimal) then
+            DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
+          else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
           else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
           else Int64Column.of(values, validity, rows)
         case Family.Doubles =>
@@ -736,7 +801,7 @@ private[scarlet] object WideGroup:
     inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(inline slotAt: Int => Int): Unit =
       (sides, ordinals) match
         case (Vector(singleSide), Vector(singleOrdinal)) =>
-          singleSide.rows(batch, singleOrdinal)(slotAt)
+          singleSide.take(batch, singleOrdinal)(slotAt)
         case _ =>
           if (slots.length < batch.length) then slots = new Array[Int](batch.length)
           filled = 0
@@ -747,7 +812,7 @@ private[scarlet] object WideGroup:
           }
           filled = 0
           val found = slots
-          sides.lazyZip(ordinals).foreach((side, ordinal) => side.rows(batch, ordinal)(found(_)))
+          sides.lazyZip(ordinals).foreach((side, ordinal) => side.take(batch, ordinal)(found(_)))
 
     /** Moves this batch's slots found so far, then every side, into the grown key table. */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
@@ -776,6 +841,13 @@ private[scarlet] object WideGroup:
     def this(intKey: Boolean, measureKind: ColumnKind) =
       this(intKey, Vector(measureKind), false, None)
     private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
+
+    /** A decimal min or max must not sum. Int and long measures always sum. */
+    private[WideGroup] def keepRequestedSums(picks: Vector[(Int, Int)]): Unit =
+      sides.zip(measureKinds).zipWithIndex.foreach { pair =>
+        val ((side, kind), index) = pair
+        if (!sumKept(kind, index, picks)) then side.skipSum()
+      }
     private val measures = sides.headOption.getOrElse(
       throw new IllegalArgumentException("Keys requires at least one measure"),
     )
@@ -798,12 +870,12 @@ private[scarlet] object WideGroup:
         sides.lazyZip(ordinals).foreach { (side, ordinal) =>
           if (intKey) then
             val ints = intColumn(batch, key).values
-            side.rows(batch, ordinal) { row =>
+            side.take(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
             }
           else
             val longs = longColumn(batch, key).values
-            side.rows(batch, ordinal) { row =>
+            side.take(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
             }
         }
