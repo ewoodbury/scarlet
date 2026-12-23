@@ -43,19 +43,7 @@ private[execution] object DistinctKeyCount:
         None
 
   private def admits(child: PhysicalOp): Boolean =
-    child.kind match
-      case PhysicalOp.Kind.Pairs => pairStack(child)
-      case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-          PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools | PhysicalOp.Kind.Triples |
-          PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
-          PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples |
-          PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-          PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
-          PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-          PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
-          PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter |
-          PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
-        false
+    child.kind == PhysicalOp.Kind.Pairs && pairStack(child)
 
   private def pairStack(child: PhysicalOp): Boolean =
     PredicatePlan.compile(child) match
@@ -72,10 +60,7 @@ private[execution] object DistinctKeyCount:
 
   private def pairSlot(step: Selection.Step): Boolean = step match
     case Selection.Step.Int32(_, _) | Selection.Step.IntPair(_) => true
-    case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.Utf8(_, _) | Selection.Step.LongPair(_) | Selection.Step.StringPair(_) |
-        Selection.Step.IntTriple(_, _) =>
-      false
+    case _ => false
 
   private def counted(child: PhysicalOp, query: QueryContext): Long =
     fused(child, query).getOrElse(RunCount.groupRows(child, ordinals)) + nullKey(child)
@@ -110,10 +95,7 @@ private[execution] object DistinctKeyCount:
   private def keyStep(step: Selection.Step): Boolean = step match
     case Selection.Step.Int32(column, _) => column == 0
     case Selection.Step.IntPair(_) => true
-    case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.Utf8(_, _) | Selection.Step.LongPair(_) | Selection.Step.StringPair(_) |
-        Selection.Step.IntTriple(_, _) =>
-      false
+    case _ => false
 
   private def ownedScan(child: PhysicalOp): Boolean =
     import com.ewoodbury.scarlet.core.IntPairArrays

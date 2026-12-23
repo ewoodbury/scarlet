@@ -66,14 +66,13 @@ private[execution] object WidePack:
       spec.map { (ordinal, _) => cellAt(row, ordinal) },
     )
 
-  private def fieldAt(row: Row, ordinal: Int): ColumnField =
-    row.fields.lift(ordinal).getOrElse {
-      throw ScarletFailure.user(s"column $ordinal outside width ${row.fields.size}")
-    }
+  private def fieldAt(row: Row, ordinal: Int): ColumnField = at(row.fields, ordinal)
 
-  private def cellAt(row: Row, ordinal: Int): Cell =
-    row.cells.lift(ordinal).getOrElse {
-      throw ScarletFailure.user(s"column $ordinal outside width ${row.cells.size}")
+  private def cellAt(row: Row, ordinal: Int): Cell = at(row.cells, ordinal)
+
+  private def at[A](values: Vector[A], ordinal: Int): A =
+    values.lift(ordinal).getOrElse {
+      throw ScarletFailure.user(s"column $ordinal outside width ${values.size}")
     }
 
   final case class Gathered(rows: Vector[Row], fields: Vector[ColumnField])
