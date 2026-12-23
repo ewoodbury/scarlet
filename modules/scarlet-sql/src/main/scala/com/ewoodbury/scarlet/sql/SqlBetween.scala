@@ -101,8 +101,7 @@ private[sql] object SqlBetween:
       literalNull(between.getBetweenExpressionStart) ||
       literalNull(between.getBetweenExpressionEnd)
 
-  private def literalNull(expr: Expression): Boolean =
-    expr != null && (SqlString.isNull(expr) || SqlParams.isNull(expr))
+  private def literalNull(expr: Expression): Boolean = SqlParams.isNull(expr)
 
   /**
    * `NULL` on the value makes the whole predicate unknown, including `NOT BETWEEN`. A null bound

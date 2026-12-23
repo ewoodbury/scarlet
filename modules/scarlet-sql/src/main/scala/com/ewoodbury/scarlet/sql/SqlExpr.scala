@@ -150,8 +150,7 @@ private object SqlExpr:
     }
 
   private[sql] def dateTrunc(function: Function): Boolean =
-    val name = function.getName
-    name != null && name.equalsIgnoreCase("date_trunc")
+    SqlString.named(function.getName, "date_trunc")
 
   private[sql] def truncMinute(
       function: Function,
@@ -194,8 +193,7 @@ private object SqlExpr:
       case other => throw ScarletFailure.unsupported(s"replace of $other is not supported")
 
   private[sql] def length(function: Function): Boolean =
-    val name = function.getName
-    name != null && name.equalsIgnoreCase("length") && !function.isDistinct && !function.isUnique
+    SqlString.named(function.getName, "length") && !function.isDistinct && !function.isUnique
 
   private def lengthOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if !length(function) then SqlConvert.unsupported(function)

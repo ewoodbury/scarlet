@@ -162,8 +162,7 @@ private[sql] object SqlIn:
       val (placed, ordinal) = SqlExpr.side(expr, frame)
       placed.bind(ColumnExpr.Compare(CompareOp.Eq, key, ordinal))
 
-  private def literalNull(expr: Expression): Boolean =
-    SqlString.isNull(expr) || SqlParams.isNull(expr)
+  private def literalNull(expr: Expression): Boolean = SqlParams.isNull(expr)
 
   private def onePredicate(
       in: InExpression,

@@ -21,7 +21,7 @@ private[sql] object SqlSubstring:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (SqlString.named(name, "substring") || SqlString.named(name, "substr"))
+    SqlString.named(name, "substring") || SqlString.named(name, "substr")
 
   def expressions(function: Function): List[Expression] =
     val named = function.getNamedParameters

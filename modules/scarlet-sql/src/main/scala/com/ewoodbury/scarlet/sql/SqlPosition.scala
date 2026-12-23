@@ -19,7 +19,7 @@ private[sql] object SqlPosition:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (SqlString.named(name, "position") || search(name))
+    SqlString.named(name, "position") || search(name)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)

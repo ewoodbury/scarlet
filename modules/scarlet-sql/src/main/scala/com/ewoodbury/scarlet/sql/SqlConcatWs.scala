@@ -16,7 +16,7 @@ private[sql] object SqlConcatWs:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && name.equalsIgnoreCase("concat_ws")
+    SqlString.named(name, "concat_ws")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)

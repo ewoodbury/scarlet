@@ -280,14 +280,15 @@ private[sql] object SqlParams:
       .bindLiteral(new StringValue(text), frame)
       .getOrElse(SqlConvert.unsupported(parameter))
 
-  private def dayText(days: Int): String =
-    DateRule.dayText(days).getOrElse(throw ScarletFailure.user(s"$days is not a date"))
+  private def dayText(days: Int): String = rendered(days, "date", DateRule.dayText)
 
   private def timestampText(micros: Long): String =
-    DateRule.microsText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a timestamp"))
+    rendered(micros, "timestamp", DateRule.microsText)
 
-  private def timeText(micros: Long): String =
-    DateRule.timeText(micros).getOrElse(throw ScarletFailure.user(s"$micros is not a time"))
+  private def timeText(micros: Long): String = rendered(micros, "time", DateRule.timeText)
+
+  private def rendered[A](value: A, label: String, render: A => Option[String]): String =
+    render(value).getOrElse(throw ScarletFailure.user(s"$value is not a $label"))
 
   private def fraction(value: Double, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Float64 => ColumnLiteral.Float64(value)

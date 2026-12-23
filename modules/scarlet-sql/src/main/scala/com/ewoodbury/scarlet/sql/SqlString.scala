@@ -19,11 +19,9 @@ private[sql] object SqlString:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (
-      named(name, "upper") || named(name, "lower") || named(name, "ltrim") ||
-        named(name, "rtrim") || named(name, "trim") || named(name, "concat") ||
-        named(name, "reverse")
-    )
+    named(name, "upper") || named(name, "lower") || named(name, "ltrim") ||
+    named(name, "rtrim") || named(name, "trim") || named(name, "concat") ||
+    named(name, "reverse")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)

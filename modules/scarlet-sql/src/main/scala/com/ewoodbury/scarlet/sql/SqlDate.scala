@@ -59,17 +59,22 @@ private[sql] object SqlDate:
 
   /** True when `expr` folds to a date, timestamp, or time. A malformed temporal throws. */
   private[sql] def binds(expr: Expression): Boolean =
-    read(expr) match
-      case Found.Day(_) | Found.Stamp(_) | Found.Time(_) => true
-      case Found.Absent => false
-      case bad: Found.Bad => refusal(bad)
+    folds(expr, _ => true)
 
   /** True when `expr` folds to a time. A malformed temporal throws. */
   private[sql] def bindsTime(expr: Expression): Boolean =
+    folds(
+      expr,
+      _ match
+        case Found.Time(_) => true
+        case _ => false,
+    )
+
+  private def folds(expr: Expression, accept: Found => Boolean): Boolean =
     read(expr) match
-      case Found.Time(_) => true
-      case Found.Day(_) | Found.Stamp(_) | Found.Absent => false
       case bad: Found.Bad => refusal(bad)
+      case Found.Absent => false
+      case found => accept(found)
 
   private def forKind(day: Int, kind: ColumnKind): Option[ColumnLiteral] =
     kind match
@@ -146,19 +151,18 @@ private[sql] object SqlDate:
             case None => Found.Absent
 
   private def dayText(text: String): Found =
-    DateRule.parseDay(text) match
-      case Some(day) => Found.Day(day)
-      case None => Found.Bad(s"$text is not a date", unsupported = false)
+    parsed(text, DateRule.parseDay(text), "date", Found.Day.apply)
 
   private def stampText(text: String): Found =
-    DateRule.parseMicros(text) match
-      case Some(micros) => Found.Stamp(micros)
-      case None => Found.Bad(s"$text is not a date", unsupported = false)
+    parsed(text, DateRule.parseMicros(text), "date", Found.Stamp.apply)
 
   private def timeText(text: String): Found =
-    DateRule.parseTime(text) match
-      case Some(micros) => Found.Time(micros)
-      case None => Found.Bad(s"$text is not a time", unsupported = false)
+    parsed(text, DateRule.parseTime(text), "time", Found.Time.apply)
+
+  private def parsed[A](text: String, value: Option[A], label: String, found: A => Found): Found =
+    value match
+      case Some(parsed) => found(parsed)
+      case None => Found.Bad(s"$text is not a $label", unsupported = false)
 
   private def shift(left: Expression, right: Expression, subtract: Boolean): Found =
     if left == null || right == null then Found.Absent

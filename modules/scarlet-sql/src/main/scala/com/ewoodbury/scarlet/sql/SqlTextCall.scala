@@ -177,11 +177,7 @@ private[sql] object SqlTextCall:
   def mentioned(function: Function): Boolean = callOf(function).isDefined
 
   /** True for a listed call whose result is boolean, so a predicate can bind it directly. */
-  def boolean(function: Function): Boolean = callOf(function).exists(call =>
-    call.result match
-      case Result.Bool => true
-      case _ => false,
-  )
+  def boolean(function: Function): Boolean = callOf(function).exists(_.result == Result.Bool)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     callOf(function) match
