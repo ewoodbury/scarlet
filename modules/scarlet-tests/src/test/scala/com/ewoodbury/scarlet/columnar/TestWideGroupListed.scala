@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, GroupList, Measure}
 
 /**
  * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs
@@ -24,6 +24,8 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
         case c: Int64Column => Some(c.values(row))
         case c: DecimalColumn => Some(c.values(row))
         case c: DictUtf8Column => Some(c.dictionary(c.codes(row)).hashCode.toLong)
+        case c: Float64Column => Some(java.lang.Double.doubleToLongBits(c.values(row)))
+        case c: Float32Column => Some(java.lang.Float.floatToIntBits(c.values(row)).toLong)
         case other => fail(s"unexpected $other")
 
   private def rows(batch: ColumnBatch): Set[Vector[Option[Long]]] =
@@ -82,6 +84,48 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     WideGroup
       .listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1)))
       .isEmpty shouldBe true
+  }
+
+  it should "average a float in first-seen order like the cell fold" in {
+    val count = 64
+    val keys = Int64Column.fromNullable((0 until count).map { i =>
+      if i % 9 == 0 then None else Some(if i < 20 then 5L else (i % 7).toLong)
+    })
+    val values = Float64Column.fromNullable((0 until count).map { i =>
+      if i % 4 == 0 then None
+      else if i == 5 then Some(Double.NaN)
+      else if i == 6 then Some(-0.0)
+      else Some((i % 5) - 2.0)
+    })
+    val hosts = DictUtf8Column.fromNullable((0 until count).map { i =>
+      if i % 8 == 0 then None
+      else Some(if i < 16 then "b" else if i % 3 == 0 then "" else s"a${i % 5}")
+    })
+    val second = Int32Column.fromNullable((0 until count).map { i =>
+      if i % 6 == 0 then None else Some(i % 3)
+    })
+    val columns = Vector[Column](keys, values, hosts, second)
+    val input = ColumnBatches.slice(
+      new ColumnBatch(columns.map(_.logicalType), columns, count),
+      5,
+    )
+    val f = Vector(
+      ColumnField("k", ColumnKind.Int64),
+      ColumnField("q", ColumnKind.Float64),
+      ColumnField("t", ColumnKind.Utf8),
+      ColumnField("n", ColumnKind.Int32),
+    )
+    val averaged = Vector(Measure.Sum(1), Measure.Present(1))
+    sameFold(input, f, Vector(0), averaged)
+    val withHost = Vector(Measure.Sum(1), Measure.Present(1), Measure.Min(2))
+    sameFold(input, f, Vector(2), withHost)
+    val paired = Vector(Measure.Sum(1), Measure.Present(1), Measure.Sum(3))
+    sameFold(input, f, Vector(0, 3), paired)
+    sameFold(input, f, Vector.empty, averaged)
+    sameFold(Seq.empty, f, Vector.empty, averaged)
+    sameFold(Seq.empty, f, Vector(0), averaged)
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(1))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0), averaged).isEmpty shouldBe true
   }
 
   it should "list a count-only group on one int or long key like the list fold" in {
@@ -321,6 +365,45 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     pairBatch.schema shouldBe pairExpected.schema
     rows(pairBatch) shouldBe rows(pairExpected)
   }
+
+  /** The shipped group and [[GroupList]] agree, including first-seen order and NaN bits. */
+  private def sameFold(
+      input: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Unit =
+    val (out, batch) = WideGroupList.aggregate(input, fields, keys, measures)
+    val expected = GroupList.fold(
+      fields,
+      keys,
+      measures,
+      input.flatMap { batch =>
+        val used = keys.toSet ++ measures.map(_.source)
+        (0 until batch.length).map { row =>
+          fields.indices.map { ordinal =>
+            if used.contains(ordinal) then WideBatch.cellAt(batch, fields, ordinal, row)
+            else Cell.Null
+          }.toVector
+        }
+      },
+    )
+    batch.length shouldBe expected.length
+    val got = (0 until batch.length).map { row =>
+      out.indices.map(ordinal => WideBatch.cellAt(batch, out, ordinal, row)).toVector
+    }.toVector
+    got.zip(expected).foreach { (left, right) =>
+      left.zip(right).foreach { (actual, wanted) =>
+        (actual, wanted) match
+          case (Cell.Float64(one), Cell.Float64(other)) =>
+            java.lang.Double.doubleToLongBits(one) shouldBe java.lang.Double.doubleToLongBits(
+              other,
+            )
+          case (Cell.Float32(one), Cell.Float32(other)) =>
+            java.lang.Float.floatToIntBits(one) shouldBe java.lang.Float.floatToIntBits(other)
+          case _ => actual shouldBe wanted
+      }
+    }
 
   private def decimalKey(): (Seq[ColumnBatch], Vector[ColumnField]) =
     val count = 7

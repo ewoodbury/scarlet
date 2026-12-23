@@ -17,14 +17,40 @@ private[scarlet] object WideText:
   def length(column: Column, count: Int): Int32Column = column match
     case texts: DictUtf8Column =>
       val values = new Array[Int](count)
-      val present = new Array[Boolean](count)
-      var row = 0
-      while row < count do
-        if texts.isValid(row) then
-          present(row) = true
-          values(row) = TextRule.length(texts.dictionary(texts.codes(row)))
-        row += 1
-      Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+      val dictionary = texts.dictionary
+      val codes = texts.codes
+      // A dictionary no larger than the batch is measured once. A wider dictionary keeps the
+      // per-row read, so an unused entry is not measured.
+      if dictionary.length <= count then
+        val lengths = new Array[Int](dictionary.length)
+        var code = 0
+        while code < dictionary.length do
+          lengths(code) = TextRule.length(dictionary(code))
+          code += 1
+        if dense(texts, count) then
+          var row = 0
+          while row < count do
+            values(row) = lengths(codes(row))
+            row += 1
+          Int32Column.of(values, Validity.allValid(count), count)
+        else
+          val present = new Array[Boolean](count)
+          var row = 0
+          while row < count do
+            if texts.isValid(row) then
+              present(row) = true
+              values(row) = lengths(codes(row))
+            row += 1
+          Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+      else
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if texts.isValid(row) then
+            present(row) = true
+            values(row) = TextRule.length(dictionary(codes(row)))
+          row += 1
+        Int32Column.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
       throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
 
@@ -44,14 +70,41 @@ private[scarlet] object WideText:
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
-      val values = new Array[Option[String]](count)
-      var row = 0
-      while row < count do
-        values(row) =
-          if texts.isValid(row) then Some(HostText.extract(texts.dictionary(texts.codes(row))))
-          else None
-        row += 1
-      DictUtf8Column.fromNullable(values.toSeq)
+      val dictionary = texts.dictionary
+      val codes = texts.codes
+      if dictionary.length <= count then
+        val mapped = new Array[Int](dictionary.length)
+        val stored = DictUtf8Column.Words.withExpected(dictionary.length)
+        var code = 0
+        while code < dictionary.length do
+          mapped(code) = stored.intern(HostText.extract(dictionary(code)))
+          code += 1
+        val outCodes = new Array[Int](count)
+        val allPresent = dense(texts, count)
+        if allPresent then
+          var row = 0
+          while row < count do
+            outCodes(row) = mapped(codes(row))
+            row += 1
+        else
+          var row = 0
+          while row < count do
+            if texts.isValid(row) then outCodes(row) = mapped(codes(row))
+            row += 1
+        val validity =
+          if allPresent then Validity.allValid(count)
+          else if texts.validity.capacity == count then texts.validity
+          else Validity.pack(count, row => texts.isValid(row))
+        DictUtf8Column.of(stored.toArray, outCodes, validity, count)
+      else
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if texts.isValid(row) then Some(HostText.extract(dictionary(codes(row))))
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
     case other =>
       throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
 
@@ -146,6 +199,10 @@ private[scarlet] object WideText:
         throw new IllegalArgumentException(s"concat_ws of $kind is not supported")
       case (other, _) =>
         throw new IllegalArgumentException(s"concat_ws of ${other.logicalType} is not supported")
+
+  /** Every live row is present. A count past the bitmap is not dense. */
+  private def dense(texts: DictUtf8Column, count: Int): Boolean =
+    count <= texts.validity.capacity && Validity.livePresent(texts.validity, count)
 
   private def utf8Parts(
       parts: Vector[Column],

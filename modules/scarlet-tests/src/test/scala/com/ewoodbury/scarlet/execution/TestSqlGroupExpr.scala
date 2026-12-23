@@ -78,6 +78,27 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
+  "a grouped length" should "average UTF-16 units and apply having" in {
+    val sql =
+      """select k, avg(length(s)) as l, count(*) as c from t
+        |group by k having count(*) > 1 order by k""".stripMargin
+    same(sql, Map("t" -> lengths())) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Float64(1.0), Cell.Int64(4L)),
+      Vector(Cell.Int32(2), Cell.Float64(2.0), Cell.Int64(2L)),
+    )
+  }
+
+  "a host alias" should "keep a referer the pattern does not match" in {
+    val sql =
+      s"""select regexp_replace(Referer, '${HostText.pattern}', '${HostText.replacement}') as k,
+         |count(*) as c from t
+         |group by k having count(*) > 1 order by c desc""".stripMargin
+    same(sql, Map("t" -> unmatched())) shouldBe List(
+      Vector(Cell.Utf8("example.com"), Cell.Int64(3L)),
+      Vector(Cell.Utf8("not-a-url"), Cell.Int64(2L)),
+    )
+  }
+
   "length" should "group when the key is selected" in {
     val sql =
       "select length(SearchPhrase) as n, count(*) as c from hits group by n order by n"
@@ -155,6 +176,43 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
             "",
           ),
           Array(true, true, true, true, true, false),
+        ),
+      ),
+      1,
+    )
+
+  /**
+   * `"é"` is one UTF-16 unit and `"e"` plus a combining accent is two. One group is a single row,
+   * so having drops it.
+   */
+  private def lengths(): Dataset[Row] =
+    val acute = "\u00e9"
+    val composed = "e\u0301"
+    Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 1, 1, 1, 2, 2, 3)),
+        WideInput.strings("s", Array(acute, acute, acute, acute, composed, composed, acute)),
+      ),
+      1,
+    )
+
+  /** A bare string, a host with no slash, and a line break after the slash stay unchanged. */
+  private def unmatched(): Dataset[Row] =
+    Dataset.ofColumns(
+      Vector(
+        WideInput.nullableStrings(
+          "Referer",
+          Array(
+            "https://www.example.com/a",
+            "https://www.example.com/b",
+            "http://example.com/z",
+            "not-a-url",
+            "not-a-url",
+            "https://no-slash",
+            "https://example.com/\nrest",
+            "",
+          ),
+          Array(true, true, true, true, true, true, true, false),
         ),
       ),
       1,
