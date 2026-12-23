@@ -786,7 +786,8 @@ private[scarlet] object NarrowPipeline:
       val outputs = slots.distinct.filter(reg => copied(reg)).toArray
       outputs.foreach(use)
       val outs = outputs.map(reg => Out(regs(reg).kind, regs(reg).nullable, length))
-      val gathered = slots.exists(reg => regs(reg).isInstanceOf[Reg.Src] && !copied(reg))
+      val gathered =
+        slots.exists(reg => regs(reg).isInstanceOf[Reg.Src] && !copied(reg) && !absentSource(reg))
       val global = if (filters > 0 || ranged) && gathered then new Array[Int](length) else null
       val s = state()
       val total = sweep(s) { (base, total) =>
@@ -800,11 +801,13 @@ private[scarlet] object NarrowPipeline:
             global(total + i) = base + (if s.dense then i else s.sel(i))
             i += 1
       }
+      val placeholders = new AbsentColumns(total)
       val columns = slots.map { reg =>
         regs(reg) match
           case Reg.Src(column, _, _) if filters == 0 && !ranged => column
           case Reg.Src(column, _, _) if !copied(reg) =>
-            ColumnKernel.compact(column, global, total, total)
+            if absentSource(reg) then placeholders.column(column, total)
+            else ColumnKernel.compact(column, global, total, total)
           case Reg.Lit(kind, bits) => filled(kind, bits, total)
           case _ => outs(outputs.indexOf(reg)).column(total)
       }
@@ -817,11 +820,17 @@ private[scarlet] object NarrowPipeline:
     private def copied(reg: Int): Boolean = regs(reg) match
       case Reg.Tmp(_, _) | Reg.Cast(_, _, _) => true
       case Reg.Src(column, kind, _) =>
-        val marked = column match
-          case c: Int32Column => c.absence.isDefined
-          case c: Int64Column => c.absence.isDefined
-          case _ => false
-        (filters > 0 || ranged) && (kind == B || numeric(kind)) && !marked
+        if absentSource(reg) then false
+        else
+          val marked = column match
+            case c: Int32Column => c.absence.isDefined
+            case c: Int64Column => c.absence.isDefined
+            case _ => false
+          (filters > 0 || ranged) && (kind == B || numeric(kind)) && !marked
+      case _ => false
+
+    private def absentSource(reg: Int): Boolean = regs(reg) match
+      case Reg.Src(column, _, _) => !Validity.anySet(column.validity.words, column.length)
       case _ => false
 
     private def bind(s: State, r: Int, column: Column): Unit = column match

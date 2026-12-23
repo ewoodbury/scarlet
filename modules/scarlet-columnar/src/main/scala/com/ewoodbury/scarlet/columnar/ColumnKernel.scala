@@ -826,9 +826,13 @@ private[scarlet] object ColumnKernel:
   ): ColumnBatch =
     require(selection.length >= count, s"selection ${selection.length} shorter than $count rows")
     require(capacity >= count, s"capacity $capacity shorter than $count rows")
+    val placeholders = new AbsentColumns(capacity)
     val columns = Vector.tabulate(batch.columns.length) { index =>
       if (index == ordinal) then predicateColumn
-      else compact(columnAt(batch, index), selection, count, capacity)
+      else
+        val column = columnAt(batch, index)
+        if placeholders.isAllAbsent(column) then placeholders.column(column, count)
+        else compact(column, selection, count, capacity)
     }
     new ColumnBatch(batch.schema, columns, count)
 
