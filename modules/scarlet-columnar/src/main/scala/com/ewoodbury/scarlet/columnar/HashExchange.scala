@@ -860,20 +860,35 @@ private[scarlet] object HashExchange:
       inline rowOf: Int => Int,
   )(inline build: (Array[A], Validity, Int) => Column): Vector[Column] =
     val outputs = counts.map(count => new Array[A](count))
-    val words = counts.map(count => Validity.allocate(count))
+    val allPresent = Validity.livePresent(validity, values.length)
+    val words =
+      if allPresent then Array.empty[Array[Long]]
+      else counts.map(count => Validity.allocate(count))
     val cursor = new Array[Int](counts.length)
-    val bits = validity.words
     var slot = 0
-    while (slot < slots) {
-      val part = dest(slot)
-      if (part >= 0) then
-        val at = cursor(part)
-        val row = rowOf(slot)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      slot += 1
-    }
+    if allPresent then
+      // Present rows need no validity copy; every bucket is all-valid.
+      while (slot < slots) do
+        val part = dest(slot)
+        if (part >= 0) then
+          val at = cursor(part)
+          outputs(part)(at) = values(rowOf(slot))
+          cursor(part) = at + 1
+        slot += 1
+    else
+      val bits = validity.words
+      while (slot < slots) do
+        val part = dest(slot)
+        if (part >= 0) then
+          val at = cursor(part)
+          val row = rowOf(slot)
+          outputs(part)(at) = values(row)
+          if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
+          cursor(part) = at + 1
+        slot += 1
     outputs.indices.map { part =>
-      build(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
+      val bucketValidity =
+        if allPresent then Validity.allValid(counts(part))
+        else Validity.fromWords(words(part), counts(part))
+      build(outputs(part), bucketValidity, counts(part))
     }.toVector
