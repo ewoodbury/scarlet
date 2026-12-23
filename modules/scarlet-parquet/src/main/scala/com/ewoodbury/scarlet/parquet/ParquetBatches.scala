@@ -95,9 +95,19 @@ private[parquet] final class ParquetBatches private[parquet] (
     }.toMap
     dictionaries.isEmpty || ParquetPredicateEval.dictionaryMayMatch(pushed, dictionaries)
 
+  /** Row-group row count clamped to an Int capacity, so buffers start at final size. */
+  private def expectedRows(group: Int): Int =
+    math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
+
   private def plainBatch(group: Int): Option[Vector[WideInput]] =
     val buffers =
-      indices.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
+      indices.map(index =>
+        ColumnBuffer.of(
+          schemaArray(index),
+          reader.leafOf(index),
+          expectedRows = expectedRows(group),
+        ),
+      )
     decode(group, indices, buffers)
     Some(buffers.map(_.input))
 
@@ -106,7 +116,9 @@ private[parquet] final class ParquetBatches private[parquet] (
       case None => plainBatch(group)
       case Some(leaves) =>
         val predicateBuffers =
-          leaves.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index), true))
+          leaves.map(index =>
+            ColumnBuffer.of(schemaArray(index), reader.leafOf(index), true, expectedRows(group)),
+          )
         decode(group, leaves, predicateBuffers)
         val rows = predicateBuffers.headOption.map(_.rows).getOrElse(0)
         val survivors = new Array[Int](rows)
@@ -140,7 +152,13 @@ private[parquet] final class ParquetBatches private[parquet] (
           val decoded = leaves.zip(predicateBuffers).toMap
           val missing = indices.filterNot(decoded.contains)
           val missingBuffers =
-            missing.map(index => ColumnBuffer.of(schemaArray(index), reader.leafOf(index)))
+            missing.map(index =>
+              ColumnBuffer.of(
+                schemaArray(index),
+                reader.leafOf(index),
+                expectedRows = expectedRows(group),
+              ),
+            )
           if missing.nonEmpty then decode(group, missing, missingBuffers)
           val byLeaf = decoded ++ missing.zip(missingBuffers)
           Some(indices.map(index => byLeaf(index).select(survivors, count)))
