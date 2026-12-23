@@ -1,4 +1,4 @@
-package externaluser
+package com.ewoodbury.scarlet.api
 
 import java.nio.file.Files
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
@@ -7,7 +7,7 @@ import java.util.concurrent.{Callable, CancellationException, CountDownLatch, Ex
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.javaapi.{
   QueryOptions as JavaOptions,
@@ -132,7 +132,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
 
   test("row limits, mid-query cancellation, memory pressure, and spill run together") {
     val dir = Files.createTempDirectory("scarlet-row-limit-spill")
-    val plain = ScarletEngine(
+    val plain = ScarletEngineAccess(
       EngineConfig.get.copy(
         columnarExecution = true,
         columnarBatchSize = 64,
@@ -141,7 +141,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
         spillEnabled = false,
       ),
     )
-    val spilling = ScarletEngine(
+    val spilling = ScarletEngineAccess(
       EngineConfig.get.copy(
         spillEnabled = true,
         spillBudgetBytes = 1L,

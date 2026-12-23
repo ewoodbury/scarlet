@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.ScarletEngine
+import com.ewoodbury.scarlet.api.ScarletEngineAccess
 import com.ewoodbury.scarlet.columnar.MorselScheduler
 
 /**
@@ -19,6 +19,6 @@ private[scarlet] object ExecutionModuleInit {
   def initialize(): Unit =
     MorselScheduler.bindFactory()
     DefaultExecutionService.initialize()
-    ScarletEngine.registerEngineRuntime(ScarletEngineRuntime.create)
+    ScarletEngineAccess.registerEngineRuntime(ScarletEngineRuntime.create)
     ScarletJfr.installSpillHook()
 }

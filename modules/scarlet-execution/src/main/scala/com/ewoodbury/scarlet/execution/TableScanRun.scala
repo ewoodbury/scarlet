@@ -625,7 +625,7 @@ private[execution] object TableScanRun:
       Vector.tabulate(batch.length) { row =>
         if row >= present.length || !present(row) then Cell.Null else build(values(row))
       }
-    batch.raw(ordinal) match
+    BatchAccess.column(batch, ordinal) match
       case found: WideInt32 => cells(found.values, found.present)(Cell.Int32.apply)
       case found: WideInt64 =>
         val precision = batch.fields.lift(ordinal).map(_.kind) match
@@ -651,7 +651,6 @@ private[execution] object TableScanRun:
           if row >= present.length || !present(row) then Cell.Null
           else Cell.Uuid(msbs(row), lssbs(row))
         }
-      case other => throw new IllegalArgumentException(s"column $ordinal is not wide: $other")
 
   private def checkedProjection(
       schema: Vector[ColumnField],

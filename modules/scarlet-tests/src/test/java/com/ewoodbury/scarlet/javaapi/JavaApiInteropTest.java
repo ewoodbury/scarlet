@@ -62,9 +62,9 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create();
+        Engine engine = Engine.create();
         try {
-            QueryResult filtered = Sql.run(engine,
+            QueryResult filtered = engine.sql(
                     "select customer, amount from orders where amount > 20 order by customer, amount",
                     tables);
             check(!filtered.isScalar(), "filter result is rows");
@@ -75,7 +75,7 @@ public final class JavaApiInteropTest {
             checkEquals("b", rows[2].values()[0], "last filtered customer");
             checkEquals(Long.valueOf(40L), rows[2].values()[1], "last filtered amount");
 
-            QueryResult grouped = Sql.run(engine,
+            QueryResult grouped = engine.sql(
                     "select customer, sum(amount) as total from orders group by customer order by customer",
                     tables);
             Cursor cursor = grouped.openCursor();
@@ -95,11 +95,11 @@ public final class JavaApiInteropTest {
                 cursor.close();
             }
 
-            QueryResult counted = Sql.run(engine, "select count(*) as n from orders", tables);
+            QueryResult counted = engine.sql("select count(*) as n from orders", tables);
             check(counted.isScalar(), "count(*) is a scalar");
             checkEquals(5L, counted.scalarValue(), "count(*) value");
 
-            String plan = Sql.explain(engine,
+            String plan = engine.explain(
                     "select customer from orders where amount > 20", tables);
             check(!plan.isEmpty(), "explain returns the plan description");
         } finally {
@@ -116,9 +116,9 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
-        ScarletEngine engine = ScarletEngine.create();
+        Engine engine = Engine.create();
         try {
-            QueryResult result = Sql.run(engine, "select id, note from people", tables);
+            QueryResult result = engine.sql("select id, note from people", tables);
             Cursor cursor = result.openCursor();
             try {
                 int seen = 0;
@@ -168,13 +168,13 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create();
+        Engine engine = Engine.create();
         try {
             QueryOptions generous = QueryOptions.builder()
                     .timeout(Duration.ofMinutes(1))
                     .memoryLimitBytes(64L * 1024L * 1024L)
                     .build();
-            QueryResult result = Sql.run(engine, "select sum(amount) as total from orders",
+            QueryResult result = engine.sql("select sum(amount) as total from orders",
                     tables, generous);
             check(result.isScalar(), "sum is a scalar");
             checkEquals(60L, result.scalarValue(), "sum value under options");
@@ -187,7 +187,7 @@ public final class JavaApiInteropTest {
                     .cancellation(cancel)
                     .build();
             try {
-                Sql.run(engine, "select sum(amount) as total from orders", tables, cancelled);
+                engine.sql("select sum(amount) as total from orders", tables, cancelled);
                 throw new AssertionError("expected CancellationException for a cancelled query");
             } catch (CancellationException expected) {
                 // the documented cooperative-cancellation failure
@@ -206,9 +206,11 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
         ScarletEngine engine = ScarletEngine.create();
+        Engine sqlEngine = Engine.create();
         check(!engine.isClosed(), "a fresh engine is open");
-        QueryResult pendingSql = Sql.run(engine, "select id from t", tables);
+        QueryResult pendingSql = sqlEngine.sql("select id from t", tables);
         engine.close();
+        sqlEngine.close();
         engine.close();
         check(engine.isClosed(), "close is idempotent and marks the engine closed");
         try {
@@ -227,13 +229,13 @@ public final class JavaApiInteropTest {
             pendingSql.rows();
             throw new AssertionError("expected IllegalStateException for SQL rows after engine close");
         } catch (IllegalStateException expected) {
-            // row results from Sql.run(engine, ...) stay bound to that engine
+            // row results from Engine.sql stay bound to that engine
         }
         try {
             pendingSql.openCursor();
             throw new AssertionError("expected IllegalStateException for SQL cursor after engine close");
         } catch (IllegalStateException expected) {
-            // cursor results from Sql.run(engine, ...) stay bound to that engine
+            // cursor results from Engine.sql stay bound to that engine
         }
 
         ExecutorService pool = Executors.newFixedThreadPool(2);

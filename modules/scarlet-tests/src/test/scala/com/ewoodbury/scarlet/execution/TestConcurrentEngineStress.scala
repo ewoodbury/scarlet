@@ -9,7 +9,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, ScarletEngineAccess}
 import com.ewoodbury.scarlet.columnar.SpillStore
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
@@ -68,7 +68,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
           parquetPath,
         )
 
-        val engine = ScarletEngine(baseConf)
+        val engine = ScarletEngineAccess(baseConf)
         val tables = salesTables
         try
           // Single-threaded baselines, captured once and compared against every concurrent result.
@@ -219,7 +219,7 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
 
   "cancelling one in-flight query" should
     "fail only that query, let siblings finish, and keep the engine usable" in {
-      val engine = ScarletEngine(baseConf.copy(threadPoolSize = 8))
+      val engine = ScarletEngineAccess(baseConf.copy(threadPoolSize = 8))
       val tables = salesTables
       val started = new CountDownLatch(1)
       val release = new CountDownLatch(1)

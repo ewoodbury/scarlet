@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core
 
+import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
+
 import scala.concurrent.duration.FiniteDuration
 
 /**
@@ -36,33 +38,16 @@ import scala.concurrent.duration.FiniteDuration
  * [[java.util.concurrent.TimeoutException]]. Cancellation is cooperative: checkpoints sit at query
  * start, task attempts, and morsel dispatches, so a single long user function cannot be preempted.
  */
-final case class QueryOptions(
-    /** Accounted working-set limit in bytes; None keeps today's unbounded behavior. */
-    memoryLimitBytes: Option[Long] = None,
-    /**
-     * Per-query exclusive cap on files one spill store may publish; None uses the process conf.
-     */
-    private[scarlet] spillMaxFiles: Option[Int] = None,
-    /**
-     * Per-query exclusive cap on bytes one spill store may publish; None uses the process conf.
-     */
-    private[scarlet] spillMaxBytes: Option[Long] = None,
-    /** Query timeout; None never times out. The timeout fires the query's cancellation token. */
-    timeout: Option[FiniteDuration] = None,
-    /**
-     * Token another thread can cancel to stop this query at its next checkpoint; None, no token.
-     */
-    cancellation: Option[CancellationToken] = None,
-    /**
-     * Maximum leaf source rows the action may read. None keeps today's unbounded behavior. An
-     * in-memory source counts its partitions. A table scan counts rows the cursor yields.
-     */
-    maxInputRows: Option[Long] = None,
-    /**
-     * Maximum rows the action may return. None keeps today's unbounded behavior. A scalar
-     * aggregate is not bounded by this limit.
-     */
-    maxResultRows: Option[Long] = None,
+/** Internal per-query spill caps, hidden from the public bytecode of [[QueryOptions]]. */
+private[scarlet] final class SpillCaps(val files: Option[Int], val bytes: Option[Long])
+
+final class QueryOptions private (
+    val memoryLimitBytes: Option[Long],
+    private val spill: SpillCaps,
+    val timeout: Option[FiniteDuration],
+    val cancellation: Option[CancellationToken],
+    val maxInputRows: Option[Long],
+    val maxResultRows: Option[Long],
 ):
   require(
     memoryLimitBytes.forall(_ > 0L),
@@ -70,12 +55,48 @@ final case class QueryOptions(
   )
   require(maxInputRows.forall(_ > 0L), s"maxInputRows must be > 0, got $maxInputRows")
   require(maxResultRows.forall(_ > 0L), s"maxResultRows must be > 0, got $maxResultRows")
-  require(spillMaxFiles.forall(_ > 0), s"spillMaxFiles must be > 0, got $spillMaxFiles")
-  require(spillMaxBytes.forall(_ > 0L), s"spillMaxBytes must be > 0, got $spillMaxBytes")
+  require(spill.files.forall(_ > 0), s"spillMaxFiles must be > 0, got ${spill.files}")
+  require(spill.bytes.forall(_ > 0L), s"spillMaxBytes must be > 0, got ${spill.bytes}")
   require(
     timeout.forall(_.toNanos > 0L),
     s"timeout must be a positive duration, got $timeout",
   )
+
+  /** A copy with the given fields replaced; spill caps stay as they are. */
+  def copy(
+      memoryLimitBytes: Option[Long] = this.memoryLimitBytes,
+      timeout: Option[FiniteDuration] = this.timeout,
+      cancellation: Option[CancellationToken] = this.cancellation,
+      maxInputRows: Option[Long] = this.maxInputRows,
+      maxResultRows: Option[Long] = this.maxResultRows,
+  ): QueryOptions =
+    QueryOptionsAccess.build(
+      memoryLimitBytes,
+      spill,
+      timeout,
+      cancellation,
+      maxInputRows,
+      maxResultRows,
+    )
+
+  override def equals(other: Any): Boolean = other match
+    case that: QueryOptions =>
+      memoryLimitBytes == that.memoryLimitBytes && spill.files == that.spill.files &&
+      spill.bytes == that.spill.bytes && timeout == that.timeout &&
+      cancellation == that.cancellation && maxInputRows == that.maxInputRows &&
+      maxResultRows == that.maxResultRows
+    case _ => false
+
+  override def hashCode(): Int =
+    java.util.Objects.hash(
+      memoryLimitBytes,
+      spill.files,
+      spill.bytes,
+      timeout,
+      cancellation,
+      maxInputRows,
+      maxResultRows,
+    )
 
 object QueryOptions:
 
@@ -98,3 +119,90 @@ object QueryOptions:
 
   /** The options bound on this thread, or [[default]] when none are bound. */
   def current: QueryOptions = scoped.get()
+
+  /** Options for one action with the user-facing bounds. */
+  def apply(
+      memoryLimitBytes: Option[Long] = None,
+      timeout: Option[FiniteDuration] = None,
+      cancellation: Option[CancellationToken] = None,
+      maxInputRows: Option[Long] = None,
+      maxResultRows: Option[Long] = None,
+  ): QueryOptions =
+    QueryOptionsAccess.build(
+      memoryLimitBytes,
+      SpillCaps(None, None),
+      timeout,
+      cancellation,
+      maxInputRows,
+      maxResultRows,
+    )
+
+/** Internal factories and spill-cap readers for [[QueryOptions]]. */
+private[scarlet] object QueryOptionsAccess:
+
+  private val ctor: MethodHandle =
+    MethodHandles
+      .privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
+      .findConstructor(
+        classOf[QueryOptions],
+        MethodType.methodType(
+          java.lang.Void.TYPE,
+          classOf[Option[?]],
+          classOf[SpillCaps],
+          classOf[Option[?]],
+          classOf[Option[?]],
+          classOf[Option[?]],
+          classOf[Option[?]],
+        ),
+      )
+
+  private val spillGetter: MethodHandle =
+    MethodHandles
+      .privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
+      .findGetter(classOf[QueryOptions], "spill", classOf[SpillCaps])
+
+  def build(
+      memoryLimitBytes: Option[Long],
+      spill: SpillCaps,
+      timeout: Option[FiniteDuration],
+      cancellation: Option[CancellationToken],
+      maxInputRows: Option[Long],
+      maxResultRows: Option[Long],
+  ): QueryOptions =
+    ctor.invoke(
+      memoryLimitBytes,
+      spill,
+      timeout,
+      cancellation,
+      maxInputRows,
+      maxResultRows,
+    ) match
+      case found: QueryOptions => found
+      case _ => throw new IllegalStateException("QueryOptions constructor returned another type")
+
+  def withSpill(
+      memoryLimitBytes: Option[Long] = None,
+      spillMaxFiles: Option[Int] = None,
+      spillMaxBytes: Option[Long] = None,
+      timeout: Option[FiniteDuration] = None,
+      cancellation: Option[CancellationToken] = None,
+      maxInputRows: Option[Long] = None,
+      maxResultRows: Option[Long] = None,
+  ): QueryOptions =
+    build(
+      memoryLimitBytes,
+      SpillCaps(spillMaxFiles, spillMaxBytes),
+      timeout,
+      cancellation,
+      maxInputRows,
+      maxResultRows,
+    )
+
+  private def spillOf(options: QueryOptions): SpillCaps =
+    spillGetter.invoke(options) match
+      case found: SpillCaps => found
+      case _ => throw new IllegalStateException("QueryOptions is missing its spill caps")
+
+  def spillMaxFiles(options: QueryOptions): Option[Int] = spillOf(options).files
+
+  def spillMaxBytes(options: QueryOptions): Option[Long] = spillOf(options).bytes

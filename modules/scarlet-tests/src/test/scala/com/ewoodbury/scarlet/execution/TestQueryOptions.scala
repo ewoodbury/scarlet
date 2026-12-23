@@ -46,8 +46,8 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "QueryOptions defaults" should "be no limit, no caps, no timeout, and no token" in {
     val options = QueryOptions.default
     options.memoryLimitBytes.isEmpty shouldBe true
-    options.spillMaxFiles.isEmpty shouldBe true
-    options.spillMaxBytes.isEmpty shouldBe true
+    QueryOptionsAccess.spillMaxFiles(options).isEmpty shouldBe true
+    QueryOptionsAccess.spillMaxBytes(options).isEmpty shouldBe true
     options.timeout.isEmpty shouldBe true
     options.cancellation.isEmpty shouldBe true
     QueryOptions() shouldBe options
@@ -85,8 +85,12 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "reject non-positive limits, caps, and timeouts" in {
     an[IllegalArgumentException] should be thrownBy QueryOptions(memoryLimitBytes = Some(0L))
     an[IllegalArgumentException] should be thrownBy QueryOptions(memoryLimitBytes = Some(-1L))
-    an[IllegalArgumentException] should be thrownBy QueryOptions(spillMaxFiles = Some(0))
-    an[IllegalArgumentException] should be thrownBy QueryOptions(spillMaxBytes = Some(0L))
+    an[IllegalArgumentException] should be thrownBy QueryOptionsAccess.withSpill(spillMaxFiles =
+      Some(0),
+    )
+    an[IllegalArgumentException] should be thrownBy QueryOptionsAccess.withSpill(spillMaxBytes =
+      Some(0L),
+    )
     an[IllegalArgumentException] should be thrownBy
       QueryOptions(timeout = Some(FiniteDuration(0L, MILLISECONDS)))
   }
@@ -162,7 +166,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       withConf(dir, columnar = false) {
         EngineConfig.get.spillMaxFiles shouldBe SpillStore.DefaultMaxFiles
         val thrown = intercept[Throwable] {
-          numbers.groupColumns(0, 1).collect(QueryOptions(spillMaxFiles = Some(1)))
+          numbers.groupColumns(0, 1).collect(QueryOptionsAccess.withSpill(spillMaxFiles = Some(1)))
         }
         chainMessages(thrown) should include("maxFiles cap is 1")
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -175,7 +179,9 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     withTempDir { dir =>
       withConf(dir, columnar = false) {
         val thrown = intercept[Throwable] {
-          numbers.groupColumns(0, 1).collect(QueryOptions(spillMaxBytes = Some(8L)))
+          numbers
+            .groupColumns(0, 1)
+            .collect(QueryOptionsAccess.withSpill(spillMaxBytes = Some(8L)))
         }
         chainMessages(thrown) should include("maxBytes cap is 8")
         SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -355,7 +361,12 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val token = CancellationToken()
     token.cancel()
     intercept[CancellationException] {
-      Sql.run("select count(*) from sales", tables, Seq.empty, QueryOptions(cancellation = Some(token)))
+      Sql.run(
+        "select count(*) from sales",
+        tables,
+        Seq.empty,
+        QueryOptions(cancellation = Some(token)),
+      )
     }
   }
 
