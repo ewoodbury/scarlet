@@ -694,7 +694,7 @@ private[scarlet] object ColumnBatches:
    * at a time.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Var"))
-  private def sameDictionary(left: Array[String], right: Array[String]): Boolean =
+  private[columnar] def sameDictionary(left: Array[String], right: Array[String]): Boolean =
     if (left eq right) then true
     else if (left.length != right.length) then false
     else
