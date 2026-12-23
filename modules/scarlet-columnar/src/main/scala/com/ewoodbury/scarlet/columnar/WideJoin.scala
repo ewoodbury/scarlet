@@ -267,8 +267,8 @@ private[scarlet] object WideJoin:
       count: Int,
       atStart: Int,
       whole: Boolean,
+      live: Boolean,
       sourceWords: Array[Long],
-      sourceLength: Int,
   )(inline write: (Int, Int) => Unit, inline mark: Int => Unit): Int =
     if whole then
       var index = 0
@@ -278,7 +278,7 @@ private[scarlet] object WideJoin:
         at += 1
         index += 1
       at
-    else if Validity.livePresent(sourceWords, sourceLength) then
+    else if live then
       var index = 0
       var at = atStart
       while index < count do
@@ -311,7 +311,13 @@ private[scarlet] object WideJoin:
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
     val width = totals.length
     val sourceArray = sources.toArray
-    val whole = sources.forall(source => Validity.livePresent(validityOf(source), source.length))
+    val live = new Array[Boolean](sourceArray.length)
+    var liveIndex = 0
+    while liveIndex < sourceArray.length do
+      val source = sourceArray(liveIndex)
+      live(liveIndex) = Validity.livePresent(validityOf(source), source.length)
+      liveIndex += 1
+    val whole = live.forall(flag => flag)
     val outputs = totals.map(total => new Array[A](total))
     val bitWords =
       if whole then Array.empty[Array[Long]]
@@ -329,7 +335,7 @@ private[scarlet] object WideJoin:
           val source = sourceArray(batchIndex)
           val values = valuesOf(source)
           val sourceWords = validityOf(source).words
-          at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+          at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
             (output, row) => out(output) = mapValue(values(row)),
             output => Validity.setBit(words, output),
           )
@@ -445,7 +451,13 @@ private[scarlet] object WideJoin:
   ): Vector[DictUtf8Column] =
     val width = totals.length
     val sourceArray = sources.toArray
-    val whole = sources.forall(source => Validity.livePresent(source.validity, source.length))
+    val live = new Array[Boolean](sourceArray.length)
+    var liveIndex = 0
+    while liveIndex < sourceArray.length do
+      val source = sourceArray(liveIndex)
+      live(liveIndex) = Validity.livePresent(source.validity, source.length)
+      liveIndex += 1
+    val whole = live.forall(flag => flag)
     val outputs = totals.map(total => new Array[Int](total))
     val bitWords =
       if whole then Array.empty[Array[Long]]
@@ -470,14 +482,14 @@ private[scarlet] object WideJoin:
           val codes = source.codes
           val sourceWords = source.validity.words
           if same then
-            at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+            at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
               (output, row) => out(output) = codes(row),
               output => Validity.setBit(words, output),
             )
           else
             val dictionary = source.dictionary
             val remap = new Array[Int](dictionary.length)
-            at = scatterSpan(rows, count, at, whole, sourceWords, source.length)(
+            at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
               (output, row) =>
                 val oldCode = codes(row)
                 var mapped = remap(oldCode)
@@ -751,7 +763,7 @@ private[scarlet] object WideJoin:
   ): Array[Array[Int]] =
     val rows = batch.length
     val of = new Array[Int](rows)
-    kind match
+    val allPresent = kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val key = longHashKey(batch, keyOrdinal, kind)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, true) { row =>
@@ -781,12 +793,19 @@ private[scarlet] object WideJoin:
     val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
     val filled = new Array[Int](width)
     var row = 0
-    while row < rows do
-      val part = of(row)
-      if part >= 0 then
+    if allPresent then
+      while row < rows do
+        val part = of(row)
         owned(part)(filled(part)) = row
         filled(part) += 1
-      row += 1
+        row += 1
+    else
+      while row < rows do
+        val part = of(row)
+        if part >= 0 then
+          owned(part)(filled(part)) = row
+          filled(part) += 1
+        row += 1
     owned
 
   private def splitLegacy(
@@ -860,23 +879,41 @@ private[scarlet] object WideJoin:
       of: Array[Int],
       counts: Array[Int],
       dense: Boolean,
-  )(inline hashAt: Int => Int): Unit =
+  )(inline hashAt: Int => Int): Boolean =
     if dense && Validity.livePresent(words, rows) then
       var row = 0
-      while row < rows do
-        val part = bucketOf(hashAt(row), width, mask)
-        of(row) = part
-        counts(part) += 1
-        row += 1
-    else
-      var row = 0
-      while row < rows do
-        if Validity.isSet(words, row) then
-          val part = bucketOf(hashAt(row), width, mask)
+      if mask >= 0 then
+        while row < rows do
+          val part = hashAt(row) & mask
           of(row) = part
           counts(part) += 1
-        else of(row) = -1
-        row += 1
+          row += 1
+      else
+        while row < rows do
+          val part = Math.floorMod(hashAt(row), width)
+          of(row) = part
+          counts(part) += 1
+          row += 1
+      true
+    else
+      var row = 0
+      if mask >= 0 then
+        while row < rows do
+          if Validity.isSet(words, row) then
+            val part = hashAt(row) & mask
+            of(row) = part
+            counts(part) += 1
+          else of(row) = -1
+          row += 1
+      else
+        while row < rows do
+          if Validity.isSet(words, row) then
+            val part = Math.floorMod(hashAt(row), width)
+            of(row) = part
+            counts(part) += 1
+          else of(row) = -1
+          row += 1
+      false
 
   /** Present probe keys with no build hit. Right non-key columns are invalid. */
   private def preserve(
