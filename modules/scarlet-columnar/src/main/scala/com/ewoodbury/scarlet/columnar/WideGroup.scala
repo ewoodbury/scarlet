@@ -893,7 +893,7 @@ private[scarlet] object WideGroup:
     private def addDistinct(slot: Int, value: Long): Unit =
       var set = distinctSets(slot)
       if set == null then
-        set = new LongSet(8)
+        set = new LongSet(32)
         distinctSets(slot) = set
       val _ = set.add(value)
 
