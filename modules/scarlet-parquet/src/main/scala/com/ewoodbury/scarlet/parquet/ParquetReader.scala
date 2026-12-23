@@ -50,7 +50,10 @@ object ParquetReader:
       val indices = projected(schema, projection)
       val schemaArray = schema.toArray
       val leaves = meta.leaves.toArray
-      val buffers = indices.map(index => ColumnBuffer.of(schemaArray(index), leaves(index)))
+      val totalRows = math.min(meta.numRows, Int.MaxValue.toLong).toInt
+      val buffers = indices.map(index =>
+        ColumnBuffer.of(schemaArray(index), leaves(index), expectedRows = totalRows),
+      )
       val reader = new ParquetFileReader(path, file, meta)
       (0 until reader.groupCount).foreach { group =>
         if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
