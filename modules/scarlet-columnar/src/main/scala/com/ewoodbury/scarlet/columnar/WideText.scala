@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.Arrays
+
 import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
 
 /**
@@ -19,38 +21,19 @@ private[scarlet] object WideText:
       val values = new Array[Int](count)
       val dictionary = texts.dictionary
       val codes = texts.codes
-      // A dictionary no larger than the batch is measured once. A wider dictionary keeps the
-      // per-row read, so an unused entry is not measured.
+      val allPresent = dense(texts, count)
+      // A dictionary no larger than the batch is measured once. A wider dictionary is measured
+      // per live row, so an unused entry is not measured. Presence is the input bitmap: a dense
+      // prefix is all-valid, and any other prefix is copied instead of packed again.
       if dictionary.length <= count then
         val lengths = new Array[Int](dictionary.length)
         var code = 0
         while code < dictionary.length do
           lengths(code) = TextRule.length(dictionary(code))
           code += 1
-        if dense(texts, count) then
-          var row = 0
-          while row < count do
-            values(row) = lengths(codes(row))
-            row += 1
-          Int32Column.of(values, Validity.allValid(count), count)
-        else
-          val present = new Array[Boolean](count)
-          var row = 0
-          while row < count do
-            if texts.isValid(row) then
-              present(row) = true
-              values(row) = lengths(codes(row))
-            row += 1
-          Int32Column.of(values, Validity.pack(count, at => present(at)), count)
-      else
-        val present = new Array[Boolean](count)
-        var row = 0
-        while row < count do
-          if texts.isValid(row) then
-            present(row) = true
-            values(row) = TextRule.length(dictionary(codes(row)))
-          row += 1
-        Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+        writeLengths(texts, codes, lengths, values, count, allPresent)
+      else writeRowLengths(texts, dictionary, codes, values, count, allPresent)
+      Int32Column.of(values, presence(texts, count, allPresent), count)
     case other =>
       throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
 
@@ -72,39 +55,8 @@ private[scarlet] object WideText:
     case texts: DictUtf8Column =>
       val dictionary = texts.dictionary
       val codes = texts.codes
-      if dictionary.length <= count then
-        val mapped = new Array[Int](dictionary.length)
-        val stored = DictUtf8Column.Words.withExpected(dictionary.length)
-        var code = 0
-        while code < dictionary.length do
-          mapped(code) = stored.intern(HostText.extract(dictionary(code)))
-          code += 1
-        val outCodes = new Array[Int](count)
-        val allPresent = dense(texts, count)
-        if allPresent then
-          var row = 0
-          while row < count do
-            outCodes(row) = mapped(codes(row))
-            row += 1
-        else
-          var row = 0
-          while row < count do
-            if texts.isValid(row) then outCodes(row) = mapped(codes(row))
-            row += 1
-        val validity =
-          if allPresent then Validity.allValid(count)
-          else if texts.validity.capacity == count then texts.validity
-          else Validity.pack(count, row => texts.isValid(row))
-        DictUtf8Column.of(stored.toArray, outCodes, validity, count)
-      else
-        val values = new Array[Option[String]](count)
-        var row = 0
-        while row < count do
-          values(row) =
-            if texts.isValid(row) then Some(HostText.extract(dictionary(codes(row))))
-            else None
-          row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+      if dictionary.length <= count then hostDictionary(texts, dictionary, codes, count)
+      else hostRows(texts, dictionary, codes, count)
     case other =>
       throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
 
@@ -199,6 +151,138 @@ private[scarlet] object WideText:
         throw new IllegalArgumentException(s"concat_ws of $kind is not supported")
       case (other, _) =>
         throw new IllegalArgumentException(s"concat_ws of ${other.logicalType} is not supported")
+
+  /**
+   * An int per dictionary entry is enough to remember a host already extracted. Past this, each
+   * live row is extracted on its own so an unused entry of a huge dictionary is not stored.
+   */
+  private val HostCodeMap = 1 << 20
+
+  private def writeLengths(
+      texts: DictUtf8Column,
+      codes: Array[Int],
+      lengths: Array[Int],
+      values: Array[Int],
+      count: Int,
+      allPresent: Boolean,
+  ): Unit =
+    var row = 0
+    if allPresent then
+      while row < count do
+        values(row) = lengths(codes(row))
+        row += 1
+    else
+      val words = presentWords(texts, count)
+      while row < count do
+        if Validity.isSet(words, row) then values(row) = lengths(codes(row))
+        row += 1
+
+  private def writeRowLengths(
+      texts: DictUtf8Column,
+      dictionary: Array[String],
+      codes: Array[Int],
+      values: Array[Int],
+      count: Int,
+      allPresent: Boolean,
+  ): Unit =
+    var row = 0
+    if allPresent then
+      while row < count do
+        values(row) = TextRule.length(dictionary(codes(row)))
+        row += 1
+    else
+      val words = presentWords(texts, count)
+      while row < count do
+        if Validity.isSet(words, row) then values(row) = TextRule.length(dictionary(codes(row)))
+        row += 1
+
+  private def hostDictionary(
+      texts: DictUtf8Column,
+      dictionary: Array[String],
+      codes: Array[Int],
+      count: Int,
+  ): DictUtf8Column =
+    val mapped = new Array[Int](dictionary.length)
+    val stored = DictUtf8Column.Words.withExpected(dictionary.length)
+    var code = 0
+    while code < dictionary.length do
+      mapped(code) = stored.intern(HostText.extract(dictionary(code)))
+      code += 1
+    val outCodes = new Array[Int](count)
+    val allPresent = dense(texts, count)
+    var row = 0
+    if allPresent then
+      while row < count do
+        outCodes(row) = mapped(codes(row))
+        row += 1
+    else
+      val words = presentWords(texts, count)
+      while row < count do
+        if Validity.isSet(words, row) then outCodes(row) = mapped(codes(row))
+        row += 1
+    DictUtf8Column.of(stored.toArray, outCodes, presence(texts, count, allPresent), count)
+
+  private def hostRows(
+      texts: DictUtf8Column,
+      dictionary: Array[String],
+      codes: Array[Int],
+      count: Int,
+  ): DictUtf8Column =
+    val expected = math.max(math.min(dictionary.length, count), 1)
+    val stored = DictUtf8Column.Words.withExpected(expected)
+    val outCodes = new Array[Int](count)
+    val allPresent = dense(texts, count)
+    if dictionary.length <= HostCodeMap then
+      val mapped = new Array[Int](dictionary.length)
+      Arrays.fill(mapped, -1)
+      var row = 0
+      if allPresent then
+        while row < count do
+          outCodes(row) = mappedHost(mapped, stored, dictionary, codes(row))
+          row += 1
+      else
+        val words = presentWords(texts, count)
+        while row < count do
+          if Validity.isSet(words, row) then
+            outCodes(row) = mappedHost(mapped, stored, dictionary, codes(row))
+          row += 1
+    else
+      var row = 0
+      if allPresent then
+        while row < count do
+          outCodes(row) = stored.intern(HostText.extract(dictionary(codes(row))))
+          row += 1
+      else
+        val words = presentWords(texts, count)
+        while row < count do
+          if Validity.isSet(words, row) then
+            outCodes(row) = stored.intern(HostText.extract(dictionary(codes(row))))
+          row += 1
+    DictUtf8Column.of(stored.toArray, outCodes, presence(texts, count, allPresent), count)
+
+  private def mappedHost(
+      mapped: Array[Int],
+      stored: DictUtf8Column.Words,
+      dictionary: Array[String],
+      code: Int,
+  ): Int =
+    val known = mapped(code)
+    if known >= 0 then known
+    else
+      val fresh = stored.intern(HostText.extract(dictionary(code)))
+      mapped(code) = fresh
+      fresh
+
+  /** A dense prefix is a new all-valid bitmap. Any other prefix keeps the bits already packed. */
+  private def presence(texts: DictUtf8Column, count: Int, allPresent: Boolean): Validity =
+    if allPresent then Validity.allValid(count) else Validity.copyPrefix(texts.validity, count)
+
+  private def presentWords(texts: DictUtf8Column, count: Int): Array[Long] =
+    require(
+      count <= texts.validity.capacity,
+      s"count $count outside validity capacity ${texts.validity.capacity}",
+    )
+    texts.validity.words
 
   /** Every live row is present. A count past the bitmap is not dense. */
   private def dense(texts: DictUtf8Column, count: Int): Boolean =

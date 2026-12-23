@@ -179,6 +179,26 @@ private[scarlet] object Validity:
     if (tail != 0) then words(fullWords) = tailMask(tail)
     new Validity(words, capacity)
 
+  /**
+   * The first `live` rows of `source`, at capacity `live`. The same bitmap is returned when it
+   * already has that capacity. A fully present prefix is [[allValid]]. Any other prefix is copied,
+   * and bits past `live` are clear, so a column does not pack those rows again.
+   */
+  private[columnar] def copyPrefix(source: Validity, live: Int): Validity =
+    require(
+      live >= 0 && live <= source.capacity,
+      s"live $live outside validity capacity ${source.capacity}",
+    )
+    if live == source.capacity then source
+    else if livePresent(source, live) then allValid(live)
+    else
+      val words = new Array[Long](wordCount(live))
+      val full = liveWords(live)
+      System.arraycopy(source.words, 0, words, 0, full)
+      val tail = tailBits(live)
+      if tail != 0 then words(full) = source.words(full) & tailMask(tail)
+      new Validity(words, live)
+
   def allValid(capacity: Int): Validity =
     require(capacity >= 0, s"capacity must be >= 0, got $capacity")
     val words = new Array[Long](wordCount(capacity))
