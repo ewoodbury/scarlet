@@ -149,46 +149,13 @@ private[io] object JdbcReaders:
     val field = column.field
     val ordinal = column.ordinal
     field.kind match
-      case ColumnKind.Int32 =>
-        val builder = new Int32Builder(field)
-        (
-          builder,
-          rs =>
-            val value = rs.getInt(ordinal)
-            if rs.wasNull then builder.addAbsent() else builder.add(value),
-        )
-      case ColumnKind.Int64 =>
-        val builder = new Int64Builder(field)
-        (
-          builder,
-          rs =>
-            val value = rs.getLong(ordinal)
-            if rs.wasNull then builder.addAbsent() else builder.add(value),
-        )
+      case ColumnKind.Int32 => primitive(new Int32Builder(field), _.getInt(ordinal))
+      case ColumnKind.Int64 => primitive(new Int64Builder(field), _.getLong(ordinal))
       case ColumnKind.Float64 =>
-        val builder = new Float64Builder(field)
-        (
-          builder,
-          rs =>
-            val value = rs.getDouble(ordinal)
-            if rs.wasNull then builder.addAbsent() else builder.add(value),
-        )
+        primitive(new Float64Builder(field), _.getDouble(ordinal))
       case ColumnKind.Float32 =>
-        val builder = new Float32Builder(field)
-        (
-          builder,
-          rs =>
-            val value = rs.getFloat(ordinal)
-            if rs.wasNull then builder.addAbsent() else builder.add(value),
-        )
-      case ColumnKind.Bool =>
-        val builder = new BoolBuilder(field)
-        (
-          builder,
-          rs =>
-            val value = rs.getBoolean(ordinal)
-            if rs.wasNull then builder.addAbsent() else builder.add(value),
-        )
+        primitive(new Float32Builder(field), _.getFloat(ordinal))
+      case ColumnKind.Bool => primitive(new BoolBuilder(field), _.getBoolean(ordinal))
       case ColumnKind.Utf8 => cells(new Utf8Builder(field), ordinal, _.getString, identity)
       case ColumnKind.Decimal(precision, scale) =>
         val builder = new DecimalBuilder(field, precision, scale)
@@ -253,6 +220,18 @@ private[io] object JdbcReaders:
               builder.addAbsent(),
             ),
         )
+
+  /** A primitive JDBC getter: `wasNull` after the get, same order as the typed readers. */
+  private def primitive[V](
+      builder: ValueBuilder[V],
+      get: ResultSet => V,
+  ): (ColumnBuilder, ResultSet => Unit) =
+    (
+      builder,
+      rs =>
+        val value = get(rs)
+        if rs.wasNull then builder.addAbsent() else builder.add(value),
+    )
 
   private def cells[A, V](
       builder: ValueBuilder[V],

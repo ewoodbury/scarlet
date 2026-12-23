@@ -301,59 +301,33 @@ object Table:
     private def add(field: ColumnField, input: WideInput): Builder =
       new Builder(inputs :+ input, fields :+ field)
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def copyBytes(name: String, values: Array[Array[Byte]]): Array[BinaryBytes] =
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val copied = new Array[BinaryBytes](values.length)
-      var index = 0
-      while index < values.length do
-        val cell = values(index)
-        if cell == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
-        copied(index) = BinaryBytes(cell)
-        index += 1
+      val copied = new Array[BinaryBytes](valueCount(name, values))
+      eachValue(name, values)((cell, index) => copied(index) = BinaryBytes(cell))
       copied
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def uuidBits(name: String, values: Array[UUID]): (Array[Long], Array[Long]) =
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val msbs = new Array[Long](values.length)
-      val lsbs = new Array[Long](values.length)
-      var index = 0
-      while index < values.length do
-        val id = values(index)
-        if id == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
+      val msbs = new Array[Long](valueCount(name, values))
+      val lsbs = new Array[Long](msbs.length)
+      eachValue(name, values) { (id, index) =>
         msbs(index) = id.getMostSignificantBits
         lsbs(index) = id.getLeastSignificantBits
-        index += 1
+      }
       (msbs, lsbs)
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def epochDays(name: String, values: Array[LocalDate]): Array[Int] =
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val copied = new Array[Int](values.length)
-      var index = 0
-      while index < values.length do
-        val day = values(index)
-        if day == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
+      val copied = new Array[Int](valueCount(name, values))
+      eachValue(name, values) { (day, index) =>
         try copied(index) = Math.toIntExact(day.toEpochDay)
         catch
           case _: ArithmeticException =>
             throw ScarletFailure.user(s"column $name date does not fit")
-        index += 1
+      }
       copied
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def instantMicros(name: String, values: Array[Instant]): Array[Long] =
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val copied = new Array[Long](values.length)
-      var index = 0
-      while index < values.length do
-        val instant = values(index)
-        if instant == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
+      val copied = new Array[Long](valueCount(name, values))
+      eachValue(name, values) { (instant, index) =>
         val nanos = instant.getNano
         if nanos % 1000 != 0 then
           throw ScarletFailure.user(
@@ -365,26 +339,19 @@ object Table:
         catch
           case _: ArithmeticException =>
             throw ScarletFailure.user(s"column $name timestamp does not fit")
-        index += 1
+      }
       copied
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def clockMicros(name: String, values: Array[LocalTime]): Array[Long] =
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val copied = new Array[Long](values.length)
-      var index = 0
-      while index < values.length do
-        val clock = values(index)
-        if clock == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
+      val copied = new Array[Long](valueCount(name, values))
+      eachValue(name, values) { (clock, index) =>
         val nanos = clock.toNanoOfDay
         if nanos % 1000 != 0 then
           throw ScarletFailure.user(s"column $name time is not a whole number of microseconds")
         copied(index) = nanos / 1000L
-        index += 1
+      }
       copied
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
     private def unscaledDecimals(
         name: String,
         precision: Int,
@@ -395,13 +362,8 @@ object Table:
         throw ScarletFailure.user(s"decimal precision $precision")
       if scale < 0 || scale > precision then
         throw ScarletFailure.user(s"decimal scale $scale outside precision $precision")
-      if values == null then throw ScarletFailure.user(s"column $name values are required")
-      val copied = new Array[Long](values.length)
-      var index = 0
-      while index < values.length do
-        val value = values(index)
-        if value == null then
-          throw ScarletFailure.user(s"column $name stores null in the value array")
+      val copied = new Array[Long](valueCount(name, values))
+      eachValue(name, values) { (value, index) =>
         if value.scale != scale then
           throw ScarletFailure.user(
             s"column $name decimal scale ${value.scale} does not match $scale",
@@ -414,5 +376,23 @@ object Table:
         if !DecimalRules.fits(unscaled, precision) then
           throw ScarletFailure.user(s"column $name decimal does not fit precision $precision")
         copied(index) = unscaled
-        index += 1
+      }
       copied
+
+    /** The array length, or the same refusal the per-kind copies used to throw. */
+    @SuppressWarnings(Array("org.wartremover.warts.Null"))
+    private def valueCount[A](name: String, values: Array[A]): Int =
+      if values == null then throw ScarletFailure.user(s"column $name values are required")
+      values.length
+
+    /** Walks a required array. A null cell uses the same message in every kind. */
+    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+    private def eachValue[A](name: String, values: Array[A])(use: (A, Int) => Unit): Unit =
+      val count = valueCount(name, values)
+      var index = 0
+      while index < count do
+        val cell = values(index)
+        if cell == null then
+          throw ScarletFailure.user(s"column $name stores null in the value array")
+        use(cell, index)
+        index += 1
