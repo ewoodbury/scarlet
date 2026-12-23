@@ -126,16 +126,39 @@ private[parquet] object Rle:
         java.util.Arrays.fill(out, produced, produced + emit, value)
         produced += runLength
       else
-        val total = 8 * (header >>> 1).toInt
+        val groups = (header >>> 1).toInt
+        val total = 8 * groups
         val emit = math.min(total, count - produced)
+        val runEnd = pos + groups * bitWidth
         var bitBuffer = 0L
         var bitsAvailable = 0
         var k = 0
         while k < emit do
-          while bitsAvailable < bitWidth do
-            bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
-            pos += 1
-            bitsAvailable += 8
+          if bitsAvailable < bitWidth then
+            if bitsAvailable == 0 && pos + 8 <= runEnd then
+              bitBuffer = (bytes(pos) & 0xffL) |
+                ((bytes(pos + 1) & 0xffL) << 8) |
+                ((bytes(pos + 2) & 0xffL) << 16) |
+                ((bytes(pos + 3) & 0xffL) << 24) |
+                ((bytes(pos + 4) & 0xffL) << 32) |
+                ((bytes(pos + 5) & 0xffL) << 40) |
+                ((bytes(pos + 6) & 0xffL) << 48) |
+                ((bytes(pos + 7) & 0xffL) << 56)
+              pos += 8
+              bitsAvailable = 64
+            else if pos + 4 <= runEnd then
+              bitBuffer |=
+                ((bytes(pos) & 0xffL) |
+                  ((bytes(pos + 1) & 0xffL) << 8) |
+                  ((bytes(pos + 2) & 0xffL) << 16) |
+                  ((bytes(pos + 3) & 0xffL) << 24)) << bitsAvailable
+              pos += 4
+              bitsAvailable += 32
+            else
+              while bitsAvailable < bitWidth do
+                bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
+                pos += 1
+                bitsAvailable += 8
           out(produced + k) = (bitBuffer & mask).toInt
           bitBuffer >>>= bitWidth
           bitsAvailable -= bitWidth
