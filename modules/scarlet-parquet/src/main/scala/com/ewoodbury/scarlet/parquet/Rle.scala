@@ -100,51 +100,17 @@ private[parquet] object Rle:
       bitWidth: Int,
   ): Array[Int] =
     val out = new Array[Int](count)
-    var pos = from
-    var bitBuffer = 0L
-    var bitsAvailable = 0
-    var produced = 0
-    val widthBytes = (bitWidth + 7) / 8
-    val mask = (1L << bitWidth) - 1L
-    while produced < count do
-      var header = 0L
-      var shift = 0
-      var more = true
-      while more do
-        val b = bytes(pos) & 0xff
-        pos += 1
-        header |= (b & 0x7f).toLong << shift
-        if (b & 0x80) == 0 then more = false
-        else shift += 7
-      if (header & 1L) == 0L then
-        val runLength = (header >>> 1).toInt
-        var value = 0
-        var b = 0
-        while b < widthBytes do
-          value |= (bytes(pos) & 0xff) << (8 * b)
-          pos += 1
-          b += 1
-        val end = math.min(count, produced + runLength)
-        var at = produced
-        while at < end do
-          out(at) = value
-          at += 1
-        produced += runLength
-      else
-        val groups = (header >>> 1).toInt
-        val total = 8 * groups
-        val end = math.min(count, produced + total)
-        var at = produced
-        while at < end do
-          while bitsAvailable < bitWidth do
-            bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
-            pos += 1
-            bitsAvailable += 8
-          out(at) = (bitBuffer & mask).toInt
-          bitBuffer >>>= bitWidth
-          bitsAvailable -= bitWidth
-          at += 1
-        produced += total
+    var at = 0
+    val _ = decode(
+      bytes,
+      from,
+      count,
+      bitWidth,
+      value => {
+        out(at) = value
+        at += 1
+      },
+    )
     out
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
@@ -193,15 +159,7 @@ private[parquet] final class Cursor(val bytes: Array[Byte], val start: Int):
     result
 
   /** A little-endian value of `bitWidth` bits, at most 8 bytes. */
-  def fixedValue(bitWidth: Int): Int =
-    var value = 0
-    val widthBytes = (bitWidth + 7) / 8
-    var b = 0
-    while b < widthBytes do
-      value |= (bytes(pos) & 0xff) << (8 * b)
-      pos += 1
-      b += 1
-    value
+  def fixedValue(bitWidth: Int): Int = littleEndian((bitWidth + 7) / 8).toInt
 
   /** The next `bitWidth` bits, least significant first across byte boundaries. */
   def bits(bitWidth: Int): Int =

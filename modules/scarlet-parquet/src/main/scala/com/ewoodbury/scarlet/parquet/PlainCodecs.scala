@@ -70,33 +70,44 @@ private[parquet] object PlainCodecs:
       b += 1
 
   /** One PLAIN statistics bound per physical kind; byte arrays carry no length prefix there. */
-  def statInt32(value: Int): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    int32(out, Array(value))
-    out.toByteArray
+  def statInt32(value: Int): Array[Byte] = one(int32, value)
 
-  def statInt64(value: Long): Array[Byte] =
+  def statInt64(value: Long): Array[Byte] = one(int64, value)
+
+  private def one[A: scala.reflect.ClassTag](
+      write: (ByteArrayOutputStream, Array[A]) => Unit,
+      value: A,
+  ): Array[Byte] =
     val out = ByteArrayOutputStream()
-    int64(out, Array(value))
+    write(out, Array(value))
     out.toByteArray
 
   // ----- decoding (reader side) -----
 
+  private def each[A](
+      cursor: Cursor,
+      count: Int,
+      read: Cursor => A,
+      sink: A => Unit,
+  ): Unit =
+    (0 until count).foreach { _ => sink(read(cursor)) }
+
   def readInt32(cursor: Cursor, count: Int, sink: Int => Unit): Unit =
-    (0 until count).foreach { _ => sink(cursor.littleEndian(4).toInt) }
+    each(cursor, count, cursor => cursor.littleEndian(4).toInt, sink)
 
   def readInt64(cursor: Cursor, count: Int, sink: Long => Unit): Unit =
-    (0 until count).foreach { _ => sink(cursor.littleEndian(8)) }
+    each(cursor, count, cursor => cursor.littleEndian(8), sink)
 
   def readDouble(cursor: Cursor, count: Int, sink: Double => Unit): Unit =
-    (0 until count).foreach { _ =>
-      sink(java.lang.Double.longBitsToDouble(cursor.littleEndian(8)))
-    }
+    each(cursor, count, cursor => java.lang.Double.longBitsToDouble(cursor.littleEndian(8)), sink)
 
   def readFloat(cursor: Cursor, count: Int, sink: Float => Unit): Unit =
-    (0 until count).foreach { _ =>
-      sink(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt))
-    }
+    each(
+      cursor,
+      count,
+      cursor => java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt),
+      sink,
+    )
 
   def readBool(cursor: Cursor, count: Int, sink: Boolean => Unit): Unit =
     (0 until count).foreach { i =>
@@ -132,7 +143,7 @@ private[parquet] object PlainCodecs:
    * that the page holds enough bytes (and names the column); this decodes them in order.
    */
   def readFixed(cursor: Cursor, byteLength: Int, count: Int, sink: Long => Unit): Unit =
-    (0 until count).foreach { _ => sink(readFixedLong(cursor, byteLength)) }
+    each(cursor, count, _ => readFixedLong(cursor, byteLength), sink)
 
   def readFixedBytes(cursor: Cursor, byteLength: Int): Array[Byte] =
     val value =
