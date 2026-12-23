@@ -299,6 +299,8 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
 
     parts.length shouldBe 4
     parts.map(_.length).sum shouldBe 1006
+    val heavyRows = pairs(bucket(parts, 7)).collect { case (key, value) if key == 7 => value }
+    heavyRows shouldBe (1 to 1000)
     pairs(bucket(parts, 7)).count { case (key, _) => key == 7 } shouldBe 1000
     parts.zipWithIndex.foreach { (part, bucket) =>
       pairs(part).foreach { case (key, _) => Math.floorMod(key, 4) shouldBe bucket }

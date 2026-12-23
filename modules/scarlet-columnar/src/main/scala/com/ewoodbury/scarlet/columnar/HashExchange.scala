@@ -228,10 +228,9 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllWithin needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+    scatterThenPublish(batches, parts, parallelism) { batch =>
       partitionInt32Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    concatParts(scattered, parts)
 
   /**
    * [[partitionAll]] for int pairs addressed by a [[Selected]]. Only `rows(0 until count)` are
@@ -246,10 +245,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
   ): Vector[ColumnBatch] =
     require(selected.nonEmpty, "partitionAllSelected needs at least one batch")
-    val scattered = MorselScheduler.map(selected, parallelism) { (_, one) =>
+    scatterThenPublish(selected, numPartitions, parallelism) { one =>
       partitionSelected(one, keyOrdinal, numPartitions)
     }
-    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAllUtf8]] for a dictionary string key addressed by a [[Selected]]. Only
@@ -265,10 +263,9 @@ private[scarlet] object HashExchange:
       parallelism: Int,
   ): Vector[ColumnBatch] =
     require(selected.nonEmpty, "partitionAllSelectedUtf8 needs at least one batch")
-    val scattered = MorselScheduler.map(selected, parallelism) { (_, one) =>
+    scatterThenPublish(selected, numPartitions, parallelism) { one =>
       partitionSelectedUtf8(one, keyOrdinal, numPartitions)
     }
-    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAll]] for an `Int64` key. Bucket assignment is [[partitionInt64]]. `partitionAll`
@@ -387,10 +384,9 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean,
   )(partition: (ColumnBatch, Int, Boolean) => Vector[ColumnBatch]): Vector[ColumnBatch] =
     require(batches.nonEmpty, s"$label needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+    scatterThenPublish(batches, numPartitions, parallelism) { batch =>
       partition(batch, numPartitions, carryNullKeys)
     }
-    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAllInt64]] for a second split inside a parent bucket. Piece assignment is
@@ -406,10 +402,9 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllInt64Within needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+    scatterThenPublish(batches, parts, parallelism) { batch =>
       partitionInt64Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    concatParts(scattered, parts)
 
   /**
    * Partition on a dictionary string key. The bucket is
@@ -454,10 +449,9 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllUtf8 needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+    scatterThenPublish(batches, numPartitions, parallelism) { batch =>
       partitionUtf8(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
-    concatParts(scattered, numPartitions, parallelism)
 
   /**
    * Split one parent string bucket into `parts` pieces. The formula, null-key rule, and `""`
@@ -505,10 +499,9 @@ private[scarlet] object HashExchange:
       carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllUtf8Within needs at least one batch")
-    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+    scatterThenPublish(batches, parts, parallelism) { batch =>
       partitionUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    concatParts(scattered, parts, parallelism)
 
   private def partitionSelected(
       selected: Selected,
@@ -619,28 +612,52 @@ private[scarlet] object HashExchange:
       new ColumnBatch(batch.schema, columns, counts(part))
     }
 
-  private def concatParts(
-      scattered: Vector[Vector[ColumnBatch]],
+  // ownScattered returns before publishOwned. The piece vectors die with that frame, so
+  // overwriting a bucket's slots drops those pieces before the next bucket is built.
+  private def scatterThenPublish[A](
+      inputs: Vector[A],
       parts: Int,
-      parallelism: Int = 1,
-  ): Vector[ColumnBatch] =
-    if (parts > 1 && parallelism > 1 && hasUtf8(scattered)) then
-      val indices = Vector.tabulate(parts)(identity)
-      MorselScheduler.map(indices, parallelism) { (_, part) =>
-        val memo = new DictionaryMemo
-        ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
-      }
-    else
-      // One memo per exchange: the bucket slices share one dictionary instance across parts, so
-      // the per-part concats meet the same ordered instance pairs once per part, and the table
-      // answers the repeats. It is dropped when the exchange returns, so nothing outlives it.
-      val memo = new DictionaryMemo
-      Vector.tabulate(parts) { part =>
-        ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
-      }
+      parallelism: Int,
+  )(scatterOne: A => Vector[ColumnBatch]): Vector[ColumnBatch] =
+    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+    val live = ownScattered(inputs, parallelism, scatterOne)
+    publishOwned(live, parts)
 
-  private def hasUtf8(scattered: Vector[Vector[ColumnBatch]]): Boolean =
-    scattered.headOption.flatMap(_.headOption).exists(_.schema.contains(LogicalType.Utf8Dict))
+  private def ownScattered[A](
+      inputs: Vector[A],
+      parallelism: Int,
+      scatterOne: A => Vector[ColumnBatch],
+  ): Array[Array[ColumnBatch]] =
+    val scattered = MorselScheduler.map(inputs, parallelism)((_, one) => scatterOne(one)).toArray
+    val live = new Array[Array[ColumnBatch]](scattered.length)
+    var row = 0
+    while row < scattered.length do
+      live(row) = scattered(row).toArray
+      row += 1
+    live
+
+  private def publishOwned(live: Array[Array[ColumnBatch]], parts: Int): Vector[ColumnBatch] =
+    if parts == 0 || live.length == 0 then Vector.empty
+    else
+      val memo = new DictionaryMemo
+      val out = new Array[ColumnBatch](parts)
+      var part = 0
+      while part < parts do
+        val published =
+          val width = live.length
+          val slices = new Array[ColumnBatch](width)
+          var row = 0
+          while row < width do
+            slices(row) = live(row)(part)
+            row += 1
+          ColumnBatches.concat(slices.toVector, memo)
+        out(part) = published
+        var row = 0
+        while row < live.length do
+          live(row)(part) = published
+          row += 1
+        part += 1
+      out.toVector
 
   private def dateAt(batch: ColumnBatch, ordinal: Int): DateColumn =
     ColumnKernel.columnAt(batch, ordinal) match
