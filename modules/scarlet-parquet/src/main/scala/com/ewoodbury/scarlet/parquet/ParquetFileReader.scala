@@ -603,14 +603,10 @@ private[parquet] final class ParquetFileReader(
               var at = 0
               val cursor = Cursor(page, valueStart)
               PlainCodecs.readBool(cursor, nonNull, v => { values(at) = v; at += 1 })
-              var slot = 0
-              walkLevels(buffer, levels) {
-                addBool(where, buffer, values(slot))
-                slot += 1
-              }
+              walkLevels(buffer, levels)(slot => addBool(where, buffer, values(slot)))
             case _ =>
               val cursor = Cursor(page, valueStart)
-              walkLevels(buffer, levels) { decodeOne(where, leaf, buffer, cursor) }
+              walkLevels(buffer, levels)(_ => decodeOne(where, leaf, buffer, cursor))
         case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
           val dict = dictionary.getOrElse(
             throw new IllegalArgumentException(
@@ -643,22 +639,28 @@ private[parquet] final class ParquetFileReader(
               indices(emitted) = index
               emitted += 1,
           )
-          var slot = 0
-          walkLevels(buffer, levels) {
-            addFromDictionary(where, leaf, buffer, dict, indices(slot))
-            slot += 1
-          }
+          walkLevels(buffer, levels)(slot =>
+            addFromDictionary(where, leaf, buffer, dict, indices(slot)),
+          )
         case other =>
           throw new IllegalArgumentException(
             s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
               "RLE_DICTIONARY pages",
           )
 
-  /** Walks the definition levels: absent levels add null slots, present levels run `present`. */
-  private def walkLevels(buffer: ColumnBuffer, levels: Array[Int])(present: => Unit): Unit =
+  /**
+   * Walks the definition levels: absent levels add null slots, present levels run `present` with
+   * the present-value ordinal.
+   */
+  private def walkLevels(buffer: ColumnBuffer, levels: Array[Int])(
+      present: Int => Unit,
+  ): Unit =
+    val slot = new Array[Int](1)
     levels.foreach { level =>
       if level == 0 then buffer.addAbsent()
-      else present
+      else
+        present(slot(0))
+        slot(0) = slot(0) + 1
     }
 
   /** One PLAIN value of the leaf's physical type, straight into the buffer. */

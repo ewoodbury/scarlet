@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.parquet
 
 import scala.collection.mutable.ArrayBuffer
-import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 
@@ -19,61 +18,138 @@ private[parquet] trait ColumnBuffer:
   /** The column compacted to `rows` (the first `count` entries), in that order. */
   def select(rows: Array[Int], count: Int): WideInput
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] abstract class ValueBuffer[A: ClassTag](
-    val name: String,
-    absent: A,
-) extends ColumnBuffer:
-  private val values = ArrayBuffer.empty[A]
-  private val present = ArrayBuffer.empty[Boolean]
+private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuffer:
+  protected val presentRef = new Array[Array[Boolean]](1)
+  protected val sizeRef = new Array[Int](1)
+  presentRef(0) = new Array[Boolean](16)
 
-  final def rows: Int = present.size
+  final def rows: Int = sizeRef(0)
+
+  protected def capacity: Int
+  protected def growValues(next: Int): Unit
+  protected def writeAbsent(slot: Int): Unit
+
+  protected final def reserve(): Int =
+    val slot = sizeRef(0)
+    if slot == capacity then
+      val next = math.max(16, capacity * 2)
+      growValues(next)
+      presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+    sizeRef(0) = slot + 1
+    slot
+
+  protected final def markPresent(slot: Int): Unit = presentRef(0)(slot) = true
+
+  protected final def presentArray: Array[Boolean] = presentRef(0)
+
+  protected final def presentSnapshot: Array[Boolean] =
+    java.util.Arrays.copyOf(presentRef(0), rows)
+
+  protected inline def eachRow(count: Int)(inline body: Int => Unit): Unit =
+    val index = new Array[Int](1)
+    while index(0) < count do
+      body(index(0))
+      index(0) = index(0) + 1
+
   final def addAbsent(): Unit =
-    values += absent
-    present += false
+    val slot = reserve()
+    writeAbsent(slot)
     onAbsent()
-  def add(value: A): Unit =
-    values += value
-    present += true
 
-  /** Hook for a buffer that keeps a second, compact view of each row beside the value array. */
   protected def onAbsent(): Unit = ()
 
-  /** A copy of the presence flags, for a buffer that evaluates predicates on its compact view. */
-  protected final def presentSnapshot: Array[Boolean] = present.toArray
+private[parquet] abstract class IntValueBuffer(name: String) extends ValueBuffer(name):
+  protected def build(values: Array[Int], present: Array[Boolean]): WideInput
+  private val valuesRef = new Array[Array[Int]](1)
+  valuesRef(0) = new Array[Int](16)
 
-  final def input: WideInput = build(values.toArray, present.toArray)
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = 0
 
-  final def select(rows: Array[Int], count: Int): WideInput =
-    val sourceValues = values.toArray
-    val sourcePresent = present.toArray
-    val selectedValues = Array.tabulate[A](count) { index =>
+  def add(value: Int): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[Int](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
       val row = rows(index)
-      if sourcePresent(row) then sourceValues(row) else absent
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
     }
-    val selectedPresent = Array.tabulate(count)(index => sourcePresent(rows(index)))
     build(selectedValues, selectedPresent)
 
-  protected def build(values: Array[A], present: Array[Boolean]): WideInput
-
-private[parquet] final class Int32Buffer(name: String) extends ValueBuffer[Int](name, 0):
+private[parquet] final class Int32Buffer(name: String) extends IntValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
-    WideInput.nullableInts(name, values, present)
+    WideInput.ownedNullableInts(name, values, present)
 
-private[parquet] final class Int64Buffer(name: String) extends ValueBuffer[Long](name, 0L):
-  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.nullableLongs(name, values, present)
-
-private[parquet] final class DateBuffer(name: String) extends ValueBuffer[Int](name, 0):
+private[parquet] final class DateBuffer(name: String) extends IntValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.nullableDates(name, values, present)
 
-/**
- * A TIMESTAMP column. A leaf in milliseconds scales by an exact x1000 on the way in; a value whose
- * x1000 would leave the micros range is a refusal, never a wrap.
- */
+private[parquet] abstract class LongValueBuffer(name: String) extends ValueBuffer(name):
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput
+  private val valuesRef = new Array[Array[Long]](1)
+  valuesRef(0) = new Array[Long](16)
+
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = 0L
+
+  def add(value: Long): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[Long](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+    }
+    build(selectedValues, selectedPresent)
+
+private[parquet] final class Int64Buffer(name: String) extends LongValueBuffer(name):
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableLongs(name, values, present)
+
+private[parquet] final class DecimalBuffer(
+    name: String,
+    precision: Int,
+    scale: Int,
+) extends LongValueBuffer(name):
+  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
+    WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean)
-    extends ValueBuffer[Long](name, 0L):
+    extends LongValueBuffer(name):
   override def add(value: Long): Unit =
     super.add(if millis then scaledToMicros(value) else value)
 
@@ -87,17 +163,122 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean)
       )
     else value * 1000L
 
-private[parquet] final class Float64Buffer(name: String) extends ValueBuffer[Double](name, 0.0):
+private[parquet] abstract class DoubleValueBuffer(name: String) extends ValueBuffer(name):
+  protected def build(values: Array[Double], present: Array[Boolean]): WideInput
+  private val valuesRef = new Array[Array[Double]](1)
+  valuesRef(0) = new Array[Double](16)
+
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = 0.0
+
+  def add(value: Double): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[Double](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+    }
+    build(selectedValues, selectedPresent)
+
+private[parquet] final class Float64Buffer(name: String) extends DoubleValueBuffer(name):
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput =
-    WideInput.nullableDoubles(name, values, present)
+    WideInput.ownedNullableDoubles(name, values, present)
 
-private[parquet] final class Float32Buffer(name: String) extends ValueBuffer[Float](name, 0.0f):
+private[parquet] abstract class FloatValueBuffer(name: String) extends ValueBuffer(name):
+  protected def build(values: Array[Float], present: Array[Boolean]): WideInput
+  private val valuesRef = new Array[Array[Float]](1)
+  valuesRef(0) = new Array[Float](16)
+
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = 0.0f
+
+  def add(value: Float): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[Float](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+    }
+    build(selectedValues, selectedPresent)
+
+private[parquet] final class Float32Buffer(name: String) extends FloatValueBuffer(name):
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput =
-    WideInput.nullableFloats(name, values, present)
+    WideInput.ownedNullableFloats(name, values, present)
 
-private[parquet] final class BoolBuffer(name: String) extends ValueBuffer[Boolean](name, false):
+private[parquet] abstract class BoolValueBuffer(name: String) extends ValueBuffer(name):
+  protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput
+  private val valuesRef = new Array[Array[Boolean]](1)
+  valuesRef(0) = new Array[Boolean](16)
+
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = false
+
+  def add(value: Boolean): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[Boolean](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+    }
+    build(selectedValues, selectedPresent)
+
+private[parquet] final class BoolBuffer(name: String) extends BoolValueBuffer(name):
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
-    WideInput.nullableBools(name, values, present)
+    WideInput.ownedNullableBools(name, values, present)
 
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
@@ -106,16 +287,25 @@ private[parquet] final class BoolBuffer(name: String) extends ValueBuffer[Boolea
  * still allocate nothing per row; a dictionary page decoded once is never decoded again per row.
  */
 private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = false)
-    extends ValueBuffer[String](name, ""):
+    extends ValueBuffer(name):
+  private val valuesRef = new Array[Array[String]](1)
+  valuesRef(0) = new Array[String](16)
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
   private val hasDictionary = Array(false)
   private val codedStore = Array(trackCodes)
   private val codeStore = Array(new Array[Int](16))
   private val codeCount = Array(0)
 
-  override def add(value: String): Unit =
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = ""
+
+  def add(value: String): Unit =
     codedStore(0) = false
-    super.add(value)
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
 
   /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
   def addFromDictionary(dictionary: Array[String], index: Int): Unit =
@@ -123,9 +313,11 @@ private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = fals
       if !hasDictionary(0) then
         dictionaryStore(0) = dictionary
         hasDictionary(0) = true
-      else if dictionaryStore(0) ne dictionary then codedStore(0) = false
+      else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
     if codedStore(0) then appendCode(index)
-    super.add(dictionary(index))
+    val slot = reserve()
+    valuesRef(0)(slot) = dictionary(index)
+    markPresent(slot)
 
   override protected def onAbsent(): Unit =
     if codedStore(0) then appendCode(0)
@@ -148,7 +340,28 @@ private[parquet] final class Utf8Buffer(name: String, trackCodes: Boolean = fals
     codeCount(0) = count + 1
 
   protected def build(values: Array[String], present: Array[Boolean]): WideInput =
-    WideInput.nullableStrings(name, values, present)
+    WideInput.ownedNullableStrings(name, values, present)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[String](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+      else selectedValues(index) = ""
+    }
+    build(selectedValues, selectedPresent)
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
 private[parquet] final case class CodedUtf8(
@@ -157,10 +370,43 @@ private[parquet] final case class CodedUtf8(
     present: Array[Boolean],
 )
 
-private[parquet] final class BinaryBuffer(name: String)
-    extends ValueBuffer[BinaryBytes](name, BinaryBytes.empty):
+private[parquet] final class BinaryBuffer(name: String) extends ValueBuffer(name):
+  private val valuesRef = new Array[Array[BinaryBytes]](1)
+  valuesRef(0) = new Array[BinaryBytes](16)
+
+  protected def capacity: Int = valuesRef(0).length
+  protected def growValues(next: Int): Unit =
+    valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+  protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = BinaryBytes.empty
+
+  def add(value: BinaryBytes): Unit =
+    val slot = reserve()
+    valuesRef(0)(slot) = value
+    markPresent(slot)
+
   protected def build(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
     WideInput.nullableBinaries(name, values, present)
+
+  def input: WideInput =
+    val n = rows
+    build(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+    )
+
+  def select(rows: Array[Int], count: Int): WideInput =
+    val source = valuesRef(0)
+    val present = presentArray
+    val selectedValues = new Array[BinaryBytes](count)
+    val selectedPresent = new Array[Boolean](count)
+    eachRow(count) { index =>
+      val row = rows(index)
+      if present(row) then
+        selectedValues(index) = source(row)
+        selectedPresent(index) = true
+      else selectedValues(index) = BinaryBytes.empty
+    }
+    build(selectedValues, selectedPresent)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
@@ -193,14 +439,6 @@ private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
     }
     val selectedPresent = Array.tabulate(count)(index => sourcePresent(rows(index)))
     WideInput.nullableUuids(name, selectedMsbs, selectedLssbs, selectedPresent)
-
-private[parquet] final class DecimalBuffer(
-    name: String,
-    precision: Int,
-    scale: Int,
-) extends ValueBuffer[Long](name, 0L):
-  protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.nullableDecimals(name, precision, scale, values, present)
 
 private[parquet] object ColumnBuffer:
 

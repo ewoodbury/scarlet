@@ -409,6 +409,7 @@ private[execution] object TableScanRun:
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
     private val runtime = new AtomicReference[Option[ScanRuntimeFilter]](None)
+    private val nulls = new NullPool()
 
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
@@ -488,7 +489,7 @@ private[execution] object TableScanRun:
                 close()
                 None
               else
-                val aligned = align(schema, projection, active.next())
+                val aligned = align(schema, projection, active.next(), nulls)
                 input.add(aligned.length.toLong)
                 val room = limit match
                   case Some(cap) =>
@@ -519,6 +520,7 @@ private[execution] object TableScanRun:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
       batch: ColumnarBatch,
+      nulls: NullPool,
   ): WideColumns =
     val names = projection.getOrElse(schema.map(_.name))
     val found = batch.fields.map(_.name)
@@ -527,21 +529,90 @@ private[execution] object TableScanRun:
         s"scan returned columns ${found.mkString(", ")}, expected ${names.mkString(", ")}",
       )
     val byName = names.zipWithIndex.toMap
+    val pool = if projection.isEmpty then None else Some(nulls.at(batch.length))
     val inputs = schema.map { field =>
       byName.get(field.name) match
-        case Some(ordinal) =>
-          val found = columnField(batch.fields, ordinal)
+        case Some(column) =>
+          val found = columnField(batch.fields, column)
           if found.kind != field.kind then
             throw ScarletFailure.user(
               s"column ${field.name} is ${found.kind}, expected ${field.kind}",
             )
           WideInput
-            .fromBatch(field, batch, ordinal)
-            .getOrElse(WideInput.ofCells(field, cellsOf(batch, ordinal)))
+            .fromBatch(field, batch, column)
+            .getOrElse(WideInput.ofCells(field, cellsOf(batch, column)))
         case None =>
-          WideInput.allNull(field, batch.length)
+          pool match
+            case Some(arrays) => arrays.input(field)
+            case None => WideInput.allNull(field, batch.length)
     }
     WideColumns(inputs)
+
+  /**
+   * Reusable all-null arrays per batch length. Every value is a null placeholder that the wide
+   * path never writes, so missing projected columns can share these arrays and skip the per-field
+   * fill, clone, and validation that `WideInput.allNull` performs for each batch.
+   */
+  private final class NullArrays(length: Int):
+    val present = new Array[Boolean](length)
+    val ints = new Array[Int](length)
+    val longs = new Array[Long](length)
+    val doubles = new Array[Double](length)
+    val floats = new Array[Float](length)
+    val bools = new Array[Boolean](length)
+    val strings: Array[String] = Array.fill(length)("")
+    val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
+    private val inputs = new java.util.HashMap[ColumnField, WideInput]()
+
+    def input(field: ColumnField): WideInput =
+      Option(inputs.get(field)).getOrElse {
+        val built = allNull(field, this)
+        val _ = inputs.put(field, built)
+        built
+      }
+
+  private final class NullPool:
+    private val arrays = new java.util.HashMap[Int, NullArrays]()
+
+    def at(length: Int): NullArrays =
+      Option(arrays.get(length)).getOrElse {
+        val built = new NullArrays(length)
+        val _ = arrays.put(length, built)
+        built
+      }
+
+  private def allNull(field: ColumnField, pool: NullArrays): WideInput =
+    field.kind match
+      case ColumnKind.Int32 =>
+        WideInput.ownedNullableInts(field.name, pool.ints, pool.present)
+      case ColumnKind.Int64 =>
+        WideInput.ownedNullableLongs(field.name, pool.longs, pool.present)
+      case ColumnKind.Float64 =>
+        WideInput.ownedNullableDoubles(field.name, pool.doubles, pool.present)
+      case ColumnKind.Float32 =>
+        WideInput.ownedNullableFloats(field.name, pool.floats, pool.present)
+      case ColumnKind.Bool =>
+        WideInput.ownedNullableBools(field.name, pool.bools, pool.present)
+      case ColumnKind.Utf8 =>
+        WideInput.ownedNullableStrings(field.name, pool.strings, pool.present)
+      case ColumnKind.Decimal(precision, scale) =>
+        WideInput.ownedNullableDecimals(
+          field.name,
+          precision,
+          scale,
+          pool.longs,
+          pool.present,
+        )
+      case ColumnKind.Date =>
+        WideInput.nullableDates(field.name, pool.ints, pool.present)
+      case ColumnKind.Timestamp =>
+        WideInput.nullableTimestamps(field.name, pool.longs, pool.present)
+      case ColumnKind.Time =>
+        WideInput.nullableTimes(field.name, pool.longs, pool.present)
+      case ColumnKind.Binary =>
+        WideInput.nullableBinaries(field.name, pool.binaries, pool.present)
+      case ColumnKind.Uuid =>
+        WideInput.nullableUuids(field.name, pool.longs, pool.longs, pool.present)
 
   private def columnField(fields: Vector[ColumnField], ordinal: Int): ColumnField =
     fields.lift(ordinal) match
