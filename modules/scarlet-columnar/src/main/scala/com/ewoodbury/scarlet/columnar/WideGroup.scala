@@ -127,21 +127,11 @@ private[scarlet] object WideGroup:
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
-    val sides = kinds.zipWithIndex.map { (kind, index) =>
-      val side = new Measures(kind, present)
-      if (!sumKept(kind, index, picks)) then side.skipSum()
-      side
-    }
+    val sides = sidesFor(kinds, present, picks)
     val many = keys.exists(at => wideKey(fieldKind(fields, at)))
     keys match
       case Vector(at) if !many =>
-        val keyKind = fieldKind(fields, at)
-        val table = new Keys(
-          keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
-          kinds,
-          present,
-          temporalKey(keyKind),
-        )
+        val table = keysFor(kinds, fieldKind(fields, at), present)
         table.keepRequestedSums(picks)
         table.absorb(batches, at, columns)
         table.emit(picks)
@@ -166,15 +156,8 @@ private[scarlet] object WideGroup:
       distinctOrdinal: Int,
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
-    val keyKind = fieldKind(fields, keyOrdinal)
     val minOnly = picks.size == 1 && picks.headOption.exists((_, at) => at == 2)
-    val table = new Keys(
-      keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
-      kinds,
-      present,
-      temporalKey(keyKind),
-      minOnly = minOnly,
-    )
+    val table = keysFor(kinds, fieldKind(fields, keyOrdinal), present, minOnly)
     table.absorbWithDistinct(
       batches,
       keyOrdinal,
@@ -184,13 +167,36 @@ private[scarlet] object WideGroup:
     )
     table.emit(picks)
 
+  private def sidesFor(
+      kinds: Vector[ColumnKind],
+      present: Boolean,
+      picks: Vector[(Int, Int)],
+  ): Vector[Measures] =
+    kinds.zipWithIndex.map { (kind, index) =>
+      val side = new Measures(kind, present)
+      if (!sumKept(kind, index, picks)) then side.skipSum()
+      side
+    }
+
+  private def keysFor(
+      kinds: Vector[ColumnKind],
+      keyKind: ColumnKind,
+      present: Boolean,
+      minOnly: Boolean = false,
+  ): Keys =
+    new Keys(
+      keyKind == ColumnKind.Int32 || keyKind == ColumnKind.Date,
+      kinds,
+      present,
+      temporalKey(keyKind),
+      minOnly = minOnly,
+    )
+
   /**
    * A list of sums, mins, maxes, and present counts of int, long, or decimal columns, on the same
-   * table as the one-measure kernel: one accumulator per measure column, filled column by column.
-   * One int or long key with no measures is a count-only list on the same table. With no key the
-   * list is one group on those accumulators, without the table. A decimal sum keeps the source
-   * scale, skips nulls, and refuses a 19th digit. None for a decimal key, a distinct beside a
-   * decimal measure, or any other list, which [[WideGroupList]] folds instead.
+   * table as the one-measure kernel: one accumulator per measure column. With no key the list is
+   * one group without the table. A decimal sum keeps the source scale, skips nulls, and refuses a
+   * 19th digit. None for a decimal key, a distinct beside a decimal measure, or any other list.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -230,9 +236,9 @@ private[scarlet] object WideGroup:
     val keyed =
       if keys.isEmpty then Option.when(distinct.isEmpty)(keys)
       else
-        val distinctKeys = keys.distinct.size == keys.size && keys.forall(groups)
-        val distinctOk = distinct.isEmpty || keys.size <= 2 && !decimalBody
-        Option.when(distinctKeys && distinctOk && simpleCount)(keys)
+        val ok = keys.distinct.size == keys.size && keys.forall(groups) && simpleCount &&
+          (distinct.isEmpty || keys.size <= 2 && !decimalBody)
+        Option.when(ok)(keys)
     for
       key <- keyed
       if (columns.nonEmpty ||
@@ -260,11 +266,7 @@ private[scarlet] object WideGroup:
       val chosen = picks.flatten
       key.headOption match
         case None =>
-          val sides = kinds.zipWithIndex.map { (kind, index) =>
-            val side = new Measures(kind, present)
-            if (!sumKept(kind, index, chosen)) then side.skipSum()
-            side
-          }
+          val sides = sidesFor(kinds, present, chosen)
           batches.foreach(b =>
             sides.lazyZip(columns).foreach((side, col) => side.take(b, col)(_ => 0)),
           )
@@ -366,42 +368,27 @@ private[scarlet] object WideGroup:
     private var cap = 16
     private var counts = new Array[Long](cap)
     private var seen = new Array[Boolean](cap)
-    private var presents = longs(keepPresent, cap)
-    private var longSums = longs(longSum, cap)
-    private var doubleSums = doubles(doubleSum, cap)
-    private var intMin = ints(keepInt, cap)
-    private var intMax = ints(keepInt, cap)
-    private var longMin = longs(keepLong, cap)
-    private var longMax = longs(keepLong, cap)
-    private var doubleMin = doubles(keepDouble, cap)
-    private var doubleMax = doubles(keepDouble, cap)
-    private var floatMin = floats(keepFloat, cap)
-    private var floatMax = floats(keepFloat, cap)
-    private var textMin = texts(keepText, cap)
-    private var textMax = texts(keepText, cap)
+    private var presents = empty[Long](keepPresent, cap)
+    private var longSums = empty[Long](longSum, cap)
+    private var doubleSums = empty[Double](doubleSum, cap)
+    private var intMin = empty[Int](keepInt, cap)
+    private var intMax = empty[Int](keepInt, cap)
+    private var longMin = empty[Long](keepLong, cap)
+    private var longMax = empty[Long](keepLong, cap)
+    private var doubleMin = empty[Double](keepDouble, cap)
+    private var doubleMax = empty[Double](keepDouble, cap)
+    private var floatMin = empty[Float](keepFloat, cap)
+    private var floatMax = empty[Float](keepFloat, cap)
+    private var textMin = empty[String](keepText, cap)
+    private var textMax = empty[String](keepText, cap)
 
-    private def texts(keep: Boolean, width: Int): Array[String] =
-      if (keep) then new Array[String](width) else Array.empty[String]
-
-    private def ints(keep: Boolean, width: Int): Array[Int] =
-      if (keep) then new Array[Int](width) else Array.empty[Int]
-
-    private def longs(keep: Boolean, width: Int): Array[Long] =
-      if (keep) then new Array[Long](width) else Array.empty[Long]
-
-    private def doubles(keep: Boolean, width: Int): Array[Double] =
-      if (keep) then new Array[Double](width) else Array.empty[Double]
-
-    private def floats(keep: Boolean, width: Int): Array[Float] =
-      if (keep) then new Array[Float](width) else Array.empty[Float]
+    private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
+      if (keep) then new Array[A](width) else Array.empty[A]
 
     /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
     private[WideGroup] def skipSum(): Unit = sumWanted = false
 
-    /**
-     * Decimal sums read the scaled long. The int and long loops stay in [[rows]] so a distinct
-     * pass does not inline this decimal loop.
-     */
+    /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
     inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
       if (decimal) then
         DecimalGroup.rows(
@@ -419,75 +406,50 @@ private[scarlet] object WideGroup:
       else rows(batch, ordinal)(slotAt)
 
     /**
-     * Counts each row of `batch` whose `slotAt(row)` is a slot (not `-1`, a null or skipped key)
-     * and notes its measure from column `ordinal`. A null measure counts only. One loop per
-     * family, so the row loop stays monomorphic.
+     * Counts each row of `batch` whose `slotAt(row)` is a slot and notes its measure from column
+     * `ordinal`; a null measure counts only. One loop per family keeps the row loop monomorphic.
      */
     inline def rows(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
       familyKind match
         case Family.Ints =>
           val column = intColumn(batch, ordinal)
-          val words = column.validity.words
-          val values = column.values
-          var row = 0
-          while (row < batch.length) {
-            val slot = slotAt(row)
-            if (slot >= 0) then
-              counts(slot) += 1L
-              if (Validity.isSet(words, row)) then
-                noteInt(slot, values(row))
-                if (keepPresent) then presents(slot) += 1L
-            row += 1
-          }
+          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+            noteInt(s, v),
+          )
         case Family.Longs =>
           val column = longColumn(batch, ordinal)
-          val words = column.validity.words
-          val values = column.values
-          var row = 0
-          while (row < batch.length) {
-            val slot = slotAt(row)
-            if (slot >= 0) then
-              counts(slot) += 1L
-              if (Validity.isSet(words, row)) then
-                noteLong(slot, values(row))
-                if (keepPresent) then presents(slot) += 1L
-            row += 1
-          }
+          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+            noteLong(s, v),
+          )
         case Family.Doubles =>
           val column = doubleColumn(batch, ordinal)
-          val words = column.validity.words
-          val values = column.values
-          var row = 0
-          while (row < batch.length) {
-            val slot = slotAt(row)
-            if (slot >= 0) then
-              counts(slot) += 1L
-              if (Validity.isSet(words, row)) then
-                noteDouble(slot, values(row))
-                if (keepPresent) then presents(slot) += 1L
-            row += 1
-          }
+          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+            noteDouble(s, v),
+          )
         case Family.Floats =>
           val column = floatColumn(batch, ordinal)
-          val words = column.validity.words
-          val values = column.values
-          var row = 0
-          while (row < batch.length) {
-            val slot = slotAt(row)
-            if (slot >= 0) then
-              counts(slot) += 1L
-              if (Validity.isSet(words, row)) then
-                noteFloat(slot, values(row))
-                if (keepPresent) then presents(slot) += 1L
-            row += 1
-          }
+          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+            noteFloat(s, v),
+          )
         case Family.Strings =>
           noteTexts(batch, ordinal)(slotAt)
 
+    private inline def eachRow[A](values: Array[A], words: Array[Long], length: Int)(
+        inline slotAt: Int => Int,
+    )(inline note: (Int, A) => Unit): Unit =
+      var row = 0
+      while row < length do
+        val slot = slotAt(row)
+        if slot >= 0 then
+          counts(slot) += 1L
+          if Validity.isSet(words, row) then
+            note(slot, values(row))
+            if keepPresent then presents(slot) += 1L
+        row += 1
+
     /**
-     * Ranks the measure dictionary once. The first pass inserts every key so a later grow cannot
-     * move a slot whose winning code was already stored. Each touched group is noted once; that
-     * still merges with the min and max kept from earlier batches. Counts stay per row.
+     * Ranks the measure dictionary once; the first pass inserts every key so a later grow cannot
+     * move a slot whose winning code was already stored. Each touched group is noted once.
      */
     private inline def noteTexts(batch: ColumnBatch, ordinal: Int)(
         inline slotAt: Int => Int,
@@ -550,7 +512,7 @@ private[scarlet] object WideGroup:
 
     /**
      * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted
-     * and the sum is corrected by the wrapping difference, so it stays exact.
+     * and the sum is corrected by the wrapping difference.
      */
     def merge(other: Measures, from: Int, into: Int): Unit =
       require(!decimal && longSum, "only int and long measures merge")
@@ -624,90 +586,57 @@ private[scarlet] object WideGroup:
         doubleSums(slot) += value.toDouble
 
     /**
-     * Moves live accumulators into the grown key table. `mapping(old)` is the new slot, or `-1`.
+     * Moves live accumulators into the grown key table; `mapping(old)` is the new slot or `-1`.
      */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
-      val nextCounts = new Array[Long](next)
-      val nextSeen = new Array[Boolean](next)
-      val nextPresents = longs(keepPresent, next)
-      val nextLongSums = longs(longSum, next)
-      val nextDoubleSums = doubles(doubleSum, next)
-      val nextIntMin = ints(keepInt, next)
-      val nextIntMax = ints(keepInt, next)
-      val nextLongMin = longs(keepLong, next)
-      val nextLongMax = longs(keepLong, next)
-      val nextDoubleMin = doubles(keepDouble, next)
-      val nextDoubleMax = doubles(keepDouble, next)
-      val nextFloatMin = floats(keepFloat, next)
-      val nextFloatMax = floats(keepFloat, next)
-      val nextTextMin = texts(keepText, next)
-      val nextTextMax = texts(keepText, next)
-      var row = 0
-      while (row < oldCap) {
-        val at = mapping(row)
-        if (at >= 0) then
-          nextCounts(at) = counts(row)
-          nextSeen(at) = seen(row)
-          if (keepPresent) then nextPresents(at) = presents(row)
-          if (longSum) then nextLongSums(at) = longSums(row)
-          if (doubleSum) then nextDoubleSums(at) = doubleSums(row)
-          if (keepInt) then
-            nextIntMin(at) = intMin(row)
-            nextIntMax(at) = intMax(row)
-          if (keepLong) then
-            nextLongMin(at) = longMin(row)
-            nextLongMax(at) = longMax(row)
-          if (keepDouble) then
-            nextDoubleMin(at) = doubleMin(row)
-            nextDoubleMax(at) = doubleMax(row)
-          if (keepFloat) then
-            nextFloatMin(at) = floatMin(row)
-            nextFloatMax(at) = floatMax(row)
-          if (keepText) then
-            nextTextMin(at) = textMin(row)
-            nextTextMax(at) = textMax(row)
-        row += 1
-      }
+      counts = remap(counts, mapping, oldCap, next)
+      seen = remap(seen, mapping, oldCap, next)
+      presents = remap(presents, mapping, oldCap, next)
+      longSums = remap(longSums, mapping, oldCap, next)
+      doubleSums = remap(doubleSums, mapping, oldCap, next)
+      intMin = remap(intMin, mapping, oldCap, next)
+      intMax = remap(intMax, mapping, oldCap, next)
+      longMin = remap(longMin, mapping, oldCap, next)
+      longMax = remap(longMax, mapping, oldCap, next)
+      doubleMin = remap(doubleMin, mapping, oldCap, next)
+      doubleMax = remap(doubleMax, mapping, oldCap, next)
+      floatMin = remap(floatMin, mapping, oldCap, next)
+      floatMax = remap(floatMax, mapping, oldCap, next)
+      textMin = remap(textMin, mapping, oldCap, next)
+      textMax = remap(textMax, mapping, oldCap, next)
       cap = next
-      counts = nextCounts
-      seen = nextSeen
-      presents = nextPresents
-      longSums = nextLongSums
-      doubleSums = nextDoubleSums
-      intMin = nextIntMin
-      intMax = nextIntMax
-      longMin = nextLongMin
-      longMax = nextLongMax
-      doubleMin = nextDoubleMin
-      doubleMax = nextDoubleMax
-      floatMin = nextFloatMin
-      floatMax = nextFloatMax
-      textMin = nextTextMin
-      textMax = nextTextMax
+
+    private def remap[A: ClassTag](
+        source: Array[A],
+        mapping: Array[Int],
+        oldCap: Int,
+        next: Int,
+    ): Array[A] =
+      if source.isEmpty then source
+      else
+        val out = new Array[A](next)
+        var row = 0
+        while row < oldCap do
+          val at = mapping(row)
+          if at >= 0 then out(at) = source(row)
+          row += 1
+        out
 
     def columns(slots: Array[Int]): IndexedSeq[Column] =
       val rows = slots.length
-      val outCounts = new Array[Long](rows)
-      val present = new Array[Boolean](rows)
-      var row = 0
-      while (row < rows) {
-        val slot = slots(row)
-        outCounts(row) = counts(slot)
-        present(row) = seen(slot)
-        row += 1
-      }
+      val outCounts = picked(slots, counts)
+      val present = picked(slots, seen)
       val validity = Validity.pack(rows, at => present(at))
       val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
       Vector(
         countColumn,
         sumColumn(slots, validity),
-        minColumn(slots, validity),
-        maxColumn(slots, validity),
+        dense(slots, validity, minimum = true),
+        dense(slots, validity, minimum = false),
       ) ++ (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
 
     private def presentColumn(slots: Array[Int]): Column =
-      val values = picked(slots, presents)
-      Int64Column.of(values, Validity.allValid(slots.length), slots.length)
+      Int64Column.of(picked(slots, presents), Validity.allValid(slots.length), slots.length)
 
     private def sumColumn(slots: Array[Int], validity: Validity): Column =
       val rows = slots.length
@@ -728,12 +657,6 @@ private[scarlet] object WideGroup:
             val values = picked(slots, doubleSums)
             Float64Column.of(values, validity, rows)
           case Family.Strings => dense(slots, validity, minimum = true)
-
-    private def minColumn(slots: Array[Int], validity: Validity): Column =
-      dense(slots, validity, minimum = true)
-
-    private def maxColumn(slots: Array[Int], validity: Validity): Column =
-      dense(slots, validity, minimum = false)
 
     private def dense(slots: Array[Int], validity: Validity, minimum: Boolean): Column =
       val rows = slots.length
@@ -788,10 +711,8 @@ private[scarlet] object WideGroup:
 
   /**
    * One key lookup per row for every measure side. A string key resolves its dictionary to slots
-   * before this feed, so that row function is an array read. With more than one side, the slots of
-   * a batch are found once; a grow of the key table during that pass remaps the slots already
-   * found. Int and long tables look up per side, which measured faster (direct slots and cheap
-   * hashes).
+   * before this feed. With more than one side, the slots of a batch are found once and a grow
+   * remaps those already found; int and long tables look up per side, which measured faster.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] final class RowSlots(sides: Vector[Measures]):
@@ -869,30 +790,30 @@ private[scarlet] object WideGroup:
           val side = sides.headOption.getOrElse(throw new IllegalStateException("no measure"))
           val ordinal =
             ordinals.headOption.getOrElse(throw new IllegalStateException("no ordinal"))
-          if intKey then
-            val ints = intColumn(batch, key).values
-            side.take(batch, ordinal) { row =>
-              if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
-            }
-          else
-            val longs = longColumn(batch, key).values
-            side.take(batch, ordinal) { row =>
-              if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
-            }
+          absorbOne(batch, key, words, side, ordinal)
         else
-          sides.lazyZip(ordinals).foreach { (side, ordinal) =>
-            if (intKey) then
-              val ints = intColumn(batch, key).values
-              side.take(batch, ordinal) { row =>
-                if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
-              }
-            else
-              val longs = longColumn(batch, key).values
-              side.take(batch, ordinal) { row =>
-                if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
-              }
-          }
+          sides
+            .lazyZip(ordinals)
+            .foreach((side, ordinal) => absorbOne(batch, key, words, side, ordinal))
       }
+
+    private def absorbOne(
+        batch: ColumnBatch,
+        key: Int,
+        words: Array[Long],
+        side: Measures,
+        ordinal: Int,
+    ): Unit =
+      if intKey then
+        val ints = intColumn(batch, key).values
+        side.take(batch, ordinal) { row =>
+          if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+        }
+      else
+        val longs = longColumn(batch, key).values
+        side.take(batch, ordinal) { row =>
+          if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+        }
 
     /**
      * One numeric measure and a numeric distinct count in one slot pass. A null key is dropped, a
@@ -909,7 +830,6 @@ private[scarlet] object WideGroup:
       hasDistinct = true
       distinctSets = new Array[LongSet](cap)
       val distinctInt = distinctKind == ColumnKind.Int32 || distinctKind == ColumnKind.Date
-      val side = measures
       val ordinal = ordinals.headOption.getOrElse(
         throw new IllegalArgumentException("a distinct table needs one measure"),
       )
@@ -917,75 +837,58 @@ private[scarlet] object WideGroup:
         val keyWords = columnAt(batch, key).validity.words
         val distinctColumn = columnAt(batch, distinct)
         val distinctWords = distinctColumn.validity.words
-        if (intKey) then
+        if intKey then
           val keyValues = intColumn(batch, key).values
           if distinctInt then
-            val distinctValues = distinctColumn match
-              case found: Int32Column => found.values
-              case found: DateColumn => found.values
-              case other =>
-                throw new IllegalStateException(
-                  s"column $distinct is ${other.logicalType}, expected an int or date distinct",
-                )
-            side.rows(batch, ordinal) { row =>
-              if Validity.isSet(keyWords, row) then
-                val slot = slotOf(keyValues(row).toLong)
-                if Validity.isSet(distinctWords, row) then
-                  addDistinct(slot, distinctValues(row).toLong)
-                slot
-              else -1
-            }
+            val values = distinctInts(distinctColumn, distinct)
+            pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(r =>
+              values(r).toLong,
+            )
           else
-            val distinctValues = distinctColumn match
-              case found: Int64Column => found.values
-              case found: TimestampColumn => found.values
-              case found: TimeColumn => found.values
-              case other =>
-                throw new IllegalStateException(
-                  s"column $distinct is ${other.logicalType}, expected a long distinct",
-                )
-            side.rows(batch, ordinal) { row =>
-              if Validity.isSet(keyWords, row) then
-                val slot = slotOf(keyValues(row).toLong)
-                if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
-                slot
-              else -1
-            }
+            val values = distinctLongs(distinctColumn, distinct)
+            pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(
+              values(_),
+            )
         else
           val keyValues = longColumn(batch, key).values
           if distinctInt then
-            val distinctValues = distinctColumn match
-              case found: Int32Column => found.values
-              case found: DateColumn => found.values
-              case other =>
-                throw new IllegalStateException(
-                  s"column $distinct is ${other.logicalType}, expected an int or date distinct",
-                )
-            side.rows(batch, ordinal) { row =>
-              if Validity.isSet(keyWords, row) then
-                val slot = slotOf(keyValues(row))
-                if Validity.isSet(distinctWords, row) then
-                  addDistinct(slot, distinctValues(row).toLong)
-                slot
-              else -1
-            }
+            val values = distinctInts(distinctColumn, distinct)
+            pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(r => values(r).toLong)
           else
-            val distinctValues = distinctColumn match
-              case found: Int64Column => found.values
-              case found: TimestampColumn => found.values
-              case found: TimeColumn => found.values
-              case other =>
-                throw new IllegalStateException(
-                  s"column $distinct is ${other.logicalType}, expected a long distinct",
-                )
-            side.rows(batch, ordinal) { row =>
-              if Validity.isSet(keyWords, row) then
-                val slot = slotOf(keyValues(row))
-                if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
-                slot
-              else -1
-            }
+            val values = distinctLongs(distinctColumn, distinct)
+            pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(values(_))
       }
+
+    private inline def pass(
+        batch: ColumnBatch,
+        ordinal: Int,
+        keyWords: Array[Long],
+        distinctWords: Array[Long],
+    )(inline keyAt: Int => Long)(inline distinctAt: Int => Long): Unit =
+      measures.rows(batch, ordinal) { row =>
+        if Validity.isSet(keyWords, row) then
+          val slot = slotOf(keyAt(row))
+          if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctAt(row))
+          slot
+        else -1
+      }
+
+    private def distinctInts(column: Column, ordinal: Int): Array[Int] = column match
+      case found: Int32Column => found.values
+      case found: DateColumn => found.values
+      case other =>
+        throw new IllegalStateException(
+          s"column $ordinal is ${other.logicalType}, expected an int or date distinct",
+        )
+
+    private def distinctLongs(column: Column, ordinal: Int): Array[Long] = column match
+      case found: Int64Column => found.values
+      case found: TimestampColumn => found.values
+      case found: TimeColumn => found.values
+      case other =>
+        throw new IllegalStateException(
+          s"column $ordinal is ${other.logicalType}, expected a long distinct",
+        )
 
     private def addDistinct(slot: Int, value: Long): Unit =
       var set = distinctSets(slot)
@@ -1185,16 +1088,13 @@ private[scarlet] object WideGroup:
         )
 
   private[columnar] def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    batch.columns
-      .lift(ordinal)
-      .getOrElse(
-        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
-      )
+    batch.columns.lift(ordinal) match
+      case Some(column) => column
+      case None =>
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}")
 
   private[columnar] def fieldKind(fields: Vector[ColumnField], ordinal: Int): ColumnKind =
-    fields
-      .lift(ordinal)
-      .map(_.kind)
-      .getOrElse(
-        throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields"),
-      )
+    fields.lift(ordinal) match
+      case Some(field) => field.kind
+      case None =>
+        throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields")
