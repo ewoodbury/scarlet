@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -16,7 +18,6 @@ import com.ewoodbury.scarlet.core.*
  * stays on this order and skips the per-row cell vector. A bare float sum, a second key, and every
  * other list still fold cells, so a later stable sort keeps the same ties.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideGroupList:
 
   def aggregate(
@@ -162,16 +163,20 @@ private[scarlet] object WideGroupList:
       val words = WideGroup.columnAt(batch, key).validity.words
       if intKey then
         val values = WideGroup.intColumn(batch, key).values
-        var row = 0
-        while row < rows do
-          slots(row) = if Validity.isSet(words, row) then table.slot(values(row).toLong) else -1
-          row += 1
+        @tailrec
+        def note(row: Int): Unit =
+          if row < rows then
+            slots(row) = if Validity.isSet(words, row) then table.slot(values(row).toLong) else -1
+            note(row + 1)
+        note(0)
       else
         val values = WideGroup.longColumn(batch, key).values
-        var row = 0
-        while row < rows do
-          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
-          row += 1
+        @tailrec
+        def note(row: Int): Unit =
+          if row < rows then
+            slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+            note(row + 1)
+        note(0)
       feed(sides, sources, batch, slots)
     }
 
@@ -191,17 +196,21 @@ private[scarlet] object WideGroupList:
       val mapped = new Array[Int](dictionary.length)
       Arrays.fill(mapped, -1)
       val slots = new Array[Int](rows)
-      var row = 0
-      while row < rows do
-        if Validity.isSet(words, row) then
-          val code = codes(row)
-          var found = mapped(code)
-          if found < 0 then
-            found = table.slot(dictionary(code))
-            mapped(code) = found
-          slots(row) = found
-        else slots(row) = -1
-        row += 1
+      @tailrec
+      def note(row: Int): Unit =
+        if row < rows then
+          if Validity.isSet(words, row) then
+            val code = codes(row)
+            val cached = mapped(code)
+            slots(row) =
+              if cached >= 0 then cached
+              else
+                val slot = table.slot(dictionary(code))
+                mapped(code) = slot
+                slot
+          else slots(row) = -1
+          note(row + 1)
+      note(0)
       feed(sides, sources, batch, slots)
     }
 
@@ -221,10 +230,12 @@ private[scarlet] object WideGroupList:
       batch: ColumnBatch,
       slots: Array[Int],
   ): Unit =
-    var index = 0
-    while index < sides.length do
-      sides(index).take(batch, sources(index))(slots(_))
-      index += 1
+    @tailrec
+    def take(index: Int): Unit =
+      if index < sides.length then
+        sides(index).take(batch, sources(index))(slots(_))
+        take(index + 1)
+    take(0)
 
   private def emit(
       out: Vector[ColumnField],
@@ -253,10 +264,12 @@ private[scarlet] object WideGroupList:
   private def intKey(table: LongKeys): Column =
     val values = table.ordered
     val narrow = new Array[Int](values.length)
-    var row = 0
-    while row < values.length do
-      narrow(row) = values(row).toInt
-      row += 1
+    @tailrec
+    def copy(row: Int): Unit =
+      if row < values.length then
+        narrow(row) = values(row).toInt
+        copy(row + 1)
+    copy(0)
     Int32Column.of(narrow, Validity.allValid(values.length), values.length)
 
   private def longKey(table: LongKeys): Column =
@@ -297,32 +310,37 @@ private[scarlet] object WideGroupList:
     private val keys = new Array[Long](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[Long](cap)
-    private var size = 0
+    private val count = new Array[Int](1)
 
     def slot(key: Long): Int =
-      var index = ColumnHash.mixLong(key) & mask
-      while used(index) && keys(index) != key do index = (index + 1) & mask
+      @tailrec
+      def probe(index: Int): Int =
+        if used(index) && keys(index) != key then probe((index + 1) & mask) else index
+      val index = probe(ColumnHash.mixLong(key) & mask)
       if !used(index) then
         used(index) = true
         keys(index) = key
-        order(size) = key
-        size += 1
+        order(count(0)) = key
+        count(0) += 1
       index
 
-    def ordered: Array[Long] = Arrays.copyOf(order, size)
+    def ordered: Array[Long] = Arrays.copyOf(order, count(0))
 
     def slots: Array[Int] =
-      val found = new Array[Int](size)
-      var row = 0
-      while row < size do
-        found(row) = find(order(row))
-        row += 1
+      val found = new Array[Int](count(0))
+      @tailrec
+      def copy(row: Int): Unit =
+        if row < count(0) then
+          found(row) = find(order(row))
+          copy(row + 1)
+      copy(0)
       found
 
     private def find(key: Long): Int =
-      var index = ColumnHash.mixLong(key) & mask
-      while keys(index) != key do index = (index + 1) & mask
-      index
+      @tailrec
+      def walk(index: Int): Int =
+        if keys(index) != key then walk((index + 1) & mask) else index
+      walk(ColumnHash.mixLong(key) & mask)
 
   /** Open-addressed string keys. Equal strings from later batches join the first group. */
   private final class TextKeys(rows: Int):
@@ -332,33 +350,40 @@ private[scarlet] object WideGroupList:
     private val hashes = new Array[Int](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[String](cap)
-    private var size = 0
+    private val count = new Array[Int](1)
 
     def slot(text: String): Int =
       val hash = text.hashCode
-      var index = ColumnHash.mixHash(hash) & mask
-      while used(index) && !(hashes(index) == hash && texts(index) == text) do
-        index = (index + 1) & mask
+      @tailrec
+      def probe(index: Int): Int =
+        if used(index) && !(hashes(index) == hash && texts(index) == text) then
+          probe((index + 1) & mask)
+        else index
+      val index = probe(ColumnHash.mixHash(hash) & mask)
       if !used(index) then
         used(index) = true
         hashes(index) = hash
         texts(index) = text
-        order(size) = text
-        size += 1
+        order(count(0)) = text
+        count(0) += 1
       index
 
-    def ordered: Array[String] = Arrays.copyOf(order, size)
+    def ordered: Array[String] = Arrays.copyOf(order, count(0))
 
     def slots: Array[Int] =
-      val found = new Array[Int](size)
-      var row = 0
-      while row < size do
-        found(row) = find(order(row))
-        row += 1
+      val found = new Array[Int](count(0))
+      @tailrec
+      def copy(row: Int): Unit =
+        if row < count(0) then
+          found(row) = find(order(row))
+          copy(row + 1)
+      copy(0)
       found
 
     private def find(text: String): Int =
       val hash = text.hashCode
-      var index = ColumnHash.mixHash(hash) & mask
-      while !(hashes(index) == hash && texts(index) == text) do index = (index + 1) & mask
-      index
+      @tailrec
+      def walk(index: Int): Int =
+        if !(hashes(index) == hash && texts(index) == text) then walk((index + 1) & mask)
+        else index
+      walk(ColumnHash.mixHash(hash) & mask)
