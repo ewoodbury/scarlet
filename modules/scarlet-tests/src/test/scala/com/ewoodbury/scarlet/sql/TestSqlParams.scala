@@ -540,7 +540,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Array(uuid1._1, uuid2._1, uuid1._1),
         Array(uuid1._2, uuid2._2, uuid1._2),
       )
-      .build(2)
+      .build()
     val javaTables = new java.util.HashMap[String, Table]()
     val _ = javaTables.put("items", table)
     EngineConfig.set(base)

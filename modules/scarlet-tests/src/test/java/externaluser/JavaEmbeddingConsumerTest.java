@@ -55,7 +55,7 @@ public final class JavaEmbeddingConsumerTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             Row[] rows = engine.collect(people);
             checkEquals(3, rows.length, "collected row count");
@@ -128,7 +128,7 @@ public final class JavaEmbeddingConsumerTest {
         tables.put("values", values);
         tables.put("dates", dates);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             Row[] rows = engine.collect(values);
             checkEquals(3, rows.length, "collected row count");
@@ -211,7 +211,7 @@ public final class JavaEmbeddingConsumerTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             try {
                 Sql.run(engine, "", tables);
@@ -285,7 +285,7 @@ public final class JavaEmbeddingConsumerTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             Cancellation handle = Cancellation.create();
             check(!handle.isCancelled(), "a fresh handle is not cancelled");
@@ -350,7 +350,7 @@ public final class JavaEmbeddingConsumerTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         check(!engine.isClosed(), "a fresh engine is open");
         QueryResult pendingSql = Sql.run(engine, "select id from t", tables);
         engine.close();
@@ -387,7 +387,7 @@ public final class JavaEmbeddingConsumerTest {
             // cursor results stay bound to their engine
         }
 
-        ScarletEngine open = ScarletEngine.create(2);
+        ScarletEngine open = ScarletEngine.create();
         try {
             Cursor cursor = open.openCursor(table);
             cursor.close();
@@ -427,7 +427,7 @@ public final class JavaEmbeddingConsumerTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             QueryResult first = Sql.run(engine,
                     "select sum(amount) as total from orders", tables);

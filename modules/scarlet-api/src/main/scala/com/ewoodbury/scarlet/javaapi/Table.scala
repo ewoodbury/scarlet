@@ -291,12 +291,8 @@ object Table:
 
     /** Builds the table over one partition. Requires at least one column. */
     def build(): Table =
-      build(1)
-
-    /** Builds the table over `numPartitions` partitions. Requires at least one column. */
-    private[scarlet] def build(numPartitions: Int): Table =
       require(inputs.nonEmpty, "a table needs at least one column")
-      new Table(Dataset.ofColumns(inputs, numPartitions), fields)
+      new Table(Dataset.ofColumns(inputs, 1), fields)
 
     private def add(field: ColumnField, input: WideInput): Builder =
       new Builder(inputs :+ input, fields :+ field)

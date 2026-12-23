@@ -37,7 +37,7 @@ object QueryOptions:
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
-    new Builder(None, None, None, None, None, None, None)
+    new Builder(None, None, None, None, None)
 
   /**
    * Sets the fields one at a time and builds the options. The `timeout` is the number of
@@ -48,8 +48,6 @@ object QueryOptions:
       memoryLimitBytes: Option[Long],
       maxInputRows: Option[Long],
       maxResultRows: Option[Long],
-      spillMaxFiles: Option[Int],
-      spillMaxBytes: Option[Long],
       timeout: Option[FiniteDuration],
       cancellation: Option[Cancellation],
   ):
@@ -77,14 +75,6 @@ object QueryOptions:
     def maxResultRows(rows: Long): Builder =
       rebuilt(maxResultRows = Some(rows))
 
-    /** Exclusive cap on the files one spill store may publish for this query. */
-    def spillMaxFiles(files: Int): Builder =
-      rebuilt(spillMaxFiles = Some(files))
-
-    /** Exclusive cap on the bytes one spill store may publish for this query. */
-    def spillMaxBytes(bytes: Long): Builder =
-      rebuilt(spillMaxBytes = Some(bytes))
-
     /**
      * Fails the query with `java.util.concurrent.TimeoutException` when `timeout` elapses, at its
      * next checkpoint. Cancellation is cooperative: a single long user function is not preempted.
@@ -106,8 +96,6 @@ object QueryOptions:
           memoryLimitBytes = memoryLimitBytes,
           maxInputRows = maxInputRows,
           maxResultRows = maxResultRows,
-          spillMaxFiles = spillMaxFiles,
-          spillMaxBytes = spillMaxBytes,
           timeout = timeout,
           cancellation = cancellation.map(handle => Cancellation.Access.token(handle)),
         ),
@@ -117,8 +105,6 @@ object QueryOptions:
         memoryLimitBytes: Option[Long] = this.memoryLimitBytes,
         maxInputRows: Option[Long] = this.maxInputRows,
         maxResultRows: Option[Long] = this.maxResultRows,
-        spillMaxFiles: Option[Int] = this.spillMaxFiles,
-        spillMaxBytes: Option[Long] = this.spillMaxBytes,
         timeout: Option[FiniteDuration] = this.timeout,
         cancellation: Option[Cancellation] = this.cancellation,
     ): Builder =
@@ -126,8 +112,6 @@ object QueryOptions:
         memoryLimitBytes,
         maxInputRows,
         maxResultRows,
-        spillMaxFiles,
-        spillMaxBytes,
         timeout,
         cancellation,
       )

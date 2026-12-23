@@ -73,5 +73,4 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
 
   test("options validate themselves at construction") {
     an[IllegalArgumentException] should be thrownBy QueryOptions(memoryLimitBytes = Some(0L))
-    an[IllegalArgumentException] should be thrownBy QueryOptions(spillMaxFiles = Some(0))
   }

@@ -62,7 +62,7 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             QueryResult filtered = Sql.run(engine,
                     "select customer, amount from orders where amount > 20 order by customer, amount",
@@ -116,7 +116,7 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("people", people);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             QueryResult result = Sql.run(engine, "select id, note from people", tables);
             Cursor cursor = result.openCursor();
@@ -168,7 +168,7 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         try {
             QueryOptions generous = QueryOptions.builder()
                     .timeout(Duration.ofMinutes(1))
@@ -205,7 +205,7 @@ public final class JavaApiInteropTest {
 
         Map<String, Table> tables = new HashMap<>();
         tables.put("t", table);
-        ScarletEngine engine = ScarletEngine.create(2);
+        ScarletEngine engine = ScarletEngine.create();
         check(!engine.isClosed(), "a fresh engine is open");
         QueryResult pendingSql = Sql.run(engine, "select id from t", tables);
         engine.close();
@@ -259,7 +259,7 @@ public final class JavaApiInteropTest {
         Map<String, Table> tables = new HashMap<>();
         tables.put("orders", orders);
 
-        Engine engine = Engine.create(2);
+        Engine engine = Engine.create();
         try {
             PreparedQuery prepared = engine.prepare(
                     "select customer, amount from orders where amount > ? order by amount");
