@@ -141,6 +141,32 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "count several int and string keys in first-seen order, dropping a null part" in {
+    val firstKeys = Int32Column.fromNullable(Seq(Some(1), None, Some(1), Some(2), Some(2)))
+    val firstLongs =
+      Int64Column.fromNullable(Seq(Some(10L), Some(10L), Some(11L), None, Some(10L)))
+    val firstText =
+      DictUtf8Column.fromNullable(Seq(Some("a"), Some("a"), Some("a"), Some(""), Some("b")))
+    val first = Vector[Column](firstKeys, firstLongs, firstText)
+    val secondKeys = Int32Column.fromNullable(Seq(Some(2), Some(3), Some(1)))
+    val secondLongs = Int64Column.fromNullable(Seq(Some(10L), Some(4L), Some(11L)))
+    val secondText = DictUtf8Column.fromNullable(Seq(Some("b"), Some("a"), Some("a")))
+    val second = Vector[Column](secondKeys, secondLongs, secondText)
+    val fields = Vector(
+      ColumnField("a", ColumnKind.Int32),
+      ColumnField("b", ColumnKind.Int64),
+      ColumnField("t", ColumnKind.Utf8),
+    )
+    val batches = Seq(
+      new ColumnBatch(first.map(_.logicalType), first, 5),
+      new ColumnBatch(second.map(_.logicalType), second, 3),
+    )
+    sameFold(batches, fields, Vector(0, 1, 2), Vector.empty)
+    sameFold(Seq.empty, fields, Vector(0, 1, 2), Vector.empty)
+    sameFold(batches.take(1), fields, Vector.empty, Vector.empty)
+    sameFold(Seq.empty, fields, Vector.empty, Vector.empty)
+  }
+
   it should "fold a global list (no key) into one group like the list fold, empty input too" in {
     val measures = Vector(
       Measure.Sum(1),
@@ -259,6 +285,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       out shouldBe expectedFields
       batch.schema shouldBe expected.schema
       rows(batch) shouldBe rows(expected)
+      sameFold(withText, f, keys, list)
     }
   }
 
