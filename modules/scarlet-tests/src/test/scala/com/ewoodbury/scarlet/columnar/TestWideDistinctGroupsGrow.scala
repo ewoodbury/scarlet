@@ -150,3 +150,16 @@ final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:
 
     countsOf(out) shouldBe expected
   }
+
+  "DistinctKernel.LongSet" should "count zero and Long.MinValue across grows" in {
+    val set = new DistinctKernel.LongSet(4)
+    val values = Vector(0L, Long.MinValue, 0L, 1L, Long.MinValue, 2L, -1L, Long.MaxValue) ++
+      (3L to 40L)
+    values.foldLeft(Set.empty[Long]) { (seen, value) =>
+      set.add(value) shouldBe !seen.contains(value)
+      seen + value
+    }
+    set.add(0L) shouldBe false
+    set.add(Long.MinValue) shouldBe false
+    set.count shouldBe values.distinct.size.toLong
+  }

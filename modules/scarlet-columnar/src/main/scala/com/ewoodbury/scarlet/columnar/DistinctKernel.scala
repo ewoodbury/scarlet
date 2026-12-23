@@ -211,34 +211,45 @@ private[scarlet] object DistinctKernel:
   /** Open-addressing long set; [[WideDistinct]] counts with it too. */
   private[columnar] final class LongSet(rows: Int):
     private var keys = new Array[Long](ColumnHash.nextPowerOfTwo(math.max(4, rows)))
-    private var used = new Array[Boolean](keys.length)
     private var size = 0
+    private var threshold = keys.length * 3 / 4
+    private var hasZero = false
 
     def count: Long = size.toLong
 
     def add(value: Long): Boolean =
-      if (size * 4 >= keys.length * 3) then grow()
-      var slot = ColumnHash.mixLong(value) & (keys.length - 1)
-      while (used(slot)) do
-        if (keys(slot) == value) then return false
-        slot = (slot + 1) & (keys.length - 1)
-      used(slot) = true
-      keys(slot) = value
-      size += 1
-      true
+      if value == 0L then
+        if hasZero then false
+        else
+          hasZero = true
+          size += 1
+          true
+      else
+        if size >= threshold then grow()
+        val mask = keys.length - 1
+        var slot = ColumnHash.mixLong(value) & mask
+        while true do
+          val current = keys(slot)
+          if current == value then return false
+          if current == 0L then
+            keys(slot) = value
+            size += 1
+            return true
+          slot = (slot + 1) & mask
+        false
 
     private def grow(): Unit =
       val oldKeys = keys
-      val oldUsed = used
       keys = new Array[Long](oldKeys.length * 2)
-      used = new Array[Boolean](keys.length)
+      threshold = keys.length * 3 / 4
+      val mask = keys.length - 1
       var index = 0
       while (index < oldKeys.length) do
-        if (oldUsed(index)) then
-          var slot = ColumnHash.mixLong(oldKeys(index)) & (keys.length - 1)
-          while (used(slot)) do slot = (slot + 1) & (keys.length - 1)
-          used(slot) = true
-          keys(slot) = oldKeys(index)
+        val value = oldKeys(index)
+        if (value != 0L) then
+          var slot = ColumnHash.mixLong(value) & mask
+          while (keys(slot) != 0L) do slot = (slot + 1) & mask
+          keys(slot) = value
         index += 1
 
   /**
