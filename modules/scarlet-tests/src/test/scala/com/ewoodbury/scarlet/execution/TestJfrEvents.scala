@@ -10,8 +10,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -41,7 +42,7 @@ class TestJfrEvents
     ExecutionModuleSupport.initialize()
 
   "a query" should "emit query and stage start and end events with fields" in {
-    val source = DatasetSource.fromIterable(Seq(3, 1, 2, 1), 2)
+    val source = DatasetPlans.fromIterable(Seq(3, 1, 2, 1), 2)
     val (result, events) = recorded() {
       source.sortBy(identity).collect().toSeq
     }
@@ -112,7 +113,7 @@ class TestJfrEvents
   "a cancelled query" should "emit a failed query end event" in {
     val token = new CancellationToken
     token.cancel()
-    val plan = DatasetSource.fromIterable(Seq(1, 2, 3), 1).plan
+    val plan = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).plan
     val options = QueryOptions.default.copy(cancellation = Some(token))
     val (_, events) = recorded() {
       QueryOptions.using(options) {
@@ -138,7 +139,7 @@ class TestJfrEvents
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def assertFallbackEvent(): Unit =
     val rows = Seq[Any](1, "a", 3)
-    val filtered = DatasetSource.fromIterable(rows, 1).filter((_: Any) => true)
+    val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: Any) => true)
     val (collected, events) = recorded() {
       filtered.collect().toSeq
     }
@@ -168,7 +169,7 @@ class TestJfrEvents
       ),
     )
     try
-      val grouped = DatasetSource.ofColumns(
+      val grouped = DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
           WideInput.ints("v", Array(10, 20, 30, 40)),
@@ -216,7 +217,7 @@ class TestJfrEvents
       ),
     )
     try
-      val numbers = Dataset.ofColumns(
+      val numbers = DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 0, 1, 0, 2, 2)),
           WideInput.ints("q", Array(10, 11, 12, 13, 14, 15)),
@@ -279,7 +280,7 @@ class TestJfrEvents
 
   "a recording with no Scarlet events enabled" should "capture none" in {
     val (_, events) = recorded(Seq.empty) {
-      val _ = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).collect()
+      val _ = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map(_ + 1).collect()
     }
     named(events, "scarlet.QueryStart") shouldBe empty
     named(events, "scarlet.StageStart") shouldBe empty

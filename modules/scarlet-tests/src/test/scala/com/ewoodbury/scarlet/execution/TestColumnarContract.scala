@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
@@ -76,11 +77,11 @@ class TestColumnarContract
     val stringFilter = Plan.FilterOp(stringSource, (value: String) => value.nonEmpty)
     val stringMap =
       Plan.MapOp(stringSource, (value: String) => value.toUpperCase(java.util.Locale.ENGLISH))
-    val dictionaryMap = Dataset(stringSource)
+    val dictionaryMap = DatasetPlans(stringSource)
       .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan
-    val dictionaryFilter = Dataset(stringSource).filterStringIn("red").plan
+    val dictionaryFilter = DatasetPlans(stringSource).filterStringIn("red").plan
     val pairRowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._2 > 10)
     val pairKeyFilter = TypedKeyValue.filterSlot(pairSource, ColumnPick.Key, (key: Int) => key > 1)
     val pairValueFilter =
@@ -118,18 +119,18 @@ class TestColumnarContract
       reduced,
       (left: Int, right: Int) => left + right,
     )
-    val joined = Dataset(pairSource).join(Dataset(rightPairSource)).plan
-    val shuffleHashJoin = Dataset(pairSource)
-      .shuffleHashJoin(Dataset(rightPairSource))
+    val joined = DatasetPlans(pairSource).join(DatasetPlans(rightPairSource)).plan
+    val shuffleHashJoin = DatasetPlans(pairSource)
+      .shuffleHashJoin(DatasetPlans(rightPairSource))
       .plan
-    val broadcastJoin = Dataset(pairSource)
-      .broadcastJoin(Dataset(rightPairSource))
+    val broadcastJoin = DatasetPlans(pairSource)
+      .broadcastJoin(DatasetPlans(rightPairSource))
       .plan
-    val sortMergeJoin = Dataset(pairSource)
-      .sortMergeJoin(Dataset(rightPairSource))
+    val sortMergeJoin = DatasetPlans(pairSource)
+      .sortMergeJoin(DatasetPlans(rightPairSource))
       .plan
-    val joinAfterAggregate = Dataset(reduced).join(Dataset(rightPairSource)).plan
-    val joinedCollection = Dataset(tripleSource)
+    val joinAfterAggregate = DatasetPlans(reduced).join(DatasetPlans(rightPairSource)).plan
+    val joinedCollection = DatasetPlans(tripleSource)
     val joinKeyFilter = joinedCollection.filterJoinKey(_ > 0).plan
     val joinLeftFilter = joinedCollection.filterJoinLeft(_ > 0).plan
     val joinRightFilter = joinedCollection.filterJoinRight(_ > 0).plan
@@ -557,43 +558,43 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "long inner join",
-        Dataset(longPairSource).join(Dataset(longPairSource)).plan,
+        DatasetPlans(longPairSource).join(DatasetPlans(longPairSource)).plan,
         narrowInfo(2, layout),
         Some("LongBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit shuffle-hash long join",
-        Dataset(longPairSource).shuffleHashJoin(Dataset(longPairSource)).plan,
+        DatasetPlans(longPairSource).shuffleHashJoin(DatasetPlans(longPairSource)).plan,
         hashedInfo(layout),
         Some("LongHashJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "explicit broadcast long join",
-        Dataset(longPairSource).broadcastJoin(Dataset(longPairSource)).plan,
+        DatasetPlans(longPairSource).broadcastJoin(DatasetPlans(longPairSource)).plan,
         narrowInfo(2, layout),
         Some("LongBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit sort-merge long join",
-        Dataset(longPairSource).sortMergeJoin(Dataset(longPairSource)).plan,
+        DatasetPlans(longPairSource).sortMergeJoin(DatasetPlans(longPairSource)).plan,
         hashedInfo(layout),
         Some("LongSortMergeJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "join with string keys",
-        Dataset(stringKeySource).join(Dataset(stringKeySource)).plan,
+        DatasetPlans(stringKeySource).join(DatasetPlans(stringKeySource)).plan,
         hashedInfo(stringTripleLayout),
         Some("StringHashJoin(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "explicit broadcast string join",
-        Dataset(stringKeySource).broadcastJoin(Dataset(stringKeySource)).plan,
+        DatasetPlans(stringKeySource).broadcastJoin(DatasetPlans(stringKeySource)).plan,
         narrowInfo(1, stringTripleLayout),
         Some("StringBroadcastJoin(Scan, Scan)"),
       ),
       AcceptedCase(
         "explicit sort-merge string join",
-        Dataset(stringKeySource).sortMergeJoin(Dataset(stringKeySource)).plan,
+        DatasetPlans(stringKeySource).sortMergeJoin(DatasetPlans(stringKeySource)).plan,
         hashedInfo(stringTripleLayout),
         Some("StringSortMergeJoin(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -690,7 +691,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "right outer join",
-        Dataset(pairSource).rightOuterJoin(Dataset(rightPairSource)).plan,
+        DatasetPlans(pairSource).rightOuterJoin(DatasetPlans(rightPairSource)).plan,
         hashedInfo(layout),
         Some("HashRightOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -716,7 +717,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "full outer join",
-        Dataset(pairSource).fullOuterJoin(Dataset(rightPairSource)).plan,
+        DatasetPlans(pairSource).fullOuterJoin(DatasetPlans(rightPairSource)).plan,
         hashedInfo(layout),
         Some("HashFullOuter(Exchange(Scan), Exchange(Scan))"),
       ),

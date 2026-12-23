@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -29,13 +30,13 @@ class TestLoweringTrace
     "lowering refused node=MapOp kind=none lowering=PhysicalPlanner"
 
   "lowering trace" should "print one line for a refused plan and none for a plan that lowers" in {
-    val kept = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ > 1).plan
-    val sorted = DatasetSource
+    val kept = DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ > 1).plan
+    val sorted = DatasetPlans
       .fromIterable(Seq(1 -> 2, 3 -> 4), 1)
       .reduceByKey[Int, Int](_ + _)
       .sortByIntKey
       .plan
-    val widened = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map(_.toLong).plan
+    val widened = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map(_.toLong).plan
     val offKept = withFlag(false)(values(kept))
 
     withFlag(false)(PhysicalPlanner.lower(sorted)).shouldBeEmpty
@@ -55,8 +56,8 @@ class TestLoweringTrace
       val _ = PhysicalPlanner.lower(widened)
     }) shouldBe Vector(mapLine)
 
-    val left = DatasetSource.fromIterable(Seq("a" -> 1), 1).plan
-    val right = DatasetSource.fromIterable(Seq("b" -> 2), 1).plan
+    val left = DatasetPlans.fromIterable(Seq("a" -> 1), 1).plan
+    val right = DatasetPlans.fromIterable(Seq("b" -> 2), 1).plan
     val outer = TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     val outerLines = withFlag(true)(traceLines { val _ = PhysicalPlanner.lower(outer) })
     outerLines shouldBe Vector.empty[String]
@@ -69,7 +70,7 @@ class TestLoweringTrace
   }
 
   it should "stay quiet when columnar execution is off" in {
-    val kept = DatasetSource.fromIterable(Seq(1, 2, 3), 1).filter(_ > 0).plan
+    val kept = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).filter(_ > 0).plan
     EngineConfig.set(originalConf.copy(columnarExecution = false, traceLowering = true))
     traceLines { val _ = PhysicalPlanner.lower(kept) } shouldBe Vector.empty[String]
     PhysicalPlanner.lower(kept).shouldBeEmpty

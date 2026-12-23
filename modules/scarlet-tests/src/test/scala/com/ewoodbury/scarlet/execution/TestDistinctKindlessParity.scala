@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -44,10 +45,10 @@ class TestDistinctKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: Dataset[Int] = DatasetSource.fromIterable(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
+  private def ints: Dataset[Int] = DatasetPlans.fromIterable(Seq(1, 2, 2, 3, 1, 4, 4, 4), 3)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 2, 3, 1, 4, 4, 4))), 3)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 2, 3, 1, 4, 4, 4))), 3)
 
   "the typed distinct" should "reach Optimize unchanged like its SQL twin" in {
     // The rules run over the typed plan the way they run over the SQL plan, and both come out
@@ -74,7 +75,7 @@ class TestDistinctKindlessParity
   }
 
   it should "stay empty when the input is empty" in {
-    DatasetSource.fromIterable(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
+    DatasetPlans.fromIterable(Seq.empty[Int], 2).distinct().collect() shouldBe Seq.empty[Int]
   }
 
   private def relOf(collection: Dataset[?]): Rel =

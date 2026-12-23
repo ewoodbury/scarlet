@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -526,7 +526,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val first = DateRule.parseDay("2020-01-02").getOrElse(sys.error("2020-01-02"))
     val second = DateRule.parseDay("1995-09-17").getOrElse(sys.error("1995-09-17"))
     Map(
-      "calendar" -> Dataset.ofColumns(
+      "calendar" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(first, second))),
         1,
       ),
@@ -534,7 +534,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def sales: Map[String, Dataset[Row]] =
     Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
           WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
@@ -545,7 +545,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def measures: Map[String, Dataset[Row]] =
     Map(
-      "measures" -> Dataset.ofColumns(
+      "measures" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 3)),
           WideInput.nullableInts("q", Array(10, 0, 4, 0), Array(true, false, true, false)),
@@ -556,7 +556,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def offer: Map[String, Dataset[Row]] =
     Map(
-      "offer" -> Dataset.ofColumns(
+      "offer" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
           WideInput.ints("q", Array(10, 1, 4, 8)),
@@ -567,7 +567,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def supply: Map[String, Dataset[Row]] =
     Map(
-      "supply" -> Dataset.ofColumns(
+      "supply" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 2)),
           WideInput.ints("p", Array(100, 5, 0)),
@@ -603,11 +603,11 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def customers: Map[String, Dataset[Row]] =
     Map(
-      "customer" -> Dataset.ofColumns(
+      "customer" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5, 6, 7))),
         1,
       ),
-      "orders" -> Dataset.ofColumns(
+      "orders" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("o_orderkey", Array(10, 11, 12, 13, 14, 15, 16, 17, 18)),
           WideInput.ints("o_custkey", Array(1, 1, 1, 2, 3, 3, 4, 6, 7)),
@@ -633,7 +633,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def words: Map[String, Dataset[Row]] =
     Map(
-      "words" -> Dataset.ofColumns(
+      "words" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -653,7 +653,7 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def ends: Map[String, Dataset[Row]] =
     Map(
-      "ends" -> Dataset.ofColumns(
+      "ends" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5)),
           WideInput.nullableStrings(

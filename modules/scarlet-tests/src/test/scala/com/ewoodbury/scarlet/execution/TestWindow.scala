@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -61,7 +62,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
 
   it should "keep a window over a typed distinct on Rel.Window" in {
     val rows = ids(Array(1, 1, 2))
-    val typed = Dataset(
+    val typed = DatasetPlans(
       Plan.RelOp[Row](
         Rel.Distinct(Rel.ElemScan()),
         Vector(rows.plan),
@@ -76,7 +77,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   }
 
   private def ids(values: Array[Int]): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("k", values)), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("k", values)), 1)
 
   private def numbered(rows: Dataset[Row]): Dataset[Row] =
     rows.windowColumns(

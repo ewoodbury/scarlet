@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
@@ -100,7 +101,7 @@ class TestWideStageSpillHeap
     val keys = Array.tabulate(rows)(i => i % 97)
     val values = Array.tabulate(rows)(i => i)
     val payload = Array.tabulate(rows)(i => payloadOf(i))
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", keys),
         WideInput.ints("q", values),
@@ -112,7 +113,7 @@ class TestWideStageSpillHeap
   private def sortSource(rows: Int): Dataset[Row] =
     val keys = Array.tabulate(rows)(i => Integer.rotateLeft(i * 1103515245, 7))
     val payload = Array.tabulate(rows)(i => payloadOf(i))
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.strings("p", payload)),
       4,
     )

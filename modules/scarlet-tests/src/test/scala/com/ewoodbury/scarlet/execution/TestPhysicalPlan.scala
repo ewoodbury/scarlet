@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{BatchCodec, HashJoin, HashReduce, IntPairProject}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -22,9 +23,9 @@ class TestPhysicalPlan
     with ConfLifecycle:
 
   "an int pipeline" should "fuse four maps into one project loop" in {
-    shape(DatasetSource.fromIterable(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"
+    shape(DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"
     val calls = new AtomicInteger
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(1, 2, 3), 1)
       .map { value =>
         calls.incrementAndGet()
@@ -40,14 +41,14 @@ class TestPhysicalPlan
   }
 
   it should "fuse a filter and project" in {
-    val pipeline = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0).map(_ * 10)
+    val pipeline = DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0).map(_ * 10)
     shape(pipeline) shouldBe "Pipeline2(Scan)"
     pipeline.collect() shouldBe Seq(20, 40)
   }
 
   it should "call each function once per row" in {
     val calls = Array(0, 0, 0, 0)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(1, 2, 3), 1)
       .map { value =>
         calls(0) += 1
@@ -72,7 +73,7 @@ class TestPhysicalPlan
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(-1, 2, -3, 4), 1)
       .filter { value =>
         calls(0) += 1
@@ -92,7 +93,7 @@ class TestPhysicalPlan
   }
 
   it should "cut long runs into source-ordered groups of four" in {
-    val five = DatasetSource
+    val five = DatasetPlans
       .fromIterable(Seq(1, 2, 3), 1)
       .map(_ + 1)
       .map(_ + 1)
@@ -109,7 +110,7 @@ class TestPhysicalPlan
   }
 
   it should "run later chunks on the values earlier chunks produced" in {
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(1), 1)
       .map(_ + 1)
       .map(_ * 10)
@@ -123,23 +124,23 @@ class TestPhysicalPlan
 
   it should "dispatch every two-, three-, and four-step pattern" in {
     assertPatterns(
-      DatasetSource.fromIterable(Seq(-2, -1, 0, 1, 2, 3), 1),
+      DatasetPlans.fromIterable(Seq(-2, -1, 0, 1, 2, 3), 1),
       _.filter(_ > 0),
       _.map(_ + 3),
     )
   }
 
   "a float pipeline" should "fuse filter and project the way ints do" in {
-    val one = DatasetSource.fromIterable(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
+    val one = DatasetPlans.fromIterable(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
     shape(one) shouldBe "Pipeline1(Scan)"
     PhysicalPlanner.lower(one.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Floats)
 
     val pipeline =
-      DatasetSource.fromIterable(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
+      DatasetPlans.fromIterable(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
     shape(pipeline) shouldBe "Pipeline2(Scan)"
     pipeline.collect() shouldBe Seq(25.0, 40.0)
 
-    val five = DatasetSource
+    val five = DatasetPlans
       .fromIterable(Seq(1.0, 2.0), 1)
       .map(_ + 1.0)
       .map(_ + 1.0)
@@ -152,7 +153,7 @@ class TestPhysicalPlan
 
   it should "call each function once per row" in {
     val calls = Array(0, 0, 0, 0)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(1.0, 2.0), 1)
       .map { value =>
         calls(0) += 1
@@ -177,7 +178,7 @@ class TestPhysicalPlan
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(-1.0, 2.0, -3.0, 4.0), 1)
       .filter { value =>
         calls(0) += 1
@@ -197,7 +198,7 @@ class TestPhysicalPlan
   }
 
   it should "run later chunks on the values earlier chunks produced" in {
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq(1.0), 1)
       .map(_ + 1.0)
       .map(_ * 10.0)
@@ -211,20 +212,20 @@ class TestPhysicalPlan
 
   it should "dispatch every two-, three-, and four-step pattern" in {
     assertPatterns(
-      DatasetSource.fromIterable(Seq(-1.5, 0.0, 2.5), 1),
+      DatasetPlans.fromIterable(Seq(-1.5, 0.0, 2.5), 1),
       _.filter(_ > 0.0),
       _.map(_ + 3.0),
     )
   }
 
   it should "leave a 32-bit float on the row path" in {
-    val mapped = DatasetSource.fromIterable(Seq(1.0f, 2.0f), 1).map(_ + 1.0f).map(_ + 1.0f)
+    val mapped = DatasetPlans.fromIterable(Seq(1.0f, 2.0f), 1).map(_ + 1.0f).map(_ + 1.0f)
     PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(3.0f, 4.0f)
   }
 
   "a pair plan" should "stop a filter at the aggregate" in {
-    val reduced = DatasetSource
+    val reduced = DatasetPlans
       .fromIterable(Seq(1 -> 1, 1 -> 5, 2 -> 0), 1)
       .filterValues[Int, Int](_ > 0)
       .reduceByKey[Int, Int](_ + _)
@@ -233,15 +234,15 @@ class TestPhysicalPlan
   }
 
   it should "name a key filter and a row filter" in {
-    val keys = DatasetSource.fromIterable(Seq(1 -> 1, 2 -> 2), 1).filterKeys[Int, Int](_ == 1)
+    val keys = DatasetPlans.fromIterable(Seq(1 -> 1, 2 -> 2), 1).filterKeys[Int, Int](_ == 1)
     shape(keys) shouldBe "FilterKey(Scan)"
     val rows =
-      DatasetSource.fromIterable(Seq(1 -> 1, 2 -> 2), 1).filter((pair: (Int, Int)) => pair._1 == 1)
+      DatasetPlans.fromIterable(Seq(1 -> 1, 2 -> 2), 1).filter((pair: (Int, Int)) => pair._1 == 1)
     shape(rows) shouldBe "FilterRow(Scan)"
   }
 
   it should "narrow keys and values to an int column and project an int mapValues" in {
-    val pairs = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     shape(pairs.keys) shouldBe "Key(Scan)"
     shape(pairs.values) shouldBe "Value(Scan)"
     shape(pairs.mapValues[Int, Int, Int](_ * 2)) shouldBe "MapValue(Scan)"
@@ -254,8 +255,8 @@ class TestPhysicalPlan
   }
 
   it should "broadcast the right side, keep one batch per probe partition, and sort-merge int pairs" in {
-    val probe = DatasetSource.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 3)
-    val build = DatasetSource.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val probe = DatasetPlans.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 3)
+    val build = DatasetPlans.ofIntPairs(Array(1, 1), Array(100, 101), 1)
     val broadcast = probe.broadcastJoin(build)
     shape(broadcast) shouldBe "BroadcastJoin(Scan, Scan)"
     val sortMerge = probe.sortMergeJoin(build)
@@ -274,8 +275,8 @@ class TestPhysicalPlan
       .collect()
       .toSeq
 
-    val emptyProbe = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
-    val emptyBuild = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val emptyProbe = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
+    val emptyBuild = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     val noProbe = TypedActs.tryRun(emptyProbe.broadcastJoin(build).plan).getOrElse {
       fail("empty probe was refused")
     }
@@ -289,8 +290,8 @@ class TestPhysicalPlan
   }
 
   it should "keep the same multiset when either logical input is the build side" in {
-    val left = DatasetSource.fromIterable(Seq(1 -> 10, 1 -> 11, 2 -> 20), 3)
-    val right = DatasetSource.fromIterable(Seq(1 -> 100, 1 -> 101, 3 -> 30), 1)
+    val left = DatasetPlans.fromIterable(Seq(1 -> 10, 1 -> 11, 2 -> 20), 3)
+    val right = DatasetPlans.fromIterable(Seq(1 -> 100, 1 -> 101, 3 -> 30), 1)
     val plan = left.broadcastJoin(right).plan
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("broadcast was refused"))
     val (leftOp, rightOp) = lowered match
@@ -340,8 +341,8 @@ class TestPhysicalPlan
   }
 
   it should "fail a build table above the budget instead of falling back to the row path" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
     val plan = left.broadcastJoin(right).plan
     val rows = 3
     val estimate = HashJoin.retainedBuildBytes(rows)
@@ -355,8 +356,8 @@ class TestPhysicalPlan
   }
 
   it should "exchange each join input, including an aggregate input" in {
-    val build = DatasetSource.fromIterable(Seq(1 -> 1, 1 -> 2), 1).reduceByKey[Int, Int](_ + _)
-    val probe = DatasetSource.fromIterable(Seq(1 -> 10), 1)
+    val build = DatasetPlans.fromIterable(Seq(1 -> 1, 1 -> 2), 1).reduceByKey[Int, Int](_ + _)
+    val probe = DatasetPlans.fromIterable(Seq(1 -> 10), 1)
     val joined = build.join(probe)
     shape(joined) shouldBe
       "BroadcastJoin(HashAggregate(Exchange(Scan)), Scan)"
@@ -364,7 +365,7 @@ class TestPhysicalPlan
   }
 
   it should "lower a pair map and reduce the projected pairs" in {
-    val mapped = DatasetSource.fromIterable(Seq(1 -> 1, 1 -> 2), 1).map { (key, value) =>
+    val mapped = DatasetPlans.fromIterable(Seq(1 -> 1, 1 -> 2), 1).map { (key, value) =>
       (key, value + 1)
     }
     shape(mapped) shouldBe "Project(Scan)"
@@ -374,7 +375,7 @@ class TestPhysicalPlan
   }
 
   it should "reduce an int pair map without publishing the pair batch" in {
-    val source = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+    val source = DatasetPlans.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
     val mapped = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
     val changed = mapped.reduceByKey[Int, Int](_ + _)
     shape(changed) shouldBe "HashAggregate(Exchange(Project(Scan)))"
@@ -438,7 +439,7 @@ class TestPhysicalPlan
   }
 
   it should "leave a map into a pair on the row path" in {
-    val counted = DatasetSource
+    val counted = DatasetPlans
       .fromIterable(Seq(1, 1, 2), 1)
       .map(value => (value, 1))
       .reduceByKey[Int, Int](_ + _)
@@ -447,21 +448,21 @@ class TestPhysicalPlan
   }
 
   "a string pipeline" should "fuse filter and project" in {
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq("aa", "b", "cc"), 1)
       .filter(_.length == 1)
       .map(_.toUpperCase(Locale.ENGLISH))
     shape(mapped) shouldBe "Pipeline2(Scan)"
     mapped.collect() shouldBe Seq("B")
-    shape(DatasetSource.fromIterable(Seq("a", "bb"), 1).filter(_.nonEmpty)) shouldBe "Filter(Scan)"
+    shape(DatasetPlans.fromIterable(Seq("a", "bb"), 1).filter(_.nonEmpty)) shouldBe "Filter(Scan)"
     shape(
-      DatasetSource.fromIterable(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH)),
+      DatasetPlans.fromIterable(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH)),
     ) shouldBe "Pipeline1(Scan)"
   }
 
   it should "skip the rest of the chain when a filter rejects the row" in {
     val calls = Array(0, 0, 0)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq("a", "bb", "c", "dd"), 1)
       .filter { value =>
         calls(0) += 1
@@ -482,7 +483,7 @@ class TestPhysicalPlan
 
   it should "keep a null the predicate accepts" in {
     val rows = Seq(Some("aa"), None, Some("b")).map(BatchCodec.stringElement)
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(rows, 1)
       .filter(text => Option(text).isEmpty || text.length > 1)
       .map { text =>
@@ -497,7 +498,7 @@ class TestPhysicalPlan
   }
 
   it should "cut long runs into source-ordered groups of four" in {
-    val five = DatasetSource
+    val five = DatasetPlans
       .fromIterable(Seq("a", "b"), 1)
       .map(_ + "1")
       .map(_ + "2")
@@ -513,7 +514,7 @@ class TestPhysicalPlan
 
   it should "dispatch every two-, three-, and four-step pattern" in {
     assertPatterns(
-      DatasetSource.fromIterable(Seq("a", "bb", "ccc"), 1),
+      DatasetPlans.fromIterable(Seq("a", "bb", "ccc"), 1),
       _.filter(_.length > 1),
       _.map(_ + "x"),
     )
@@ -521,7 +522,7 @@ class TestPhysicalPlan
 
   "lowering" should "be empty when columnar execution is off" in {
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
-    val mapped = DatasetSource.fromIterable(Seq(1, 2), 1).map(_ + 1)
+    val mapped = DatasetPlans.fromIterable(Seq(1, 2), 1).map(_ + 1)
     PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(2, 3)
   }

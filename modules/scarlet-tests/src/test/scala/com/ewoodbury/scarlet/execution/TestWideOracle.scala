@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
@@ -62,7 +63,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "store each scan's row count and build the smaller join side" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1)), WideInput.ints("v", Array(10))),
       1,
     )
@@ -99,7 +100,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case _ => None
 
   private def pairs(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 0, 2, 1), Array(true, false, true, true)),
         WideInput.ints("v", Array(10, 20, 0, 30)),
@@ -108,7 +109,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def rights(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 3, 1)),
         WideInput.ints("v", Array(7, 8, 9)),

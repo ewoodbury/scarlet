@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -62,11 +63,11 @@ object OuterJoinBench:
     val rightValues = Array.tabulate(rows / 2)(row => row % 100)
     if text then
       val strings = (
-        DatasetSource.fromIterable(
+        DatasetPlans.fromIterable(
           leftKeys.indices.map(row => s"k${leftKeys(row)}" -> leftValues(row)),
           2,
         ),
-        DatasetSource.fromIterable(
+        DatasetPlans.fromIterable(
           rightKeys.indices.map(row => s"k${rightKeys(row)}" -> rightValues(row)),
           2,
         ),
@@ -74,12 +75,12 @@ object OuterJoinBench:
       time("string", rows, warmup, rounds, strings)
     else
       val ints = (
-        DatasetSource.ofIntPairs(leftKeys, leftValues, 2),
-        DatasetSource.ofIntPairs(rightKeys, rightValues, 2),
+        DatasetPlans.ofIntPairs(leftKeys, leftValues, 2),
+        DatasetPlans.ofIntPairs(rightKeys, rightValues, 2),
       )
       val longs = (
-        DatasetSource.ofLongPairs(leftKeys.map(_.toLong), leftValues.map(_.toLong), 2),
-        DatasetSource.ofLongPairs(rightKeys.map(_.toLong), rightValues.map(_.toLong), 2),
+        DatasetPlans.ofLongPairs(leftKeys.map(_.toLong), leftValues.map(_.toLong), 2),
+        DatasetPlans.ofLongPairs(rightKeys.map(_.toLong), rightValues.map(_.toLong), 2),
       )
       val intLongs = (
         ints._1.mapValues((value: Int) => value.toLong),

@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{
@@ -161,7 +162,7 @@ class TestJoinAdmission
   }
 
   "a source ScanLowering refuses" should "not count through a join" in {
-    val refused = Dataset(Plan.Source(Seq(Partition(Seq(nullPair)))))
+    val refused = DatasetPlans(Plan.Source(Seq(Partition(Seq(nullPair)))))
     val right = pairs(Array(1), Array(10))
     PhysicalPlanner.lower(refused.plan).shouldBeEmpty
     PhysicalPlanner.lower(refused.join(right).plan).shouldBeEmpty
@@ -183,7 +184,7 @@ class TestJoinAdmission
     case NullPolicy.Present | NullPolicy.Nullable => false
 
   private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, 2)
+    DatasetPlans.ofIntPairs(keys, values, 2)
 
   private def boundOf(plan: Plan[?]): Bound =
     PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)

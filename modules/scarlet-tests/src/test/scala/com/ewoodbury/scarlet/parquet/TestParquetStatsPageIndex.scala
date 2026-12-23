@@ -7,7 +7,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -28,7 +28,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
     withPath { path =>
       val values = Array("apple", "banana", "mango", "pear", "xray", "zebra", "éclair", "ñandú")
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.strings("s", values)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.strings("s", values)), 1),
         path,
         rowGroupRows = 2,
       )
@@ -72,7 +72,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
     withPath { path =>
       val days = Array(0, 1, 100, 200)
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.dates("d", days)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.dates("d", days)), 1),
         path,
         rowGroupRows = 2,
       )
@@ -91,7 +91,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
     withPath { path =>
       val micros = Array(0L, 1000L, 5000000L, 9000000L)
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.timestamps("t", micros)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.timestamps("t", micros)), 1),
         path,
         rowGroupRows = 2,
       )
@@ -108,7 +108,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
     withPath { path =>
       val amounts = Array(100L, 250L, 1000L, 2000L)
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.decimals("n", 4, 2, amounts)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.decimals("n", 4, 2, amounts)), 1),
         path,
         rowGroupRows = 2,
       )
@@ -127,7 +127,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
   "a written page index" should "round-trip column order, page bounds, and first-row offsets" in {
     withPath { path =>
       val ids = Array(3, 1, 4)
-      ParquetWriter.write(Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1), path, 10)
+      ParquetWriter.write(DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1), path, 10)
       val file = new RandomAccessFile(path.toFile, "r")
       try
         val meta = ParquetMeta.readFooter(file)
@@ -160,7 +160,8 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       val schema =
         Vector(ColumnField("id", ColumnKind.Int32), ColumnField("name", ColumnKind.Utf8))
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.ints("id", ids), WideInput.strings("name", names)), 1),
+        DatasetPlans
+          .ofColumns(Vector(WideInput.ints("id", ids), WideInput.strings("name", names)), 1),
         path,
         rowGroupRows = count,
       )
@@ -195,7 +196,10 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
             .toList
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       an[Exception] should be thrownBy {
-        Sql.run("select id from t", Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))) match
+        Sql.run(
+          "select id from t",
+          Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema))),
+        ) match
           case QueryResult.Rows(result) => result.collect()
           case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       }
@@ -209,7 +213,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       val present = Array.tabulate(count)(i => i != count - 1)
       val schema = Vector(ColumnField("id", ColumnKind.Int32))
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.nullableInts("id", ids, present)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.nullableInts("id", ids, present)), 1),
         path,
         rowGroupRows = count,
       )
@@ -240,7 +244,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       val count = 40000
       val ids = Array.tabulate(count)(identity)
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1),
         path,
         rowGroupRows = count,
       )
@@ -323,7 +327,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       val ids = Array.tabulate(count)(identity)
       val schema = Vector(ColumnField("id", ColumnKind.Int32))
       ParquetWriter.write(
-        Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1),
+        DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1),
         path,
         rowGroupRows = 20001,
       )

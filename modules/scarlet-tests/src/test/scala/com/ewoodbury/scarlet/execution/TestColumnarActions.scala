@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -19,7 +20,7 @@ class TestColumnarActions
 
   "take" should "take an int filter and map in partition order and decode only the requested rows" in {
     val mapCalls = new AtomicInteger
-    def mapped = DatasetSource.fromIterable(1 to 12, 4).filter(_ % 2 == 0).map { value =>
+    def mapped = DatasetPlans.fromIterable(1 to 12, 4).filter(_ % 2 == 0).map { value =>
       mapCalls.incrementAndGet()
       value * 3
     }
@@ -40,7 +41,7 @@ class TestColumnarActions
     EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 4, threadPoolSize = 1),
     )
-    val values = DatasetSource.fromIterable(1 to 20, 1).filter(_ % 2 == 0).map(_ + 1)
+    val values = DatasetPlans.fromIterable(1 to 20, 1).filter(_ % 2 == 0).map(_ + 1)
 
     values.take(7) shouldBe List(3, 5, 7, 9, 11, 13, 15)
     values.take(12) shouldBe List(3, 5, 7, 9, 11, 13, 15, 17, 19, 21)
@@ -49,31 +50,31 @@ class TestColumnarActions
   it should "stay on the row path when columnar execution is disabled" in {
     EngineConfig.set(originalConf.copy(columnarExecution = false))
     ColumnMetrics.withSink(new CountingSink) {
-      DatasetSource.fromIterable(1 to 8, 2).map(_ * 2).take(3) shouldBe List(2, 4, 6)
+      DatasetPlans.fromIterable(1 to 8, 2).map(_ * 2).take(3) shouldBe List(2, 4, 6)
       ColumnMetrics.decodedValueCount shouldBe 0L
     }
   }
 
   it should "return empty for zero and negative limits" in {
     armColumnar()
-    val values = DatasetSource.fromIterable(1 to 8, 3).map(_ * 2)
+    val values = DatasetPlans.fromIterable(1 to 8, 3).map(_ * 2)
 
     values.take(0) shouldBe empty
     values.take(-2) shouldBe empty
   }
 
   it should "return all values when the limit exceeds the source" in {
-    def values = DatasetSource.fromIterable(1 to 5, 3).filter(_ > 1).map(_ + 10)
+    def values = DatasetPlans.fromIterable(1 to 5, 3).filter(_ > 1).map(_ + 10)
 
     val expected = row(values.take(20))
     columnar(values.take(20)) shouldBe expected
   }
 
   it should "take accepted pair and string plans like the row path" in {
-    def pairs = DatasetSource
+    def pairs = DatasetPlans
       .fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 30, 4 -> 40), 2)
       .filterValues[Int, Int](_ >= 20)
-    def strings = DatasetSource
+    def strings = DatasetPlans
       .fromIterable(Seq("red", "blue", "red", "green"), 2)
       .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
@@ -90,7 +91,7 @@ class TestColumnarActions
   }
 
   it should "keep exchange plans on the row path" in {
-    def reduced = DatasetSource
+    def reduced = DatasetPlans
       .fromIterable(Seq(1 -> 2, 2 -> 4, 1 -> 8, 3 -> 6), 2)
       .reduceByKey[Int, Int](_ + _)
 
@@ -106,15 +107,15 @@ class TestColumnarActions
 
   "count" should "match the row path on a filtered column" in {
     val ints = Seq(1, 2, 3, 4, 5)
-    columnar(DatasetSource.fromIterable(ints, 2).filter(_ > 2).count()) shouldBe 3L
-    columnar(DatasetSource.fromIterable(ints, 2).filter(_ > 2).count()) shouldBe
-      row(DatasetSource.fromIterable(ints, 2).filter(_ > 2).count())
+    columnar(DatasetPlans.fromIterable(ints, 2).filter(_ > 2).count()) shouldBe 3L
+    columnar(DatasetPlans.fromIterable(ints, 2).filter(_ > 2).count()) shouldBe
+      row(DatasetPlans.fromIterable(ints, 2).filter(_ > 2).count())
   }
 
   it should "count grouped keys" in {
     val pairs = Seq(1 -> 10, 1 -> 3, 2 -> 5, 3 -> 1)
 
-    def grouped = DatasetSource.fromIterable(pairs, 2).reduceByKey[Int, Int](_ + _).count()
+    def grouped = DatasetPlans.fromIterable(pairs, 2).reduceByKey[Int, Int](_ + _).count()
 
     columnar(grouped) shouldBe 3L
     columnar(grouped) shouldBe row(grouped)
@@ -122,7 +123,7 @@ class TestColumnarActions
 
   it should "count a string filter, including rows that survive" in {
     columnar(
-      DatasetSource.fromIterable(Seq("a", "bb", "c"), 2).filter(_.length > 1).count(),
+      DatasetPlans.fromIterable(Seq("a", "bb", "c"), 2).filter(_.length > 1).count(),
     ) shouldBe 1L
   }
 
@@ -132,7 +133,7 @@ class TestColumnarActions
     )
     val rows = stringsWithNull()
 
-    def source = DatasetSource.fromIterable(rows, 1)
+    def source = DatasetPlans.fromIterable(rows, 1)
     def single = source.filterStringIn("US")
     def several = source.filterStringIn("US", "CA", "MX")
     def absent = source.filterStringIn("US", "ZZ")
@@ -176,12 +177,12 @@ class TestColumnarActions
       ColumnMetrics.batchCount shouldBe 1L
     }
 
-    val empty = DatasetSource.ofStrings(Array.empty[String], 3).filterStringIn("US")
+    val empty = DatasetPlans.ofStrings(Array.empty[String], 3).filterStringIn("US")
     empty.count() shouldBe 0L
     TypedActs.tryCount(empty.plan) shouldBe Some(0L)
     PhysicalPlanner.partitioning(empty.plan).isDefined shouldBe true
 
-    val gapped = DatasetSource.ofStrings(Array("a", "b", "a"), 4).filterStringIn("a")
+    val gapped = DatasetPlans.ofStrings(Array("a", "b", "a"), 4).filterStringIn("a")
     gapped.count() shouldBe 2L
     TypedActs.tryCount(gapped.plan) shouldBe Some(2L)
   }
@@ -192,7 +193,7 @@ class TestColumnarActions
     )
     ColumnMetrics.withSink(new CountingSink) {
       val filtered =
-        DatasetSource.fromIterable(Seq("US", "CA", "US"), 1).filterStringIn("US").collect()
+        DatasetPlans.fromIterable(Seq("US", "CA", "US"), 1).filterStringIn("US").collect()
       filtered shouldBe Seq("US", "US")
       ColumnMetrics.batchCount shouldBe 2L
       ColumnMetrics.visitCount shouldBe 1L
@@ -203,7 +204,7 @@ class TestColumnarActions
     EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 2, threadPoolSize = 4),
     )
-    val values = DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5), 1).filter(_ > 1)
+    val values = DatasetPlans.fromIterable(Seq(1, 2, 3, 4, 5), 1).filter(_ > 1)
 
     values.count() shouldBe 4L
     values.sum shouldBe 14L
@@ -212,7 +213,7 @@ class TestColumnarActions
   it should "refuse a mistyped map before execution and run it once per row" in {
     EngineConfig.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
     val hits = new AtomicInteger
-    def mapped = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map { value =>
+    def mapped = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map { value =>
       hits.incrementAndGet()
       value.toString
     }
@@ -234,7 +235,7 @@ class TestColumnarActions
   it should "refuse a mistyped double map before execution and run it once per row" in {
     EngineConfig.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
     val hits = new AtomicInteger
-    def mapped = DatasetSource.fromIterable(Seq(1.0, 2.0), 1).map { value =>
+    def mapped = DatasetPlans.fromIterable(Seq(1.0, 2.0), 1).map { value =>
       hits.incrementAndGet()
       value.toInt
     }
@@ -258,14 +259,14 @@ class TestColumnarActions
     val rows = Seq(1, 2, 3, 4, 5)
     val directHits = new AtomicInteger
     val chainHits = new AtomicInteger
-    def direct = DatasetSource.fromIterable(rows, 1).map { value =>
+    def direct = DatasetPlans.fromIterable(rows, 1).map { value =>
       directHits.incrementAndGet()
       value.toLong
     }
-    def pairs = DatasetSource.fromIterable(rows, 1).map(value => (value, value))
-    def filtered = DatasetSource.fromIterable(rows, 1).filter(_ > 0).map(_.toString)
-    def lengths = DatasetSource.fromIterable(Seq("red", "blue", "green"), 1).map(_.length)
-    def chain = DatasetSource
+    def pairs = DatasetPlans.fromIterable(rows, 1).map(value => (value, value))
+    def filtered = DatasetPlans.fromIterable(rows, 1).filter(_ > 0).map(_.toString)
+    def lengths = DatasetPlans.fromIterable(Seq("red", "blue", "green"), 1).map(_.length)
+    def chain = DatasetPlans
       .fromIterable(rows, 1)
       .filter(_ > 0)
       .map(_ + 1)
@@ -296,7 +297,7 @@ class TestColumnarActions
   "sum" should "add a filtered int column as a long" in {
     val ints = Seq(1, 2, 3, 4, 5)
 
-    def summed = DatasetSource.fromIterable(ints, 3).filter(_ > 0).map(_ * 2).sum
+    def summed = DatasetPlans.fromIterable(ints, 3).filter(_ > 0).map(_ * 2).sum
 
     columnar(summed) shouldBe 30L
     columnar(summed) shouldBe row(summed)
@@ -306,15 +307,15 @@ class TestColumnarActions
     val values = Seq(Int.MaxValue, Int.MaxValue)
     val wide = Int.MaxValue.toLong * 2L
 
-    columnar(DatasetSource.fromIterable(values, 2).sum) shouldBe wide
-    row(DatasetSource.fromIterable(values, 2).sum) shouldBe wide
+    columnar(DatasetPlans.fromIterable(values, 2).sum) shouldBe wide
+    row(DatasetPlans.fromIterable(values, 2).sum) shouldBe wide
   }
 
   it should "sum negatives and return zero for empty input" in {
-    columnar(DatasetSource.fromIterable(Seq(-3, 4, -1), 2).sum) shouldBe 0L
-    columnar(DatasetSource.fromIterable(Seq.empty[Int], 2).sum) shouldBe 0L
-    columnar(DatasetSource.fromIterable(Seq.empty[Int], 2).count()) shouldBe 0L
-    columnar(DatasetSource.fromIterable(Seq.empty[Double], 1).sum) shouldBe 0.0
+    columnar(DatasetPlans.fromIterable(Seq(-3, 4, -1), 2).sum) shouldBe 0L
+    columnar(DatasetPlans.fromIterable(Seq.empty[Int], 2).sum) shouldBe 0L
+    columnar(DatasetPlans.fromIterable(Seq.empty[Int], 2).count()) shouldBe 0L
+    columnar(DatasetPlans.fromIterable(Seq.empty[Double], 1).sum) shouldBe 0.0
   }
 
   it should "left-fold a double partition across morsel boundaries" in {
@@ -322,7 +323,7 @@ class TestColumnarActions
       originalConf.copy(columnarExecution = true, columnarBatchSize = 2, threadPoolSize = 4),
     )
     val values = Seq(1.0, 1.0e16, -1.0e16, 1.0)
-    val rows = DatasetSource.fromIterable(values, 1)
+    val rows = DatasetPlans.fromIterable(values, 1)
 
     rows.sum shouldBe 1.0
     rows.map(value => value).sum shouldBe 1.0
@@ -331,22 +332,22 @@ class TestColumnarActions
   }
 
   it should "sum a filtered double column" in {
-    def summed = DatasetSource.fromIterable(Seq(1.0, -2.0, 3.5), 2).filter(_ > 0.0).sum
+    def summed = DatasetPlans.fromIterable(Seq(1.0, -2.0, 3.5), 2).filter(_ > 0.0).sum
 
     columnar(summed) shouldBe 4.5
     columnar(summed) shouldBe row(summed)
   }
 
   it should "sum and count an empty filter result" in {
-    def dropped = DatasetSource.fromIterable(Seq(1, 2, 3), 3).filter(_ > 10)
+    def dropped = DatasetPlans.fromIterable(Seq(1, 2, 3), 3).filter(_ > 10)
 
     columnar(dropped.count()) shouldBe 0L
     columnar(dropped.sum) shouldBe 0L
   }
 
   it should "sum a union on the row path" in {
-    val left = DatasetSource.fromIterable(Seq(Int.MaxValue), 1)
-    val right = DatasetSource.fromIterable(Seq(1), 1)
+    val left = DatasetPlans.fromIterable(Seq(Int.MaxValue), 1)
+    val right = DatasetPlans.fromIterable(Seq(1), 1)
 
     columnar(left.union(right).sum) shouldBe Int.MaxValue.toLong + 1L
   }
@@ -355,7 +356,7 @@ class TestColumnarActions
     val rows = Seq(1 -> Int.MaxValue, 1 -> Int.MaxValue)
     val wide = Int.MaxValue.toLong * 2L
 
-    def source = DatasetSource.fromIterable(rows, 2)
+    def source = DatasetPlans.fromIterable(rows, 2)
 
     columnar(source.groupedSum) shouldBe wide
     row(source.groupedSum) shouldBe wide
@@ -369,7 +370,7 @@ class TestColumnarActions
     val rows = Seq(1 -> Int.MaxValue, 1 -> Int.MaxValue)
     val wide = Int.MaxValue.toLong * 2L
 
-    def filtered = DatasetSource.fromIterable(rows, 2).filterValues[Int, Int](_ == Int.MaxValue)
+    def filtered = DatasetPlans.fromIterable(rows, 2).filterValues[Int, Int](_ == Int.MaxValue)
 
     columnar(filtered.groupedSum) shouldBe wide
     row(filtered.groupedSum) shouldBe wide
@@ -380,14 +381,14 @@ class TestColumnarActions
     val rows = Seq(1 -> Int.MaxValue, 1 -> Int.MaxValue)
     val wide = Int.MaxValue.toLong * 2L
 
-    def filtered = DatasetSource.fromIterable(rows, 2).filterKeys[Int, Int](_ == 1)
+    def filtered = DatasetPlans.fromIterable(rows, 2).filterKeys[Int, Int](_ == 1)
 
     columnar(filtered.groupedSum) shouldBe wide
     columnar(assertNarrow(filtered, 2))
   }
 
   it should "return zero for an empty source through the row engine" in {
-    def empty = DatasetSource.fromIterable(Seq.empty[(Int, Int)], 2)
+    def empty = DatasetPlans.fromIterable(Seq.empty[(Int, Int)], 2)
 
     columnar(empty.groupedSum) shouldBe 0L
     row(empty.groupedSum) shouldBe 0L
@@ -397,7 +398,7 @@ class TestColumnarActions
   it should "return zero when filterValues keeps no rows" in {
     val rows = Seq(1 -> 10, 2 -> 20)
 
-    def filtered = DatasetSource.fromIterable(rows, 2).filterValues[Int, Int](_ < 0)
+    def filtered = DatasetPlans.fromIterable(rows, 2).filterValues[Int, Int](_ < 0)
 
     columnar(filtered.groupedSum) shouldBe 0L
     row(filtered.groupedSum) shouldBe 0L
@@ -408,7 +409,7 @@ class TestColumnarActions
     val rows = Seq(1 -> 10, 2 -> 3, 4 -> 8, 5 -> 1)
     val hits = new AtomicInteger
 
-    def filtered = DatasetSource.fromIterable(rows, 2).filter { case (key, value) =>
+    def filtered = DatasetPlans.fromIterable(rows, 2).filter { case (key, value) =>
       hits.incrementAndGet()
       key % 2 == 0 && value > 2
     }
@@ -425,7 +426,7 @@ class TestColumnarActions
     val rows = Seq(1 -> 10, 2 -> 20, 3 -> 5)
     val hits = new AtomicInteger
 
-    def mapped = DatasetSource.fromIterable(rows, 2).map { case (key, value) =>
+    def mapped = DatasetPlans.fromIterable(rows, 2).map { case (key, value) =>
       hits.incrementAndGet()
       (key + 1, value + key)
     }
@@ -449,7 +450,7 @@ class TestColumnarActions
     val filters = new AtomicInteger
     val maps = new AtomicInteger
 
-    def planned = DatasetSource
+    def planned = DatasetPlans
       .fromIterable(rows, 1)
       .filter { case (_, value) =>
         filters.incrementAndGet()
@@ -481,7 +482,7 @@ class TestColumnarActions
     val rows = Seq(1 -> 4, 2 -> 5)
     val hits = new AtomicInteger
 
-    def filtered = DatasetSource.fromIterable(rows, 2).filter { case (_, value) =>
+    def filtered = DatasetPlans.fromIterable(rows, 2).filter { case (_, value) =>
       hits.incrementAndGet()
       value < 0
     }
@@ -496,7 +497,7 @@ class TestColumnarActions
 
   it should "drop a key the key predicate rejects" in {
     def filtered =
-      DatasetSource.fromIterable(Seq(1 -> 5, 2 -> 9, 1 -> 1), 2).filterKeys[Int, Int](_ == 1)
+      DatasetPlans.fromIterable(Seq(1 -> 5, 2 -> 9, 1 -> 1), 2).filterKeys[Int, Int](_ == 1)
 
     columnar(filtered.groupedSum) shouldBe 6L
     columnar(filtered.groupedSum) shouldBe row(filtered.groupedSum)
@@ -508,7 +509,7 @@ class TestColumnarActions
     val kept = new AtomicInteger
     val rewritten = new AtomicInteger
 
-    def source = DatasetSource.fromIterable(rows, 1)
+    def source = DatasetPlans.fromIterable(rows, 1)
     def filtered = source.filter { case (key, value) =>
       kept.incrementAndGet()
       key > 0 && value > 3
@@ -543,7 +544,7 @@ class TestColumnarActions
 
   it should "sum a flatMapped pair plan on the row path" in {
     def expanded =
-      DatasetSource.fromIterable(Seq(1 -> 2, 3 -> 4), 1).flatMap { case (key, value) =>
+      DatasetPlans.fromIterable(Seq(1 -> 2, 3 -> 4), 1).flatMap { case (key, value) =>
         Seq((key, value), (key, value + 1))
       }
 
@@ -555,7 +556,7 @@ class TestColumnarActions
     val rows = Seq(1 -> Int.MaxValue, 2 -> 3, 1 -> Int.MaxValue, 2 -> 4)
     val wide = Int.MaxValue.toLong * 2L + 7L
 
-    def source = DatasetSource.fromIterable(rows, 2)
+    def source = DatasetPlans.fromIterable(rows, 2)
 
     columnar(source.groupedSum) shouldBe wide
     row(source.groupedSum) shouldBe wide
@@ -563,9 +564,9 @@ class TestColumnarActions
 
   it should "select the wide kernel for each accepted pair shape" in {
     val rows = Seq(1 -> 10, 2 -> 3, 1 -> 4)
-    val source = DatasetSource.fromIterable(rows, 2)
-    val primitive = DatasetSource.ofIntPairs(Array(1, 2, 1), Array(10, 3, 4), 2)
-    val empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val source = DatasetPlans.fromIterable(rows, 2)
+    val primitive = DatasetPlans.ofIntPairs(Array(1, 2, 1), Array(10, 3, 4), 2)
+    val empty = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
     val shapes = Seq(
       source.plan,
       source.filterValues[Int, Int](_ > 0).plan,
@@ -595,7 +596,7 @@ class TestColumnarActions
       erasedPair(None, None),
       erasedPair(Some(2), Some(3)),
     )
-    def source = DatasetSource.fromIterable(rows, 2)
+    def source = DatasetPlans.fromIterable(rows, 2)
 
     columnar(source.groupedSum) shouldBe 13L
     row(source.groupedSum) shouldBe 13L
@@ -608,7 +609,7 @@ class TestColumnarActions
     val hits = new AtomicInteger
 
     def mapped(rows: Seq[(Int, Int)]) =
-      DatasetSource.fromIterable(rows, 1).map { case (key, value) =>
+      DatasetPlans.fromIterable(rows, 1).map { case (key, value) =>
         hits.incrementAndGet()
         (key + 1, value + key)
       }
@@ -631,7 +632,7 @@ class TestColumnarActions
     agree(Seq(present, nullValue, nullKey), 11L)
 
     def agreePlain(rows: Seq[(Int, Int)], expected: Long): Unit =
-      val planned = DatasetSource.fromIterable(rows, 1)
+      val planned = DatasetPlans.fromIterable(rows, 1)
       columnar(planned.groupedSum) shouldBe expected
       row(planned.groupedSum) shouldBe expected
       columnar(TypedActs.tryGroupedSum(planned.plan) shouldBe Some(expected))
@@ -643,7 +644,7 @@ class TestColumnarActions
   }
 
   it should "reject a non-int cell on both grouped-sum paths" in {
-    def summed(rows: Seq[(Int, Int)]) = DatasetSource.fromIterable(rows, 1).groupedSum
+    def summed(rows: Seq[(Int, Int)]) = DatasetPlans.fromIterable(rows, 1).groupedSum
 
     val badKey = Seq(erasedPair(Some(1), Some(2)), erasedCells("nope", Int.box(4)))
     val badValue = Seq(erasedPair(Some(1), Some(2)), erasedCells(Int.box(1), "nope"))
@@ -665,8 +666,8 @@ class TestColumnarActions
   "primitive sources" should "sum an int array like a boxed vector" in {
     val values = Array(1, 2, 3, 4, 5)
 
-    def primitive = DatasetSource.ofInts(values, 3).filter(_ > 0).map(_ * 2).sum
-    def boxed = DatasetSource.fromIterable(values.toVector, 3).filter(_ > 0).map(_ * 2).sum
+    def primitive = DatasetPlans.ofInts(values, 3).filter(_ > 0).map(_ * 2).sum
+    def boxed = DatasetPlans.fromIterable(values.toVector, 3).filter(_ > 0).map(_ * 2).sum
 
     columnar(primitive) shouldBe 30L
     columnar(primitive) shouldBe columnar(boxed)
@@ -687,7 +688,7 @@ class TestColumnarActions
 
   it should "sum the copied ints after the caller mutates the array" in {
     val input = Array(1, 2, 3, 4)
-    val rows = DatasetSource.ofInts(input, 2)
+    val rows = DatasetPlans.ofInts(input, 2)
     input(0) = 100
 
     columnar(rows.sum) shouldBe 10L
@@ -700,14 +701,14 @@ class TestColumnarActions
       originalConf.copy(columnarExecution = true, columnarBatchSize = 2, threadPoolSize = 4),
     )
 
-    DatasetSource.ofInts(Array(1, 2, 3, 4, 5), 1).filter(_ > 1).sum shouldBe 14L
+    DatasetPlans.ofInts(Array(1, 2, 3, 4, 5), 1).filter(_ > 1).sum shouldBe 14L
   }
 
   it should "sum a double array like a boxed vector" in {
     val values = Array(1.5, -2.0, 3.25)
 
-    def primitive = DatasetSource.ofDoubles(values, 2).filter(_ > 0.0).sum
-    def boxed = DatasetSource.fromIterable(values.toVector, 2).filter(_ > 0.0).sum
+    def primitive = DatasetPlans.ofDoubles(values, 2).filter(_ > 0.0).sum
+    def boxed = DatasetPlans.fromIterable(values.toVector, 2).filter(_ > 0.0).sum
 
     columnar(primitive) shouldBe 4.75
     columnar(primitive) shouldBe columnar(boxed)
@@ -732,9 +733,9 @@ class TestColumnarActions
     val expected = Map(1 -> 15, 2 -> 21, 3 -> 7)
 
     def primitive =
-      DatasetSource.ofIntPairs(keys, values, 2).reduceByKey[Int, Int](_ + _).collect().toMap
+      DatasetPlans.ofIntPairs(keys, values, 2).reduceByKey[Int, Int](_ + _).collect().toMap
     def boxed =
-      DatasetSource
+      DatasetPlans
         .fromIterable(keys.zip(values).toVector, 2)
         .reduceByKey[Int, Int](_ + _)
         .collect()
@@ -761,7 +762,7 @@ class TestColumnarActions
     val keys = Array(1, -4, 3, Int.MaxValue)
     val values = Array(Int.MaxValue, 5, -2, Int.MaxValue)
 
-    def rows = DatasetSource.ofIntPairs(keys, values, 1)
+    def rows = DatasetPlans.ofIntPairs(keys, values, 1)
     def summed = rows.values.sum
 
     val expected = row(summed)
@@ -771,15 +772,15 @@ class TestColumnarActions
       assertColumnar(rows.values, width = 1)
       assertOnePass()
     }
-    columnar(DatasetSource.ofIntPairs(keys, values, 2).values.collect()) shouldBe
-      row(DatasetSource.ofIntPairs(keys, values, 2).values.collect())
+    columnar(DatasetPlans.ofIntPairs(keys, values, 2).values.collect()) shouldBe
+      row(DatasetPlans.ofIntPairs(keys, values, 2).values.collect())
   }
 
   it should "sum keys from the shared key column" in {
     val keys = Array(1, -4, 3, Int.MaxValue)
     val values = Array(Int.MaxValue, 5, -2, Int.MaxValue)
 
-    def rows = DatasetSource.ofIntPairs(keys, values, 1)
+    def rows = DatasetPlans.ofIntPairs(keys, values, 1)
     def summed = rows.keys.sum
 
     val expected = row(summed)
@@ -789,8 +790,8 @@ class TestColumnarActions
       assertColumnar(rows.keys, width = 1)
       assertOnePass()
     }
-    columnar(DatasetSource.ofIntPairs(keys, values, 2).keys.collect()) shouldBe
-      row(DatasetSource.ofIntPairs(keys, values, 2).keys.collect())
+    columnar(DatasetPlans.ofIntPairs(keys, values, 2).keys.collect()) shouldBe
+      row(DatasetPlans.ofIntPairs(keys, values, 2).keys.collect())
   }
 
   it should "sum mapValues that stay ints without writing a value column" in {
@@ -799,7 +800,7 @@ class TestColumnarActions
     val calls = new AtomicInteger
 
     // mapValues keeps the pair. The sum is the mapped value column.
-    def rows = DatasetSource.ofIntPairs(keys, values, 1).mapValues { (value: Int) =>
+    def rows = DatasetPlans.ofIntPairs(keys, values, 1).mapValues { (value: Int) =>
       calls.incrementAndGet()
       value * 2
     }
@@ -816,7 +817,7 @@ class TestColumnarActions
       assertColumnar(rows, width = 1)
       assertOnePass()
     }
-    val projected = DatasetSource.ofIntPairs(keys, values, 2).mapValues[Int, Int, Int](_ * 2)
+    val projected = DatasetPlans.ofIntPairs(keys, values, 2).mapValues[Int, Int, Int](_ * 2)
     columnar(projected.collect()) shouldBe row(projected.collect())
   }
 
@@ -826,13 +827,13 @@ class TestColumnarActions
     val double: Int => Int = new Function1[Int, Int]:
       def apply(value: Int): Int = value * 2
 
-    def summed = DatasetSource.ofIntPairs(keys, values, 1).mapValues(double).values.sum
+    def summed = DatasetPlans.ofIntPairs(keys, values, 1).mapValues(double).values.sum
 
     val expected = row(summed)
     armColumnar()
     summed shouldBe expected
     assertColumnar(
-      DatasetSource.ofIntPairs(keys, values, 1).mapValues(double),
+      DatasetPlans.ofIntPairs(keys, values, 1).mapValues(double),
       width = 1,
     )
   }
@@ -845,7 +846,7 @@ class TestColumnarActions
         @scala.annotation.unused
         def apply(value: Int): Int = value * 2
       val mapped =
-        DatasetSource.ofIntPairs(Array(1), Array(10), 1).mapValues[Int, Int, Any](overloaded)
+        DatasetPlans.ofIntPairs(Array(1), Array(10), 1).mapValues[Int, Int, Any](overloaded)
 
       armColumnar()
       PhysicalPlanner.partitioning(mapped.plan).shouldBeEmpty
@@ -860,8 +861,8 @@ class TestColumnarActions
     val values = Array(4, 5, 6)
 
     def strings =
-      DatasetSource.ofIntPairs(keys, values, 2).mapValues[Int, Int, String](_.toString)
-    def widened = DatasetSource.ofIntPairs(keys, values, 2).mapValues[Int, Int, Long](_.toLong)
+      DatasetPlans.ofIntPairs(keys, values, 2).mapValues[Int, Int, String](_.toString)
+    def widened = DatasetPlans.ofIntPairs(keys, values, 2).mapValues[Int, Int, Long](_.toLong)
 
     armColumnar()
     PhysicalPlanner.partitioning(strings.plan).shouldBeEmpty
@@ -889,7 +890,7 @@ class TestColumnarActions
     val keys = Array(1, 2, 3)
     val values = Array(-1, 4, 5)
 
-    def filtered = DatasetSource.ofIntPairs(keys, values, 2).filterValues[Int, Int](_ > 0)
+    def filtered = DatasetPlans.ofIntPairs(keys, values, 2).filterValues[Int, Int](_ > 0)
 
     val expected = row(filtered.values.sum)
     armColumnar()
@@ -898,7 +899,7 @@ class TestColumnarActions
   }
 
   it should "return zero for an empty pair projection on the columnar path" in {
-    def empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    def empty = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
 
     columnar {
       empty.values.sum shouldBe 0L

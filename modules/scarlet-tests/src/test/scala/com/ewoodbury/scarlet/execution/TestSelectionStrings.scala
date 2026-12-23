@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, DictionaryStringPredicate}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans, DictionaryStringPredicate}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, published}
@@ -361,7 +362,7 @@ class TestSelectionStrings
     val composed = "é"
     val decomposed = "e\u0301"
     val rows =
-      DatasetSource.fromIterable(Seq(composed -> 1, decomposed -> 2, "" -> 3, nullKey(4)), 1)
+      DatasetPlans.fromIterable(Seq(composed -> 1, decomposed -> 2, "" -> 3, nullKey(4)), 1)
     val filtered = rows.filter((row: (String, Int)) => !Check.same(row._1, decomposed))
     val op = lowered(filtered.plan)
     val steps = PredicatePlan
@@ -385,7 +386,7 @@ class TestSelectionStrings
       boxedStringInt(null, java.lang.Integer.valueOf(2)),
       boxedStringInt("", java.lang.Integer.valueOf(0)),
     )
-    val input = DatasetSource.fromIterable(rows, 1)
+    val input = DatasetPlans.fromIterable(rows, 1)
     val filtered = input.filter { (row: (String, Int)) =>
       BatchCodec.isAbsent(row._1) || Check.same(row._1, "a") || Check.same(row._1, "")
     }
@@ -437,7 +438,7 @@ class TestSelectionStrings
   }
 
   private def source: Dataset[(String, Int)] =
-    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+    DatasetPlans(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] =
     Seq(nullKey(4), "" -> 1, "no" -> 3, "red" -> 0)

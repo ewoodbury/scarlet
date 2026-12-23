@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Source constructors for [[Dataset]]. Partition counts stay here, off the public companion.
  */
-private[scarlet] object DatasetSource:
+private[api] object DatasetSource:
 
   def fromIterable[A](data: Iterable[A], numPartitions: Int): Dataset[A] =
     require(numPartitions > 0, "Number of partitions must be positive.")
@@ -116,5 +116,5 @@ private[scarlet] object DatasetSource:
     val partitions = boundaries.zip(boundaries.drop(1)).map { case (start, end) =>
       Partition(slice(start, end))
     }
-    Dataset(Plan.Source(partitions, descriptor))
+    DatasetBridge.make(Plan.Source(partitions, descriptor))
 end DatasetSource

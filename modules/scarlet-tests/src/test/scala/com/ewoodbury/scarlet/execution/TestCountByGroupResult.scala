@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -33,7 +34,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
   private def ints: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, 4)
+    DatasetPlans.ofIntPairs(keys, values, 4)
 
   private def filtered: Dataset[(Int, Int)] =
     ints
@@ -76,7 +77,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
 
   "countByKey" should "count the value-countbykey shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      val source = DatasetSource.ofIntPairs(keys, values, parts)
+      val source = DatasetPlans.ofIntPairs(keys, values, parts)
       assertCounted(
         source.filterValues((value: Int) => value >= 0),
         reference(keepValue, identity),
@@ -86,7 +87,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
 
   it should "count the filter-countbykey shape in one and four partitions" in {
     List(1, 4).foreach { parts =>
-      val source = DatasetSource.ofIntPairs(keys, values, parts)
+      val source = DatasetPlans.ofIntPairs(keys, values, parts)
       assertCounted(
         source
           .filterKeys((key: Int) => key % 3 != 0)
@@ -134,15 +135,15 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
 
   it should "count an empty source in one and four partitions" in {
     assertCounted(
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1),
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1),
       Map.empty[Int, Int],
     )
     assertCounted(
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
       Map.empty[Int, Int],
     )
     assertLongCounted(
-      DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
+      DatasetPlans.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
       Map.empty[Long, Int],
     )
   }
@@ -151,14 +152,14 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
     val wide = 1L << 32
     List(1, 4).foreach { parts =>
       assertLongCounted(
-        DatasetSource.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), parts),
+        DatasetPlans.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), parts),
         Map(1L -> 2, 2L -> 1, wide -> 1),
       )
     }
   }
 
   it should "drop a null long key and count a null long value" in {
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         longPair(longRef(1L), longRef(2L)),
         longPair(longRef(1L), absent),
@@ -172,7 +173,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
 
   it should "lower a long-pair filter stack and match the row path" in {
     val source =
-      DatasetSource.ofLongPairs(Array(1L, -2L, 3L, 1L, 4L), Array(1L, 8L, -4L, 5L, 0L), 4)
+      DatasetPlans.ofLongPairs(Array(1L, -2L, 3L, 1L, 4L), Array(1L, 8L, -4L, 5L, 0L), 4)
     assertLongCounted(
       source
         .filterKeys((key: Long) => key > 0L)
@@ -186,7 +187,7 @@ class TestCountByGroupResult extends CountByKeySupport with BeforeAndAfterEach w
     val groups = 1024
     val bigKeys = Array.tabulate(count)(row => row % groups)
     val bigValues = Array.fill(count)(1)
-    val source = DatasetSource
+    val source = DatasetPlans
       .ofIntPairs(bigKeys, bigValues, 1)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

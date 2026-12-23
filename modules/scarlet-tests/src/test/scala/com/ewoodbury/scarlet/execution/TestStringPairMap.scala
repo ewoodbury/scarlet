@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -65,7 +66,7 @@ class TestStringPairMap
   it should "keep an empty key and the two accented forms distinct" in {
     val composed = "é"
     val decomposed = "e\u0301"
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq("" -> 1, "" -> 2, composed -> 3, decomposed -> 4, composed -> 5),
       1,
     )
@@ -94,7 +95,7 @@ class TestStringPairMap
   }
 
   it should "count a remapped string key without publishing the pair batch" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val counted = mapped.countByKey
     StringPairProject.resetPublishedForTest()
@@ -113,7 +114,7 @@ class TestStringPairMap
   }
 
   it should "count a value-dependent key and a shared projected key without publishing" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 1)
     val dependent =
       source.map((pair: (String, Int)) => (pair._1 + pair._2.toString, pair._2))
     val shared = source.map((pair: (String, Int)) => ("k", pair._2))
@@ -128,7 +129,7 @@ class TestStringPairMap
   }
 
   it should "lower one slot above the project, sort that project, and refuse a second slot and a second map" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     PhysicalPlanner
       .lower(
@@ -188,7 +189,7 @@ class TestStringPairMap
   }
 
   it should "sort a remapped string key through StringRankSplit" in {
-    val source = DatasetSource.fromIterable(Seq("b" -> 2, "a" -> 1, "" -> 3), 1)
+    val source = DatasetPlans.fromIterable(Seq("b" -> 2, "a" -> 1, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val sorted = mapped.sortByStringKey
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
@@ -205,7 +206,7 @@ class TestStringPairMap
 
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DatasetSource
+    val accents = DatasetPlans
       .fromIterable(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .sortByStringKey
@@ -259,7 +260,7 @@ class TestStringPairMap
     )
     shown(keptNull.collect()) shouldBe Seq("null:1", ":3", "null:4", "b:2")
     shown(keptNull.collect()) shouldBe shown(row(keptNull.collect()))
-    val filteredAccents = DatasetSource
+    val filteredAccents = DatasetPlans
       .fromIterable(Seq(composed -> 1, "a" -> 2, decomposed -> 3), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterValues((value: Int) => value > 0)
@@ -308,7 +309,7 @@ class TestStringPairMap
       .filterValues((value: Int) => value > 0)
       .sortByStringKey
     PhysicalPlanner.lower(secondSlot.plan).shouldBeEmpty
-    val byIntValue = DatasetSource
+    val byIntValue = DatasetPlans
       .fromIterable(Seq(1 -> 2, 3 -> 4), 1)
       .map((pair: (Int, Int)) => (pair._1, pair._2))
       .sortByIntValueDesc
@@ -337,7 +338,7 @@ class TestStringPairMap
   }
 
   it should "count a remapped key after one slot without publishing the pair batch" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val counted = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -382,7 +383,7 @@ class TestStringPairMap
     columnarCalls shouldBe rowCalls
     columnarCalls shouldBe 5
     StringPairProject.publishedForTest shouldBe 0
-    val keptEmpty = DatasetSource
+    val keptEmpty = DatasetPlans
       .fromIterable(Seq("" -> 1, "a" -> 2), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterKeys((key: String) => !Check.same(key, "a"))
@@ -393,7 +394,7 @@ class TestStringPairMap
     countsOf(row(keptEmpty.collect())) shouldBe Map("" -> 1)
     val calls = new AtomicInteger
     val keyPreds = new AtomicInteger
-    val dropped = DatasetSource
+    val dropped = DatasetPlans
       .fromIterable(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
       .map(projectNull(calls))
       .filterKeys { (key: String) =>
@@ -414,7 +415,7 @@ class TestStringPairMap
     calls.get() shouldBe 3
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DatasetSource
+    val accents = DatasetPlans
       .fromIterable(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -428,7 +429,7 @@ class TestStringPairMap
   }
 
   it should "lower filterValues above the project and match the row path" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
     val counted = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
@@ -444,7 +445,7 @@ class TestStringPairMap
   }
 
   it should "lower a filter under the map and match the row path" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
     val filtered = source
       .filter((pair: (String, Int)) => !Check.same(pair._1, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
@@ -463,7 +464,7 @@ class TestStringPairMap
   }
 
   it should "lower two tuple maps and refuse a non-tuple map" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 1)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2), 1)
     val twice = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .map((pair: (String, Int)) => (pair._1 + "?", pair._2 + 1))
@@ -478,7 +479,7 @@ class TestStringPairMap
   }
 
   it should "lower a type-changing pair map and decline it at runtime" in {
-    val source = DatasetSource.fromIterable(Seq("aa" -> 1, "b" -> 2), 1)
+    val source = DatasetPlans.fromIterable(Seq("aa" -> 1, "b" -> 2), 1)
     val widened = source.map((pair: (String, Int)) => (pair._1.length, pair._2))
     PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
@@ -551,7 +552,7 @@ class TestStringPairMap
   /** A present string key witnesses the scan. Later null keys stay in the batch. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullEmptySource(): Dataset[(String, Int)] =
-    DatasetSource.fromIterable(
+    DatasetPlans.fromIterable(
       Seq(
         stringPair("b", Integer.valueOf(2)),
         stringPair(null, Integer.valueOf(1)),
@@ -563,7 +564,7 @@ class TestStringPairMap
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKeySource(): Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(

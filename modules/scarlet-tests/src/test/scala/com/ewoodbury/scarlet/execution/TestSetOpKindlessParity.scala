@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -44,14 +45,14 @@ class TestSetOpKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: Dataset[Int] = DatasetSource.fromIterable(Seq(1, 2, 3, 2), 2)
-  private def subset: Dataset[Int] = DatasetSource.fromIterable(Seq(2, 3), 2)
+  private def ints: Dataset[Int] = DatasetPlans.fromIterable(Seq(1, 2, 3, 2), 2)
+  private def subset: Dataset[Int] = DatasetPlans.fromIterable(Seq(2, 3), 2)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
 
   private def narrowTable: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("v", Array(2, 3))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("v", Array(2, 3))), 2)
 
   "the typed intersect and except" should "reach Optimize unchanged" in {
     // The rules run over the typed plan and it comes out unchanged: a plain set op carries no
@@ -90,7 +91,7 @@ class TestSetOpKindlessParity
   }
 
   it should "stay empty on both routes when a side is empty" in {
-    val empty = DatasetSource.fromIterable(Seq.empty[Int], 2)
+    val empty = DatasetPlans.fromIterable(Seq.empty[Int], 2)
     ints.intersect(empty).collect() shouldBe Seq.empty[Int]
     ints.intersect(empty).collect() shouldBe onRows(ints.intersect(empty).collect())
     empty.except(subset).collect() shouldBe Seq.empty[Int]
@@ -112,8 +113,8 @@ class TestSetOpKindlessParity
 
   /** A wide-row source wrapped as a typed distinct, the shape 69's pins use. */
   private def typedDistinct: Dataset[Row] =
-    val source = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
-    Dataset(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
+    val source = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
+    DatasetPlans(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
 
   private def relOf(collection: Dataset[?]): Rel =
     collection.plan match

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -21,21 +21,21 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 9 with decimals" should "subtract the supply cost from the discounted price" in {
     val tables = Map(
-      "part" -> Dataset.ofColumns(
+      "part" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("p_partkey", Array(1, 2)),
           WideInput.strings("p_name", Array("green widget", "red box")),
         ),
         1,
       ),
-      "supplier" -> Dataset.ofColumns(
+      "supplier" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("s_suppkey", Array(10)),
           WideInput.ints("s_nationkey", Array(1)),
         ),
         1,
       ),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("l_orderkey", Array(1, 2)),
           WideInput.ints("l_partkey", Array(1, 1)),
@@ -46,7 +46,7 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "partsupp" -> Dataset.ofColumns(
+      "partsupp" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("ps_partkey", Array(1, 2)),
           WideInput.ints("ps_suppkey", Array(10, 10)),
@@ -54,14 +54,14 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "orders" -> Dataset.ofColumns(
+      "orders" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("o_orderkey", Array(1, 2)),
           WideInput.ints("o_orderdate", Array(dayOf("1995-06-01"), dayOf("1995-07-01"))),
         ),
         1,
       ),
-      "nation" -> Dataset.ofColumns(
+      "nation" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("n_nationkey", Array(1)),
           WideInput.strings("n_name", Array("BRAZIL")),
@@ -84,7 +84,7 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 11 with decimals" should "keep parts above a fraction of the German total" in {
     val tables = Map(
-      "partsupp" -> Dataset.ofColumns(
+      "partsupp" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("ps_partkey", Array(1, 2, 1)),
           WideInput.ints("ps_suppkey", Array(1, 1, 2)),
@@ -93,14 +93,14 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "supplier" -> Dataset.ofColumns(
+      "supplier" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("s_suppkey", Array(1, 2)),
           WideInput.ints("s_nationkey", Array(1, 2)),
         ),
         1,
       ),
-      "nation" -> Dataset.ofColumns(
+      "nation" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("n_nationkey", Array(1, 2)),
           WideInput.strings("n_name", Array("GERMANY", "FRANCE")),

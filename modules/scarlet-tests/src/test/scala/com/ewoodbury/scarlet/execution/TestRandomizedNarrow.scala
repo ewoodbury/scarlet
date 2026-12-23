@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -45,12 +46,12 @@ class TestRandomizedNarrow
       val texts = Array.fill(rows)(stringPool(random.nextInt(stringPool.length)))
 
       withClue(s"seed $seed rows $rows partitions $partitions ints: ") {
-        val ints = DatasetSource.ofInts(values, partitions).filter(_ % 3 != 0).map(_ * 2)
+        val ints = DatasetPlans.ofInts(values, partitions).filter(_ % 3 != 0).map(_ * 2)
         columnar(ints) shouldBe row(ints.collect())
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions int pairs: ") {
-        val pairs = DatasetSource
+        val pairs = DatasetPlans
           .ofIntPairs(keys, values, partitions)
           .filterKeys((key: Int) => key % 3 != 0)
           .filterValues((value: Int) => value >= 0)
@@ -66,7 +67,7 @@ class TestRandomizedNarrow
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions long pairs: ") {
-        val longs = DatasetSource
+        val longs = DatasetPlans
           .ofLongPairs(keys.map(_.toLong), values.map(_.toLong), partitions)
           .filterKeys((key: Long) => key % 3 != 0)
           .filterValues((value: Long) => value >= 0)
@@ -76,12 +77,12 @@ class TestRandomizedNarrow
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions strings: ") {
-        val strings = DatasetSource.ofStrings(texts, partitions).filter(_.length > 2)
+        val strings = DatasetPlans.ofStrings(texts, partitions).filter(_.length > 2)
         columnar(strings) shouldBe row(strings.collect())
       }
 
       withClue(s"seed $seed rows $rows partitions $partitions sort: ") {
-        val sortable = DatasetSource.ofIntPairs(keys, values, partitions).sortByIntKey
+        val sortable = DatasetPlans.ofIntPairs(keys, values, partitions).sortByIntKey
         columnar(sortable) shouldBe row(sortable.collect())
       }
     }

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -153,7 +153,7 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def calendar: Map[String, Dataset[Row]] =
     Map(
-      "calendar" -> Dataset.ofColumns(
+      "calendar" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.nullableInts(
@@ -168,7 +168,7 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def stamps: Map[String, Dataset[Row]] =
     Map(
-      "stamps" -> Dataset.ofColumns(
+      "stamps" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.nullableLongs(

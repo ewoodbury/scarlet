@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -205,7 +206,7 @@ object ClickBenchSlice:
     finally EngineConfig.set(saved)
 
   def scan(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs(), partitions)
+    DatasetPlans.ofColumns(scanInputs(), partitions)
 
   private[execution] def scanInputs(): Vector[WideInput] =
     Vector(
@@ -231,7 +232,7 @@ object ClickBenchSlice:
       Array.tabulate(rowCount)(index => index % 5 != 1),
     )
     val columns = scanInputs() :+ phrase
-    Dataset
+    DatasetPlans
       .ofColumns(columns, partitions)
       .filterColumn(3, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
 
@@ -289,7 +290,7 @@ object ClickBenchSlice:
    * statement also limits.
    */
   def timedPhrases(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.longs(
@@ -308,7 +309,7 @@ object ClickBenchSlice:
    * averages, filters by count, orders, and limits.
    */
   def hostReferers(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(Vector(refererColumn()), partitions)
       .filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
       .compute(ColumnExpr.Host(0), "k")
@@ -320,21 +321,21 @@ object ClickBenchSlice:
       .compute(ColumnExpr.Cast(4, ColumnKind.Int64), "n64")
 
   def urls(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs() :+ urlColumn(), partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ urlColumn(), partitions)
 
   /**
    * Query 27 pin. CounterID is 62 when `index % 8` is 1, which is 512 rows, and `index % 8`
    * otherwise. 482 of those 62s have a non-empty URL.
    */
   def countedUrls(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs() :+ urlColumn() :+ counterColumn(), partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ urlColumn() :+ counterColumn(), partitions)
 
   def phrasesAndUrls(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs() :+ phraseColumn("p", 4) :+ urlColumn(), partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ phraseColumn("p", 4) :+ urlColumn(), partitions)
 
   /** Query 22 columns. UserID repeats. Phrase, URL, and title each carry their own nulls. */
   def searchHits(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -348,7 +349,7 @@ object ClickBenchSlice:
 
   /** Query 9 columns. RegionID is `index % 5`. UserID repeats inside a region. */
   def regionHits(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -400,7 +401,7 @@ object ClickBenchSlice:
     events().compute(ColumnExpr.TruncMinute(3), "minuteStart").groupColumns(4, 4)
 
   def events(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       scanInputs() :+ WideInput.longs(
         "EventTime",
         Array.tabulate(rowCount)(index => index.toLong),
@@ -422,7 +423,7 @@ object ClickBenchSlice:
     val times = Array.tabulate(rowCount) { index =>
       days(index).toLong * 86400L + (index % 64).toLong * 60L
     }
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
         WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
@@ -512,7 +513,7 @@ object ClickBenchSlice:
     rows.toVector.sortWith(distinctBefore).foldLeft(0L)(mixDistinct)
 
   def phrases(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs() :+ phraseColumn("p", 4), partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ phraseColumn("p", 4), partitions)
 
   def phraseChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortBy(row => textAt(row, 0)).foldLeft(0L)(mixPhrase)
@@ -535,10 +536,10 @@ object ClickBenchSlice:
       "MobilePhoneModel",
       Array.tabulate(rowCount)(index => "cde".charAt(index % 3).toString),
     )
-    Dataset.ofColumns(scanInputs() :+ phone :+ model, partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ phone :+ model, partitions)
 
   private def tagged(): Dataset[Row] =
-    Dataset.ofColumns(scanInputs() :+ phraseColumn("s", 3), partitions)
+    DatasetPlans.ofColumns(scanInputs() :+ phraseColumn("s", 3), partitions)
 
   private def urlColumn(): WideInput =
     WideInput.nullableStrings(

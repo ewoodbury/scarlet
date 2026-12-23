@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -128,7 +128,7 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   }
 
   it should "write DATE and TIMESTAMP columns DuckDB reads back" in {
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("day", Array(19789, 0, 0), Array(true, false, true)),
         WideInput.nullableTimestamps(
@@ -189,7 +189,7 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   }
 
   "a Scarlet-written file" should "read through DuckDB with nulls intact" in {
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3, 4), Array(true, false, true, true)),
         WideInput.nullableStrings(
@@ -244,7 +244,7 @@ class TestParquetInterop extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   it should "write files DuckDB counts and aggregates correctly across row groups" in {
     val ids = (1 to 250).toArray
-    val data = Dataset.ofColumns(Vector(WideInput.ints("id", ids)), 1)
+    val data = DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1)
     withDuckDb { path =>
       ParquetWriter.write(data, path, rowGroupRows = 100)
       withQuery(

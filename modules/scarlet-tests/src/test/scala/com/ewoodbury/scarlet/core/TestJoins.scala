@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans, TestDatasetSupport}
 import com.ewoodbury.scarlet.execution.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -10,7 +11,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestJoins extends AnyFlatSpec with Matchers {
 
   private val toDataset: [T] => (seq: Seq[T]) => Dataset[T] =
-    [T] => (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    [T] => (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   it should "read the explicit left/right join inputs, not unrelated prior shuffles" in {
     // This test is for a specific bug where joins were using recent shuffles as inputs,
@@ -289,7 +290,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "left",
         Seq("a" -> 1),
         Seq("a" -> 2, "b" -> 3),
-        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.leftOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) =>
+          (l.leftOuterJoin(r).plan: Plan[?]),
         "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.LeftOuterJoin,
       ),
@@ -297,7 +299,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "right",
         Seq("a" -> 1, "b" -> 4),
         Seq("a" -> 2),
-        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.rightOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) =>
+          (l.rightOuterJoin(r).plan: Plan[?]),
         "StringHashRightOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.RightOuterJoin,
       ),
@@ -305,7 +308,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
         "full",
         Seq("a" -> 1, "c" -> 4),
         Seq("a" -> 2, "b" -> 3),
-        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) => l.fullOuterJoin(r),
+        (l: Dataset[(String, Int)], r: Dataset[(String, Int)]) =>
+          (l.fullOuterJoin(r).plan: Plan[?]),
         "StringHashFullOuter(Exchange(Scan), Exchange(Scan))",
         WideOpKind.FullOuterJoin,
       ),
@@ -313,7 +317,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
 
     cases.foreach { case (name, leftRows, rightRows, join, shape, kind) =>
       ScarletRuntime.get.shuffle.clear()
-      val plan = join(toDataset(leftRows), toDataset(rightRows)).plan
+      val plan = join(toDataset(leftRows), toDataset(rightRows))
       withClue(name) {
         strategyHint(plan).shouldBeEmpty
         outerKinds(plan) shouldBe Set(kind)
@@ -376,7 +380,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         )
         withClue(s"$name / $hint") {
           outerKinds(plan) shouldBe Set(kind)
-          Dataset(plan).collect().toSeq should contain theSameElementsAs expected
+          DatasetPlans(plan).collect().toSeq should contain theSameElementsAs expected
         }
       }
     }
@@ -403,8 +407,8 @@ class TestJoins extends AnyFlatSpec with Matchers {
       .toSet
 
   it should "join two typed int sorts" in {
-    val left = DatasetSource.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
-    val right = DatasetSource.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
+    val left = DatasetPlans.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
+    val right = DatasetPlans.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
     val joined = left.join(right)
     joined.plan match
       case Plan.RelOp(

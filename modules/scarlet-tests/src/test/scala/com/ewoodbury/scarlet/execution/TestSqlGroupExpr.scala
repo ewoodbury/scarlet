@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -133,7 +134,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
 
   /** Flag 1 twice at 5, flag 0 once at 9, and a null flag that the case drops. */
   private def flags(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("flag", Array(1, 1, 0, 0), Array(true, true, true, false)),
         WideInput.ints("n", Array(5, 5, 9, 4)),
@@ -146,7 +147,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
    * makes the case null, and that key is dropped.
    */
   private def sources(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("TraficSourceID", Array(1, 1, 1, 1)),
         WideInput
@@ -163,7 +164,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
    * the having.
    */
   private def referers(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "Referer",
@@ -188,7 +189,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
   private def lengths(): Dataset[Row] =
     val acute = "\u00e9"
     val composed = "e\u0301"
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 1, 2, 2, 3)),
         WideInput.strings("s", Array(acute, acute, acute, acute, composed, composed, acute)),
@@ -198,7 +199,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
 
   /** A bare string, a host with no slash, and a line break after the slash stay unchanged. */
   private def unmatched(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "Referer",
@@ -219,7 +220,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
     )
 
   private def phrases(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.strings("SearchPhrase", Array("a", "b", "cat"))),
       1,
     )

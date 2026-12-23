@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.core.Plan
 
 /**
@@ -42,15 +42,15 @@ class TestColumnarElementMaps
     assertRowPath(doubleToInt)
     assertRowPath(stringLength)
     assertRowPath(insidePipeline)
-    Dataset(intToLong).collect() shouldBe Seq(1L, 2L, 3L, 4L)
-    Dataset(intToPair).collect() shouldBe Seq((1, 1), (2, 2), (3, 3), (4, 4))
-    Dataset(filteredToString).collect() shouldBe Seq("1", "2", "3", "4")
-    Dataset(doubleToInt).collect() shouldBe Seq(1, 2, 3)
-    Dataset(stringLength).collect() shouldBe Seq(3, 4, 5)
-    Dataset(insidePipeline).collect() shouldBe Seq("2", "3", "4", "5")
+    DatasetPlans(intToLong).collect() shouldBe Seq(1L, 2L, 3L, 4L)
+    DatasetPlans(intToPair).collect() shouldBe Seq((1, 1), (2, 2), (3, 3), (4, 4))
+    DatasetPlans(filteredToString).collect() shouldBe Seq("1", "2", "3", "4")
+    DatasetPlans(doubleToInt).collect() shouldBe Seq(1, 2, 3)
+    DatasetPlans(stringLength).collect() shouldBe Seq(3, 4, 5)
+    DatasetPlans(insidePipeline).collect() shouldBe Seq("2", "3", "4", "5")
 
     PhysicalPlanner.partitioning(preserved) shouldBe Some(narrowInfo(2, columnarLayout))
-    Dataset(preserved).collect() shouldBe Seq(2, 3, 4, 5)
+    DatasetPlans(preserved).collect() shouldBe Seq(2, 3, 4, 5)
     PhysicalPlanner.partitioning(preservedDouble) shouldBe Some(narrowInfo(2, columnarLayout))
-    Dataset(preservedDouble).collect() shouldBe Seq(2.5, 3.5, 4.5)
+    DatasetPlans(preservedDouble).collect() shouldBe Seq(2.5, 3.5, 4.5)
   }

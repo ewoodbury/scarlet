@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -35,7 +36,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a null order key" should "follow the present values" in {
     val source = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3)),
           WideInput.nullableInts("n", Array(1, 1, 1, 0), Array(true, true, true, true)),
@@ -151,7 +152,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(10, 11, 12, 13, 14)),
           WideInput.strings("k", Array("a", "a", "a", "b", "b")),
@@ -163,7 +164,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def parts: Map[String, Dataset[Row]] =
     Map(
-      "part" -> Dataset.ofColumns(
+      "part" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 2, 3, 4, 5, 6)),
           WideInput.strings(
@@ -178,14 +179,14 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "partsupp" -> Dataset.ofColumns(
+      "partsupp" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 2, 5, 5, 3, 4, 6, 6)),
           WideInput.ints("suppkey", Array(10, 11, 10, 12, 13, 10, 14, 20, 21)),
         ),
         1,
       ),
-      "supplier" -> Dataset.ofColumns(
+      "supplier" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(11)),
           WideInput.strings("comment", Array("Customer Complaints")),

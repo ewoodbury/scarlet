@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -1116,7 +1116,7 @@ object PublishedWalk:
     Map(name -> scan(columns*))
 
   private def scan(columns: WideInput*): Dataset[Row] =
-    Dataset.ofColumns(columns.toVector, parts)
+    DatasetPlans.ofColumns(columns.toVector, parts)
 
   private[execution] def ints(name: String, values: Int*): WideInput =
     WideInput.ints(name, values.toArray)

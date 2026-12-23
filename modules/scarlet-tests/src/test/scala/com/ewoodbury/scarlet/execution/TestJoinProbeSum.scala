@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -411,7 +412,7 @@ class TestJoinProbeSum
   private def cell(key: Any, value: Any): (Any, Any) = (key, value)
 
   private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, partitions)
+    DatasetPlans.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(
@@ -421,7 +422,7 @@ class TestJoinProbeSum
     ),
   )
   private def boxedPairs(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
-    Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+    DatasetPlans(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
 
   private def rowMap(data: Dataset[(Int, Long)]): Map[Int, Long] =
     row(data.collect().toMap)
@@ -439,7 +440,7 @@ class TestJoinProbeSum
       strategy: Option[Plan.JoinStrategy] = None,
   ): Dataset[(Int, (Int, Int))] =
     def source(rows: Seq[(Any, Any)]): Dataset[(Int, Int)] =
-      Dataset(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
-    Dataset(
+      DatasetPlans(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
+    DatasetPlans(
       TypedJoin.inner(source(left).plan, source(right).plan, TypedJoin.hint(strategy)),
     )

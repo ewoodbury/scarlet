@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -117,7 +118,7 @@ object PlanParityScale:
     path ++ parts ++ sums ++ shapes
 
   private def table(rows: Int, payload: Int => Int): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array.tabulate(rows)(identity)),
         WideInput.ints("q", Array.tabulate(rows)(payload)),

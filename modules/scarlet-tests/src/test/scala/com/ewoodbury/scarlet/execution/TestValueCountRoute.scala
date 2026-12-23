@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.NarrowPipeline
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -46,10 +47,10 @@ class TestValueCountRoute
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
   private def ints: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, 4)
+    DatasetPlans.ofIntPairs(keys, values, 4)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       4,
     )

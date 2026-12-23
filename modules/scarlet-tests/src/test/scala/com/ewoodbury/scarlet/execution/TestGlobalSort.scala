@@ -3,13 +3,14 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestGlobalSort extends AnyFlatSpec with Matchers {
   private val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
-    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   "Global sort planning" should "allocate a range-partitioned shuffle using default partitions" in {
     ScarletRuntime.get.shuffle.clear()

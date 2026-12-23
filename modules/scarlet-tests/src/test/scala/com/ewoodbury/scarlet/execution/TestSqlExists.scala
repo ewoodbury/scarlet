@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /** One exists inequality keeps each matching outer row, including a repeated copy. */
@@ -96,7 +96,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
   }
 
   "empty sides" should "keep exists false and not exists true" in {
-    val outer = Dataset.ofColumns(
+    val outer = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2)),
         WideInput.ints("orderkey", Array(1, 2)),
@@ -104,14 +104,14 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
       ),
       1,
     )
-    val emptyInner = Dataset.ofColumns(
+    val emptyInner = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array.emptyIntArray),
         WideInput.ints("suppkey", Array.emptyIntArray),
       ),
       1,
     )
-    val emptyOuter = Dataset.ofColumns(
+    val emptyOuter = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array.emptyIntArray),
         WideInput.ints("orderkey", Array.emptyIntArray),
@@ -131,14 +131,14 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
   }
 
   "grouped distinct over join output" should "count per key with nulls and duplicates" in {
-    val orders = Dataset.ofColumns(
+    val orders = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 3, 4)),
         WideInput.ints("id", Array(10, 11, 12, 13, 14)),
       ),
       1,
     )
-    val lines = Dataset.ofColumns(
+    val lines = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2, 3)),
         WideInput.nullableInts(
@@ -192,7 +192,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
 
   protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "outerline" -> Dataset.ofColumns(
+      "outerline" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 2, 3, 4, 5, 6, 9, 10)),
           WideInput.ints("orderkey", Array(1, 1, 1, 2, 3, 4, 5, 1, 7)),
@@ -204,7 +204,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
         ),
         1,
       ),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(1, 1, 1, 2, 3, 7)),
           WideInput.nullableInts(
@@ -221,7 +221,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
 
   private def brands: Map[String, Dataset[Row]] =
     Map(
-      "item" -> Dataset.ofColumns(
+      "item" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("partkey", Array(1, 1, 2)),
@@ -229,7 +229,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
         ),
         1,
       ),
-      "part" -> Dataset.ofColumns(
+      "part" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 2)),
           WideInput.strings("brand", Array("A", "B", "A")),
@@ -240,7 +240,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
 
   private def longs: Map[String, Dataset[Row]] =
     Map(
-      "outerline" -> Dataset.ofColumns(
+      "outerline" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.longs("id", Array(1L, 2L)),
           WideInput.longs("orderkey", Array(1L, 1L)),
@@ -248,7 +248,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
         ),
         1,
       ),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.longs("orderkey", Array(1L, 1L)),
           WideInput.longs("suppkey", Array(10L, 20L)),
@@ -259,11 +259,11 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
 
   private def plain: Map[String, Dataset[Row]] =
     Map(
-      "supplier" -> Dataset.ofColumns(
+      "supplier" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("suppkey", Array(1, 2, 3))),
         1,
       ),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("suppkey", Array(1, 2)),
           WideInput.ints("commit", Array(1, 3)),
@@ -275,7 +275,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
 
   private def floats: Map[String, Dataset[Row]] =
     Map(
-      "item" -> Dataset.ofColumns(
+      "item" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1)),
           WideInput.ints("partkey", Array(1)),
@@ -283,7 +283,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixt
         ),
         1,
       ),
-      "part" -> Dataset.ofColumns(
+      "part" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1)),
           WideInput.doubles("qty", Array(2.5)),

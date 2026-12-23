@@ -656,7 +656,7 @@ private[parquet] final class ParquetFileReader(
       var slot = 0
       while slot < nonNull do
         val index = indices(slot)
-        if index < 0 || index >= size then
+        if java.lang.Integer.compareUnsigned(index, size) >= 0 then
           throw new IllegalArgumentException(
             s"$where: dictionary index $index is outside the $size-entry dictionary",
           )
@@ -669,7 +669,7 @@ private[parquet] final class ParquetFileReader(
         if levels(row) == 0 then buffer.addAbsent()
         else
           val index = indices(slot)
-          if index < 0 || index >= size then
+          if java.lang.Integer.compareUnsigned(index, size) >= 0 then
             throw new IllegalArgumentException(
               s"$where: dictionary index $index is outside the $size-entry dictionary",
             )
@@ -756,7 +756,7 @@ private[parquet] final class ParquetFileReader(
         var check = 0
         while check < nonNull do
           val index = indices(check)
-          if index < 0 || index >= dict.size then
+          if java.lang.Integer.compareUnsigned(index, dict.size) >= 0 then
             throw new IllegalArgumentException(
               s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
             )

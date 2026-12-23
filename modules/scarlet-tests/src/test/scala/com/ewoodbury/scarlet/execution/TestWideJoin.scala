@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.HashJoin
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -21,7 +22,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.nullableInts("k", Array(1, 1, 0, 2, 2), Array(true, true, false, true, true)),
       WideInput.nullableInts("q", Array(10, 0, 7, 4, 8), Array(true, false, true, true, true)),
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),
@@ -61,7 +62,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "count a left divide that is zero only on an unmatched row" in {
     val left = side(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(5, 0)))
-    val right = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 1))), 2)
+    val right = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1, 1))), 2)
     val divided = left.hashJoinColumns(right, 0, 0).compute(ColumnExpr.Div(0, 1), "q")
     val rows = divided.collect()
     divided.count() shouldBe rows.size.toLong
@@ -70,7 +71,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "count a left divide by a non-zero literal" in {
     val left = side(WideInput.ints("k", Array(1, 2, 4)), WideInput.ints("d", Array(3, 0, 6)))
-    val right = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 4))), 2)
+    val right = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1, 4))), 2)
     val divided = left
       .hashJoinColumns(right, 0, 0)
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(3)), "three")
@@ -83,7 +84,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.ints("k", Array(1, 2)),
       WideInput.ints("d", Array(4, Int.MinValue)),
     )
-    val right = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
+    val right = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
     val divided = left
       .hashJoinColumns(right, 0, 0)
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(-1)), "neg")
@@ -93,7 +94,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "refuse a divide by zero on a matched left row" in {
     val left = side(WideInput.ints("k", Array(1)), WideInput.ints("d", Array(0)))
-    val right = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
+    val right = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
     val divided = left.hashJoinColumns(right, 0, 0).compute(ColumnExpr.Div(0, 1), "q")
     an[IllegalArgumentException] should be thrownBy divided.collect()
     an[IllegalArgumentException] should be thrownBy divided.count()
@@ -105,7 +106,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
         .nullableLongs("k", Array(1L, 1L, 0L, 2L, 2L), Array(true, true, false, true, true)),
       WideInput.nullableInts("q", Array(10, 0, 7, 4, 8), Array(true, false, true, true, true)),
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("k", Array(2L, 2L, 1L, 1L)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),
@@ -131,7 +132,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.nullableInts("k", Array(1, 0, 2, 3), Array(true, false, true, true)),
       WideInput.nullableLongs("q", Array(0L, 9L, 4L, 8L), Array(true, true, true, true)),
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 1, 0), Array(true, true, false)),
         WideInput.nullableLongs("p", Array(5L, 0L, 7L), Array(true, false, true)),
@@ -169,7 +170,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
         Array(true, false, true, true, false, true),
       ),
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("k", Array(2L, 2L, 1L, 1L)),
         WideInput.nullableDecimals(
@@ -211,7 +212,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "gather nullable payload columns of every kind across duplicate and null keys" in {
     val p = Array(true, false, true, true)
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableLongs("k", Array(1L, 1L, 2L, 3L), Array(true, true, true, false)),
         WideInput.nullableInts("i32", Array(10, 0, 20, 30), p),
@@ -238,7 +239,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       ),
       4,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("k", Array(2L, 1L, 1L)),
         WideInput.nullableDecimals("rd", 10, 2, Array(900L, 800L, 0L), Array(true, true, false)),
@@ -328,14 +329,14 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "keep a string partner invalid when the key misses" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 3), Array(true, true)),
         WideInput.strings("name", Array("ann", "bob")),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1)),
         WideInput.strings("note", Array("aa", "bb")),
@@ -353,7 +354,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "keep duplicate payload names under a closed-set miss filter" in {
     val left = side(WideInput.ints("k", Array(1, 2)), WideInput.doubles("x", Array(1.5, 3.5)))
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 1)), WideInput.doubles("x", Array(2.5, 4.5))),
       2,
     )
@@ -386,7 +387,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "lower a three-key sort of a duplicate-name join under a parent filter" in {
     val joined = overlapping.hashJoinColumns(overlapRight, 0, 0)
-    val sorted = Dataset(
+    val sorted = DatasetPlans(
       WideRel.map(joined.plan)(rel =>
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, false), (2, false)))),
       ),
@@ -427,7 +428,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "scatter duplicate dense keys and distinct string dictionaries across batches" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 1, 2, 1)),
         WideInput.nullableStrings(
@@ -438,7 +439,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       ),
       2,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 2, 1)),
         WideInput.strings("t", Array("p", "q", "r", "s")),
@@ -470,10 +471,10 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     side(WideInput.ints("k", Array(1, 2)), WideInput.ints("v", Array(10, 20)))
 
   private def overlapRight: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 1)), WideInput.ints("v", Array(7, 8))),
       2,
     )
 
   private def side(key: WideInput, payload: WideInput): Dataset[Row] =
-    Dataset.ofColumns(Vector(key, payload), 2)
+    DatasetPlans.ofColumns(Vector(key, payload), 2)

@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -36,7 +37,7 @@ class TestLongColumnar
 
   it should "match the row path for chain lengths 1 to 5" in {
     val values = Array(1L, -4L, 8L, 0L, 3L, 11L)
-    val source = DatasetSource.ofLongs(values, 3)
+    val source = DatasetPlans.ofLongs(values, 3)
 
     val filter = source.filter(_ > 0L)
     val mapped = source.map(_ + 2L)
@@ -78,14 +79,14 @@ class TestLongColumnar
   }
 
   it should "keep a single element and an empty partition" in {
-    val single = DatasetSource.ofLongs(Array(Long.MinValue), 1)
+    val single = DatasetPlans.ofLongs(Array(Long.MinValue), 1)
     shape(single) shouldBe "Scan"
     agree(single.collect().toVector) shouldBe Vector(Long.MinValue)
     agree(single.sum) shouldBe Long.MinValue
     agree(single.count()) shouldBe 1L
     agree(single.take(1)) shouldBe List(Long.MinValue)
 
-    val sparse = DatasetSource.ofLongs(Array(4L), 3).map(_ + 1L)
+    val sparse = DatasetPlans.ofLongs(Array(4L), 3).map(_ + 1L)
     agree(sparse.collect().toVector) shouldBe Vector(5L)
     agree(sparse.sum) shouldBe 5L
     agree(sparse.count()) shouldBe 1L
@@ -93,7 +94,7 @@ class TestLongColumnar
   }
 
   it should "classify an empty source from its descriptor" in {
-    val empty = DatasetSource.ofLongs(Array.empty[Long], 2)
+    val empty = DatasetPlans.ofLongs(Array.empty[Long], 2)
     PhysicalPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(empty.sum) shouldBe 0L
     agree(empty.count()) shouldBe 0L
@@ -102,17 +103,17 @@ class TestLongColumnar
   }
 
   it should "wrap Long.MaxValue + 1 and sum an empty collection to 0" in {
-    val wrapped = DatasetSource.ofLongs(Array(Long.MaxValue, 1L), 2)
+    val wrapped = DatasetPlans.ofLongs(Array(Long.MaxValue, 1L), 2)
     agree(wrapped.sum) shouldBe Long.MinValue
-    val bothEnds = DatasetSource.ofLongs(Array(Long.MaxValue, Long.MaxValue), 1)
+    val bothEnds = DatasetPlans.ofLongs(Array(Long.MaxValue, Long.MaxValue), 1)
     agree(bothEnds.sum) shouldBe -2L
-    val empty = DatasetSource.ofLongs(Array.empty[Long], 1)
+    val empty = DatasetPlans.ofLongs(Array.empty[Long], 1)
     agree(empty.sum) shouldBe 0L
   }
 
   it should "ignore later writes to the caller's array" in {
     val raw = Array(1L, 2L, 3L, 4L)
-    val collection = DatasetSource.ofLongs(raw, 2)
+    val collection = DatasetPlans.ofLongs(raw, 2)
     raw(0) = 99L
     raw(3) = -5L
     collection.collect() shouldBe Seq(1L, 2L, 3L, 4L)
@@ -123,19 +124,19 @@ class TestLongColumnar
     val first = java.lang.Long.valueOf(8L)
     val second = java.lang.Long.valueOf(-1L)
     first.getClass shouldBe classOf[java.lang.Long]
-    val boxed = DatasetSource.fromIterable(Seq(first, second), 1)
+    val boxed = DatasetPlans.fromIterable(Seq(first, second), 1)
     PhysicalPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(boxed.collect().toVector) shouldBe Vector(first, second)
     agree(boxed.count()) shouldBe 2L
 
-    val longs = DatasetSource.fromIterable(Seq(8L, -1L), 1)
+    val longs = DatasetPlans.fromIterable(Seq(8L, -1L), 1)
     PhysicalPlanner.lower(longs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(longs.filter(_ > 0L).map(_ + 1L).sum) shouldBe 9L
   }
 
   it should "refuse a Long to Int map and run it once per element" in {
     val hits = new AtomicInteger
-    val mapped = DatasetSource.ofLongs(Array(1L, 2L, 4L), 2).map { value =>
+    val mapped = DatasetPlans.ofLongs(Array(1L, 2L, 4L), 2).map { value =>
       hits.incrementAndGet()
       value.toInt
     }
@@ -157,7 +158,7 @@ class TestLongColumnar
   "long sum and count" should "fold four and five maps without an output column" in {
     val generated = ColumnFixture.generate(elementRows)
     val values = generated.map(value => value.toLong)
-    val source = DatasetSource.ofLongs(values, sourcePartitions)
+    val source = DatasetPlans.ofLongs(values, sourcePartitions)
     val four = plus(source, 4)
     val five = plus(source, 5)
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
@@ -192,7 +193,7 @@ class TestLongColumnar
   }
 
   private def check(values: Array[Long], parts: Int): Unit =
-    val source = DatasetSource.ofLongs(values, parts)
+    val source = DatasetPlans.ofLongs(values, parts)
     val filtered = source.filter(value => value > 0L)
     val mapped = source.map(value => value + 1L)
     val both = source.filter(value => value % 2L == 0L).map(value => value * 3L)

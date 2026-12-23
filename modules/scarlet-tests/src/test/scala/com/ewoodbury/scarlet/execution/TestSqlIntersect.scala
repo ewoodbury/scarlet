@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -110,16 +110,16 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private def tables: Map[String, Dataset[Row]] =
     Map(
       "left_ids" -> SqlTables.ints("id", Array(1, 2, 3)),
-      "right_ids" -> Dataset.ofColumns(
+      "right_ids" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(4, 5))),
         1,
       ),
       "both_ids" -> SqlTables.ints("id", Array(1, 2)),
-      "dups" -> Dataset.ofColumns(
+      "dups" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2, 3, 2))),
         1,
       ),
-      "both_dups" -> Dataset.ofColumns(
+      "both_dups" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2))),
         1,
       ),
@@ -128,7 +128,7 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def nullable: Map[String, Dataset[Row]] =
     Map(
-      "nullable_left" -> Dataset.ofColumns(
+      "nullable_left" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("id", Array(1, 0, 3, 0), Array(true, false, true, false))),
         1,
       ),
@@ -137,11 +137,11 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def split: Map[String, Dataset[Row]] =
     Map(
-      "split_left" -> Dataset.ofColumns(
+      "split_left" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3, 2))),
         2,
       ),
-      "split_right" -> Dataset.ofColumns(
+      "split_right" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(2, 3, 4, 3))),
         2,
       ),

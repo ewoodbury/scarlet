@@ -1,7 +1,9 @@
 package com.ewoodbury.scarlet.api
 
 import java.lang.reflect.InvocationTargetException
+import java.util.ServiceLoader
 
+import com.ewoodbury.scarlet.api.internal.ExecutionModuleSpi
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -16,9 +18,15 @@ private[api] object DatasetService:
    * The module's `initialize` is idempotent. The cause of an [[InvocationTargetException]] from
    * that call is rethrown.
    */
+  private lazy val serviceLoaded: Unit = {
+    val providers = ServiceLoader.load(classOf[ExecutionModuleSpi]).iterator()
+    if providers.hasNext then providers.next().initialize()
+    else loadReflective()
+  }
+
   // `initialize` is static, so the reflective receiver is null.
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private lazy val serviceLoaded: Unit = {
+  private def loadReflective(): Unit = {
     val module =
       try Some(Class.forName("com.ewoodbury.scarlet.execution.ExecutionModuleInit"))
       catch {

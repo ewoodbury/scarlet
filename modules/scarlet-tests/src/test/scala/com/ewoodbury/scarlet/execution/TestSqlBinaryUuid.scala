@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -19,7 +19,7 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private val uuid2 = "123e4567-e89b-12d3-a456-426614174000"
   private val uuid3 = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
-  private val events: Dataset[Row] = Dataset.ofColumns(
+  private val events: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableBinaries(
@@ -52,7 +52,7 @@ class TestSqlBinaryUuid extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: Dataset[Row] = Dataset.ofColumns(
+  private val pairs: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("kk", Array(10, 20)),
       WideInput.uuids(

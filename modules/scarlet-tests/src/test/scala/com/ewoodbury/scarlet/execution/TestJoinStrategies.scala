@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfter
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -34,7 +35,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
 
   // Helper to create Dataset from sequence
   private val toDataset: [T] => (seq: Seq[T]) => Dataset[T] =
-    [T] => (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    [T] => (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   // Store original config to restore after tests
   private var originalConf: EngineConfig = EngineConfig()

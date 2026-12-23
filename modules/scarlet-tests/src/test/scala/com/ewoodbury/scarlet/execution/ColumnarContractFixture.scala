@@ -3,7 +3,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.BatchCodec
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -67,25 +68,25 @@ trait ColumnarContractFixture extends Matchers:
     Seq(Partition(Seq(1.5 -> 1))),
   )
   protected val emptyPairSource: Plan[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
+    DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
   protected val longPairSource: Plan[(Long, Long)] =
-    DatasetSource.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
+    DatasetPlans.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 5L), 2).plan
   protected val emptyLongPairSource: Plan[(Long, Long)] =
-    DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
+    DatasetPlans.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).plan
   protected val emptyIntSource: Plan[Int] = Plan.Source(Seq(Partition(Seq.empty[Int])))
-  protected val emptyLongSource: Plan[Long] = DatasetSource.ofLongs(Array.empty[Long], 2).plan
+  protected val emptyLongSource: Plan[Long] = DatasetPlans.ofLongs(Array.empty[Long], 2).plan
   protected val boolSource: Plan[Boolean] = Plan.Source(
     Seq(Partition(Seq(true, false)), Partition(Seq(false, true))),
   )
   protected val emptyBoolSource: Plan[Boolean] =
-    DatasetSource.ofBools(Array.empty[Boolean], 2).plan
+    DatasetPlans.ofBools(Array.empty[Boolean], 2).plan
   protected val nullText: String = BatchCodec.stringElement(None)
   protected val allNullStringSource: Plan[String] = Plan.Source(
     Seq(Partition(Seq(nullText, nullText))),
   )
   protected val floatSource: Plan[Float] = Plan.Source(Seq(Partition(Seq(1.0f, 2.0f))))
-  protected val tripleSource: Plan[(Int, (Int, Int))] = Dataset(pairSource)
-    .join(Dataset(rightPairSource))
+  protected val tripleSource: Plan[(Int, (Int, Int))] = DatasetPlans(pairSource)
+    .join(DatasetPlans(rightPairSource))
     .plan
 
   protected def groupedDecodeCases: Seq[AcceptedCase] =
@@ -269,7 +270,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalPlanner.partitioning(mapped) shouldBe Option.empty[PartitioningInfo]
         TypedActs.tryRun(mapped) shouldBe Option.empty[Seq[Partition[Boolean]]]
         hits.get() shouldBe 0
-        Dataset(mapped).collect() shouldBe expected
+        DatasetPlans(mapped).collect() shouldBe expected
         hits.get() shouldBe expected.length
       },
     )
@@ -400,7 +401,7 @@ trait ColumnarContractFixture extends Matchers:
 
   protected def collected[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
-    Dataset(plan).collect().toSeq
+    DatasetPlans(plan).collect().toSeq
 
   protected def rowResult[A](plan: Plan[A]): Seq[A] =
     rowAction(collected(plan))
@@ -410,10 +411,10 @@ trait ColumnarContractFixture extends Matchers:
   protected def longDisagreement(plan: Plan[Long]): Option[String] =
     val collectedRows = collected(plan)
     val rowRows = rowResult(plan)
-    val columnarSum = Dataset(plan).sum
-    val rowSum = rowAction(Dataset(plan).sum)
-    val columnarCount = Dataset(plan).count()
-    val rowCount = rowAction(Dataset(plan).count())
+    val columnarSum = DatasetPlans(plan).sum
+    val rowSum = rowAction(DatasetPlans(plan).sum)
+    val columnarCount = DatasetPlans(plan).count()
+    val rowCount = rowAction(DatasetPlans(plan).count())
     val details = List(
       Option.when(collectedRows != rowRows)(s"collect $collectedRows != $rowRows"),
       Option.when(columnarSum != rowSum)(s"sum $columnarSum != $rowSum"),

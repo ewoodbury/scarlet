@@ -3,13 +3,14 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan, TypedAggregate}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestDAGScheduler extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
-    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   // Unified execution path: every plan (narrow and wide) compiles to a stage graph and runs
   // through the same DAGScheduler entry point.
@@ -87,7 +88,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers {
 
   it should "support repartition to the current partition count" in {
     ScarletRuntime.get.shuffle.clear()
-    val source = DatasetSource.fromIterable(1 to 10, EngineConfig.get.defaultPartitions)
+    val source = DatasetPlans.fromIterable(1 to 10, EngineConfig.get.defaultPartitions)
 
     val result = source.repartition(EngineConfig.get.defaultPartitions).collect()
 

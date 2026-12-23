@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -80,7 +80,7 @@ class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def items: Map[String, Dataset[Row]] =
     Map(
-      "items" -> Dataset.ofColumns(
+      "items" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.decimals("price", 4, 2, Array(100L, 50L, 100L)),
@@ -91,14 +91,14 @@ class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def supply: Map[String, Dataset[Row]] =
     Map(
-      "supply" -> Dataset.ofColumns(
+      "supply" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2, 2)),
           WideInput.decimals("cost", 4, 2, Array(80L, 90L, 50L, 75L)),
         ),
         1,
       ),
-      "offer" -> Dataset.ofColumns(
+      "offer" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("part", Array(1, 1, 2, 2)),
           WideInput.decimals("cost", 4, 2, Array(80L, 95L, 60L, 50L)),

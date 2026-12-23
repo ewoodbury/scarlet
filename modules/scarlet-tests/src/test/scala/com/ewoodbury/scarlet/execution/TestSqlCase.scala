@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -15,7 +16,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val keys = Array(1, 2, 3, 0)
     val present = Array(true, true, true, false)
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("k", keys, present)),
         2,
       ),
@@ -42,7 +43,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val keys = Array(1, 2, 3, 0)
     val present = Array(true, true, true, false)
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("k", keys, present)),
         2,
       ),
@@ -332,7 +333,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       .getOrElse(fail(s"missing $id"))
 
   private def flagsOf(flags: Vector[Option[Int]]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "flag",
@@ -344,7 +345,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def hitsOf(hits: Vector[Hit]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", hits.map(_.id).toArray),
         WideInput.nullableInts(
@@ -364,7 +365,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   // One partition. A wide join cannot concatenate string columns with different dictionaries.
   private def ordersOf(rows: Vector[Order]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", rows.map(_.key).toArray),
         WideInput.nullableStrings(
@@ -377,7 +378,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def linesOf(rows: Vector[Line]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", rows.map(_.key).toArray),
         WideInput.nullableStrings(
@@ -391,7 +392,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def partsOf(rows: Vector[Part]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("price", rows.map(_.price).toArray),
         WideInput.longs("discount", rows.map(_.discount).toArray),
@@ -410,7 +411,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def names(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "name",
@@ -422,7 +423,7 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def mixedArms(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2)),
         WideInput.longs("n", Array(1L, 2L)),

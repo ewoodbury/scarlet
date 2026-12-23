@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 
@@ -40,7 +41,7 @@ class TestStringFilter
   private val ids = WideInput.ints("id", Array(1, 2, 3, 4, 5))
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(Vector(ids, phrases), 2)
+    DatasetPlans.ofColumns(Vector(ids, phrases), 2)
 
   "equality" should "keep the present matches" in {
     val planned = table.filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("a")))

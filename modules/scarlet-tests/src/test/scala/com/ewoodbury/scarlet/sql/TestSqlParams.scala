@@ -2,14 +2,11 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 import com.ewoodbury.scarlet.javaapi.sql.Sql as JavaSql
-import com.ewoodbury.scarlet.javaapi.{
-  QueryOptions as JavaQueryOptions,
-  Table,
-}
+import com.ewoodbury.scarlet.javaapi.{QueryOptions as JavaQueryOptions, Table}
 
 /**
  * `?` placeholders bound from [[SqlParam]] and from a Java list.
@@ -33,7 +30,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private val uuid2 = UuidRule.parse("123e4567-e89b-12d3-a456-426614174000")
   private val uuid3 = UuidRule.parse("ffffffff-ffff-ffff-ffff-ffffffffffff")
 
-  private val items: Dataset[Row] = Dataset.ofColumns(
+  private val items: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4, 5)),
       WideInput.longs("n", Array(10L, 20L, 30L, 40L, 50L)),
@@ -66,7 +63,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     3,
   )
 
-  private val amounts: Dataset[Row] = Dataset.ofColumns(
+  private val amounts: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4, 5)),
       WideInput.decimals("amount", 4, 2, Array(150L, 250L, 150L, 0L, 100L)),
@@ -552,7 +549,12 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val _ = params.add(Integer.valueOf(2))
     val _ = params.add("bob")
     val matched =
-      JavaSql.run("select name from items where id = ? and name = ?", javaTables, params, javaDefaults)
+      JavaSql.run(
+        "select name from items where id = ? and name = ?",
+        javaTables,
+        params,
+        javaDefaults,
+      )
     matched.rows().toList.map(row => row.values().toList) shouldBe List(List("bob"))
 
     params.clear()
@@ -565,7 +567,8 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
     params.clear()
     val _ = params.add(java.util.UUID(uuid1._1, uuid1._2))
-    val identified = JavaSql.run("select id from items where idu = ?", javaTables, params, javaDefaults)
+    val identified =
+      JavaSql.run("select id from items where idu = ?", javaTables, params, javaDefaults)
     identified.rows().toList.map(row => row.values()(0)) shouldBe List(
       Integer.valueOf(1),
       Integer.valueOf(3),
@@ -573,17 +576,20 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
     params.clear()
     val _ = params.add(bytesA.toArray)
-    val binary = JavaSql.run("select id from items where blob = ?", javaTables, params, javaDefaults)
+    val binary =
+      JavaSql.run("select id from items where blob = ?", javaTables, params, javaDefaults)
     binary.rows().length shouldBe 2
 
     params.clear()
     val _ = params.add(null)
-    val absent = JavaSql.run("select id from items where name = ?", javaTables, params, javaDefaults)
+    val absent =
+      JavaSql.run("select id from items where name = ?", javaTables, params, javaDefaults)
     absent.rows().length shouldBe 0
 
     params.clear()
     val _ = params.add(new java.math.BigDecimal("2"))
-    val integral = JavaSql.run("select name from items where id = ?", javaTables, params, javaDefaults)
+    val integral =
+      JavaSql.run("select name from items where id = ?", javaTables, params, javaDefaults)
     integral.rows().toList.map(row => row.values().toList) shouldBe List(List("bob"))
 
     params.clear()
@@ -611,7 +617,8 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
     params.clear()
     val _ = params.add(Integer.valueOf(2))
-    val limited = JavaSql.run("select id from items order by id limit ?", javaTables, params, javaDefaults)
+    val limited =
+      JavaSql.run("select id from items order by id limit ?", javaTables, params, javaDefaults)
     limited.rows().toList.map(row => row.values().toList) shouldBe List(
       List(Integer.valueOf(1)),
       List(Integer.valueOf(2)),

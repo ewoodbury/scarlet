@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.api
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetErasure}
 import com.ewoodbury.scarlet.core.{ExecutionService, Plan}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -14,7 +15,7 @@ object TestDatasetSupport:
       left: Dataset[(K, V)],
       right: Dataset[(K, W)],
   ): Dataset[(K, (Iterable[V], Iterable[W]))] =
-    Dataset(Plan.CoGroupOp(DatasetErasure.kvPlan(left.plan), right.plan))
+    DatasetPlans(Plan.CoGroupOp(DatasetErasure.kvPlan(left.plan), right.plan))
 
   def aggregate[A, B](dataset: Dataset[A], zero: B)(
       seqOp: (B, A) => B,

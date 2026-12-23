@@ -4,6 +4,7 @@ import java.util.Spliterator
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import java.util.function.Consumer
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.ScarletEngine
 import com.ewoodbury.scarlet.core.{ScarletFailure, WideFields}
 import com.ewoodbury.scarlet.javaapi.{Batch, Cursor, Records, Row}

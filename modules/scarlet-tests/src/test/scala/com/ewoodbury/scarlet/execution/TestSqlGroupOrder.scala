@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -44,7 +44,7 @@ class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> Dataset.ofColumns(
+      "sale" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(2, 1, 1)),
           WideInput.ints("day", Array(3, 10, 10)),

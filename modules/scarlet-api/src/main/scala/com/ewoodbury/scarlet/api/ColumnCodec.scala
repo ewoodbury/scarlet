@@ -143,7 +143,7 @@ private[scarlet] object ColumnCodec:
       val kind = codec.kindFor(name, columnValues)
       val cells = columnValues.map(value => codec.cell(name, value, kind))
       val field = ColumnField(name, kind)
-      (field, Column.ofCells(field, cells))
+      (field, ColumnPlans.ofCells(field, cells))
     }
     val fields = built.map(_._1)
     val columns = built.map(_._2)

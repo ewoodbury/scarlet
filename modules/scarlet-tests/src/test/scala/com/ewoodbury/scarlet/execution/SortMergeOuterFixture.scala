@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
@@ -83,7 +83,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
   private[execution] def collect(plan: Plan[?], columnar: Boolean): Seq[Any] =
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = columnar))
     ScarletRuntime.get.shuffle.clear()
-    Dataset(plan).collect().toSeq
+    DatasetPlans(plan).collect().toSeq
 
   /**
    * Pins the spill counters for one outer sort-merge case. The recorded directory is non-empty and
@@ -292,7 +292,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
 
   private[execution] def collectCurrent(plan: Plan[?]): Seq[Any] =
     ScarletRuntime.get.shuffle.clear()
-    Dataset(plan).collect().toSeq
+    DatasetPlans(plan).collect().toSeq
 
   final case class ValidityRow(
       key: Option[Int],

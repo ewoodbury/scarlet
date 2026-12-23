@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -212,7 +213,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     case _ => fail("a group key is the first cell")
 
   private val departments: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("dept", Array(1, 2, 2, 3, 3, 3)),
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
@@ -229,7 +230,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def hits(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("EventTime", Array(0L, 60L, 61L, 120L)),
         WideInput.longs("UserID", Array(7L, 7L, 8L, 8L)),

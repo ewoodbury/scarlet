@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
 import com.ewoodbury.scarlet.execution.schema.*
@@ -168,7 +169,7 @@ class TestFilterBinding extends BindingSources:
   }
 
   "FilterBinding" should "store filterKeys and filterValues as Rel slot filters" in {
-    val pairs = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     pairs.filterKeys((key: Int) => key > 0).plan match
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)),
@@ -183,7 +184,7 @@ class TestFilterBinding extends BindingSources:
           ) =>
         source shouldBe pairs.plan
       case other => fail(s"expected a value slot filter, got $other")
-    DatasetSource.ofInts(Array(1, 2, 3), 1).filter((value: Int) => value > 1).plan match
+    DatasetPlans.ofInts(Array(1, 2, 3), 1).filter((value: Int) => value > 1).plan match
       case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, None), _) => ()
       case other => fail(s"expected an element filter without a pick, got $other")
   }

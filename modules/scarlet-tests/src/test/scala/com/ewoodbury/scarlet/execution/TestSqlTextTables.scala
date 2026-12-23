@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -94,7 +94,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def stringWords: Map[String, Dataset[Row]] =
     Map(
-      "words" -> Dataset.ofColumns(
+      "words" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -109,7 +109,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def stringPads: Map[String, Dataset[Row]] =
     Map(
-      "pads" -> Dataset.ofColumns(
+      "pads" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -124,7 +124,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def stringCuts: Map[String, Dataset[Row]] =
     Map(
-      "cuts" -> Dataset.ofColumns(
+      "cuts" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2)),
           WideInput.nullableStrings("w", Array("xxhiyy", ""), Array(true, false)),
@@ -258,7 +258,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def concatWsJoined: Map[String, Dataset[Row]] =
     Map(
-      "joined" -> Dataset.ofColumns(
+      "joined" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -317,7 +317,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def replaceSubs: Map[String, Dataset[Row]] =
     Map(
-      "subs" -> Dataset.ofColumns(
+      "subs" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)),
           WideInput.nullableStrings(
@@ -383,7 +383,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def reverseFlipped: Map[String, Dataset[Row]] =
     Map(
-      "flipped" -> Dataset.ofColumns(
+      "flipped" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6)),
           WideInput.nullableStrings(
@@ -444,7 +444,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def translateMaps: Map[String, Dataset[Row]] =
     Map(
-      "maps" -> Dataset.ofColumns(
+      "maps" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)),
           WideInput.nullableStrings(

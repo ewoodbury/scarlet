@@ -6,8 +6,8 @@ import com.example.MemoryTable
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlBatch
 
@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.execution.SqlBatch
  */
 class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
 
-  private val items: Dataset[Row] = Dataset.ofColumns(
+  private val items: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3)),
       WideInput.strings("name", Array("a", "b", "c")),
@@ -138,11 +138,11 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "reuse a cached result only for the same table, parameters, and options" in {
     val prepared = Sql.prepare("select sum(v) from nums where k > ?")
-    val first = Dataset.ofColumns(
+    val first = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2, 3)), WideInput.ints("v", Array(10, 20, 30))),
       2,
     )
-    val second = Dataset.ofColumns(
+    val second = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("v", Array(50, 60))),
       2,
     )

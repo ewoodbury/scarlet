@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -33,7 +34,10 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
     seen.get() shouldBe Vector(Some(Seq("a")))
     EngineConfig.set(base.copy(columnarExecution = false))
     val plain = projections()
-    scalar("select count(distinct a) from t", Map("t" -> Dataset.fromSource(source(plain)))) shouldBe 2L
+    scalar(
+      "select count(distinct a) from t",
+      Map("t" -> Dataset.fromSource(source(plain))),
+    ) shouldBe 2L
     plain.get() shouldBe Vector(Some(Seq("a")))
   }
 
@@ -47,20 +51,27 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep the filter column and the counted column" in {
     val seen = projections()
-    scalar("select count(distinct a) from t where c > 25", Map("t" -> Dataset.fromSource(source(seen)))) shouldBe 1L
+    scalar(
+      "select count(distinct a) from t where c > 25",
+      Map("t" -> Dataset.fromSource(source(seen))),
+    ) shouldBe 1L
     seen.get() shouldBe Vector(Some(Seq("a", "c")))
   }
 
   it should "count zero rows as zero" in {
     val seen = projections()
-    scalar("select count(distinct a) from t", Map("t" -> Dataset.fromSource(empty(seen)))) shouldBe 0L
+    scalar(
+      "select count(distinct a) from t",
+      Map("t" -> Dataset.fromSource(empty(seen))),
+    ) shouldBe 0L
     seen.get() shouldBe Vector(Some(Seq("a")))
   }
 
   it should "return no rows from an empty table" in {
     val seen = projections()
     // The only column is the whole schema, so the scan is asked for every column.
-    cells("select distinct a from t", Map("t" -> Dataset.fromSource(empty(seen)))) shouldBe Vector.empty[Cell]
+    cells("select distinct a from t", Map("t" -> Dataset.fromSource(empty(seen)))) shouldBe Vector
+      .empty[Cell]
     seen.get() shouldBe Vector[Option[Seq[String]]](None)
   }
 
@@ -77,7 +88,10 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "keep an empty string and collapse a repeat" in {
     val seen = projections()
-    cells("select distinct b from t", Map("t" -> Dataset.fromSource(source(seen)))) shouldBe Vector(
+    cells(
+      "select distinct b from t",
+      Map("t" -> Dataset.fromSource(source(seen))),
+    ) shouldBe Vector(
       Cell.Utf8("x"),
       Cell.Utf8("y"),
       Cell.Utf8(""),

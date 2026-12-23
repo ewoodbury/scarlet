@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -28,7 +29,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "a date column" should "round-trip days and a null slot of zero" in {
     val present = Array(true, false, true)
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.nullableDates("d", Array(0, 0, -1), present)),
       1,
     )
@@ -47,7 +48,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "copy the caller's array" in {
     val days = Array(4, 5)
-    val table = Dataset.ofColumns(Vector(WideInput.dates("d", days)), 1)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.dates("d", days)), 1)
     days(0) = 9
     table.collect().toVector match
       case Vector(first, second) =>
@@ -58,7 +59,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   "a timestamp column" should "round-trip microseconds and a null slot of zero" in {
     val present = Array(true, false)
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.nullableTimestamps("t", Array(1_000_000L, 0L), present)),
       1,
     )
@@ -76,7 +77,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "copy the caller's array" in {
     val micros = Array(3L, 4L)
-    val table = Dataset.ofColumns(Vector(WideInput.timestamps("t", micros)), 1)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.timestamps("t", micros)), 1)
     micros(0) = 9L
     table.collect().toVector match
       case Vector(first, second) =>
@@ -183,7 +184,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "grouping a date" should "sum the int measure and drop a null key" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("d", Array(1, 1, -3, 0), Array(true, true, true, false)),
         WideInput.ints("n", Array(10, 20, 5, 7)),
@@ -197,7 +198,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "grouping a timestamp" should "sum the int measure and drop a null key" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimestamps("t", Array(1L, 1L, -3L, 0L), Array(true, true, true, false)),
         WideInput.ints("n", Array(10, 20, 5, 7)),
@@ -211,7 +212,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "min and max of a date" should "emit count without a sum" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 2)),
         WideInput.nullableDates("d", Array(5, -2, 0, 4), Array(true, true, false, true)),
@@ -225,7 +226,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "min and max of a timestamp" should "emit count without a sum" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1)),
         WideInput.timestamps("t", Array(8L, -4L)),
@@ -238,7 +239,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "a date min" should "group through the list fold" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("d", Array(1, 1, -4, 0), Array(true, true, true, false)),
         WideInput.dates("v", Array(5, -2, 3, 9)),
@@ -252,7 +253,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "two temporal keys" should "group an int measure" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.dates("d", Array(1, 1, 1)),
         WideInput.timestamps("t", Array(10L, 10L, 11L)),
@@ -281,7 +282,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "a sum of a date" should "refuse by name" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1)), WideInput.dates("d", Array(1))),
       1,
     )
@@ -300,7 +301,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "a sum of a timestamp" should "refuse by name" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1)), WideInput.timestamps("t", Array(1L))),
       1,
     )
@@ -318,7 +319,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   "distinct dates" should "skip nulls" in {
     val table = dates(Array(1, 1, -4, 0), Array(true, true, true, false), Array(0, 1, 2, 3))
     table.countDistinctColumn(0) shouldBe 2L
-    val grouped = Dataset.ofColumns(
+    val grouped = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 1, 1)),
         WideInput.ints("n", Array(10, 20, 30, 40)),
@@ -345,14 +346,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "a date key" should "join and keep a pre-1970 day" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("k", Array(1, 1, -2, 0), Array(true, true, true, false)),
         WideInput.ints("a", Array(10, 11, 20, 30)),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.dates("k", Array(1, -2, 9)),
         WideInput.ints("b", Array(100, 200, 300)),
@@ -367,14 +368,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "a timestamp key" should "join and keep a pre-1970 instant" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.timestamps("k", Array(-8L, 4L)),
         WideInput.ints("a", Array(1, 2)),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.timestamps("k", Array(4L, -8L)),
         WideInput.ints("b", Array(20, 10)),
@@ -388,14 +389,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "an int key" should "keep a date payload" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2)),
         WideInput.dates("d", Array(7, -1)),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1)),
         WideInput.ints("n", Array(8)),
@@ -411,7 +412,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val present = Array(true, false, true)
     // The id column keeps the null-date row from becoming an empty CSV line, which the
     // scanner skips; the date null itself still rides every format.
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.nullableDates("d", Array(1, 0, -1), present),
@@ -463,7 +464,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "carry a timestamp column through CSV, NDJSON, and Parquet" in {
     val present = Array(true, true, false)
     // As above: the id column keeps the null-timestamp row out of the scanner's empty-line skip.
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3)),
         WideInput.nullableTimestamps("t", Array(1_000_000L, -500_000L, 0L), present),
@@ -532,7 +533,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       case timestamp: TimestampBuffer =>
         timestamp.add(2L)
         timestamp.addAbsent()
-        Dataset
+        DatasetPlans
           .ofColumns(Vector(timestamp.input), 1)
           .collect()
           .map(_.cells)
@@ -601,14 +602,14 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   }
 
   "an empty date payload" should "join on an int key to no rows" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array.emptyIntArray),
         WideInput.dates("d", Array.emptyIntArray),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array.emptyIntArray),
         WideInput.ints("n", Array.emptyIntArray),
@@ -623,7 +624,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       present: Array[Boolean],
       ids: Array[Int],
   ): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("d", days, present),
         WideInput.ints("id", ids),
@@ -636,7 +637,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       present: Array[Boolean],
       ids: Array[Int],
   ): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimestamps("t", micros, present),
         WideInput.ints("id", ids),

@@ -4,7 +4,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, Row, TableSource}
 
 /**
@@ -108,7 +108,7 @@ object CsvReader:
     try
       if hasHeader then checkHeader(scanner, schema)
       while scanner.readRecord() do ()
-      Dataset.ofColumns(prepared.builders.map(_.input).toVector, numPartitions)
+      DatasetPlans.ofColumns(prepared.builders.map(_.input).toVector, numPartitions)
     finally scanner.close()
 
   def batches(
@@ -132,7 +132,7 @@ object CsvReader:
       hasHeader: Boolean,
       projection: Option[Vector[String]],
   ): Iterator[Vector[Column]] & AutoCloseable =
-    Column.batches(
+    ColumnPlans.batches(
       batchesWithBuffer(
         in,
         schema,

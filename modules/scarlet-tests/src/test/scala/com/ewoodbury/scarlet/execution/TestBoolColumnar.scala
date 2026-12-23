@@ -6,7 +6,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{BoolArrays, EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -33,12 +34,12 @@ class TestBoolColumnar
   it should "match a million-row filter count once" in {
     val rows = million
     val expected = rows.count(value => value).toLong
-    val counted = agree(DatasetSource.ofBools(rows, 4).filter(value => value).count())
+    val counted = agree(DatasetPlans.ofBools(rows, 4).filter(value => value).count())
     counted shouldBe expected
   }
 
   it should "nest each filter and keep a five-filter chain on the columnar path" in {
-    val source = DatasetSource.ofBools(Array(true, false, true, false), 2)
+    val source = DatasetPlans.ofBools(Array(true, false, true, false), 2)
     val one = source.filter(value => value)
     val two = one.filter(value => !value)
     val five = (0 until 5).foldLeft(source)((current, _) => current.filter(value => value))
@@ -54,21 +55,21 @@ class TestBoolColumnar
   }
 
   it should "keep a single element and an empty partition" in {
-    val single = DatasetSource.ofBools(Array(false), 1)
+    val single = DatasetPlans.ofBools(Array(false), 1)
     shape(single) shouldBe "Scan"
     agree(single.collect().toVector) shouldBe Vector(false)
     agree(single.count()) shouldBe 1L
     agree(single.take(1)) shouldBe List(false)
     agree(single.filter(value => value).count()) shouldBe 0L
 
-    val sparse = DatasetSource.ofBools(Array(true), 3).filter(value => value)
+    val sparse = DatasetPlans.ofBools(Array(true), 3).filter(value => value)
     agree(sparse.collect().toVector) shouldBe Vector(true)
     agree(sparse.count()) shouldBe 1L
     agree(sparse.take(2)) shouldBe List(true)
   }
 
   it should "classify an empty source from its descriptor" in {
-    val empty = DatasetSource.ofBools(Array.empty[Boolean], 2)
+    val empty = DatasetPlans.ofBools(Array.empty[Boolean], 2)
     PhysicalPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     empty.plan match
       case Plan.Source(_, descriptor) => descriptor shouldBe Plan.SourceDescriptor.Bools
@@ -81,7 +82,7 @@ class TestBoolColumnar
 
   it should "ignore later writes to the caller's array" in {
     val raw = Array(true, false, true, false)
-    val collection = DatasetSource.ofBools(raw, 2)
+    val collection = DatasetPlans.ofBools(raw, 2)
     raw(0) = false
     raw(3) = true
     collection.collect() shouldBe Seq(true, false, true, false)
@@ -100,12 +101,12 @@ class TestBoolColumnar
     val first = java.lang.Boolean.TRUE
     val second = java.lang.Boolean.FALSE
     first.getClass shouldBe classOf[java.lang.Boolean]
-    val boxed = DatasetSource.fromIterable(Seq(first, second), 1)
+    val boxed = DatasetPlans.fromIterable(Seq(first, second), 1)
     PhysicalPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(boxed.collect().toVector) shouldBe Vector(first, second)
     agree(boxed.count()) shouldBe 2L
 
-    val bools = DatasetSource.fromIterable(Seq(true, false), 1)
+    val bools = DatasetPlans.fromIterable(Seq(true, false), 1)
     PhysicalPlanner.lower(bools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(bools.filter(value => value).count()) shouldBe 1L
   }
@@ -119,7 +120,7 @@ class TestBoolColumnar
   }
 
   it should "throw when a boolean column reaches the element pipeline" in {
-    val source = DatasetSource.ofBools(Array(true, false), 1).plan
+    val source = DatasetPlans.ofBools(Array(true, false), 1).plan
     val plan = Plan.FilterOp(
       Plan.FilterOp(source, (value: Boolean) => value),
       (value: Boolean) => value,
@@ -142,7 +143,7 @@ class TestBoolColumnar
   }
 
   it should "accept filter, count, and take, and refuse map and sum" in {
-    val source = DatasetSource.ofBools(Array(true, false, true), 2)
+    val source = DatasetPlans.ofBools(Array(true, false, true), 2)
     val filtered = source.filter(value => value)
     val chained = filtered.filter(value => value)
     assertColumnar(filtered.plan)
@@ -152,7 +153,7 @@ class TestBoolColumnar
   }
 
   private def check(values: Array[Boolean], parts: Int): Unit =
-    val source = DatasetSource.ofBools(values, parts)
+    val source = DatasetPlans.ofBools(values, parts)
     val kept = source.filter(value => value)
     val dropped = source.filter(value => !value).filter(value => !value)
     val emptied = source.filter(value => value).filter(value => !value)
@@ -191,7 +192,7 @@ class TestBoolColumnar
       expected: Seq[B],
   ): Unit =
     val hits = new AtomicInteger
-    val mapped = DatasetSource.ofBools(values, 2).map { value =>
+    val mapped = DatasetPlans.ofBools(values, 2).map { value =>
       hits.incrementAndGet()
       mapper(value)
     }

@@ -27,10 +27,91 @@ private[scarlet] object WideBatch:
   def encode(table: WideColumns): ColumnBatch = table.encoded match
     case batch: ColumnBatch => batch
     case _ =>
-      val columns = table.columns.map(encodeColumn)
+      val source = table.columns.toArray
+      val absent = absentFlags(source)
+      val shared = new AbsentArrays(table.length)
+      val columns = source.indices.map { index =>
+        if absent(index) then encodeAbsent(source(index), shared)
+        else encodeColumn(source(index))
+      }
       val batch = new ColumnBatch(columns.map(_.logicalType), columns, table.length)
       table.encoded = batch
       batch
+
+  /**
+   * Columns that share one all-clear presence array encode straight to an all-null column. A
+   * projected scan pads unprojected schema columns with one shared all-null presence array, so
+   * this avoids packing the same empty bitmap and scanning the same rows once per column.
+   */
+  private def absentFlags(columns: Array[WideColumn]): Array[Boolean] =
+    val flags = new Array[Boolean](columns.length)
+    @tailrec def mark(present: Array[Boolean], index: Int): Unit =
+      if index < columns.length then
+        if presentOf(columns(index)) eq present then flags(index) = true
+        mark(present, index + 1)
+    @tailrec def scan(index: Int): Unit =
+      if index < columns.length then
+        val present = presentOf(columns(index))
+        val first = !sharesWith(columns, present, 0, index)
+        val shared = sharesWith(columns, present, index + 1, columns.length)
+        if first && shared && !anyPresent(present, 0, columns(index).length) then mark(present, 0)
+        scan(index + 1)
+    scan(0)
+    flags
+
+  @tailrec private def sharesWith(
+      columns: Array[WideColumn],
+      present: Array[Boolean],
+      from: Int,
+      until: Int,
+  ): Boolean =
+    if from >= until then false
+    else if presentOf(columns(from)) eq present then true
+    else sharesWith(columns, present, from + 1, until)
+
+  @tailrec private def anyPresent(present: Array[Boolean], row: Int, length: Int): Boolean =
+    if row >= length then false
+    else if present(row) then true
+    else anyPresent(present, row + 1, length)
+
+  private def presentOf(column: WideColumn): Array[Boolean] = column match
+    case c: WideInt32 => c.present
+    case c: WideInt64 => c.present
+    case c: WideFloat64 => c.present
+    case c: WideFloat32 => c.present
+    case c: WideBool => c.present
+    case c: WideUtf8 => c.present
+    case c: WideDate => c.present
+    case c: WideTimestamp => c.present
+    case c: WideTime => c.present
+    case c: WideBinary => c.present
+    case c: WideUuid => c.present
+
+  private final class AbsentArrays(length: Int):
+    lazy val codes: Array[Int] = new Array[Int](length)
+    lazy val boolBytes: Array[Byte] = new Array[Byte](length)
+    lazy val offsets: Array[Int] = new Array[Int](length + 1)
+
+  private def encodeAbsent(column: WideColumn, shared: AbsentArrays): Column =
+    val validity = Validity.fromWords(Validity.allocate(column.length), column.length)
+    column match
+      case c: WideInt32 => Int32Column.of(c.values, validity, c.length)
+      case c: WideInt64 =>
+        c.field.kind match
+          case ColumnKind.Decimal(precision, scale) =>
+            DecimalColumn.trusted(precision, scale, c.values, validity, c.length)
+          case _ => Int64Column.of(c.values, validity, c.length)
+      case c: WideFloat64 => Float64Column.of(c.values, validity, c.length)
+      case c: WideFloat32 => Float32Column.of(c.values, validity, c.length)
+      case c: WideBool => BoolColumn.of(shared.boolBytes, validity, c.length)
+      case c: WideUtf8 =>
+        DictUtf8Column.of(Array.empty[String], shared.codes, validity, c.length)
+      case c: WideDate => DateColumn.of(c.values, validity, c.length)
+      case c: WideTimestamp => TimestampColumn.of(c.values, validity, c.length)
+      case c: WideTime => TimeColumn.of(c.values, validity, c.length)
+      case c: WideBinary =>
+        BinaryColumn.of(shared.offsets, Array.emptyByteArray, validity, c.length)
+      case c: WideUuid => UuidColumn.of(c.msbs, c.lssbs, validity, c.length)
 
   def filter(batch: ColumnBatch, ordinal: Int, compare: ColumnCompare): ColumnBatch =
     val kind = kindOf(batch, ordinal)
@@ -94,8 +175,8 @@ private[scarlet] object WideBatch:
 
   def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[Row] =
     require(
-      batch.columns.size == fields.size,
-      s"batch width ${batch.columns.size} does not match ${fields.size} fields",
+      batch.columns.length == fields.size,
+      s"batch width ${batch.columns.length} does not match ${fields.size} fields",
     )
     batch.schema.lazyZip(fields).zipWithIndex.foreach { case ((logicalType, field), ordinal) =>
       require(
@@ -127,7 +208,9 @@ private[scarlet] object WideBatch:
     case bool: WideBool =>
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
-      DictCode.encode(utf8.values, utf8.present, utf8.length)
+      if hasAnyPresent(utf8.present, 0, utf8.length) then
+        DictCode.encode(utf8.values, utf8.present, utf8.length)
+      else emptyStrings(utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
     case timestamp: WideTimestamp =>
@@ -180,6 +263,19 @@ private[scarlet] object WideBatch:
     case c: WideUuid => pack(c.present, c.length)
 
   // Build one validity word per 64 rows from the column's presence flags.
+  @tailrec private def hasAnyPresent(
+      present: Array[Boolean],
+      row: Int,
+      length: Int,
+  ): Boolean =
+    if row >= length then false
+    else if present(row) then true
+    else hasAnyPresent(present, row + 1, length)
+
+  private def emptyStrings(length: Int): DictUtf8Column =
+    val validity = Validity.fromWords(Validity.allocate(length), length)
+    DictUtf8Column.of(Array.empty[String], new Array[Int](length), validity, length)
+
   private def pack(present: Array[Boolean], length: Int): Validity =
     val words = Validity.allocate(length)
     @tailrec
@@ -209,7 +305,9 @@ private[scarlet] object WideBatch:
     batch.columns
       .lift(ordinal)
       .getOrElse(
-        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+        throw new IllegalArgumentException(
+          s"column $ordinal outside width ${batch.columns.length}",
+        ),
       )
 
   private def kindOf(batch: ColumnBatch, ordinal: Int): ColumnKind =

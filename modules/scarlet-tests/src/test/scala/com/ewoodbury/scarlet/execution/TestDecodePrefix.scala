@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -33,14 +34,14 @@ class TestDecodePrefix
     ScarletRuntime.get.shuffle.clear()
 
   "decodePrefixFor" should "match tryTake and the row path for each take-eligible kind" in {
-    agree("ints", DatasetSource.ofInts(Array(10, 20, 30, 40, 50), 3))
-    agree("longs", DatasetSource.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
-    agree("doubles", DatasetSource.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
-    agree("bools", DatasetSource.ofBools(Array(true, false, true, false, true), 3))
-    agree("strings", DatasetSource.ofStrings(Array("a", "b", "c", "d", "e"), 3))
+    agree("ints", DatasetPlans.ofInts(Array(10, 20, 30, 40, 50), 3))
+    agree("longs", DatasetPlans.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
+    agree("doubles", DatasetPlans.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
+    agree("bools", DatasetPlans.ofBools(Array(true, false, true, false, true), 3))
+    agree("strings", DatasetPlans.ofStrings(Array("a", "b", "c", "d", "e"), 3))
     agree(
       "int pairs",
-      DatasetSource.ofIntPairs(Array(4, 1, 3, 2, 0), Array(10, 20, 30, 40, 50), 3),
+      DatasetPlans.ofIntPairs(Array(4, 1, 3, 2, 0), Array(10, 20, 30, 40, 50), 3),
     )
     agree("long pairs", longSort)
     agree("string pairs", stringSort)
@@ -97,9 +98,9 @@ class TestDecodePrefix
   }
 
   it should "refuse tryTake of a broadcast left outer join" in {
-    val probe = DatasetSource.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
-    val build = DatasetSource.ofIntPairs(Array(0), Array(100), 1)
-    val joined = Dataset(
+    val probe = DatasetPlans.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
+    val build = DatasetPlans.ofIntPairs(Array(0), Array(100), 1)
+    val joined = DatasetPlans(
       TypedJoin.leftOuter(
         probe.plan,
         build.plan,
@@ -152,7 +153,7 @@ class TestDecodePrefix
       case other => fail(s"expected pair batches, got $other")
 
   private def intKeySort: Dataset[(Int, Int)] =
-    DatasetSource
+    DatasetPlans
       .fromIterable(
         Seq(
           intPair(boxedInt(1), boxedInt(10)),
@@ -167,7 +168,7 @@ class TestDecodePrefix
       .sortByIntKey
 
   private def valueDesc: Dataset[(Int, Int)] =
-    DatasetSource
+    DatasetPlans
       .fromIterable(
         Seq(
           intPair(boxedInt(1), boxedInt(1)),
@@ -182,7 +183,7 @@ class TestDecodePrefix
       .sortByIntValueDesc
 
   private def longSort: Dataset[(Long, Long)] =
-    DatasetSource
+    DatasetPlans
       .fromIterable(
         Seq(
           longPair(boxedLong(1L), boxedLong(10L)),
@@ -197,7 +198,7 @@ class TestDecodePrefix
       .sortByLongKey
 
   private def stringSort: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("b" -> 2, nullKey(1), "a" -> 3)),

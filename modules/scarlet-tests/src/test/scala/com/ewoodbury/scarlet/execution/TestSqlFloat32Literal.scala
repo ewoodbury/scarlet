@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -74,7 +74,7 @@ class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a float64 literal" should "stay a double compare" in {
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.doubles("d", Array(0.1, 0.2)),
@@ -94,7 +94,7 @@ class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a decimal literal" should "stay a scaled compare" in {
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2)),
           WideInput.decimals("price", 4, 3, Array(60L, 61L)),
@@ -120,7 +120,7 @@ class TestSqlFloat32Literal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def floats(): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8, 9)),
           WideInput.nullableFloats(

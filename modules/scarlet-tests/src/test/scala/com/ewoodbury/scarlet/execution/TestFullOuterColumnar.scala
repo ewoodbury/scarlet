@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -87,7 +88,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
         Seq(pair(Some(4), Some(40))),
       ),
     )
-    val probe = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
+    val probe = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
     val plan = TypedJoin.fullOuter(probe, build, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     val columnar = canonical(collect(plan, columnar = true))
     columnar should contain theSameElementsAs Seq(
@@ -99,12 +100,12 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
 
     val emptyBuild = TypedJoin.fullOuter(
       source(Seq(Seq(pair(Some(1), Some(10))), Seq(pair(None, Some(3))))),
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
     val bothEmpty = TypedJoin.fullOuter(
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 3).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 3).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs Seq(
@@ -119,8 +120,8 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "follow the left input's partition count" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
-    val right = DatasetSource.ofIntPairs(Array(1), Array(10), 2).plan
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
+    val right = DatasetPlans.ofIntPairs(Array(1), Array(10), 2).plan
     val plan = TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
@@ -416,7 +417,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "emit every build row when a shuffled probe is empty" in {
-    val probe = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val probe = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val build = source(
       Seq(
         Seq(pair(Some(1), Some(100))),
@@ -446,12 +447,12 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
           Seq.empty[(Int, Int)],
         ),
       ),
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
       TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
     )
     val bothEmpty = TypedJoin.fullOuter(
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
-      DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
+      DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan,
       TypedJoin.hint(None),
     )
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs Seq(
@@ -603,8 +604,8 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "lower sort-merge and match the row path" in {
-    val left = DatasetSource.fromIterable(Seq(1 -> 10), 2).plan
-    val right = DatasetSource.fromIterable(Seq(1 -> 20, 2 -> 30), 1).plan
+    val left = DatasetPlans.fromIterable(Seq(1 -> 10), 2).plan
+    val right = DatasetPlans.fromIterable(Seq(1 -> 20, 2 -> 30), 1).plan
     val sortMerge =
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     PhysicalPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
@@ -732,7 +733,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   }
 
   it should "emit every row of the other side when one side is empty" in {
-    val noRows = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val noRows = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
     val left = source(Seq(spreadKeys(100, 7)))
     val right = source(Seq(spreadKeys(500, 9)))
     val budget = SortMergeRuns.retainedBytes(1)
@@ -877,7 +878,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
         ColumnMetrics.withSink(sink) {
           EngineConfig.set(runningConf)
           ScarletRuntime.get.shuffle.clear()
-          val _ = Dataset(plan).collect()
+          val _ = DatasetPlans(plan).collect()
         }
         val (batches, visits) = expected(label)
         sink.batchCount shouldBe batches

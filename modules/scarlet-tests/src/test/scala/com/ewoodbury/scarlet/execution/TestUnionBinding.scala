@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedSet}
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
@@ -40,8 +41,8 @@ class TestUnionBinding
     super.afterEach()
 
   "union" should "ask the binder for an accepted int pair union" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
-    val right = DatasetSource.ofIntPairs(Array(2, 3), Array(20, 30), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val right = DatasetPlans.ofIntPairs(Array(2, 3), Array(20, 30), 1)
     val united = left.union(right)
     val lowered = PhysicalPlanner.lower(united.plan)
     lowered.map(_.shape) shouldBe Some("Union(Scan, Scan)")
@@ -54,8 +55,8 @@ class TestUnionBinding
   }
 
   it should "ask the binder before refusing int pairs union long pairs" in {
-    val ints = DatasetSource.ofIntPairs(Array(1), Array(10), 1).plan
-    val longs = DatasetSource.ofLongPairs(Array(1L), Array(10L), 1).plan
+    val ints = DatasetPlans.ofIntPairs(Array(1), Array(10), 1).plan
+    val longs = DatasetPlans.ofLongPairs(Array(1L), Array(10L), 1).plan
     PhysicalPlanner.lower(TypedSet.union[(Int, Int)](ints, erase(longs))) shouldBe
       Option.empty[PhysicalOp]
     PlanInfo.chooseCallsForTest should be > 0
@@ -84,8 +85,8 @@ class TestUnionBinding
   }
 
   it should "keep a joined sum union a triple project on the row path" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 2), Array(100, 200), 2)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 2), Array(100, 200), 2)
     val joined = left.join(right)
     val sum = joined.sumJoinLeft
     val project = joined.map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
@@ -96,8 +97,8 @@ class TestUnionBinding
   }
 
   it should "refuse an inner join union a left outer join" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
-    val right = DatasetSource.ofIntPairs(Array(1), Array(100), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val right = DatasetPlans.ofIntPairs(Array(1), Array(100), 1)
     val inner = left.join(right).plan
     val outer = left.leftOuterJoin(right).plan
     PlanInfo.resetChooseCallsForTest()
@@ -108,8 +109,8 @@ class TestUnionBinding
   }
 
   it should "keep a union of two left outer joins" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
-    val right = DatasetSource.ofIntPairs(Array(1), Array(100), 1)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val right = DatasetPlans.ofIntPairs(Array(1), Array(100), 1)
     val outer = left.leftOuterJoin(right)
     val united = outer.union(outer)
     val lowered = PhysicalPlanner.lower(united.plan)

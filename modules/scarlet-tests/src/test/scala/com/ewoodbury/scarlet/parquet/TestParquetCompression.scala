@@ -15,7 +15,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -55,7 +55,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private val present = Array(true, false, true)
 
-  private val table = Dataset.ofColumns(
+  private val table = DatasetPlans.ofColumns(
     Vector(
       WideInput.nullableInts("id", Array(1, 0, 3), present),
       WideInput.nullableLongs("big", Array(10_000_000_000L, 0L, -5L), present),
@@ -263,7 +263,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a mismatched uncompressed page" should "refuse truncated and oversized payloads by row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
-    val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val singleTable = DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     val validRows = Vector(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
@@ -291,7 +291,7 @@ class TestParquetCompression extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a corrupt or truncated compressed page" should "name the row group and column" in {
     val singleSchema = Vector(ColumnField("id", ColumnKind.Int32))
-    val singleTable = Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
+    val singleTable = DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3))), 1)
     withTempDir { dir =>
       Vector(
         ("snappy", ParquetCompression.Snappy),

@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -198,7 +199,7 @@ object TpchSlice:
 
   /** Supply rows for query 2. Part 2's cost 4 is below the filtered minimum. */
   def supply(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2, 3, 3)),
         WideInput.longs("cost", Array(10L, 30L, 9L, 4L, 8L, 20L)),
@@ -208,7 +209,7 @@ object TpchSlice:
 
   /** Offers for query 2. The minimum for part 2 is 4 until the filter drops it. */
   def offers(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2, 3, 3, 4)),
         WideInput.longs("cost", Array(10L, 40L, 4L, 9L, 8L, 12L, 1L)),
@@ -218,7 +219,7 @@ object TpchSlice:
 
   /** Orders for query 4. Orders 0, 1, and 3 are 1995-07-01. Order 2 is 1995-10-01, outside. */
   def existsOrders(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 1, 2, 3)),
         WideInput.longs(
@@ -237,7 +238,7 @@ object TpchSlice:
 
   /** Lines for query 4. Commit and receipt are longs. Order 0 has two late lines. */
   def existsLines(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 0, 1, 3, 2, 0)),
         WideInput.longs("commit", Array(5L, 9L, 4L, 8L, 1L, 1L)),
@@ -248,7 +249,7 @@ object TpchSlice:
 
   /** Totals for query 15. Supplier 2 has the greatest total. */
   def maxRevenue(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("suppkey", Array(1, 2, 3)),
         WideInput.longs("total", Array(10L, 40L, 25L)),
@@ -330,7 +331,7 @@ object TpchSlice:
     ).flatten
 
   private def lineitem(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(lineitemRows)(index => 50L + (index % 200).toLong)),
         WideInput.longs("discount", Array.tabulate(lineitemRows)(index => (index % 11).toLong)),
@@ -344,7 +345,7 @@ object TpchSlice:
     )
 
   private def pricing(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("ship", Array.tabulate(lineitemRows)(index => index.toLong)),
         WideInput.ints("flag", Array.tabulate(lineitemRows)(index => index % 3)),
@@ -354,7 +355,7 @@ object TpchSlice:
     )
 
   private def customers(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("custkey", Array.tabulate(32)(index => index)),
@@ -368,7 +369,7 @@ object TpchSlice:
       .filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("BUILDING")))
 
   private def datedOrders(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array.tabulate(orderRows)(index => index)),
@@ -380,7 +381,7 @@ object TpchSlice:
       .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(128L)))
 
   private def pricedLines(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array.tabulate(orderRows)(index => index)),
@@ -397,7 +398,7 @@ object TpchSlice:
       .compute(ColumnExpr.Mul(2, 3), "revenue")
 
   private def regions(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("regionkey", Array(0, 1)),
@@ -408,7 +409,7 @@ object TpchSlice:
       .filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("ASIA")))
 
   private def nations(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("nationkey", Array(0, 1, 2)),
         WideInput.ints("regionkey", Array(0, 0, 1)),
@@ -418,7 +419,7 @@ object TpchSlice:
     )
 
   private def localCustomers(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("custkey", Array(0, 1, 2)),
         WideInput.ints("nationkey", Array(0, 1, 2)),
@@ -431,7 +432,7 @@ object TpchSlice:
    * window.
    */
   def localOrderRows(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 1, 2, 3)),
         WideInput.ints("custkey", Array(0, 1, 2, 0)),
@@ -457,7 +458,7 @@ object TpchSlice:
     dayOf(text).toLong * 86400L
 
   private def localLines(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(0, 0, 1, 1)),
@@ -470,7 +471,7 @@ object TpchSlice:
       .compute(ColumnExpr.Mul(2, 3), "revenue")
 
   private def suppliers(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("suppkey", Array(0, 1, 2)),
         WideInput.ints("nationkey", Array(0, 1, 2)),
@@ -590,7 +591,7 @@ object TpchSlice:
     (((acc * 31L + count) * 31L + sum) * 31L + min) * 31L + max
 
   private def openCustomers(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("custkey", Array(0, 0, 1, 2), Array(true, false, true, true)),
         WideInput.longs("balance", Array(0L, 99L, 20L, 30L)),
@@ -599,7 +600,7 @@ object TpchSlice:
     )
 
   private def openOrders(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "orderkey",

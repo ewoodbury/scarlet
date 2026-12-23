@@ -8,6 +8,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
 import net.sf.jsqlparser.statement.select.{AllColumns, OrderByElement}
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /**
