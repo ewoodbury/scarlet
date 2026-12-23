@@ -741,7 +741,8 @@ private[scarlet] object ColumnBatches:
       total: Int,
   ): DictUtf8Column =
     val pieces = columns.toArray
-    val acc = DictUtf8Column.Words.withExpected(total)
+    val distinctBound = columns.iterator.map(_.dictionary.length).sum
+    val acc = DictUtf8Column.Words.withExpected(distinctBound)
     val seenDicts = new Array[Array[String]](pieces.length)
     val seenRemaps = new Array[Array[Int]](pieces.length)
     var seenCount = 0
@@ -777,6 +778,7 @@ private[scarlet] object ColumnBatches:
             row += 1
           }
         else
+          copyBits(column.validity, 0, dstWords, offset, live)
           val srcWords = column.validity.words
           var row = 0
           while (row < live) {
@@ -787,7 +789,6 @@ private[scarlet] object ColumnBatches:
                 mapped = acc.intern(dictionary(oldCode)) + 1
                 remap(oldCode) = mapped
               codes(offset + row) = mapped - 1
-              Validity.setBit(dstWords, offset + row)
             row += 1
           }
         offset += live
