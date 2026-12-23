@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
-import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors}
+import com.ewoodbury.scarlet.core.MorselExecutors
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{
   HashPartitioner,

@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
 class TestColumnarContract

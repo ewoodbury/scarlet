@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * One row for ClickBench 0-42 and TPC-H 1-22.

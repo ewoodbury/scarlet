@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * A wide group, sort, or join above a typed row op still runs on the miss path: the child is

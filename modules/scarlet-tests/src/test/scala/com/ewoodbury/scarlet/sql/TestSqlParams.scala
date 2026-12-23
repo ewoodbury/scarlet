@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 import com.ewoodbury.scarlet.javaapi.sql.Sql as JavaSql
 import com.ewoodbury.scarlet.javaapi.{QueryOptions as JavaQueryOptions, Table}

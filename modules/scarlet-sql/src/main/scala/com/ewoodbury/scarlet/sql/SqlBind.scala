@@ -4,10 +4,11 @@ import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.BatchFold
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
- * Keeps the relational plan SQL already built and simplifies it when [[EngineConfig.optimize]] is
- * on.
+ * Keeps the relational plan SQL already built and simplifies it when
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.optimize]] is on.
  *
  * The attached plan is that [[Rel]] plus its scans. Execution lowers it straight into
  * [[com.ewoodbury.scarlet.execution.Executor]]. A scalar is computed on [[prepare]] so the long
@@ -16,7 +17,8 @@ import com.ewoodbury.scarlet.core.*
 private[sql] object SqlBind:
 
   /**
-   * The rows a scalar aggregate should read. [[EngineConfig.optimize]] simplifies the plan first.
+   * The rows a scalar aggregate should read.
+   * [[com.ewoodbury.scarlet.core.internal.EngineConfig.optimize]] simplifies the plan first.
    */
   private[sql] def prepare(rows: Dataset[Row]): Dataset[Row] =
     BatchFold.bind()

@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 

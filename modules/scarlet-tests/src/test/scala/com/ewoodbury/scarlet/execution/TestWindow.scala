@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Column API windows store a wide child as [[Rel.Window]] of that rel. A typed child is

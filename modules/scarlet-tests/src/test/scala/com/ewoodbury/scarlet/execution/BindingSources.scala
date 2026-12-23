@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared pair sources and binder setup for the binding suites that plan-and-shape or binder-ask

@@ -8,8 +8,8 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
  * The binary operator is the caller's. It is applied as values are inserted, including when
  * partial groups are merged, so it has to be associative and commutative. Arithmetic wraps at
  * `Long`. This is the `(Long, Long)` `reduceByKey` kernel. Spill is off unless
- * [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. Only the post-exchange bucket
- * spills; the partial combine before the exchange stays in memory.
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set. Only the post-exchange
+ * bucket spills; the partial combine before the exchange stays in memory.
  *
  * A null key is dropped. A null value stays a null group until another value for that key arrives.
  * The row reducer unboxes a null `Long` to `0` when the operator runs, and leaves a group of one

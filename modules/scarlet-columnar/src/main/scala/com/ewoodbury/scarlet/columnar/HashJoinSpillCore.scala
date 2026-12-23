@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Shared shuffle-hash build-bucket spill shell. The caller supplies the byte estimate, the split,

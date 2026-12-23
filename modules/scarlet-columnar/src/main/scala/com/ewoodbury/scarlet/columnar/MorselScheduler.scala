@@ -5,12 +5,12 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.internal.WorkerLocals
 import com.ewoodbury.scarlet.core.{
   CancellationToken,
   MorselExecutor,
   MorselExecutors,
   MorselPoolClosed,
-  WorkerLocals,
 }
 
 /**

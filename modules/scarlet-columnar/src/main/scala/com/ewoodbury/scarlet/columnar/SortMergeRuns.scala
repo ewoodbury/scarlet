@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Spills one sort-merge partition whose sorted sides do not fit in the budget.
@@ -11,20 +11,21 @@ import com.ewoodbury.scarlet.core.EngineConfig
  * The trigger runs after null keys are dropped. [[retainedBytes]] charges `rows * (4 + 4 + 1)` for
  * the key, the value, and one validity byte, plus [[HeaderAllowance]] for that side's array
  * headers. Validity is stored in bits; charging a byte rounds it up. An empty side is zero. Spill
- * stays off unless [[EngineConfig.spillEnabled]] is set. A pair at or under the budget calls
- * [[SortMerge.join]] and writes nothing.
+ * stays off unless [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set. A
+ * pair at or under the budget calls [[SortMerge.join]] and writes nothing.
  *
  * Over the budget, each side is cut into morsels of `batchSize` present rows. Null keys are
  * dropped before the cut. Each morsel is sorted on its own and written to its own spill file, so
  * one file is one sorted run.
  *
- * Each side is then reduced to one run. A pass merges at most [[EngineConfig.spillFanIn]] runs
- * (the default is 8) into new sorted run files, reading and writing one batch at a time. While a
- * side has more than one run, the next pass repeats. The join merges the two remaining streams. On
- * equality the key is drained on both streams before the cartesian product is written. A group
- * whose own estimate exceeds the budget throws and names the key, before any row of that group is
- * emitted. One store closes before the next partition pair, on success and on throw, and that
- * close deletes every run, including the intermediate ones.
+ * Each side is then reduced to one run. A pass merges at most
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillFanIn]] runs (the default is 8) into new
+ * sorted run files, reading and writing one batch at a time. While a side has more than one run,
+ * the next pass repeats. The join merges the two remaining streams. On equality the key is drained
+ * on both streams before the cartesian product is written. A group whose own estimate exceeds the
+ * budget throws and names the key, before any row of that group is emitted. One store closes
+ * before the next partition pair, on success and on throw, and that close deletes every run,
+ * including the intermediate ones.
  *
  * A pass holds at most `fanIn` input batches per side plus the one output batch it is writing, and
  * the final join holds two streams plus the equal-key group until it is emitted or refused. That
@@ -110,9 +111,9 @@ private[scarlet] object SortMergeRuns:
 
   /**
    * Outer merge of partition `i` with partition `i`. Spill stays off unless
-   * [[EngineConfig.spillEnabled]] is set. A pair at or under the budget calls [[SortMerge]] and
-   * writes nothing. Over the budget, preserved null keys are removed first and emitted once after
-   * the two reduced runs are joined.
+   * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set. A pair at or under
+   * the budget calls [[SortMerge]] and writes nothing. Over the budget, preserved null keys are
+   * removed first and emitted once after the two reduced runs are joined.
    */
   private[scarlet] def joinOuterAll(
       left: Vector[ColumnBatch],

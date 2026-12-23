@@ -1,6 +1,8 @@
-package com.ewoodbury.scarlet.core
+package com.ewoodbury.scarlet.core.internal
 
 import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
+
+import com.ewoodbury.scarlet.core.RetryPolicy
 
 /**
  * Centralized configuration for Scarlet runtime defaults.

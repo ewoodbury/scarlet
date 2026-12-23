@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.columnar
-
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Outer joins of one key kind's `(key, value)` pairs. [[LongOuterPipeline]] and

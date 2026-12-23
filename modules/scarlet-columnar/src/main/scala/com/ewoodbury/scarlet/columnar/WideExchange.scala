@@ -2,17 +2,19 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Spills one exchange of a wide batch with the existing spill store.
  *
  * The trigger is the estimate the int or long exchange already uses.
  * [[HashJoin.retainedBuildBytes]] prices an int key. [[LongHashJoin.retainedBuildBytes]] prices a
- * long key. Spill is off unless [[EngineConfig.spillEnabled]] is set. A bucket at or under
- * [[EngineConfig.spillBudgetBytes]], an empty bucket, and every bucket while spill is off, stays
- * in memory and opens no store. Every column kind — int, long, float, float32, bool, dictionary
- * strings, decimal, date, and timestamp — is written with its validity words, then its values.
+ * long key. Spill is off unless [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]]
+ * is set. A bucket at or under
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillBudgetBytes]], an empty bucket, and
+ * every bucket while spill is off, stays in memory and opens no store. Every column kind — int,
+ * long, float, float32, bool, dictionary strings, decimal, date, and timestamp — is written with
+ * its validity words, then its values.
  *
  * [[exchange]] partitions with [[HashExchange.partitionAll]] or
  * [[HashExchange.partitionAllInt64]]. A null key is dropped. A null in another column is copied.

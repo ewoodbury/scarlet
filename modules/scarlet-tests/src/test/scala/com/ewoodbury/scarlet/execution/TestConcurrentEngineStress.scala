@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.SpillStore
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
 import com.ewoodbury.scarlet.javaapi.{Row as JavaRow, ScarletEngine as JavaEngine, Table}

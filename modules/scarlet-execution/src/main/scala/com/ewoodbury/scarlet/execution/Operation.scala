@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Planner IR for the steps applied inside a stage. [[Stage]] is what runs. [[StageBuilder]] builds
@@ -221,7 +222,7 @@ private[scarlet] object Operation {
   private[execution] def canBypassShuffle(
       plan: Plan[?],
       upstreamPartitioning: Option[PartitioningInfo],
-      conf: com.ewoodbury.scarlet.core.EngineConfig,
+      conf: com.ewoodbury.scarlet.core.internal.EngineConfig,
   ): Boolean = {
     plan match {
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>

@@ -6,7 +6,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
+import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 

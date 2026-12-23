@@ -4,7 +4,8 @@ import org.scalatest.Suite
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{EngineConfig, Row}
+import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.cells
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 

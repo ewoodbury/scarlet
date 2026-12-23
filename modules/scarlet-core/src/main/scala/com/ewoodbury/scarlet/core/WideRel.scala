@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.core
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * The relational tree stored on a wide collection, plus the scans that feed it.

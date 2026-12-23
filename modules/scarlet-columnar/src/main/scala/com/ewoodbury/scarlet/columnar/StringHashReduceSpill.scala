@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.columnar
-
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Spills one post-exchange `reduceByKey` bucket of `(String, Int)` pairs that does not fit in its

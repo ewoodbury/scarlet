@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Assertions
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Shared collect helpers that switch columnar execution off for the row-path oracle. */

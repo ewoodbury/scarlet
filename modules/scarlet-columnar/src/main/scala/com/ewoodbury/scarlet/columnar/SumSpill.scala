@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.columnar
-
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Spills one post-exchange grouped-sum bucket that does not fit in its budget.

@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.columnar.{GroupByKeySpill, SpillStore}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}

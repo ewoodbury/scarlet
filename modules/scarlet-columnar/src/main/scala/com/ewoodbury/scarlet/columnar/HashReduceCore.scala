@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * The per-batch driver [[HashReduce]] and [[LongHashReduce]] share: argument checks, the partial
@@ -41,13 +41,14 @@ private[scarlet] abstract class HashReduceCore:
    * Partial-reduce each morsel, merge those partials per input batch, exchange on the key, then
    * reduce each bucket. An empty input is `numPartitions` empty pair batches.
    *
-   * Spill is off unless [[com.ewoodbury.scarlet.core.EngineConfig.spillEnabled]] is set. A bucket
-   * whose [[spill]] estimate is above [[com.ewoodbury.scarlet.core.EngineConfig.spillBudgetBytes]]
-   * is sub-partitioned, written morsel by morsel, and folded with the one-batch reduce on the
-   * concatenation of the running partial and the new one. That path runs one bucket at a time, so
-   * the bucket's file is deleted before the next bucket opens a store. A run whose buckets all fit
-   * stays on [[MorselScheduler]], including when spill is enabled and none of them exceed the
-   * budget. A spilled bucket may change first-seen output order.
+   * Spill is off unless [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]] is set.
+   * A bucket whose [[spill]] estimate is above
+   * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillBudgetBytes]] is sub-partitioned,
+   * written morsel by morsel, and folded with the one-batch reduce on the concatenation of the
+   * running partial and the new one. That path runs one bucket at a time, so the bucket's file is
+   * deleted before the next bucket opens a store. A run whose buckets all fit stays on
+   * [[MorselScheduler]], including when spill is enabled and none of them exceed the budget. A
+   * spilled bucket may change first-seen output order.
    */
   final def byKey(
       batches: Vector[ColumnBatch],
