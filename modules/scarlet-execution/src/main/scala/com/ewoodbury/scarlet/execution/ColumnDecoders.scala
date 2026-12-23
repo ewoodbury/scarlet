@@ -48,20 +48,11 @@ private[execution] object ColumnDecoders:
    */
   def intPairs(op: PhysicalOp): (ColumnBatch, Int) => Seq[(Int, Int)] =
     op match
-      case kept if MapIntKey.keepsNull(kept) =>
-        (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case project: PhysicalOp.Project if intPairProject(project) =>
-        (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case PhysicalOp.Agg(_, AggForm.HashAggregate(_), _) =>
-        (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
-          PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
+      case kept if preservesIntPairs(kept) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
         (_, _) =>
-          throw new IllegalStateException(
-            "SortByLongKey is decoded as long pairs, not int pairs",
-          )
+          throw new IllegalStateException("SortByLongKey is decoded as long pairs, not int pairs")
       case PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
         (_, _) =>
           throw new IllegalStateException(
@@ -85,6 +76,15 @@ private[execution] object ColumnDecoders:
           )
       case _ => (batch, rows) => BatchCodec.decodeIntPairs(batch, rows)
 
+  private def preservesIntPairs(op: PhysicalOp): Boolean = op match
+    case kept if MapIntKey.keepsNull(kept) => true
+    case project: PhysicalOp.Project => intPairProject(project)
+    case PhysicalOp.Agg(_, AggForm.HashAggregate(_), _) => true
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
+      true
+    case _ => false
+
   /**
    * An int inner join or a triple map may keep a null component. A filter or other triple op
    * rejects a clear bit. A whole-row filter drops that row before decode. Outer joins are
@@ -92,8 +92,7 @@ private[execution] object ColumnDecoders:
    */
   def triples(op: PhysicalOp): (ColumnBatch, Int) => Seq[(Int, (Int, Int))] =
     op match
-      case _: PhysicalOp.Project =>
-        BatchCodec.decodeIntTriplesPreservingAbsence
+      case _: PhysicalOp.Project => BatchCodec.decodeIntTriplesPreservingAbsence
       case PhysicalOp.TypedJoin(_, _, choice, _, _) if JoinNode.intInner(choice) =>
         BatchCodec.decodeIntTriplesPreservingAbsence
       case PhysicalOp.TypedJoin(_, _, choice, _, _)
@@ -115,23 +114,10 @@ private[execution] object ColumnDecoders:
     case _ => false
 
   private def absentLongColumn(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Column(child, _) if IntLongParents.widened(child) => true
     case PhysicalOp.Column(child, _) =>
-      child.kind match
-        case PhysicalOp.Kind.LongPairs => true
-        case _ => false
+      IntLongParents.widened(child) || child.kind == PhysicalOp.Kind.LongPairs
     case _ => false
 
   /** An int-pair project. A triple project stays on [[triples]]. */
-  private def intPairProject(op: PhysicalOp.Project): Boolean = op.kind match
-    case PhysicalOp.Kind.Pairs => true
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Triples | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools |
-        PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
-        PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
-        PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
-        PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
-        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
-        PhysicalOp.Kind.Columns =>
-      false
+  private def intPairProject(op: PhysicalOp.Project): Boolean =
+    op.kind == PhysicalOp.Kind.Pairs
