@@ -535,14 +535,22 @@ private[scarlet] object WideJoin:
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
+    if (Validity.livePresent(words, rows)) then
+      var row = 0
+      while (row < rows) do
         val part = bucketOf(values(row), width, mask)
         of(row) = part
         counts(part) += 1
-      else of(row) = -1
-      row += 1
+        row += 1
+    else
+      var row = 0
+      while (row < rows) do
+        if (Validity.isSet(words, row)) then
+          val part = bucketOf(values(row), width, mask)
+          of(row) = part
+          counts(part) += 1
+        else of(row) = -1
+        row += 1
 
   private def fillLongBuckets(
       values: Array[Long],
@@ -553,15 +561,24 @@ private[scarlet] object WideJoin:
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
+    if (Validity.livePresent(words, rows)) then
+      var row = 0
+      while (row < rows) do
         val value = values(row)
         val part = bucketOf((value ^ (value >>> 32)).toInt, width, mask)
         of(row) = part
         counts(part) += 1
-      else of(row) = -1
-      row += 1
+        row += 1
+    else
+      var row = 0
+      while (row < rows) do
+        if (Validity.isSet(words, row)) then
+          val value = values(row)
+          val part = bucketOf((value ^ (value >>> 32)).toInt, width, mask)
+          of(row) = part
+          counts(part) += 1
+        else of(row) = -1
+        row += 1
 
   private def fillDecimalBuckets(
       values: Array[Long],
