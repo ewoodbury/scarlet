@@ -287,7 +287,8 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
   ): Counted =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, plan) =>
+      case QueryResult.Value(result, rows) =>
+        val plan = rows.plan
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         Counted(result, shape)

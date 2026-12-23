@@ -154,6 +154,7 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     val sqlRows = Sql.run(
       "select id from sales",
       Map("sales" -> table),
+      Seq.empty,
       QueryOptions(cancellation = Some(token)),
     ) match
       case QueryResult.Rows(rows) => rows

@@ -79,7 +79,8 @@ private[execution] object PublishedWalkCheck:
   ): Long =
     EngineConfig.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, plan) =>
+      case QueryResult.Value(result, rows) =>
+        val plan = rows.plan
         if columnar && PhysicalPlanner.lower(plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         result

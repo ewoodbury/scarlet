@@ -67,6 +67,7 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
       Sql.run(
         "select count(*) from sales",
         Map("sales" -> sales),
+        Seq.empty,
         QueryOptions(cancellation = Some(token)),
       )
   }

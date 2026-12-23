@@ -17,6 +17,7 @@ import com.ewoodbury.scarlet.core.{
   ColumnField,
   ColumnKind,
   EngineConfig,
+  QueryOptions,
   Row,
   TableSource,
   WideInput,
@@ -220,7 +221,7 @@ object DuckDbProfile:
     val duckPrepared = connection.prepareStatement("SELECT sum(v) FROM ingest WHERE k > ?")
     try
       val scarletPrepared = time(settings.warmup, settings.rounds) { () =>
-        consume(prepared.run(Map("ingest" -> table), Seq(SqlParam.Int(0L))))
+        consume(prepared.run(Map("ingest" -> table), Seq(SqlParam.Int(0L)), QueryOptions.default))
       }
       val duckPreparedMs = time(settings.warmup, settings.rounds) { () =>
         duckPrepared.setLong(1, 0L)
@@ -406,9 +407,10 @@ object DuckDbProfile:
       sources: Map[String, TableSource],
       settings: Settings,
   ): Vector[Timed] =
+    val tables = sources.map((name, source) => name -> Dataset.fromSource(source))
     queries.map { query =>
       System.err.println(s"query ${query.name}")
-      val scarlet = attempt(render(Sql.run(query.sql, sources)))
+      val scarlet = attempt(render(Sql.run(query.sql, tables)))
       val duck = attempt(duckRows(connection, query.sql))
       (scarlet.toOption, duck.toOption) match
         case (Some(left), Some(right)) =>
@@ -416,11 +418,11 @@ object DuckDbProfile:
             case Some(status) =>
               attempt {
                 val _ = Vector.fill(settings.warmup) {
-                  consume(Sql.run(query.sql, sources))
+                  consume(Sql.run(query.sql, tables))
                   consumeDuck(connection, query.sql)
                 }
                 val scarletMs = timeScarlet(settings, query.name) { () =>
-                  consume(Sql.run(query.sql, sources))
+                  consume(Sql.run(query.sql, tables))
                 }
                 val duckMs = time(0, settings.rounds) { () =>
                   consumeDuck(connection, query.sql)

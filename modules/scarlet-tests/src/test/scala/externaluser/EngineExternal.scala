@@ -244,14 +244,14 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
     )
     try
       val processConf = EngineConfig.get
-      val viaEngine = Sql.run(engine, "select sum(amount) from sales", tables)
+      val viaEngine = engine.scoped(Sql.run("select sum(amount) from sales", tables))
       val viaFacade = Sql.run("select sum(amount) from sales", tables)
       (viaEngine, viaFacade) match
         case (QueryResult.Value(engineTotal, _), QueryResult.Value(facadeTotal, _)) =>
           engineTotal shouldBe facadeTotal
           engineTotal shouldBe 60L
         case _ => fail("expected scalar results")
-      Sql.explain(engine, "select amount from sales where amount > 5", tables) should
+      engine.scoped(Sql.explain("select amount from sales where amount > 5", tables)) should
         include("plan:")
       EngineConfig.get shouldBe processConf
     finally engine.close()

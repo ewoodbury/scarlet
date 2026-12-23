@@ -261,7 +261,7 @@ private object SqlConvert:
       case _ =>
         val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
         marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    QueryResult.Value(filtered.rows.count(), filtered.rows.plan)
+    QueryResult.Value(filtered.rows.count(), filtered.rows)
 
   private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
     val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
@@ -269,7 +269,7 @@ private object SqlConvert:
       case Aggregate.Avg(_) =>
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Count =>
-        QueryResult.Value(frame.rows.count(), frame.rows.plan)
+        QueryResult.Value(frame.rows.count(), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
       case Aggregate.Distinct(expr) =>
         val (placed, ordinal) = plainColumn(expr, frame) match
@@ -278,7 +278,7 @@ private object SqlConvert:
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
               ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
-            QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
+            QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
@@ -294,7 +294,7 @@ private object SqlConvert:
           case "min" => extremum(built, column, resultKind, least = true)
           case "max" => extremum(built, column, resultKind, least = false)
           case other => throw ScarletFailure.unsupported(s"$other is not supported")
-        QueryResult.Value(value, built.rows.plan)
+        QueryResult.Value(value, built.rows)
 
   private def summed(frame: Frame, ordinal: Int, kind: ColumnKind): (Frame, Int, ColumnKind) =
     kind match

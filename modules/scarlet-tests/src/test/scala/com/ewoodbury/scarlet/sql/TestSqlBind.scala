@@ -154,7 +154,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   ): Scalar =
     EngineConfig.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
-      case QueryResult.Value(value, plan) => Scalar(value, plan)
+      case QueryResult.Value(value, rows) => Scalar(value, rows.plan)
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   /** True when a filter on a source column is still above a compute. */

@@ -1,26 +1,13 @@
 package com.ewoodbury.scarlet.sql
 
-import scala.annotation.targetName
 import scala.deriving.Mirror
 
-import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions, ScarletEngine}
-import com.ewoodbury.scarlet.core.{Plan, QueryOptions, Row, ScarletFailure, TableSource}
+import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions}
+import com.ewoodbury.scarlet.core.{QueryOptions, Row, ScarletFailure}
 
-/**
- * A SQL input: an already materialized wide collection, or a lazy
- * [[com.ewoodbury.scarlet.core.TableSource]].
- *
- * Existing [[Sql.run]] overloads keep `Map[String, Dataset[Row]]`. Use this when one statement
- * mixes the two, and the [[com.ewoodbury.scarlet.core.TableSource]] overloads when every input is
- * a source.
- */
-enum SqlTable:
-  case Rows(rows: Dataset[Row])
-  case Source(source: TableSource)
-
-/** A converted statement. A scalar carries the plan the aggregate read. */
+/** A converted statement. A scalar carries the rows the aggregate read. */
 enum QueryResult:
-  case Value private[scarlet] (result: Long, private[scarlet] val plan: Plan[Row])
+  case Value private[scarlet] (result: Long, private[scarlet] val rows: Dataset[Row])
   case Rows(rows: Dataset[Row])
 
   /**
@@ -53,96 +40,35 @@ object Sql:
   def prepare(statement: String): PreparedQuery =
     PreparedQuery.prepare(statement)
 
+  /** Runs `statement` over `tables`. */
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlBind(SqlConvert.run(statement, tables))
 
   /**
-   * Like [[run]], but the statement binds — and a scalar aggregate computes — under `engine`'s
-   * conf and runtime, without touching the process globals. A row result's later action runs
-   * through the static facade unless it runs under `engine.scoped`.
+   * Like [[run]], binding each `?` from `params` in index order under per-query `options` — a
+   * memory limit, spill caps, a timeout, and a cooperative cancellation token. A value is compared
+   * as data. It is not parsed as SQL. The count must match the placeholders. A scalar aggregate
+   * this computes sees the options. The returned row result retains them: its later no-options
+   * actions run under the same options unless the action is given explicit options, which
+   * override. Retention follows the plan instance: a later transformation returns a new collection
+   * over a new plan and does not retain, and [[explain]] runs nothing, so options never change it.
    */
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-  ): QueryResult =
-    engine.scoped(run(statement, tables))
-
-  /**
-   * Like [[run]], but the binding runs under per-query `options` — a memory limit, spill caps, a
-   * timeout, and a cooperative cancellation token. A scalar aggregate this computes sees the
-   * options. The returned row result retains them: its later no-options actions — `collect()`,
-   * `count()`, `collectMeasured()`, `countMeasured()`, and the other actions on that collection —
-   * run under the same options, unless the action is given explicit options, which override.
-   * Retention follows the plan instance: a later transformation returns a new collection over a
-   * new plan and does not retain, and [[explain]] runs nothing, so options never change it.
-   */
-  def run(
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      options: QueryOptions,
-  ): QueryResult =
-    if statement.isEmpty then
-      throw ScarletFailure.user("requirement failed: sql must not be empty")
-    val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
-    result match
-      case QueryResult.Rows(rows) =>
-        RetainedQueryOptions.attach(rows.plan, options)
-        result
-      case scalar => scalar
-
-  /**
-   * Like [[run]] with per-query `options`, under `engine`'s conf and runtime. The row result
-   * retains `options` as the options-taking [[run]] does.
-   */
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      options: QueryOptions,
-  ): QueryResult =
-    engine.scoped(run(statement, tables, options))
-
-  /**
-   * Like [[run]], binding each `?` from `params` in index order. A value is compared as data. It
-   * is not parsed as SQL. The count must match the placeholders.
-   */
-  def run(
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      params: Seq[SqlParam],
-  ): QueryResult =
-    withParams(statement, params)(run(statement, tables))
-
-  /** Like [[run]] with `params`, under per-query `options`. */
   def run(
       statement: String,
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
       options: QueryOptions,
   ): QueryResult =
-    withParams(statement, params)(run(statement, tables, options))
-
-  /** Like [[run]] with `params`, under `engine`. */
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      params: Seq[SqlParam],
-  ): QueryResult =
-    engine.scoped(run(statement, tables, params))
-
-  /** Like [[run]] with `params` and `options`, under `engine`. */
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      params: Seq[SqlParam],
-      options: QueryOptions,
-  ): QueryResult =
-    engine.scoped(run(statement, tables, params, options))
+    withParams(statement, params) {
+      val result = QueryOptions.using(options)(SqlBind(SqlConvert.run(statement, tables)))
+      result match
+        case QueryResult.Rows(rows) =>
+          RetainedQueryOptions.attach(rows.plan, options)
+          result
+        case scalar => scalar
+    }
 
   /**
    * Introspection: Returns the stable, readable description of what `statement` will run — the
@@ -167,126 +93,7 @@ object Sql:
   ): String =
     withParams(statement, params)(explain(statement, tables))
 
-  /** Like [[explain]], planned under `engine`'s conf. */
-  def explain(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-  ): String =
-    engine.scoped(explain(statement, tables))
-
-  /** Like [[explain]] with `params`, planned under `engine`'s conf. */
-  def explain(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, Dataset[Row]],
-      params: Seq[SqlParam],
-  ): String =
-    engine.scoped(explain(statement, tables, params))
-
-  /**
-   * Like [[run]], with every table a lazy [[com.ewoodbury.scarlet.core.TableSource]]. Existing
-   * signatures are unchanged. `Map` erases, so each new overload has its own bytecode name; Scala
-   * callers still write `run`.
-   */
-  @targetName("runSources")
-  def run(statement: String, tables: Map[String, TableSource]): QueryResult =
-    run(statement, collections(tables))
-
-  /**
-   * Like [[run]] with per-query `options`, with every table a lazy
-   * [[com.ewoodbury.scarlet.core.TableSource]].
-   */
-  @targetName("runSourcesWithOptions")
-  def run(
-      statement: String,
-      tables: Map[String, TableSource],
-      options: QueryOptions,
-  ): QueryResult =
-    run(statement, collections(tables), options)
-
-  /**
-   * Like [[run]] under `engine`, with every table a lazy
-   * [[com.ewoodbury.scarlet.core.TableSource]].
-   */
-  @targetName("runSourcesOnEngine")
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, TableSource],
-  ): QueryResult =
-    engine.scoped(run(statement, tables))
-
-  /**
-   * Like [[run]] with `options` under `engine`, with every table a lazy
-   * [[com.ewoodbury.scarlet.core.TableSource]].
-   */
-  @targetName("runSourcesOnEngineWithOptions")
-  def run(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, TableSource],
-      options: QueryOptions,
-  ): QueryResult =
-    engine.scoped(run(statement, tables, options))
-
-  /**
-   * Like [[explain]], with every table a lazy [[com.ewoodbury.scarlet.core.TableSource]]. This
-   * executes nothing.
-   */
-  @targetName("explainSources")
-  def explain(statement: String, tables: Map[String, TableSource]): String =
-    explain(statement, collections(tables))
-
-  /**
-   * Like [[explain]] under `engine`, with every table a lazy
-   * [[com.ewoodbury.scarlet.core.TableSource]].
-   */
-  @targetName("explainSourcesOnEngine")
-  def explain(
-      engine: ScarletEngine,
-      statement: String,
-      tables: Map[String, TableSource],
-  ): String =
-    engine.scoped(explain(statement, tables))
-
-  /**
-   * Like [[run]], mixing materialized collections and lazy sources in one map. A [[SqlTable.Rows]]
-   * value keeps that collection; a [[SqlTable.Source]] value becomes
-   * [[com.ewoodbury.scarlet.api.Dataset.fromSource]].
-   */
-  @targetName("runMixed")
-  def run(statement: String, tables: Map[String, SqlTable]): QueryResult =
-    run(statement, mixed(tables))
-
-  /** Like [[run]] with per-query `options`, mixing collections and sources. */
-  @targetName("runMixedWithOptions")
-  def run(
-      statement: String,
-      tables: Map[String, SqlTable],
-      options: QueryOptions,
-  ): QueryResult =
-    run(statement, mixed(tables), options)
-
-  /** Like [[explain]], mixing collections and sources. This executes nothing. */
-  @targetName("explainMixed")
-  def explain(statement: String, tables: Map[String, SqlTable]): String =
-    explain(statement, mixed(tables))
-
   private def withParams[A](statement: String, params: Seq[SqlParam])(body: => A): A =
     if statement.isEmpty then
       throw ScarletFailure.user("requirement failed: sql must not be empty")
     SqlParams.checked(statement, params)(body)
-
-  private def collections(
-      tables: Map[String, TableSource],
-  ): Map[String, Dataset[Row]] =
-    tables.map((name, source) => name -> Dataset.fromSource(source))
-
-  private def mixed(tables: Map[String, SqlTable]): Map[String, Dataset[Row]] =
-    tables.map { (name, table) =>
-      val rows = table match
-        case SqlTable.Rows(found) => found
-        case SqlTable.Source(source) => Dataset.fromSource(source)
-      name -> rows
-    }

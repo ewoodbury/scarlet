@@ -32,7 +32,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withFile { path =>
       val columns = sample()
       write(columns, path, 2)
-      val tables = Map("t" -> ParquetReader.source(path, sampleSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, sampleSchema)))
       val memory = Dataset.fromColumns(columns)
       List(
         "select count(*) from t",
@@ -116,7 +116,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       val rightPath = paths.lift(1).getOrElse(fail("missing right file"))
       val columns = sample()
       write(columns, leftPath, 2)
-      val tables = Map("t" -> ParquetReader.source(leftPath, sampleSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(leftPath, sampleSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select id from t", tables)).length shouldBe 6
       ParquetPages.count should be > 0
@@ -128,20 +128,20 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       ParquetPages.count should be > 0
       val idSchema = Vector(ColumnField("id", ColumnKind.Int32))
       write(Vector(Column.int32("id", Array(1, 2, 3, 4, 5))), rightPath, 2)
-      val limited = Map("t" -> ParquetReader.source(rightPath, idSchema))
+      val limited = Map("t" -> Dataset.fromSource(ParquetReader.source(rightPath, idSchema)))
       val low = QueryOptions(maxInputRows = Some(2L))
       intercept[RowLimitExceededException] {
-        val _ = scalar(Sql.run("select count(*) from t", limited, low))
+        val _ = scalar(Sql.run("select count(*) from t", limited, Seq.empty, low))
       }
       ParquetPages.reset()
       val high = QueryOptions(maxInputRows = Some(100L))
-      scalar(Sql.run("select count(*) from t", limited, high)) shouldBe 5L
+      scalar(Sql.run("select count(*) from t", limited, Seq.empty, high)) shouldBe 5L
       ParquetPages.count should be > 0
       write(Vector(Column.int32("id", Array(1, 2, 3))), leftPath, 2)
       write(Vector(Column.int32("id", Array(2, 3, 4))), rightPath, 2)
       val joined = Map(
-        "t" -> ParquetReader.source(leftPath, idSchema),
-        "u" -> ParquetReader.source(rightPath, idSchema),
+        "t" -> Dataset.fromSource(ParquetReader.source(leftPath, idSchema)),
+        "u" -> Dataset.fromSource(ParquetReader.source(rightPath, idSchema)),
       )
       ParquetPages.reset()
       scalar(Sql.run("select count(*) from t join u on t.id = u.id", joined)) shouldBe 2L
@@ -242,7 +242,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
           Vector(dictValues(Vector(Some("needle"), Some("alpha")))),
         ),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s like '%needle%'", tables)) shouldBe
         Vector(Vector(Cell.Utf8("needle")))
@@ -264,7 +264,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         path,
         Vector(Vector(dictValues(Vector(Some("alpha"), Some("beta"), None)))),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s not like '%a%'", tables)) shouldBe
         Vector.empty[Vector[Cell]]
@@ -287,7 +287,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         path,
         Vector(Vector(dictValues(Vector(Some("a\\b"), Some("ab"), Some("foo"), Some("bar"))))),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s like '%a\\b%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("a\\b")),
@@ -308,7 +308,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         path,
         Vector(Vector(dictValues(Vector(Some("café"), Some("naive"))))),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       cellsOf(Sql.run("select s from t where s like '%fé%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("café")),
       )
@@ -328,7 +328,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
           Vector(RawChunk("s", Some(utf8DictPage(dictionary)), pages, 4)),
         ),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s like '%target%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("target")),
@@ -348,7 +348,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         ),
       )
       corruptPayload(path, 0)
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       cellsOf(Sql.run("select s from t where s like '%needle%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("needle")),
         Vector(Cell.Utf8("needle")),
@@ -375,7 +375,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         ColumnField("amount", ColumnKind.Decimal(6, 2)),
       )
       write(columns, path, 2)
-      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))
       val memory = Map("t" -> Dataset.fromColumns(columns))
       List(
         "select min(id), max(id) from t",
@@ -409,7 +409,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       writeEmpty(path)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
       ParquetPages.reset()
-      cellsOf(Sql.run("select min(id), max(id), count(*) from t", Map("t" -> source))) shouldBe
+      cellsOf(Sql.run("select min(id), max(id), count(*) from t", Map("t" -> Dataset.fromSource(source)))) shouldBe
         Vector(Vector(Cell.Null, Cell.Null, Cell.Int64(0L)))
       ParquetPages.count shouldBe 0
     }
@@ -423,7 +423,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         ColumnField("name", ColumnKind.Utf8),
       )
       write(columns, path, 2)
-      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))
       ParquetPages.reset()
       cellsOf(
         Sql.run("select min(id), max(id), count(*) from t", tables),
@@ -439,7 +439,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withFile { path =>
       val columns = sample()
       write(columns, path, 2)
-      val tables = Map("t" -> ParquetReader.source(path, sampleSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, sampleSchema)))
       val memory = Map("t" -> Dataset.fromColumns(columns))
       List(
         "select min(id), max(id) from t where id > 0",
@@ -461,18 +461,18 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       val high = QueryOptions(maxInputRows = Some(100L))
       ParquetPages.reset()
       val limitedSql = "select min(id), max(id) from t"
-      cellsOf(Sql.run(limitedSql, tables, high)) shouldBe cellsOf(
-        Sql.run(limitedSql, memory, high),
+      cellsOf(Sql.run(limitedSql, tables, Seq.empty, high)) shouldBe cellsOf(
+        Sql.run(limitedSql, memory, Seq.empty, high),
       )
       ParquetPages.count should be > 0
       val low = QueryOptions(maxInputRows = Some(2L))
       intercept[RowLimitExceededException] {
-        val _ = cellsOf(Sql.run(limitedSql, tables, low))
+        val _ = cellsOf(Sql.run(limitedSql, tables, Seq.empty, low))
       }
     }
     withFile { path =>
       writeParquet(path, Vector(Vector(dictValues(Vector(Some("b"), Some("a"), None)))))
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       val memory = Map(
         "t" -> Dataset.fromColumns(
           Vector(Column.nullableUtf8("s", Array("b", "a", ""), Array(true, true, false))),
@@ -491,7 +491,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         Vector(Vector(dictValues(Vector(Some("a"), Some("b"))))),
         Some(inexact),
       )
-      val tables = Map("t" -> ParquetReader.source(path, textSchema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
       cellsOf(Sql.run("select min(s), max(s) from t", tables)) shouldBe
         Vector(Vector(Cell.Utf8("a"), Cell.Utf8("b")))
@@ -578,7 +578,7 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   private def fieldsOf(result: QueryResult): Option[Vector[ColumnField]] = result match
     case QueryResult.Rows(rows) => WideFields.known(rows.plan)
-    case QueryResult.Value(_, plan) => WideFields.known(plan)
+    case QueryResult.Value(_, rows) => WideFields.known(rows.plan)
 
   private def withFile(body: Path => Unit): Unit =
     val path = Files.createTempFile("scarlet-meta-agg", ".parquet")

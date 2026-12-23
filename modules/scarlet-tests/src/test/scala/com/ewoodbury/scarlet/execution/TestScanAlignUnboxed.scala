@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Column
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -57,7 +57,7 @@ class TestScanAlignUnboxed extends AnyFlatSpec with Matchers:
       ColumnarCursor.of(Vector(Column.batch(names.map(column))))
 
   private def run(sql: String): Vector[Vector[Cell]] =
-    Sql.run(sql, Map("t" -> source)) match
+    Sql.run(sql, Map("t" -> Dataset.fromSource(source))) match
       case QueryResult.Rows(rows) => rows.collect().toVector.map(_.cells)
       case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
 

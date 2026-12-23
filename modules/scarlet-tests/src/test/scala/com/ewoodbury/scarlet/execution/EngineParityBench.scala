@@ -315,7 +315,7 @@ object EngineParityBench:
 
   private def scalarArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val plan = Sql.run(sql, tables) match
-      case QueryResult.Value(_, read) => read
+      case QueryResult.Value(_, rows) => rows.plan
       case QueryResult.Rows(rows) => rows.plan
     Arm(
       "column",

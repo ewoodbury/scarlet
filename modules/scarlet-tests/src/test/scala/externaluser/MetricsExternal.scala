@@ -55,6 +55,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
       Sql.run(
         "select id, amount from sales",
         Map("sales" -> sales),
+        Seq.empty,
         QueryOptions(cancellation = Some(token)),
       ),
     )

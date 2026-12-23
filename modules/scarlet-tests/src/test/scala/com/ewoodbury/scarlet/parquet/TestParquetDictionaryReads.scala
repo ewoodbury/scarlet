@@ -243,7 +243,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
       writeParquet(path, textGroups())
       val source = ParquetReader.source(path, textSchema)
       val eager = ParquetReader.read(path, textSchema)
-      val lazyTables: Map[String, TableSource] = Map("t" -> source)
+      val lazyTables: Map[String, Dataset[Row]] = Map("t" -> Dataset.fromSource(source))
       val eagerTables: Map[String, Dataset[Row]] = Map("t" -> eager)
       def check(sql: String): Unit =
         withClue(sql) {
@@ -324,9 +324,9 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
           ColumnField("id", ColumnKind.Int32),
           ColumnField("tag", ColumnKind.Utf8),
         )
-        val lazyTables: Map[String, TableSource] = Map(
-          "l" -> ParquetReader.source(leftPath, leftSchema),
-          "r" -> ParquetReader.source(rightPath, rightSchema),
+        val lazyTables: Map[String, Dataset[Row]] = Map(
+          "l" -> Dataset.fromSource(ParquetReader.source(leftPath, leftSchema)),
+          "r" -> Dataset.fromSource(ParquetReader.source(rightPath, rightSchema)),
         )
         val eagerTables: Map[String, Dataset[Row]] = Map(
           "l" -> ParquetReader.read(leftPath, leftSchema),

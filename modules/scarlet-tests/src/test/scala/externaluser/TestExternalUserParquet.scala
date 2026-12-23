@@ -92,9 +92,9 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       )
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
-      val explained = Sql.explain("select id from t where id > 8", Map("t" -> source))
+      val explained = Sql.explain("select id from t where id > 8", Map("t" -> Dataset.fromSource(source)))
       explained should include("predicates: id > 8")
-      Sql.run("select id from t where id > 8", Map("t" -> source)) match
+      Sql.run("select id from t where id > 8", Map("t" -> Dataset.fromSource(source))) match
         case QueryResult.Rows(rows) =>
           rows.collect().map(_.cells).toList shouldBe List(
             List(Cell.Int32(9)),
@@ -102,7 +102,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
             List(Cell.Int32(11)),
           )
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
-      Sql.run("select id from t where id >= 5 and id <= 8", Map("t" -> source)) match
+      Sql.run("select id from t where id >= 5 and id <= 8", Map("t" -> Dataset.fromSource(source))) match
         case QueryResult.Rows(rows) =>
           rows.collect().map(_.cells).toList shouldBe List(
             List(Cell.Int32(5)),
@@ -110,7 +110,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
             List(Cell.Int32(7)),
           )
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
-      Sql.run("select id from t where id > 100", Map("t" -> source)) match
+      Sql.run("select id from t where id > 100", Map("t" -> Dataset.fromSource(source))) match
         case QueryResult.Rows(rows) => rows.collect().isEmpty shouldBe true
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
     }
@@ -124,7 +124,7 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
       def rowsOfSql(sql: String): List[com.ewoodbury.scarlet.core.Row] =
-        Sql.run(sql, Map("t" -> source)) match
+        Sql.run(sql, Map("t" -> Dataset.fromSource(source))) match
           case QueryResult.Rows(rows) => rows.collect().toList
           case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       rowsOfSql("select id from t where id > 100").isEmpty shouldBe true

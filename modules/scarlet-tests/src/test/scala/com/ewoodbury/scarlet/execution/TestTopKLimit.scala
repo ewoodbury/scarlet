@@ -167,7 +167,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
     val pulled = new AtomicInteger(0)
     val closed = new AtomicInteger(0)
     val source = batches(0 until 40, pulled, closed)
-    val tables = Map("t" -> source)
+    val tables = Map("t" -> Dataset.fromSource(source))
     sqlSource("select a from t limit 5", tables) shouldBe (0 until 5).map(id =>
       Vector(Cell.Int32(id)),
     )
@@ -199,8 +199,8 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
     pulled.get() shouldBe 40
     val rightPulled = new AtomicInteger(0)
     val joinTables = Map(
-      "t" -> batches(0 until 10, pulled, closed),
-      "u" -> batches(5 until 12, rightPulled, new AtomicInteger(0)),
+      "t" -> Dataset.fromSource(batches(0 until 10, pulled, closed)),
+      "u" -> Dataset.fromSource(batches(5 until 12, rightPulled, new AtomicInteger(0))),
     )
     pulled.set(0)
     scalarSource("select count(*) from t join u on t.a = u.a", joinTables) shouldBe 5L
@@ -230,10 +230,10 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
       )
       val ndSource =
         NdjsonReader.source(() => counted(Files.newInputStream(ndjson), ndBytes), schema, 32)
-      sqlSource("select a from t limit 3", Map("t" -> csvSource)) shouldBe (0 until 3).map(id =>
+      sqlSource("select a from t limit 3", Map("t" -> Dataset.fromSource(csvSource))) shouldBe (0 until 3).map(id =>
         Vector(Cell.Int32(id)),
       )
-      sqlSource("select a from t where a >= 10 limit 2", Map("t" -> ndSource)) shouldBe List(
+      sqlSource("select a from t where a >= 10 limit 2", Map("t" -> Dataset.fromSource(ndSource))) shouldBe List(
         Vector(Cell.Int32(10)),
         Vector(Cell.Int32(11)),
       )
@@ -263,7 +263,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
   private def sql(statement: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     rowsOf(Sql.run(statement, tables))
 
-  private def sqlSource(statement: String, tables: Map[String, TableSource]): List[Vector[Cell]] =
+  private def sqlSource(statement: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     rowsOf(Sql.run(statement, tables))
 
   private def rowsOf(result: QueryResult): List[Vector[Cell]] = result match
@@ -273,7 +273,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
   private def scalar(statement: String, tables: Map[String, Dataset[Row]]): Long =
     scalarOf(Sql.run(statement, tables))
 
-  private def scalarSource(statement: String, tables: Map[String, TableSource]): Long =
+  private def scalarSource(statement: String, tables: Map[String, Dataset[Row]]): Long =
     scalarOf(Sql.run(statement, tables))
 
   private def scalarOf(result: QueryResult): Long = result match

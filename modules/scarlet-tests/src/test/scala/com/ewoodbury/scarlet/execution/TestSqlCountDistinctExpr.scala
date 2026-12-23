@@ -26,7 +26,8 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixture
   private def value(sql: String, optimize: Boolean, columnar: Boolean = true): (Long, String) =
     EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, plan) =>
+      case QueryResult.Value(result, rows) =>
+        val plan = rows.plan
         (result, PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none"))
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 

@@ -121,12 +121,13 @@ class TestExternalUserRecordBridge extends AnyFunSuite:
         .run(
           "select id, name from people",
           tables,
+          Seq.empty,
           QueryOptions(cancellation = Some(token)),
         )
         .as[BridgeSamples.Named]
     }
     val kept = Sql
-      .run("select id, name from people", tables, QueryOptions())
+      .run("select id, name from people", tables, Seq.empty, QueryOptions())
       .as[BridgeSamples.Named]
     assert(kept == List(BridgeSamples.Named(1, "ada"), BridgeSamples.Named(2, "bea")))
   }

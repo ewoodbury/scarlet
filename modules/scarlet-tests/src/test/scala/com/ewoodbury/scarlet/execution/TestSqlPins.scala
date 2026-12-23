@@ -352,7 +352,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     counted("select count(*) from tiny", tables) shouldBe 4L
     EngineConfig.set(base.copy(columnarExecution = true))
     Sql.run("select count(id) from tiny", tables) match
-      case QueryResult.Value(_, plan) =>
+      case QueryResult.Value(_, rows) =>
+        val plan = rows.plan
         PhysicalPlanner.lower(plan) should not be Option.empty[String]
       case QueryResult.Rows(_) => fail("expected a value")
     val measured = Dataset.ofColumns(

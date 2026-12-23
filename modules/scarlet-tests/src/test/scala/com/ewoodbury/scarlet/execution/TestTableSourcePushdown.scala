@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Column
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -27,7 +27,7 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
   "scan projection pushdown" should "name only the columns each SQL shape reads" in {
     val seen = new AtomicReference[Option[Seq[String]]](None)
     val source = wideSource(seen)
-    val tables = Map("t" -> source)
+    val tables = Map("t" -> Dataset.fromSource(source))
 
     Sql.explain("select b from t where a > 1", tables) should
       include("projection: a, b")
@@ -45,7 +45,7 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
     val right = new AtomicReference[Option[Seq[String]]](None)
     val explained = Sql.explain(
       "select x.b, y.c from t as x join u as y on x.a = y.a",
-      Map("t" -> wideSource(left), "u" -> wideSource(right)),
+      Map("t" -> Dataset.fromSource(wideSource(left)), "u" -> Dataset.fromSource(wideSource(right))),
     )
     explained should include("projection: a, b")
     explained should include("projection: a, c")
@@ -54,14 +54,14 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
   it should "push a narrowest single column for count(*) and its filter column" in {
     val countSeen = new AtomicReference[Option[Seq[String]]](None)
     val countSource = wideSource(countSeen)
-    Sql.run("select count(*) from t", Map("t" -> countSource)) match
+    Sql.run("select count(*) from t", Map("t" -> Dataset.fromSource(countSource))) match
       case QueryResult.Value(value, _) => value shouldBe 3L
       case QueryResult.Rows(_) => fail("expected a scalar count")
     countSeen.get() shouldBe Some(Seq("a"))
 
     val filteredSeen = new AtomicReference[Option[Seq[String]]](None)
     val filteredSource = wideSource(filteredSeen)
-    Sql.run("select count(*) from t where c > 10", Map("t" -> filteredSource)) match
+    Sql.run("select count(*) from t where c > 10", Map("t" -> Dataset.fromSource(filteredSource))) match
       case QueryResult.Value(value, _) => value shouldBe 2L
       case QueryResult.Rows(_) => fail("expected a scalar count")
     filteredSeen.get() shouldBe Some(Seq("c"))
@@ -70,7 +70,7 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
   it should "keep every column under distinct and union distinct" in {
     val seen = new AtomicReference[Option[Seq[String]]](None)
     val source = pairSource(seen)
-    val tables = Map("t" -> source)
+    val tables = Map("t" -> Dataset.fromSource(source))
     def firsts(sql: String): Vector[Int] =
       Sql.run(sql, tables) match
         case QueryResult.Rows(rows) =>

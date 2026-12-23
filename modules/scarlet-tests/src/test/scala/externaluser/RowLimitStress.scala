@@ -69,6 +69,7 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
     Sql.run(
       "select id from sales",
       Map("sales" -> sales),
+      Seq.empty,
       QueryOptions(maxResultRows = Some(1L)),
     ) match
       case QueryResult.Rows(out) =>

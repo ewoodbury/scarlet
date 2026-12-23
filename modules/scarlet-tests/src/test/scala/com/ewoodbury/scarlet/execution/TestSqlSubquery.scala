@@ -191,7 +191,8 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): Long =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, plan) =>
+      case QueryResult.Value(result, rows) =>
+        val plan = rows.plan
         if columnar then PhysicalPlanner.lower(plan).isEmpty shouldBe false
         result
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
