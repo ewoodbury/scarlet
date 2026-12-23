@@ -100,17 +100,47 @@ private[parquet] object Rle:
       bitWidth: Int,
   ): Array[Int] =
     val out = new Array[Int](count)
-    var at = 0
-    val _ = decode(
-      bytes,
-      from,
-      count,
-      bitWidth,
-      value => {
-        out(at) = value
-        at += 1
-      },
-    )
+    var pos = from
+    var produced = 0
+    val widthBytes = (bitWidth + 7) / 8
+    val mask = (1L << bitWidth) - 1L
+    while produced < count do
+      var header = 0L
+      var shift = 0
+      var more = true
+      while more do
+        val b = bytes(pos) & 0xff
+        pos += 1
+        header |= (b & 0x7f).toLong << shift
+        if (b & 0x80) == 0 then more = false
+        else shift += 7
+      if (header & 1L) == 0L then
+        val runLength = (header >>> 1).toInt
+        var value = 0
+        var b = 0
+        while b < widthBytes do
+          value |= (bytes(pos) & 0xff) << (8 * b)
+          pos += 1
+          b += 1
+        val emit = math.min(runLength, count - produced)
+        java.util.Arrays.fill(out, produced, produced + emit, value)
+        produced += runLength
+      else
+        val total = 8 * (header >>> 1).toInt
+        val emit = math.min(total, count - produced)
+        var bitBuffer = 0L
+        var bitsAvailable = 0
+        var k = 0
+        while k < emit do
+          while bitsAvailable < bitWidth do
+            bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
+            pos += 1
+            bitsAvailable += 8
+          out(produced + k) = (bitBuffer & mask).toInt
+          bitBuffer >>>= bitWidth
+          bitsAvailable -= bitWidth
+          k += 1
+        produced += total
     out
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
@@ -138,13 +168,31 @@ private[parquet] final class Cursor(val bytes: Array[Byte], val start: Int):
 
   /** A little-endian value of `width` bytes, raw bits for widths up to 8. */
   def littleEndian(width: Int): Long =
-    var value = 0L
-    var b = 0
-    while b < width do
-      value |= (bytes(pos + b) & 0xff).toLong << (8 * b)
-      b += 1
-    pos += width
-    value
+    val start = pos
+    if width == 8 then
+      pos = start + 8
+      (bytes(start) & 0xff).toLong |
+        ((bytes(start + 1) & 0xff).toLong << 8) |
+        ((bytes(start + 2) & 0xff).toLong << 16) |
+        ((bytes(start + 3) & 0xff).toLong << 24) |
+        ((bytes(start + 4) & 0xff).toLong << 32) |
+        ((bytes(start + 5) & 0xff).toLong << 40) |
+        ((bytes(start + 6) & 0xff).toLong << 48) |
+        ((bytes(start + 7) & 0xff).toLong << 56)
+    else if width == 4 then
+      pos = start + 4
+      (bytes(start) & 0xff).toLong |
+        ((bytes(start + 1) & 0xff).toLong << 8) |
+        ((bytes(start + 2) & 0xff).toLong << 16) |
+        ((bytes(start + 3) & 0xff).toLong << 24)
+    else
+      var value = 0L
+      var b = 0
+      while b < width do
+        value |= (bytes(start + b) & 0xff).toLong << (8 * b)
+        b += 1
+      pos = start + width
+      value
 
   def varInt(): Long =
     var result = 0L
