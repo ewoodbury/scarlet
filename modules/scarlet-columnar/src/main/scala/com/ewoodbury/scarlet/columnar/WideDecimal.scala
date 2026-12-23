@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.{ColumnKind, CompareOp, DecimalRules}
 
 /**
@@ -200,7 +202,6 @@ private[scarlet] object WideDecimal:
     BoolColumn.of(out, validity, length)
 
   /** Present rows, equal scale. The operator is chosen once per column. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintRaw(
       op: CompareOp,
       left: Array[Long],
@@ -209,10 +210,11 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
-      while row < length do
-        if pred(left(row), right(row)) then out(row) = 1.toByte
-        row += 1
+      @tailrec def go(row: Int): Unit =
+        if row < length then
+          if pred(left(row), right(row)) then out(row) = 1.toByte
+          go(row + 1)
+      go(0)
     op match
       case CompareOp.Gt => loop((l, r) => l > r)
       case CompareOp.Ge => loop((l, r) => l >= r)
@@ -221,16 +223,16 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((l, r) => l == r)
       case CompareOp.Ne => loop((l, r) => l != r)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          if keep(op, java.lang.Long.compare(left(row), right(row))) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            if keep(op, java.lang.Long.compare(left(row), right(row))) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   /**
    * Present varying left against an already scaled constant. `leftFactor` is 1, so the product
    * cannot overflow and the left value is not multiplied.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintLeft(
       op: CompareOp,
       values: Array[Long],
@@ -239,17 +241,20 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
       val bulk = length - (length & 3)
-      while row < bulk do
-        if pred(values(row), constant) then out(row) = 1.toByte
-        if pred(values(row + 1), constant) then out(row + 1) = 1.toByte
-        if pred(values(row + 2), constant) then out(row + 2) = 1.toByte
-        if pred(values(row + 3), constant) then out(row + 3) = 1.toByte
-        row += 4
-      while row < length do
-        if pred(values(row), constant) then out(row) = 1.toByte
-        row += 1
+      @tailrec def bulkLoop(row: Int): Unit =
+        if row < bulk then
+          if pred(values(row), constant) then out(row) = 1.toByte
+          if pred(values(row + 1), constant) then out(row + 1) = 1.toByte
+          if pred(values(row + 2), constant) then out(row + 2) = 1.toByte
+          if pred(values(row + 3), constant) then out(row + 3) = 1.toByte
+          bulkLoop(row + 4)
+        else tailLoop(row)
+      @tailrec def tailLoop(row: Int): Unit =
+        if row < length then
+          if pred(values(row), constant) then out(row) = 1.toByte
+          tailLoop(row + 1)
+      bulkLoop(0)
     op match
       case CompareOp.Gt => loop((v, c) => v > c)
       case CompareOp.Ge => loop((v, c) => v >= c)
@@ -258,13 +263,13 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((v, c) => v == c)
       case CompareOp.Ne => loop((v, c) => v != c)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          if keep(op, java.lang.Long.compare(values(row), constant)) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            if keep(op, java.lang.Long.compare(values(row), constant)) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   /** Present varying left that still has to be scaled before the compare. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintLeftScaled(
       op: CompareOp,
       values: Array[Long],
@@ -276,12 +281,13 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
-      while row < length do
-        val raw = values(row)
-        if raw > max || raw < min then overflow()
-        if pred(raw * factor, constant) then out(row) = 1.toByte
-        row += 1
+      @tailrec def go(row: Int): Unit =
+        if row < length then
+          val raw = values(row)
+          if raw > max || raw < min then overflow()
+          if pred(raw * factor, constant) then out(row) = 1.toByte
+          go(row + 1)
+      go(0)
     op match
       case CompareOp.Gt => loop((v, c) => v > c)
       case CompareOp.Ge => loop((v, c) => v >= c)
@@ -290,18 +296,18 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((v, c) => v == c)
       case CompareOp.Ne => loop((v, c) => v != c)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          val raw = values(row)
-          if raw > max || raw < min then overflow()
-          if keep(op, java.lang.Long.compare(raw * factor, constant)) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val raw = values(row)
+            if raw > max || raw < min then overflow()
+            if keep(op, java.lang.Long.compare(raw * factor, constant)) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   /**
    * Present varying right against an already scaled constant. `rightFactor` is 1, so each right
    * value is compared as stored.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintRight(
       op: CompareOp,
       constant: Long,
@@ -310,10 +316,11 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
-      while row < length do
-        if pred(constant, values(row)) then out(row) = 1.toByte
-        row += 1
+      @tailrec def go(row: Int): Unit =
+        if row < length then
+          if pred(constant, values(row)) then out(row) = 1.toByte
+          go(row + 1)
+      go(0)
     op match
       case CompareOp.Gt => loop((c, v) => c > v)
       case CompareOp.Ge => loop((c, v) => c >= v)
@@ -322,13 +329,13 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((c, v) => c == v)
       case CompareOp.Ne => loop((c, v) => c != v)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          if keep(op, java.lang.Long.compare(constant, values(row))) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            if keep(op, java.lang.Long.compare(constant, values(row))) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   /** Present varying right that still has to be scaled before the compare. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintRightScaled(
       op: CompareOp,
       constant: Long,
@@ -340,12 +347,13 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
-      while row < length do
-        val raw = values(row)
-        if raw > max || raw < min then overflow()
-        if pred(constant, raw * factor) then out(row) = 1.toByte
-        row += 1
+      @tailrec def go(row: Int): Unit =
+        if row < length then
+          val raw = values(row)
+          if raw > max || raw < min then overflow()
+          if pred(constant, raw * factor) then out(row) = 1.toByte
+          go(row + 1)
+      go(0)
     op match
       case CompareOp.Gt => loop((c, v) => c > v)
       case CompareOp.Ge => loop((c, v) => c >= v)
@@ -354,15 +362,15 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((c, v) => c == v)
       case CompareOp.Ne => loop((c, v) => c != v)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          val raw = values(row)
-          if raw > max || raw < min then overflow()
-          if keep(op, java.lang.Long.compare(constant, raw * factor)) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val raw = values(row)
+            if raw > max || raw < min then overflow()
+            if keep(op, java.lang.Long.compare(constant, raw * factor)) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   /** Both sides vary. A factor of 1 skips that side's multiply and overflow check. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def paintPair(
       op: CompareOp,
       left: Array[Long],
@@ -377,31 +385,38 @@ private[scarlet] object WideDecimal:
       length: Int,
   ): Unit =
     inline def loop(inline pred: (Long, Long) => Boolean): Unit =
-      var row = 0
       if leftFactor == 1L && rightFactor == 1L then
-        while row < length do
-          if pred(left(row), right(row)) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            if pred(left(row), right(row)) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
       else if leftFactor == 1L then
-        while row < length do
-          val rightRaw = right(row)
-          if rightRaw > rightMax || rightRaw < rightMin then overflow()
-          if pred(left(row), rightRaw * rightFactor) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val rightRaw = right(row)
+            if rightRaw > rightMax || rightRaw < rightMin then overflow()
+            if pred(left(row), rightRaw * rightFactor) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
       else if rightFactor == 1L then
-        while row < length do
-          val leftRaw = left(row)
-          if leftRaw > leftMax || leftRaw < leftMin then overflow()
-          if pred(leftRaw * leftFactor, right(row)) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val leftRaw = left(row)
+            if leftRaw > leftMax || leftRaw < leftMin then overflow()
+            if pred(leftRaw * leftFactor, right(row)) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
       else
-        while row < length do
-          val leftRaw = left(row)
-          if leftRaw > leftMax || leftRaw < leftMin then overflow()
-          val rightRaw = right(row)
-          if rightRaw > rightMax || rightRaw < rightMin then overflow()
-          if pred(leftRaw * leftFactor, rightRaw * rightFactor) then out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val leftRaw = left(row)
+            if leftRaw > leftMax || leftRaw < leftMin then overflow()
+            val rightRaw = right(row)
+            if rightRaw > rightMax || rightRaw < rightMin then overflow()
+            if pred(leftRaw * leftFactor, rightRaw * rightFactor) then out(row) = 1.toByte
+            go(row + 1)
+        go(0)
     op match
       case CompareOp.Gt => loop((l, r) => l > r)
       case CompareOp.Ge => loop((l, r) => l >= r)
@@ -410,15 +425,16 @@ private[scarlet] object WideDecimal:
       case CompareOp.Eq => loop((l, r) => l == r)
       case CompareOp.Ne => loop((l, r) => l != r)
       case CompareOp.Like | CompareOp.Unlike =>
-        var row = 0
-        while row < length do
-          val leftRaw = left(row)
-          if leftRaw > leftMax || leftRaw < leftMin then overflow()
-          val rightRaw = right(row)
-          if rightRaw > rightMax || rightRaw < rightMin then overflow()
-          if keep(op, java.lang.Long.compare(leftRaw * leftFactor, rightRaw * rightFactor)) then
-            out(row) = 1.toByte
-          row += 1
+        @tailrec def go(row: Int): Unit =
+          if row < length then
+            val leftRaw = left(row)
+            if leftRaw > leftMax || leftRaw < leftMin then overflow()
+            val rightRaw = right(row)
+            if rightRaw > rightMax || rightRaw < rightMin then overflow()
+            if keep(op, java.lang.Long.compare(leftRaw * leftFactor, rightRaw * rightFactor)) then
+              out(row) = 1.toByte
+            go(row + 1)
+        go(0)
 
   private def overflow(): Nothing =
     throw new IllegalArgumentException(

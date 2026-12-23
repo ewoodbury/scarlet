@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import scala.annotation.tailrec
+
 /**
  * A row range of a shared batch. `start` is the first absolute row and `length` is the row count.
  * Nothing is copied. An empty range has length zero.
@@ -970,7 +972,6 @@ private[scarlet] object ColumnBatches:
     }
     Float32Column.of(values, validity, count)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def gatherBool(
       source: BoolColumn,
       rows: Array[Int],
@@ -982,10 +983,11 @@ private[scarlet] object ColumnBatches:
     val src = source.values
     if whole then
       // A present byte is stored as 0 or 1. Any other non-zero byte is still 1.
-      var slot = 0
-      while slot < count do
-        values(slot) = if src(rows(slot)) != 0 then 1.toByte else 0.toByte
-        slot += 1
+      @tailrec def fill(slot: Int): Unit =
+        if slot < count then
+          values(slot) = if src(rows(slot)) != 0 then 1.toByte else 0.toByte
+          fill(slot + 1)
+      fill(0)
       BoolColumn.of(values, Validity.prefixValid(capacity, count), count)
     else
       val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>

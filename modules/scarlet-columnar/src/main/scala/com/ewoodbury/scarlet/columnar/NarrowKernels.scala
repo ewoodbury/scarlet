@@ -356,7 +356,6 @@ private[columnar] object NarrowKernels:
    * Three-valued `AND`/`OR`: a present false (`AND`) or true (`OR`) decides; else null. Null-free
    * inputs skip the closure and combine the bytes directly.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] def bools(a: Int, b: Int, d: Int, and: Boolean): Kernel = s =>
     val (x, xo, y, yo, z) = (s.bytes(a), s.off(a), s.bytes(b), s.off(b), s.bytes(d))
     val (pa, pb, pd) = (s.pres(a), s.pres(b), s.pres(d))
