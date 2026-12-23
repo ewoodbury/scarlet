@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -29,7 +29,7 @@ class TestSqlGroupUpper extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.strings("s", Array("a", "A", "b"))),
         1,
       ),

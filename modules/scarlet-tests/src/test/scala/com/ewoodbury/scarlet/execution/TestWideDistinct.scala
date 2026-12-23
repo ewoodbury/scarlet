@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -19,7 +20,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   override protected def widePartitions: Int = 2
 
   "an int column" should "skip nulls and collapse repeats" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "n",
@@ -33,7 +34,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "keep Int.MinValue once" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array(Int.MinValue, 1, Int.MinValue))),
       2,
     )
@@ -41,8 +42,8 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "be zero when the column is empty or all null" in {
-    val empty = Dataset.ofColumns(Vector(WideInput.ints("n", Array.emptyIntArray)), 2)
-    val absent = Dataset.ofColumns(
+    val empty = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array.emptyIntArray)), 2)
+    val absent = DatasetPlans.ofColumns(
       Vector(WideInput.nullableInts("n", Array(1, 2, 3), Array(false, false, false))),
       2,
     )
@@ -51,7 +52,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a long column" should "keep values that share a hash prefix" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.longs("n", Array(1L, 1L, 1L << 32, 1L))),
       2,
     )
@@ -59,7 +60,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a string column" should "count an empty string and skip null" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings(
           "s",
@@ -73,7 +74,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "keep a composed character apart from its combining form" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.strings("s", Array("é", "e\u0301", "é"))),
       2,
     )
@@ -81,7 +82,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "use the string, not the dictionary code" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.strings("s", Array("a", "b", "c"))),
       2,
     )
@@ -89,7 +90,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a group" should "count a column other than the measure" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 1, 2)),
@@ -123,7 +124,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "emit zero when every distinct value is null" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 1)),
@@ -148,7 +149,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "drop a null key and ignore that row's value" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableInts("k", Array(0, 1, 1), Array(false, true, true)),
@@ -173,7 +174,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "keep an empty string and a composed character" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("g", "g", "g", "g")),
@@ -198,7 +199,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "union strings across partitions" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("g", "g", "g", "g")),
@@ -223,7 +224,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "group a string key and a long" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.strings("k", Array("a", "a", "a", "b")),
@@ -256,7 +257,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   it should "count distinct strings beside two keys" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 1)),
@@ -293,7 +294,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "an old group" should "keep four aggregate columns" in {
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -310,7 +311,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a float" should "be refused" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1)),
         WideInput.doubles("q", Array(1.0, 2.0)),
@@ -328,7 +329,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a bool" should "be refused" in {
-    val table = Dataset.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
+    val table = DatasetPlans.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = table.countDistinctColumn(0)
     }
@@ -336,7 +337,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   "a decimal" should "be refused" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.decimals("d", 4, 0, Array(1L, 2L))),
       2,
     )

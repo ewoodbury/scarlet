@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -61,10 +62,10 @@ class TestStringCountSumKindlessParity
     val source = Plan.Source(
       Seq(Partition(cells.take(half).map(cell)), Partition(cells.drop(half).map(cell))),
     )
-    Dataset(source.asInstanceOf[Plan[(String, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(String, Int)]])
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.strings("k", keyArr), WideInput.ints("v", valueArr)),
       4,
     )
@@ -208,12 +209,12 @@ class TestStringCountSumKindlessParity
         Partition(cells.drop(4).map { case (key, value) => cell(key, value) }),
       ),
     )
-    Dataset(source.asInstanceOf[Plan[(String, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(String, Int)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def emptyPairs(): Dataset[(String, Int)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    Dataset(source.asInstanceOf[Plan[(String, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(String, Int)]])
 
   private def groupsOf(triples: Iterable[(String, Int, Long)]): Map[String, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap

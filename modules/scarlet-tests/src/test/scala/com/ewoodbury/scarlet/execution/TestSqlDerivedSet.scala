@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -206,11 +206,11 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   // left_pairs: (1,1) (2,2)   right_pairs: (3,1) (2,3)
   private def pairs: Map[String, Dataset[Row]] =
     Map(
-      "left_pairs" -> Dataset.ofColumns(
+      "left_pairs" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2)), WideInput.ints("v", Array(1, 2))),
         1,
       ),
-      "right_pairs" -> Dataset.ofColumns(
+      "right_pairs" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(3, 2)), WideInput.ints("v", Array(1, 3))),
         1,
       ),

@@ -11,7 +11,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.MorselScheduler
 import com.ewoodbury.scarlet.core.{EngineConfig, MorselPoolClosed, Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -97,7 +98,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       }
 
       val seen = new ConcurrentLinkedQueue[String]()
-      val plan = DatasetSource
+      val plan = DatasetPlans
         .fromIterable(Vector.range(1, 65), 8)
         .map { value =>
           val _ = seen.add(Thread.currentThread.getName)

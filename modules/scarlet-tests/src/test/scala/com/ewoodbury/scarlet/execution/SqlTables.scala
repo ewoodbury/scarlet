@@ -1,22 +1,22 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /** Column tables that more than one suite builds inline. The values are those tables. */
 object SqlTables:
 
   def ints(column: String, values: Array[Int], parts: Int = 1): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints(column, values)), parts)
+    DatasetPlans.ofColumns(Vector(WideInput.ints(column, values)), parts)
 
   def nullableId: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
       1,
     )
 
   def numsKq: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 3)),
         WideInput.nullableInts("q", Array(10, 0, 4), Array(true, false, true)),
@@ -25,7 +25,7 @@ object SqlTables:
     )
 
   def priced: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.strings("k", Array("a", "a", "b", "a")),
@@ -35,7 +35,7 @@ object SqlTables:
     )
 
   def nullablePrice: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -49,7 +49,7 @@ object SqlTables:
     )
 
   def textPair: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2, 3, 4, 5)),
         WideInput.nullableStrings(
@@ -67,7 +67,7 @@ object SqlTables:
     )
 
   def region: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("regionkey", Array(1, 2)),
         WideInput.strings("name", Array("EU", "AS")),
@@ -76,7 +76,7 @@ object SqlTables:
     )
 
   def q6(inside: Int, edge: Int): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("l_shipdate", Array(inside, inside, inside, edge)),
         WideInput.decimals("l_discount", 12, 2, Array(6L, 5L, 7L, 6L)),

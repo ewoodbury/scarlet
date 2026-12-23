@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, DictionaryStringPredicate}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans, DictionaryStringPredicate}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,7 +26,7 @@ class TestColumnarSelection
     ExecutionModuleSupport.initialize()
 
   "int filter" should "keep input order, partition count, and a columnar layout" in {
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5), 2).filter(_ % 2 == 0)
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3, 4, 5), 2).filter(_ % 2 == 0)
     filtered.collect() shouldBe Seq(2, 4)
     partitionsOf(filtered).size shouldBe 2
     assertNarrow(filtered, 2)
@@ -33,14 +34,14 @@ class TestColumnarSelection
 
   it should "keep order when map and filter run as morsels" in {
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val mapped = DatasetSource.fromIterable(Seq(1, 2, 3, 4, 5), 1).map(_ * 2).filter(_ > 5)
+    val mapped = DatasetPlans.fromIterable(Seq(1, 2, 3, 4, 5), 1).map(_ * 2).filter(_ > 5)
     mapped.collect() shouldBe Seq(6, 8, 10)
     partitionsOf(mapped).size shouldBe 1
     assertNarrow(mapped, 1)
   }
 
   it should "stay columnar and empty when every row is dropped" in {
-    val dropped = DatasetSource.fromIterable(Seq(1, 2, 3), 3).filter(_ > 10)
+    val dropped = DatasetPlans.fromIterable(Seq(1, 2, 3), 3).filter(_ > 10)
     dropped.collect() shouldBe empty
     val parts = partitionsOf(dropped)
     parts.size shouldBe 3
@@ -61,8 +62,8 @@ class TestColumnarSelection
       PhysicalPlanner.partitioning(filtered).getOrElse(fail("empty partitions hid the ints"))
     info.distribution shouldBe Distribution.Unknown(3)
     info.layout shouldBe Layout.Columnar(EngineConfig.get.columnarBatchSize)
-    Dataset(filtered).collect() shouldBe Seq(4, 5)
-    partitionsOf(Dataset(filtered)).map(_.data.toSeq) shouldBe Seq(
+    DatasetPlans(filtered).collect() shouldBe Seq(4, 5)
+    partitionsOf(DatasetPlans(filtered)).map(_.data.toSeq) shouldBe Seq(
       Seq.empty[Int],
       Seq(4, 5),
       Seq.empty[Int],
@@ -70,7 +71,7 @@ class TestColumnarSelection
   }
 
   "int map to string" should "return the row strings" in {
-    DatasetSource.fromIterable(Seq(1, 2, 3), 2).map(_.toString).collect() shouldBe Seq(
+    DatasetPlans.fromIterable(Seq(1, 2, 3), 2).map(_.toString).collect() shouldBe Seq(
       "1",
       "2",
       "3",
@@ -78,7 +79,7 @@ class TestColumnarSelection
   }
 
   "string keys" should "lower groupByKey and hash reduceByKey and join" in {
-    val grouped = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).groupByKey
+    val grouped = DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).groupByKey
     val found = grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap
     val saved = EngineConfig.get
     val expected =
@@ -93,7 +94,7 @@ class TestColumnarSelection
     found shouldBe Map("a" -> Seq(1, 2), "b" -> Seq(3))
 
     val reduced =
-      DatasetSource
+      DatasetPlans
         .fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
         .reduceByKey[String, Int](_ + _)
     reduced.collect().toMap shouldBe Map("a" -> 3, "b" -> 3)
@@ -107,9 +108,9 @@ class TestColumnarSelection
       "StringHashAggregate(Exchange(Scan))",
     )
 
-    val joined = DatasetSource
+    val joined = DatasetPlans
       .fromIterable(Seq("a" -> 1), 1)
-      .join(DatasetSource.fromIterable(Seq("a" -> 10), 1))
+      .join(DatasetPlans.fromIterable(Seq("a" -> 10), 1))
     joined.collect().toSeq should contain theSameElementsAs Seq("a" -> ((1, 10)))
     val joinedInfo = infoOf(joined).getOrElse(fail("string join stayed on the row path"))
     joinedInfo.layout shouldBe Layout.StringTriple(EngineConfig.get.columnarBatchSize)
@@ -119,8 +120,8 @@ class TestColumnarSelection
   }
 
   "union of int maps" should "concatenate both sides columnarly" in {
-    val left = DatasetSource.fromIterable(Seq(1, 2, 3), 2).map(_ * 2)
-    val right = DatasetSource.fromIterable(Seq(4, 5), 1).filter(_ % 2 == 1)
+    val left = DatasetPlans.fromIterable(Seq(1, 2, 3), 2).map(_ * 2)
+    val right = DatasetPlans.fromIterable(Seq(4, 5), 1).filter(_ % 2 == 1)
     val united = left.union(right)
     united.collect() shouldBe Seq(2, 4, 6, 5)
     infoOf(united).map(_.numPartitions) shouldBe Some(3)
@@ -138,7 +139,7 @@ class TestColumnarSelection
       Int.MinValue -> 8,
       Int.MinValue -> -3,
     )
-    val reduced = DatasetSource.fromIterable(rows, 3).reduceByKey[Int, Int](_ + _)
+    val reduced = DatasetPlans.fromIterable(rows, 3).reduceByKey[Int, Int](_ + _)
     val width = EngineConfig.get.defaultPartitions
 
     reduced.collect().toMap shouldBe Map(
@@ -157,13 +158,13 @@ class TestColumnarSelection
 
   it should "apply max rather than a sum" in {
     val rows = Seq(1 -> 3, 1 -> 9, 1 -> 4, 2 -> 1, 2 -> 8)
-    val reduced = DatasetSource.fromIterable(rows, 2).reduceByKey[Int, Int](math.max)
+    val reduced = DatasetPlans.fromIterable(rows, 2).reduceByKey[Int, Int](math.max)
     reduced.collect().toMap shouldBe Map(1 -> 9, 2 -> 8)
     assertHashed(reduced)
   }
 
   it should "keep a hash layout through a later filter" in {
-    val filtered = DatasetSource
+    val filtered = DatasetPlans
       .fromIterable(Seq(1 -> 1, 2 -> 2, 1 -> 3, 5 -> 1), 2)
       .reduceByKey[Int, Int](_ + _)
       .filter(_._2 > 1)
@@ -175,7 +176,7 @@ class TestColumnarSelection
   }
 
   "int pairs" should "filter keys and values in input order" in {
-    val pairs = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     pairs.filterKeys[Int, Int](_ % 2 == 0).collect() shouldBe Seq(2 -> 20, 4 -> 1)
     pairs.filterValues[Int, Int](_ > 5).collect() shouldBe Seq(1 -> 10, 2 -> 20)
     pairs.filter { case (_, value) => value > 5 }.collect() shouldBe Seq(1 -> 10, 2 -> 20)
@@ -183,7 +184,7 @@ class TestColumnarSelection
   }
 
   "one filterKeys" should "index int, long, and string pairs and match the row reduce" in {
-    val ints = DatasetSource.ofIntPairs(Array(1, 2, 2, 3, 4), Array(10, 4, 6, 1, 8), 1)
+    val ints = DatasetPlans.ofIntPairs(Array(1, 2, 2, 3, 4), Array(10, 4, 6, 1, 8), 1)
     val intFiltered = ints.filterKeys[Int, Int](key => key % 2 == 0)
     // Survivors are (2, 4), (2, 6), and (4, 8).
     columnar {
@@ -194,7 +195,7 @@ class TestColumnarSelection
     intFound shouldBe Map(2 -> 10, 4 -> 8)
     intFound shouldBe row(intReduced.collect().toMap)
 
-    val longs = DatasetSource.ofLongPairs(Array(1L, 2L, -5L, 8L), Array(10L, 4L, 9L, 1L), 1)
+    val longs = DatasetPlans.ofLongPairs(Array(1L, 2L, -5L, 8L), Array(10L, 4L, 9L, 1L), 1)
     val longFiltered = longs.filterKeys[Long, Long](key => key > 0L)
     // Survivors are (1, 10), (2, 4), and (8, 1). The negative key is dropped.
     columnar {
@@ -205,7 +206,7 @@ class TestColumnarSelection
     longFound shouldBe Map(1L -> 10L, 2L -> 4L, 8L -> 1L)
     longFound shouldBe row(longReduced.collect().toMap)
 
-    val strings = DatasetSource.fromIterable(Seq("red" -> 1, "" -> 2, "no" -> 9, "red" -> 4), 1)
+    val strings = DatasetPlans.fromIterable(Seq("red" -> 1, "" -> 2, "no" -> 9, "red" -> 4), 1)
     val stringFiltered = strings.filterKeys((key: String) => !Check.same(key, "no"))
     // Survivors are ("red", 1), ("", 2), and ("red", 4). "no" is the dropped row.
     columnar {
@@ -218,7 +219,7 @@ class TestColumnarSelection
   }
 
   "pair filter count" should "count two filters, one filter, and a row filter" in {
-    val pairs = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     val both = pairs.filterKeys[Int, Int](_ % 2 == 0).filterValues[Int, Int](_ > 5)
     val keys = pairs.filterKeys[Int, Int](_ % 2 == 0)
     val rows = pairs.filter { case (key, value) => key > value }
@@ -237,14 +238,14 @@ class TestColumnarSelection
   it should "count an empty partition as zero and keep the other partition" in {
     val source = emptyPairSource
     val filtered = TypedKeyValue.filterSlot(source, ColumnPick.Key, (key: Int) => key > 1)
-    Dataset(filtered).count() shouldBe 1L
+    DatasetPlans(filtered).count() shouldBe 1L
     TypedActs.tryCount(filtered) shouldBe Some(1L)
-    TypedActs.tryCount(filtered) shouldBe Some(rowLong(Dataset(filtered).count()))
+    TypedActs.tryCount(filtered) shouldBe Some(rowLong(DatasetPlans(filtered).count()))
   }
 
   it should "rewrite a one-column value ordinal to index 0" in {
     val filtered =
-      DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
+      DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
     val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("value filter did not lower"))
     val compiled =
       PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
@@ -358,7 +359,7 @@ class TestColumnarSelection
   }
 
   "pair filter sum" should "sum keys and values for two filters, one filter, and a row filter" in {
-    val pairs = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
+    val pairs = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 3 -> 5, 4 -> 1), 2)
     val both = pairs.filterKeys[Int, Int](_ % 2 == 0).filterValues[Int, Int](_ > 5)
     val keys = pairs.filterKeys[Int, Int](_ % 2 == 0)
     val values = pairs.filterValues[Int, Int](_ > 5)
@@ -385,12 +386,12 @@ class TestColumnarSelection
     val values = TypedKeyValue.values(filtered)
     val keys = TypedKeyValue.keys(filtered)
 
-    Dataset(values).sum shouldBe 10L
-    Dataset(keys).sum shouldBe 2L
+    DatasetPlans(values).sum shouldBe 10L
+    DatasetPlans(keys).sum shouldBe 2L
     TypedActs.trySumInt(values) shouldBe Some(10L)
     TypedActs.trySumInt(keys) shouldBe Some(2L)
-    TypedActs.trySumInt(values) shouldBe Some(rowLong(Dataset(values).sum))
-    TypedActs.trySumInt(keys) shouldBe Some(rowLong(Dataset(keys).sum))
+    TypedActs.trySumInt(values) shouldBe Some(rowLong(DatasetPlans(values).sum))
+    TypedActs.trySumInt(keys) shouldBe Some(rowLong(DatasetPlans(keys).sum))
   }
 
   it should "skip a null measure and still fail a null filter slot" in {
@@ -516,8 +517,8 @@ class TestColumnarSelection
 
   "int join" should "match the pair multiset and the shuffle width" in {
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val build = DatasetSource.fromIterable(Seq(1 -> 10, 1 -> 11, 2 -> 20, 4 -> 40), 2)
-    val probe = DatasetSource.fromIterable(Seq(1 -> 100, 2 -> 200, 1 -> 101, 3 -> 30), 2)
+    val build = DatasetPlans.fromIterable(Seq(1 -> 10, 1 -> 11, 2 -> 20, 4 -> 40), 2)
+    val probe = DatasetPlans.fromIterable(Seq(1 -> 100, 2 -> 200, 1 -> 101, 3 -> 30), 2)
     val joined = build.shuffleHashJoin(probe)
     val triples = joined.collect().map { case (key, (left, right)) => (key, left, right) }.toSeq
 
@@ -535,8 +536,8 @@ class TestColumnarSelection
   }
 
   it should "filter a later join result columnarly and preserve duplicate rows" in {
-    val build = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 10, 1 -> 11), 1)
-    val probe = DatasetSource.fromIterable(Seq(1 -> 7, 1 -> 8, 3 -> 9), 1)
+    val build = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 10, 1 -> 11), 1)
+    val probe = DatasetPlans.fromIterable(Seq(1 -> 7, 1 -> 8, 3 -> 9), 1)
     val filtered = build.shuffleHashJoin(probe).filterJoinLeft(_ == 10)
     val actual = columnar(filtered.collect()).toSeq
 
@@ -556,8 +557,8 @@ class TestColumnarSelection
   }
 
   it should "filter each supported join column" in {
-    val build = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
-    val probe = DatasetSource.fromIterable(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
+    val build = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
+    val probe = DatasetPlans.fromIterable(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
     val joined = build.shuffleHashJoin(probe)
 
     columnar(joined.filterJoinKey(_ == 1).collect()).toSeq should contain theSameElementsAs row {
@@ -573,10 +574,10 @@ class TestColumnarSelection
   }
 
   it should "keep empty and all-surviving join filters columnar" in {
-    val joined = DatasetSource
+    val joined = DatasetPlans
       .fromIterable(Seq(1 -> 10, 2 -> 20), 1)
       .shuffleHashJoin(
-        DatasetSource.fromIterable(Seq(1 -> 7, 2 -> 8), 1),
+        DatasetPlans.fromIterable(Seq(1 -> 7, 2 -> 8), 1),
       )
     val emptyFilter = joined.filterJoinRight(_ < 0)
     val all = joined.filterJoinKey(_ => true)
@@ -591,8 +592,8 @@ class TestColumnarSelection
   }
 
   it should "filter a general later join predicate columnarly" in {
-    val build = DatasetSource.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
-    val probe = DatasetSource.fromIterable(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
+    val build = DatasetPlans.fromIterable(Seq(1 -> 10, 2 -> 20, 1 -> 11), 1)
+    val probe = DatasetPlans.fromIterable(Seq(1 -> 7, 2 -> 8, 1 -> 9), 1)
     val filtered = build.join(probe).filter { case (_, (left, right)) => left + right > 15 }
     val actual = columnar(filtered.collect()).toSeq
 
@@ -610,8 +611,8 @@ class TestColumnarSelection
       threadPoolSize = 2,
     )
     EngineConfig.set(conf)
-    val build = DatasetSource.fromIterable(Seq.fill(4)(1 -> 10), 1)
-    val probe = DatasetSource.fromIterable(Seq.fill(3)(1 -> 20), 1)
+    val build = DatasetPlans.fromIterable(Seq.fill(4)(1 -> 10), 1)
+    val probe = DatasetPlans.fromIterable(Seq.fill(3)(1 -> 20), 1)
     val baseline = measuredJoin(build.shuffleHashJoin(probe))
     val predicateCalls = new java.util.concurrent.atomic.AtomicInteger(0)
     val filtered = build.shuffleHashJoin(probe).filterJoinKey { key =>
@@ -631,7 +632,7 @@ class TestColumnarSelection
 
   "string filter" should "keep input order, nulls, and a dictionary layout" in {
     val filtered =
-      DatasetSource
+      DatasetPlans
         .fromIterable(texts(Some("a"), None, Some("bb"), Some("a"), Some("")), 2)
         .filter { value =>
           Option(value) match
@@ -646,7 +647,7 @@ class TestColumnarSelection
 
   it should "keep order when map and filter run as morsels" in {
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = 2, threadPoolSize = 4))
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .fromIterable(Seq("a", "bb", "ccc", "d", "ee"), 1)
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .filter(_.length > 1)
@@ -657,42 +658,42 @@ class TestColumnarSelection
 
   it should "select strings that start with null, and leave an all-null source on the row path" in {
     val witnessed =
-      DatasetSource
+      DatasetPlans
         .fromIterable(texts(None, Some("a"), Some("b")), 1)
         .filter(value => Option(value).isDefined)
     witnessed.collect() shouldBe Seq("a", "b")
     assertUtf8(witnessed, 1)
 
-    val unseen = DatasetSource.fromIterable(texts(None, None), 2).filter(_ => true)
+    val unseen = DatasetPlans.fromIterable(texts(None, None), 2).filter(_ => true)
     unseen.collect() shouldBe texts(None, None)
     infoOf(unseen) shouldBe Option.empty[PartitioningInfo]
   }
 
   it should "filter string equality by dictionary code and match the scalar result" in {
     val values = texts(Some("US"), None, Some("CA"), Some("US"), Some("MX"))
-    val actual = columnar(DatasetSource.fromIterable(values, 2).filterStringIn("US"))
+    val actual = columnar(DatasetPlans.fromIterable(values, 2).filterStringIn("US"))
 
     assertUtf8(actual, 2)
     actual.collect() shouldBe row(
-      DatasetSource.fromIterable(values, 2).filter(Check.same(_, "US")).collect(),
+      DatasetPlans.fromIterable(values, 2).filter(Check.same(_, "US")).collect(),
     )
     actual.collect() shouldBe texts(Some("US"), Some("US"))
 
-    val missing = columnar(DatasetSource.fromIterable(values, 2).filterStringIn("GB"))
+    val missing = columnar(DatasetPlans.fromIterable(values, 2).filterStringIn("GB"))
     assertUtf8(missing, 2)
     missing.collect() shouldBe row(
-      DatasetSource.fromIterable(values, 2).filter(Check.same(_, "GB")).collect(),
+      DatasetPlans.fromIterable(values, 2).filter(Check.same(_, "GB")).collect(),
     )
     missing.collect() shouldBe empty
   }
 
   it should "filter a short string IN-list by dictionary code" in {
     val values = texts(Some("US"), None, Some("CA"), Some("MX"), Some("US"))
-    val actual = columnar(DatasetSource.fromIterable(values, 2).filterStringIn("CA", "US", "GB"))
+    val actual = columnar(DatasetPlans.fromIterable(values, 2).filterStringIn("CA", "US", "GB"))
     assertUtf8(actual, 2)
     val expected =
       row(
-        DatasetSource
+        DatasetPlans
           .fromIterable(values, 2)
           .filter(value => Set("CA", "US", "GB").contains(value)),
       )
@@ -704,14 +705,14 @@ class TestColumnarSelection
   it should "filter a dictionary predicate by its literals and keep startsWith on the scalar path" in {
     val equality = new DictionaryStringPredicate[String](Vector("US"), summon[String =:= String])
     val recognized =
-      columnar(DatasetSource.fromIterable(Seq("US", "CA", "US"), 1).filter(equality))
+      columnar(DatasetPlans.fromIterable(Seq("US", "CA", "US"), 1).filter(equality))
 
     recognized.collect() shouldBe Seq("US", "US")
     assertUtf8(recognized, 1)
 
     val scalarCalls = new java.util.concurrent.atomic.AtomicInteger(0)
     val startsWith = columnar {
-      DatasetSource.fromIterable(Seq("US", "CA", "USA"), 1).filter { value =>
+      DatasetPlans.fromIterable(Seq("US", "CA", "USA"), 1).filter { value =>
         scalarCalls.incrementAndGet()
         value.startsWith("US")
       }
@@ -723,7 +724,7 @@ class TestColumnarSelection
 
   it should "match the scalar path for an empty list, a null literal, and the eight-literal boundary" in {
     val values = texts(Some("a"), None, Some("b"), Some("c"))
-    def source = DatasetSource.fromIterable(values, 2)
+    def source = DatasetPlans.fromIterable(values, 2)
     val eight = Vector("a", "b", "c", "d", "e", "f", "g", "h")
     val nine = eight :+ "i"
 
@@ -747,7 +748,7 @@ class TestColumnarSelection
 
   it should "record a dictionary layout and match the row path when a map changes nulls" in {
     val plan =
-      DatasetSource.fromIterable(texts(Some("a"), None, Some("bb"), Some("a")), 2).map { value =>
+      DatasetPlans.fromIterable(texts(Some("a"), None, Some("bb"), Some("a")), 2).map { value =>
         Option(value) match
           case None => "n"
           case Some("bb") => text(None)
@@ -759,7 +760,7 @@ class TestColumnarSelection
   }
 
   it should "fall back when a string map does not return a string" in {
-    val mapped = DatasetSource.fromIterable(Seq("a", "bb"), 2).map(_.length)
+    val mapped = DatasetPlans.fromIterable(Seq("a", "bb"), 2).map(_.length)
 
     mapped.collect() shouldBe Seq(1, 2)
   }
@@ -775,31 +776,31 @@ class TestColumnarSelection
       EngineConfig.set(originalConf.copy(columnarExecution = flag))
       body
 
-    run(true)(DatasetSource.fromIterable(ints, 2).filter(_ % 2 == 0).collect()) shouldBe
-      run(false)(DatasetSource.fromIterable(ints, 2).filter(_ % 2 == 0).collect())
-    run(true)(DatasetSource.fromIterable(ints, 2).map(_ * 2).filter(_ > 5).collect()) shouldBe
-      run(false)(DatasetSource.fromIterable(ints, 2).map(_ * 2).filter(_ > 5).collect())
+    run(true)(DatasetPlans.fromIterable(ints, 2).filter(_ % 2 == 0).collect()) shouldBe
+      run(false)(DatasetPlans.fromIterable(ints, 2).filter(_ % 2 == 0).collect())
+    run(true)(DatasetPlans.fromIterable(ints, 2).map(_ * 2).filter(_ > 5).collect()) shouldBe
+      run(false)(DatasetPlans.fromIterable(ints, 2).map(_ * 2).filter(_ > 5).collect())
     run(true)(
-      DatasetSource.fromIterable(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap,
+      DatasetPlans.fromIterable(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap,
     ) shouldBe
-      run(false)(DatasetSource.fromIterable(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap)
+      run(false)(DatasetPlans.fromIterable(pairs, 3).reduceByKey[Int, Int](_ + _).collect().toMap)
     run(true)(
-      DatasetSource.fromIterable(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect(),
+      DatasetPlans.fromIterable(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect(),
     ) shouldBe
-      run(false)(DatasetSource.fromIterable(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect())
+      run(false)(DatasetPlans.fromIterable(pairs, 2).filterKeys[Int, Int](_ % 2 == 0).collect())
 
     val columnarJoin = run(true) {
-      DatasetSource
+      DatasetPlans
         .fromIterable(build, 2)
-        .join(DatasetSource.fromIterable(probe, 2))
+        .join(DatasetPlans.fromIterable(probe, 2))
         .collect()
         .toSeq
         .sorted
     }
     val rowJoin = run(false) {
-      DatasetSource
+      DatasetPlans
         .fromIterable(build, 2)
-        .join(DatasetSource.fromIterable(probe, 2))
+        .join(DatasetPlans.fromIterable(probe, 2))
         .collect()
         .toSeq
         .sorted
@@ -809,7 +810,7 @@ class TestColumnarSelection
 
   "columnarExecution" should "force the row path when it is false" in {
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = false))
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0)
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2).filter(_ % 2 == 0)
     filtered.collect() shouldBe Seq(2, 4)
     infoOf(filtered) shouldBe Option.empty[PartitioningInfo]
   }

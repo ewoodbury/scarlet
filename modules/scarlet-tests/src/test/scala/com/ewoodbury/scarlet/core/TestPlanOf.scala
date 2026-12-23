@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 
 /** A wide plan is the Rel it stores. */
 class TestPlanOf extends AnyFlatSpec with Matchers:
@@ -35,4 +36,4 @@ class TestPlanOf extends AnyFlatSpec with Matchers:
       case other => fail(s"expected Rel, found $other")
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)

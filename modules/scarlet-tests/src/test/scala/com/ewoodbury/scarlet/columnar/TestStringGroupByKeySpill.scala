@@ -4,7 +4,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
@@ -146,7 +147,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
   }
 
   "a null value" should "decline before a file is opened" in {
-    val source = Dataset(
+    val source = DatasetPlans(
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("blue"))))),
     )
     val grouped = source.groupByKey
@@ -191,7 +192,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     val budget = morselBudget(kept)
     StringGroupByKeySpill.inputRowBytes(kept) should be > budget
     withConf(enabled = true, budget = budget, partitions = 1) { dir =>
-      val source = DatasetSource.fromIterable(rows, 1)
+      val source = DatasetPlans.fromIterable(rows, 1)
       val filtered = source
         .filterKeys((key: String) => !Check.same(key, "00"))
         .filterValues((value: Int) => value != 11)

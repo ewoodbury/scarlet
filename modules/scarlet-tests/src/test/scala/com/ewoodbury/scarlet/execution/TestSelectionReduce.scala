@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.published
@@ -34,7 +35,7 @@ class TestSelectionReduce
   "a two-filter reduceByKey" should "match the row path and skip the compact" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val source = DatasetSource.ofIntPairs(keys, values, 4)
+    val source = DatasetPlans.ofIntPairs(keys, values, 4)
     val filtered = source
       .filterKeys { (key: Int) =>
         val _ = keyCalls.incrementAndGet()
@@ -81,7 +82,7 @@ class TestSelectionReduce
   }
 
   it should "drop every row when both filters reject the batch" in {
-    val source = DatasetSource.ofIntPairs(keys, values, 4)
+    val source = DatasetPlans.ofIntPairs(keys, values, 4)
     val reduced = source
       .filterKeys((_: Int) => false)
       .filterValues((_: Int) => true)
@@ -93,7 +94,7 @@ class TestSelectionReduce
   }
 
   it should "keep every row when both filters pass" in {
-    val source = DatasetSource.ofIntPairs(keys, values, 4)
+    val source = DatasetPlans.ofIntPairs(keys, values, 4)
     val reduced = source
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
@@ -111,7 +112,7 @@ class TestSelectionReduce
 
   it should "sum one hot key across morsels" in {
     val rows = 20
-    val source = DatasetSource.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
+    val source = DatasetPlans.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
     val reduced = source
       .filterKeys((key: Int) => key == 7)
       .filterValues((value: Int) => value > 0)
@@ -122,7 +123,7 @@ class TestSelectionReduce
   }
 
   it should "publish an empty partition for every shuffle slot of an empty source" in {
-    val reduced = DatasetSource
+    val reduced = DatasetPlans
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)

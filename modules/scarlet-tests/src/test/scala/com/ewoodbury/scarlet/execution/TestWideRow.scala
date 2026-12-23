@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -81,7 +82,7 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
   }
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("n", Array(1, 0, 4, 2), Array(true, false, true, true)),
         WideInput.nullableLongs("k", Array(10L, 20L, 0L, 40L), Array(true, true, false, true)),

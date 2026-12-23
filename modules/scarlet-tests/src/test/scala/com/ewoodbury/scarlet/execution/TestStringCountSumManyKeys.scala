@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -88,12 +89,12 @@ class TestStringCountSumManyKeys
       all.drop(quarter * 3),
     ).map(rows => Partition(rows.map(cell)))
     val source = Plan.Source(partitions)
-    Dataset(source.asInstanceOf[Plan[(String, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(String, Int)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def emptyPairs: Dataset[(String, Int)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    Dataset(source.asInstanceOf[Plan[(String, Int)]])
+    DatasetPlans(source.asInstanceOf[Plan[(String, Int)]])
 
   private def groupsOf(triples: Iterable[(String, Int, Long)]): Map[String, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap

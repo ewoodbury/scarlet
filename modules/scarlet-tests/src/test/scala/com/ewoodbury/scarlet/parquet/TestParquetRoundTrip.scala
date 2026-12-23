@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -33,7 +34,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   )
 
   private def collection(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3), Array(true, false, true)),
         WideInput.nullableDoubles("score", Array(1.5, 2.5, 3.5), Array(true, true, false)),
@@ -62,7 +63,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       ColumnField("p18", ColumnKind.Decimal(18, 4)),
       ColumnField("text", ColumnKind.Utf8),
     )
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableLongs("big", Array(Long.MaxValue, Long.MinValue), Array(true, true)),
         WideInput.nullableFloats("small", Array(0.5f, -1.25f), Array(true, true)),
@@ -104,7 +105,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       ColumnField("day", ColumnKind.Date),
       ColumnField("moment", ColumnKind.Timestamp),
     )
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("day", Array(19789, -25442, 0), Array(true, false, true)),
         WideInput.nullableTimestamps(
@@ -127,7 +128,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   it should "answer a row-group filter from a date column's statistics" in {
     val temporal = Vector(ColumnField("day", ColumnKind.Date))
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(WideInput.nullableDates("day", Array(100, 200, 300), Array(true, true, true))),
       1,
     )
@@ -145,7 +146,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "split row groups at rowGroupRows and batch one group per step" in {
-    val many = Dataset.ofColumns(
+    val many = DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
       1,
     )
@@ -202,7 +203,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "refuse an empty collection, whose schema nothing can derive" in {
-    val empty = Dataset.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
+    val empty = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
     withTempPath { path =>
       val failure = intercept[IllegalArgumentException](ParquetWriter.write(empty, path))
       failure.getMessage should include("empty collection")
@@ -233,7 +234,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   }
 
   it should "read a single-row file as one batch" in {
-    val one = Dataset.ofColumns(Vector(WideInput.ints("n", Array(7))), 1)
+    val one = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(7))), 1)
     withTempPath { path =>
       ParquetWriter.write(one, path)
       val iterator = ParquetReader.batches(path, Vector(ColumnField("n", ColumnKind.Int32)))

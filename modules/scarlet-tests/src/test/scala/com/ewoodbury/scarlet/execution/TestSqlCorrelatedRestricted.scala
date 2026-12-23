@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -14,14 +14,14 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestSqlCorrelatedRestricted extends AnyFlatSpec with Matchers with SqlBatch:
 
   private val tables: Map[String, Dataset[Row]] = Map(
-    "part" -> Dataset.ofColumns(
+    "part" -> DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput.strings("brand", Array("A", "A", "B", "A")),
       ),
       1,
     ),
-    "lineitem" -> Dataset.ofColumns(
+    "lineitem" -> DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 1, 2, 3, 1)),
         WideInput.nullableInts(

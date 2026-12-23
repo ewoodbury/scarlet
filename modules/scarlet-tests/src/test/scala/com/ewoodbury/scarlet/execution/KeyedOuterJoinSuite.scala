@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -182,7 +183,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       strategies.foreach { strategy =>
         val plan = outerPlan(side, rowPathLeft, rowPathRight, strategy)
         ran(plan) should be > 0
-        same(Dataset(plan))
+        same(DatasetPlans(plan))
         if (strategy.contains(Plan.JoinStrategy.SortMerge)) then
           SortMergeRuns.filesWrittenForTest shouldBe 0L
           SortMergeRuns.lastDirectoryForTest shouldBe ""
@@ -207,7 +208,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
         ).foreach { (left, right) =>
           val plan = outerPlan(side, left, right, strategy)
           TypedActs.tryRun(plan).isDefined shouldBe true
-          same(Dataset(plan))
+          same(DatasetPlans(plan))
         }
       }
     }
@@ -223,7 +224,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       }
       thrown.getMessage shouldBe s"a null value on a $side outer join stays on the row path"
       TypedActs.tryRun(plan).shouldBeEmpty
-      same(Dataset(plan))
+      same(DatasetPlans(plan))
     }
   }
 
@@ -246,7 +247,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     Seq("left", "right", "full").foreach { side =>
       val plan = outerPlan(side, nullKeyLeft, nullKeyRight, None)
       ran(plan) should be > 0
-      same(Dataset(plan))
+      same(DatasetPlans(plan))
       val (parts, absent) = outerColumns(plan, joinName)
       parts.length shouldBe 4
       parts.zipWithIndex.foreach { (batch, part) =>

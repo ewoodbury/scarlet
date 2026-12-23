@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -42,10 +43,10 @@ class TestUnionKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: Dataset[Int] = DatasetSource.fromIterable(Seq(1, 2, 3, 2), 2)
+  private def ints: Dataset[Int] = DatasetPlans.fromIterable(Seq(1, 2, 3, 2), 2)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
 
   "the typed union" should "reach Optimize unchanged like its SQL twin" in {
     // The rules run over the typed plan the way they run over the SQL plan, and both come out
@@ -73,9 +74,9 @@ class TestUnionKindlessParity
   }
 
   it should "stay empty on both routes when both sides are empty" in {
-    val bothEmpty = DatasetSource
+    val bothEmpty = DatasetPlans
       .fromIterable(Seq.empty[Int], 2)
-      .union(DatasetSource.fromIterable(Seq.empty[Int], 1))
+      .union(DatasetPlans.fromIterable(Seq.empty[Int], 1))
     bothEmpty.collect() shouldBe Seq.empty[Int]
     bothEmpty.collect() shouldBe onRows(bothEmpty.collect())
   }

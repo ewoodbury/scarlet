@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 
 /**
  * The plan-level schema reader for a typed union. Main read a kinded union plan through
@@ -39,8 +40,8 @@ class TestUnionWideFields extends AnyFlatSpec with Matchers:
 
   /** A wide-row source wrapped as a typed distinct, the shape the review probe uses. */
   private def typedDistinct: Dataset[Row] =
-    val source = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
-    Dataset(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
+    val source = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1, 2, 3))), 2)
+    DatasetPlans(Plan.RelOp[Row](Rel.Distinct(Rel.ElemScan()), Vector(source.plan)))
 
   private def numbered(rows: Dataset[Row]): Dataset[Row] =
     rows.windowColumns(

@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
@@ -83,31 +84,31 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
   override protected def sortMergeSpillText: String = "string outer sort-merge spill"
 
   override protected def presentPairs: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 4)
+    DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2), 4)
   override protected def otherPairs: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 10, "c" -> 3), 4)
+    DatasetPlans.fromIterable(Seq("a" -> 10, "c" -> 3), 4)
   override protected def rowPathLeft: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
+    DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
   override protected def rowPathRight: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
+    DatasetPlans.fromIterable(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
   override protected def emptyPairs: Dataset[(String, Int)] =
     presentPairs.filterKeys((_: String) => false)
   override protected def budgetRight: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 10), 4)
+    DatasetPlans.fromIterable(Seq("a" -> 10), 4)
   override protected def nullValueLeft: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(Partition(Seq("red" -> 1, erasedNullValue("blue")))),
       ),
     )
   override protected def nullValueRight: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(Partition(Seq("blue" -> 2, erasedNullValue("red")))),
       ),
     )
   override protected def nullKeyLeft: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("a" -> 1, nullKey(9), "" -> 2)),
@@ -115,7 +116,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       ),
     )
   override protected def nullKeyRight: Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("" -> 20, nullKey(8), "a" -> 10)),
@@ -124,7 +125,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
     )
 
   it should "match row path across multiple partitions with distinct dictionaries, nulls, and empty partitions" in {
-    val left = Dataset(
+    val left = DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq.empty[(String, Int)]),
@@ -134,7 +135,7 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
         ),
       ),
     )
-    val right = Dataset(
+    val right = DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("k3" -> 30, "onlyRight" -> 40, "" -> 50)),
@@ -150,40 +151,40 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       TypedJoin.fullOuter(left.plan, right.plan, hint),
     ).foreach { plan =>
       ran(plan) should be > 0
-      same(Dataset(plan))
+      same(DatasetPlans(plan))
     }
   }
 
   it should "stay deterministic across repeated and concurrent queries on the same string collection" in {
-    val left = DatasetSource.fromIterable((0 until 500).map(i => s"k${i % 120}" -> i), 4)
+    val left = DatasetPlans.fromIterable((0 until 500).map(i => s"k${i % 120}" -> i), 4)
     val right =
-      DatasetSource.fromIterable((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
+      DatasetPlans.fromIterable((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val leftPlan = TypedJoin.leftOuter(left.plan, right.plan, hint)
     val rightPlan = TypedJoin.rightOuter(left.plan, right.plan, hint)
     val fullPlan = TypedJoin.fullOuter(left.plan, right.plan, hint)
-    same(Dataset(leftPlan))
-    same(Dataset(rightPlan))
-    same(Dataset(fullPlan))
+    same(DatasetPlans(leftPlan))
+    same(DatasetPlans(rightPlan))
+    same(DatasetPlans(fullPlan))
     // Narrowed key/value projections after full-batch encoding must also match.
     left.keys.collect().toList should contain theSameElementsAs row(left.keys.collect().toList)
     left.values.collect().toList should contain theSameElementsAs row(left.values.collect().toList)
     // Repeated runs return identical results.
-    val expected = Dataset(fullPlan).collect().toList
+    val expected = DatasetPlans(fullPlan).collect().toList
     (0 until 4).foreach { _ =>
-      Dataset(fullPlan).collect().toList should contain theSameElementsAs expected
+      DatasetPlans(fullPlan).collect().toList should contain theSameElementsAs expected
     }
   }
 
   it should "not return stale cached encodings for a mutable source partition" in {
     val box = new MutablePairIterable(Vector("a" -> 1, "b" -> 2))
-    val left = Dataset(Plan.Source(Seq(Partition(box))))
-    val right = DatasetSource.fromIterable(Seq("a" -> 10, "c" -> 30), 2)
+    val left = DatasetPlans(Plan.Source(Seq(Partition(box))))
+    val right = DatasetPlans.fromIterable(Seq("a" -> 10, "c" -> 30), 2)
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     val plan = TypedJoin.leftOuter(left.plan, right.plan, hint)
-    same(Dataset(plan))
+    same(DatasetPlans(plan))
     box.append("c" -> 3)
-    same(Dataset(plan))
+    same(DatasetPlans(plan))
   }
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -195,19 +196,19 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
 
   it should "match an empty string and keep each accent on its own side" in {
     accent should not be decomposed
-    val left = Dataset(
+    val left = DatasetPlans(
       Plan.Source(
         Seq(Partition(Seq("b" -> 1, "" -> 2, accent -> 3))),
       ),
     )
-    val right = Dataset(
+    val right = DatasetPlans(
       Plan.Source(
         Seq(Partition(Seq("" -> 10, "b" -> 20, decomposed -> 4))),
       ),
     )
     val plan = TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(None))
     ran(plan) should be > 0
-    same(Dataset(plan))
+    same(DatasetPlans(plan))
   }
 
   private def absentValue(

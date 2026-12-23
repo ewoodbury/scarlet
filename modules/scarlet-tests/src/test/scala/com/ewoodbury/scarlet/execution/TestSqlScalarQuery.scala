@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -80,13 +81,13 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(2, 0, 4), Array(true, false, true)),
         ),
         2,
       ),
-      "u" -> Dataset.ofColumns(
+      "u" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("n", Array(2, 4))),
         2,
       ),

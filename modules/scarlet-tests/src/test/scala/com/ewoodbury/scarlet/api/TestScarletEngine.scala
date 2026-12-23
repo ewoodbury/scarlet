@@ -8,7 +8,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{GroupByKeySpill, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -48,7 +49,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     try
       engine.isClosed shouldBe false
       engine.scoped(EngineConfig.get) shouldBe engineConf
-      engine.collect(DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2)).toSeq.sorted shouldBe Seq(
+      engine.collect(DatasetPlans.fromIterable(Seq(1, 2, 3, 4), 2)).toSeq.sorted shouldBe Seq(
         1,
         2,
         3,
@@ -108,7 +109,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     try
       val keys = Array.tabulate(9)(identity)
       val values = Array.tabulate(9)(key => key * 2)
-      val grouped = DatasetSource.ofIntPairs(keys, values, 1).groupByKey
+      val grouped = DatasetPlans.ofIntPairs(keys, values, 1).groupByKey
       val rows = engine.collect(grouped).toSeq.map { (key, values) =>
         key -> values.toSeq
       }
@@ -138,8 +139,8 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       base.copy(threadPoolSize = 3, columnarBatchSize = 512, defaultPartitions = 5)
     val small = ScarletEngineAccess(smallConf)
     val large = ScarletEngineAccess(largeConf)
-    val data = DatasetSource.ofInts(Array.tabulate(64)(identity), 4)
-    val wide = Dataset
+    val data = DatasetPlans.ofInts(Array.tabulate(64)(identity), 4)
+    val wide = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -188,8 +189,8 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val borrowed = ScarletEngineAccess(base, executor)
     val owned = ScarletEngineAccess(base)
     try
-      borrowed.count(DatasetSource.fromIterable(Seq(1, 2, 3), 2)) shouldBe 3L
-      owned.count(DatasetSource.fromIterable(Seq(4, 5, 6), 2)) shouldBe 3L
+      borrowed.count(DatasetPlans.fromIterable(Seq(1, 2, 3), 2)) shouldBe 3L
+      owned.count(DatasetPlans.fromIterable(Seq(4, 5, 6), 2)) shouldBe 3L
       borrowed.close()
       borrowed.close()
       owned.close()
@@ -200,11 +201,11 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val ping: Runnable = () => ()
       executor.submit(ping).get(30L, TimeUnit.SECONDS)
       val failed = intercept[IllegalStateException] {
-        borrowed.collect(DatasetSource.fromIterable(Seq(7), 1))
+        borrowed.collect(DatasetPlans.fromIterable(Seq(7), 1))
       }
       failed.getMessage should include("closed")
       intercept[IllegalStateException] { owned.scoped(1) }
-      DatasetSource.fromIterable(Seq(8, 9), 2).collect().toSeq.sorted shouldBe Seq(8, 9)
+      DatasetPlans.fromIterable(Seq(8, 9), 2).collect().toSeq.sorted shouldBe Seq(8, 9)
       EngineConfig.get shouldBe base
     finally
       executor.shutdownNow()
@@ -230,15 +231,15 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   "the Dataset factories" should "build collections the engine and the facade both run" in {
     val engine = ScarletEngineAccess(base)
     try
-      val ints = DatasetSource.ofInts(Array(3, 1, 2), 2)
+      val ints = DatasetPlans.ofInts(Array(3, 1, 2), 2)
       engine.collect(ints).toSeq.sorted shouldBe Seq(1, 2, 3)
       ints.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
       engine.count(ints) shouldBe 3L
-      val strings = DatasetSource.ofStrings(Array("a", "b"), 2)
+      val strings = DatasetPlans.ofStrings(Array("a", "b"), 2)
       engine.collect(strings).toSeq shouldBe Seq("a", "b")
-      val pairs = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+      val pairs = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
       engine.count(pairs) shouldBe 2L
-      val wide = Dataset.ofColumns(Vector(WideInput.ints("n", Array(1, 2))), 1)
+      val wide = DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(1, 2))), 1)
       engine.count(wide) shouldBe 2L
       engine.countMeasured(ints).result shouldBe 3L
     finally engine.close()
@@ -247,7 +248,7 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   "the SQL entry points" should "run under an engine and match the facade" in {
     val engine = ScarletEngineAccess(base.copy(columnarBatchSize = 32))
     val tables = Map(
-      "sales" -> Dataset.ofColumns(
+      "sales" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.ints("amount", Array(10, 20, 30)),

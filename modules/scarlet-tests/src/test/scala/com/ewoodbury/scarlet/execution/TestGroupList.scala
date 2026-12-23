@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
@@ -46,7 +47,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "min and max of an int" should "omit the sum the pair kernel would emit" in {
-    val grouped = Dataset
+    val grouped = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(2, 1, 2)),
@@ -65,7 +66,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "min, max, and a second min" should "group two int measures" in {
-    val grouped = Dataset
+    val grouped = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -81,7 +82,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "two float sums" should "keep min and max of the first measure" in {
-    val grouped = Dataset
+    val grouped = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1)),
@@ -107,7 +108,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   "a sum beside a bool" should "ignore the column the group does not read" in {
-    val grouped = Dataset
+    val grouped = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 1, 2)),
@@ -141,7 +142,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
   }
 
   private def widthKeys(): Dataset[Row] =
-    val built = Dataset
+    val built = DatasetPlans
       .ofColumns(ClickBenchSlice.scanInputs(), 1)
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one")
       .compute(ColumnExpr.Lit(ColumnLiteral.Int32(2)), "two")
@@ -149,10 +150,10 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
       .compute(ColumnExpr.Sub(1, 3), "w1")
       .compute(ColumnExpr.Sub(1, 4), "w2")
       .compute(ColumnExpr.Sub(1, 5), "w3")
-    built.groupColumns(Vector(1, 6, 7, 8), Vector.empty)
+    built.groupColumns(Vector(1, 6, 7, 8), Vector.empty[Measure])
 
   private def twoSums(): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableInts(
@@ -176,7 +177,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
         .compute(ColumnExpr.Add(1, literal), s"w$n")
     }
     val measures = (0 until 90).toVector.map(n => Measure.Sum(4 + 2 * n))
-    built.groupColumns(Vector.empty, measures)
+    built.groupColumns(Vector.empty[Int], measures)
 
   private def both(planned: Dataset[Row]): List[Row] =
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))

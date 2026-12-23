@@ -5,7 +5,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -606,7 +607,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       left: Seq[(String, Int)],
       right: Seq[(String, Int)],
   ): Dataset[(String, Int)] =
-    Dataset(Plan.Source(Seq(Partition(left), Partition(right))))
+    DatasetPlans(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def sourcePairs(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))

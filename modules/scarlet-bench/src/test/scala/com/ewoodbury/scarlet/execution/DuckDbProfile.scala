@@ -26,6 +26,7 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
+import com.ewoodbury.scarlet.api.DatasetPlans
 
 /** One Java record used by the embedded ingest comparison. */
 final case class ProfileIntPair(k: Int, v: Int)
@@ -174,7 +175,7 @@ object DuckDbProfile:
     val schedulerMs = time(settings.warmup, settings.rounds) { () =>
       val local = new LocalTaskScheduler(1)
       try
-        val one = Dataset.ofColumns(Vector(WideInput.ints("k", Array(1))), 1)
+        val one = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1))), 1)
         consume(Sql.run("select k from t", Map("t" -> one)))
       finally local.shutdown()
     }
@@ -182,7 +183,7 @@ object DuckDbProfile:
       s"embedded connection-open duckdb=${ms(connect)} ms scarlet-scheduler=${ms(schedulerMs)} ms",
     )
     val scarletIngest = time(settings.warmup, settings.rounds) { () =>
-      val table = Dataset.ofColumns(
+      val table = DatasetPlans.ofColumns(
         Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
         1,
       )
@@ -251,7 +252,7 @@ object DuckDbProfile:
     )
 
   private def intsTable(keys: Array[Int], values: Array[Int]): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("k", keys), WideInput.ints("v", values)), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("k", keys), WideInput.ints("v", values)), 1)
 
   private def openIngest(connection: Connection): DuckDBAppender =
     execute(connection, "DROP TABLE IF EXISTS ingest")

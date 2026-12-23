@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
@@ -234,7 +235,7 @@ private[execution] object JoinCases:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def count(spec: JoinSpec): Long =
     val collection: Dataset[Any] =
-      Dataset(spec.plan.asInstanceOf[Plan[Any]])
+      DatasetPlans(spec.plan.asInstanceOf[Plan[Any]])
     collection.count()
 
   /**
@@ -244,7 +245,7 @@ private[execution] object JoinCases:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def digest(spec: JoinSpec): JoinDigest.Digest =
     val collection: Dataset[Any] =
-      Dataset(spec.plan.asInstanceOf[Plan[Any]])
+      DatasetPlans(spec.plan.asInstanceOf[Plan[Any]])
     val rows: Iterable[Any] = collection.collect()
     if (spec.outer) then JoinDigest.fromOuter(rows)
     else JoinDigest.from(rows.asInstanceOf[Iterable[(Int, (Int, Int))]])
@@ -304,4 +305,4 @@ private[execution] object JoinCases:
       values(index) = valueOf(index)
       index += 1
     }
-    DatasetSource.ofIntPairs(keys, values, sourcePartitions)
+    DatasetPlans.ofIntPairs(keys, values, sourcePartitions)

@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -104,14 +105,14 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val on = scalar("select count(*) from t", tables, optimize = true)
     on.value shouldBe off.value
     on.value shouldBe 3L
-    Dataset(on.plan).count() shouldBe on.value
-    Dataset(off.plan).count() shouldBe off.value
+    DatasetPlans(on.plan).count() shouldBe on.value
+    DatasetPlans(off.plan).count() shouldBe off.value
     val counted = scalar("select count(n) from t", tables, optimize = true)
     val countedOff = scalar("select count(n) from t", tables, optimize = false)
     counted.value shouldBe on.value
     countedOff.value shouldBe counted.value
-    Dataset(counted.plan).count() shouldBe counted.value
-    Dataset(countedOff.plan).count() shouldBe countedOff.value
+    DatasetPlans(counted.plan).count() shouldBe counted.value
+    DatasetPlans(countedOff.plan).count() shouldBe countedOff.value
   }
 
   private def sameRowsAndPartitions(
@@ -203,31 +204,31 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.ElemScan(_) => false
 
   private def numbers: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array(1, 0, 2)), WideInput.ints("m", Array(10, 11, 12))),
       2,
     )
 
   private def emptyNumbers: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array.empty[Int]), WideInput.ints("m", Array.empty[Int])),
       2,
     )
 
   private def rights: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("n", Array(1, 3)), WideInput.ints("m", Array(20, 30))),
       2,
     )
 
   private def grouped: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 1, 2)), WideInput.ints("n", Array(1, 2, 3))),
       2,
     )
 
   private def logic: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
         WideInput.ints("flag", Array(1, 1, 0, 0, 0, 2)),
@@ -241,7 +242,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def prices: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.decimals("price", 4, 2, Array(150L, 50L, 80L))),
       2,
     )

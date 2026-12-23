@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -182,7 +183,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "extract year" should "read a day and an epoch" in {
     val july = dayOf("2013-07-01")
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("EventDate", Array(0, -1, july, 0), Array(true, true, true, false)),
         WideInput.nullableLongs(
@@ -210,7 +211,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "extract year" should "group an int32 day" in {
     val july = dayOf("2013-07-01")
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("EventDate", Array(0, 0, -1, july))),
       1,
     )
@@ -232,7 +233,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   "ninety days" should "subtract from the first" in {
     val start = dayOf("1998-12-01")
     val earlier = DateRule.minusDays(start, 90)
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(WideInput.ints("shipdate", Array(earlier - 1, earlier, start))),
       1,
     )
@@ -341,7 +342,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a column count" should "skip nulls" in {
-    val present = Dataset.ofColumns(
+    val present = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("id", Array(1, 2, 3, 0), Array(true, false, true, true)),
       ),
@@ -356,7 +357,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         val plan = rows.plan
         PhysicalPlanner.lower(plan) should not be Option.empty[String]
       case QueryResult.Rows(_) => fail("expected a value")
-    val measured = Dataset.ofColumns(
+    val measured = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 2)),
         WideInput.nullableInts("v", Array(4, 0, 0), Array(true, false, false)),
@@ -377,7 +378,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "an empty global group" should "emit one null row" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 2),
+      "t" -> DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 2),
     )
     val (sums, rowSums, _) = both("select sum(id), count(*), min(id) from t", tables)
     sums.map(_.cells) shouldBe rowSums.map(_.cells)
@@ -388,7 +389,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a null measure" should "leave the average" in {
-    val mixed = Dataset.ofColumns(
+    val mixed = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 1, 2, 2)),
         WideInput.nullableInts("n", Array(2, 0, 4, 2, 4), Array(true, false, true, true, true)),
@@ -416,7 +417,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(1), Cell.Float64(3.0)),
       Vector(Cell.Int32(2), Cell.Float64(3.0)),
     )
-    val empty = Dataset.ofColumns(
+    val empty = DatasetPlans.ofColumns(
       Vector(WideInput.nullableInts("n", Array(0, 0), Array(false, false))),
       2,
     )
@@ -426,14 +427,14 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a correlated average" should "skip a null measure" in {
-    val buyer = Dataset.ofColumns(
+    val buyer = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 2)),
         WideInput.ints("qty", Array(2, 9)),
       ),
       2,
     )
-    val sale = Dataset.ofColumns(
+    val sale = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 1, 2, 2)),
         WideInput.nullableInts(
@@ -455,7 +456,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
 
   "select star" should "keep column order" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("a", Array(1, 2)),
           WideInput.strings("b", Array("x", "y")),

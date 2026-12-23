@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{WideBatch, WideExpr}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
@@ -139,14 +140,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "keep a decimal payload through an int join" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 2)),
         WideInput.decimals("m", 4, 2, Array(150L, 250L)),
       ),
       2,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 1)),
         WideInput.ints("q", Array(7, 8)),
@@ -171,7 +172,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       Array(150L, 0L, 250L),
       Array(true, false, true),
     )
-    val planned = Dataset
+    val planned = DatasetPlans
       .ofColumns(Vector(input), 1)
       .filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Decimal(4, 2, 200L)))
     val kept = collect(planned)
@@ -182,27 +183,27 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     val values = Array.tabulate(rows)(row => (row % 1000).toLong - 20L)
     val present = Array.tabulate(rows)(row => row != 7)
     val (least, most) = extremes(values, present)
-    val planned = Dataset.ofColumns(
+    val planned = DatasetPlans.ofColumns(
       Vector(WideInput.nullableDecimals("a", 4, 0, values, present)),
       4,
     )
-    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
+    val grouped = planned.groupColumns(Vector.empty[Int], Vector(Measure.Min(0), Measure.Max(0)))
     collect(grouped).map(_.cells) shouldBe List(
       Vector(Cell.Int64(rows.toLong), Cell.Decimal(4, 0, least), Cell.Decimal(4, 0, most)),
     )
   }
 
   it should "return null from a global group of an empty column" in {
-    val planned = Dataset.ofColumns(
+    val planned = DatasetPlans.ofColumns(
       Vector(WideInput.decimals("a", 4, 2, Array.emptyLongArray)),
       1,
     )
-    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
+    val grouped = planned.groupColumns(Vector.empty[Int], Vector(Measure.Min(0), Measure.Max(0)))
     collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(0L), Cell.Null, Cell.Null))
   }
 
   "a grouped decimal min" should "skip nulls and stay null when a group saw nothing" in {
-    val planned = Dataset.ofColumns(
+    val planned = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 2, 3)),
         WideInput.nullableDecimals(
@@ -233,7 +234,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a decimal distinct" should "skip nulls and count equal unscaled values once" in {
-    val planned = Dataset.ofColumns(
+    val planned = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -245,12 +246,12 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       ),
       2,
     )
-    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Distinct(0)))
+    val grouped = planned.groupColumns(Vector.empty[Int], Vector(Measure.Distinct(0)))
     collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(4L), Cell.Int64(2L)))
   }
 
   "a decimal group key" should "drop a null and sum each present price" in {
-    val planned = Dataset.ofColumns(
+    val planned = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -274,7 +275,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   "a decimal join key" should "match equal unscaled values and skip a null key" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "price",
@@ -287,7 +288,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       ),
       2,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(50L, 150L)),
         WideInput.ints("qty", Array(8, 9)),
@@ -305,14 +306,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "match equal values at different scales" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(120L)),
         WideInput.ints("id", Array(1)),
       ),
       1,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.decimals("price", 3, 1, Array(12L)),
         WideInput.ints("qty", Array(7)),
@@ -325,14 +326,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   }
 
   it should "keep a present left key with no partner on a left outer join" in {
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(150L, 50L)),
         WideInput.ints("id", Array(1, 2)),
       ),
       2,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.decimals("price", 4, 2, Array(50L)),
         WideInput.ints("qty", Array(8)),

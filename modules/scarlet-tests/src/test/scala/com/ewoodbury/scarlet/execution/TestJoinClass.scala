@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.{ColumnType, KernelChoice}
 
@@ -22,10 +23,10 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private val originalConf = EngineConfig.get
 
   private val ints: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
 
   private val longs: Dataset[(Long, Long)] =
-    DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+    DatasetPlans.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
 
   private val strings: Plan[(String, Int)] =
     Plan.Source(Seq(Partition(Seq("b" -> 2, "a" -> 1))))

@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -102,7 +103,7 @@ class TestProjectedStringReduce
     calls.get shouldBe seen
     seen shouldBe 4
 
-    val keptEmpty = DatasetSource
+    val keptEmpty = DatasetPlans
       .fromIterable(Seq("" -> 1, "a" -> 2), 1)
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterKeys((key: String) => !Check.same(key, "a"))
@@ -114,7 +115,7 @@ class TestProjectedStringReduce
 
     val composed = "é"
     val decomposed = "e\u0301"
-    val accents = DatasetSource
+    val accents = DatasetPlans
       .fromIterable(Seq(composed -> 3, decomposed -> 4, composed -> 5), 1)
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -129,7 +130,7 @@ class TestProjectedStringReduce
   it should "drop a null projected key and skip the key predicate" in {
     val calls = new AtomicInteger
     val preds = new AtomicInteger
-    val reduced = DatasetSource
+    val reduced = DatasetPlans
       .fromIterable(Seq("drop" -> 1, "b" -> 2, "" -> 3), 1)
       .map(projectNull(calls))
       .filterKeys { (key: String) =>
@@ -161,7 +162,7 @@ class TestProjectedStringReduce
 
   it should "decline a kept null projected value and match the row path" in {
     val calls = new AtomicInteger
-    val kept = DatasetSource
+    val kept = DatasetPlans
       .fromIterable(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -182,7 +183,7 @@ class TestProjectedStringReduce
     columnar shouldBe Seq(("a!", "null"))
     columnar shouldBe cells(row(kept.collect()))
 
-    val dropped = DatasetSource
+    val dropped = DatasetPlans
       .fromIterable(Seq(stringPair("keep", Integer.valueOf(1)), stringPair("drop", absentInt)), 1)
       .map(keepNull(calls))
       .filterKeys((key: String) => !Check.same(key, "drop!"))
@@ -194,7 +195,7 @@ class TestProjectedStringReduce
     droppedSums shouldBe row(dropped.collect().toMap)
 
     val preds = new AtomicInteger
-    val byValue = DatasetSource
+    val byValue = DatasetPlans
       .fromIterable(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterValues { (value: Int) =>
@@ -217,7 +218,7 @@ class TestProjectedStringReduce
     droppedNull shouldBe Seq.empty[(String, String)]
     droppedNull shouldBe cells(row(byValue.collect()))
 
-    val keptByValue = DatasetSource
+    val keptByValue = DatasetPlans
       .fromIterable(Seq(stringPair("a", absentInt)), 1)
       .map(keepNull(calls))
       .filterValues((value: Int) => value >= 0)
@@ -283,7 +284,7 @@ class TestProjectedStringReduce
   }
 
   it should "reduce one slot above a filtered string pair map without publishing" in {
-    val reduced = DatasetSource
+    val reduced = DatasetPlans
       .fromIterable(Seq("a" -> 1, "b" -> 2, "" -> 3, "a" -> 4), 1)
       .filterKeys((key: String) => !Check.same(key, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
@@ -299,7 +300,7 @@ class TestProjectedStringReduce
   }
 
   it should "combine a shared projection and a code whose projection changes" in {
-    val shared = DatasetSource
+    val shared = DatasetPlans
       .fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 3), 1)
       .map((pair: (String, Int)) => ("k", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
@@ -307,7 +308,7 @@ class TestProjectedStringReduce
     atBatch(shared, 8192) shouldBe Map("k" -> 6)
     atBatch(shared, 1) shouldBe Map("k" -> 6)
 
-    val changed = DatasetSource
+    val changed = DatasetPlans
       .fromIterable(Seq("a" -> 1, "a" -> 2, "a" -> 3), 1)
       .map { (pair: (String, Int)) =>
         val key = if (pair._2 == 1) "p" else "q"
@@ -322,7 +323,7 @@ class TestProjectedStringReduce
   }
 
   private def sample(): Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
+    DatasetPlans.fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3, "" -> 4), 1)
 
   /** Collects, and checks the slot arm published nothing and did not call `byKey`. */
   private def atBatch(
@@ -362,7 +363,7 @@ class TestProjectedStringReduce
   /** A present string key witnesses the scan. The null keys have present values. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def presentNullKeys(): Dataset[(String, Int)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(

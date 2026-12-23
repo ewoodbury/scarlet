@@ -8,7 +8,8 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{Fetch, Limit, Offset, OrderByElement, PlainSelect}
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -174,14 +175,14 @@ private[sql] object SqlFinish:
       }
     }
     if keys.size > 2 || wideKey then
-      Dataset(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+      DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
     else
       keys match
         case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
         case Vector((ordinal, descending), (second, false)) =>
           rows.sortColumn(ordinal, descending, Some(second))
         case Vector(_, (_, true)) =>
-          Dataset(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
+          DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
         case _ => throw ScarletFailure.user("sort needs a key")
 
   private def project(

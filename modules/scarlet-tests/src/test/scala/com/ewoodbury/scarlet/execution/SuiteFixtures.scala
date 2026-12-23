@@ -4,7 +4,8 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
@@ -138,7 +139,7 @@ object SuiteFixtures extends Assertions:
       case other => fail(s"expected one batch, got ${other.length}")
 
   def tiny(): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
 
   def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
     BatchCodec.stringIntPairs(rows).columns.toList match
@@ -167,7 +168,7 @@ object SuiteFixtures extends Assertions:
 
   /** The whole sequence as a one-partition collection. */
   def pairs[T](rows: Seq[T]): Dataset[T] =
-    DatasetSource.fromIterable(rows, 1)
+    DatasetPlans.fromIterable(rows, 1)
 
   /** The row path for one collection: columnar execution off, shuffle cleared around it. */
   def rowOf[A](collection: Dataset[A]): List[A] =
@@ -184,7 +185,7 @@ object SuiteFixtures extends Assertions:
   def nullKeys: Dataset[(Int, Int)] =
     def cell(key: Any, value: Int): (Int, Int) =
       Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5))),

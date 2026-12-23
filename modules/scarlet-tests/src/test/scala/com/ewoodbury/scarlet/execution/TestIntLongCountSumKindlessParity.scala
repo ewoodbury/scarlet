@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -54,10 +55,10 @@ class TestIntLongCountSumKindlessParity
 
   /** The typed family: an owned int-pair scan widened to long values. */
   private def widened: Dataset[(Int, Long)] =
-    DatasetSource.ofIntPairs(keys, values, 4).mapValues((value: Int) => value.toLong)
+    DatasetPlans.ofIntPairs(keys, values, 4).mapValues((value: Int) => value.toLong)
 
   private def table: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.longs("v", values.map(_.toLong))),
       4,
     )
@@ -100,7 +101,7 @@ class TestIntLongCountSumKindlessParity
   }
 
   it should "keep the extreme keys, 64-bit sums past the Int range, and the empty input" in {
-    val extremes = DatasetSource
+    val extremes = DatasetPlans
       .ofIntPairs(
         Array(Int.MinValue, 1, Int.MaxValue, -1),
         Array(4, 1, -5, Int.MaxValue),
@@ -114,7 +115,7 @@ class TestIntLongCountSumKindlessParity
         Int.MaxValue -> (1, -5L),
         -1 -> (1, Int.MaxValue.toLong),
       )
-    val wide = DatasetSource
+    val wide = DatasetPlans
       .ofIntPairs(Array(1, 1), Array(Int.MaxValue, Int.MaxValue), 2)
       .mapValues((value: Int) => value.toLong)
     // The sum stays a `Long` past the `Int` range at full width; the count narrows with the
@@ -133,7 +134,7 @@ class TestIntLongCountSumKindlessParity
   }
 
   it should "lower the widening, a filter, and a long map" in {
-    val base = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val base = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val widenedSource = base.mapValues((value: Int) => value.toLong)
     shapeOrNone(widenedSource.countSumByIntLongKey) shouldBe
       Some("WideGroup(IntLongMapValue(Scan))")
@@ -162,7 +163,7 @@ class TestIntLongCountSumKindlessParity
   }
 
   it should "match the row fold on the filtered int-long two-group fixture" in {
-    val data = DatasetSource
+    val data = DatasetPlans
       .ofIntPairs(
         Array(0, 1, 2, 3, 4, 5, 1, 3, 6, 9),
         Array(4, -2, 5, 1, 0, 8, 3, 7, -4, 2),
@@ -196,12 +197,12 @@ class TestIntLongCountSumKindlessParity
         Partition(Seq(cell(5, 3L), cell(2, null), cell(null, 8L), cell(7, 4L))),
       ),
     )
-    Dataset(source.asInstanceOf[Plan[(Int, Long)]])
+    DatasetPlans(source.asInstanceOf[Plan[(Int, Long)]])
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def emptyPairs(): Dataset[(Int, Long)] =
     val source = Plan.Source(Seq(Partition(Seq.empty[Any]), Partition(Seq.empty[Any])))
-    Dataset(source.asInstanceOf[Plan[(Int, Long)]])
+    DatasetPlans(source.asInstanceOf[Plan[(Int, Long)]])
 
   private def groupsOf(triples: Iterable[(Int, Int, Long)]): Map[Int, (Int, Long)] =
     triples.map { case (key, count, sum) => key -> (count, sum) }.toMap

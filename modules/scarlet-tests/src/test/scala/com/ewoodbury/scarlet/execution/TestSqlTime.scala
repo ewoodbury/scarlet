@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  */
 class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
-  private val events: Dataset[Row] = Dataset.ofColumns(
+  private val events: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 1, 2, 2, 3)),
       WideInput.nullableTimes(
@@ -29,7 +29,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: Dataset[Row] = Dataset.ofColumns(
+  private val pairs: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k2", Array(1, 2, 3)),
       WideInput.times(
@@ -40,7 +40,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val castTable: Dataset[Row] = Dataset.ofColumns(
+  private val castTable: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableStrings(
@@ -52,7 +52,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val badTable: Dataset[Row] = Dataset.ofColumns(
+  private val badTable: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1)),
       WideInput.strings("bad", Array("25:00:00")),
@@ -60,7 +60,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val days: Dataset[Row] = Dataset.ofColumns(
+  private val days: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2)),
       WideInput.dates("d", Array(0, 5)),

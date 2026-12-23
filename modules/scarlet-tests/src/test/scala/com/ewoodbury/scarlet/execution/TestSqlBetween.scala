@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -301,7 +302,7 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with SqlBatch:
     thrown.getMessage should include("BETWEEN")
 
   private def scan(columns: WideInput*): Dataset[Row] =
-    Dataset.ofColumns(columns.toVector, 2)
+    DatasetPlans.ofColumns(columns.toVector, 2)
 
   private def day(text: String): Int =
     DateRule.parseDay(text) match

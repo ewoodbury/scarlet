@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ClosedKernelRefusal, ColumnarFallback}
 import com.ewoodbury.scarlet.core.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -48,7 +49,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user ClassCastException in a typed filter" should "propagate and not rerun on rows" in {
     val hits = new AtomicInteger
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3), 1).filter { value =>
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).filter { value =>
       hits.incrementAndGet()
       if (value == 2) then throw new ClassCastException("user")
       value > 0
@@ -64,7 +65,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   }
 
   it should "propagate from tryRun, tryCount, and tryTake rather than returning None" in {
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3), 1).filter { value =>
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).filter { value =>
       if (value == 2) then throw new ClassCastException("user")
       true
     }
@@ -83,7 +84,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user ClassCastException in a typed map" should "propagate and not rerun on rows" in {
     val hits = new AtomicInteger
-    val mapped = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map { value =>
+    val mapped = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map { value =>
       hits.incrementAndGet()
       if (value == 2) then throw new ClassCastException("user")
       value + 1
@@ -99,7 +100,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user ClassCastException on a wide collection" should "propagate from a row filter" in {
     val hits = new AtomicInteger
-    val source = Dataset.ofColumns(
+    val source = DatasetPlans.ofColumns(
       Vector(WideInput.ints("k", Array(1, 2, 3))),
       1,
     )
@@ -118,7 +119,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a deliberate ColumnarFallback" should "still fall back to the row path" in {
     val hits = new AtomicInteger
-    val mapped = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map { value =>
+    val mapped = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).map { value =>
       hits.incrementAndGet()
       value.toString
     }
@@ -129,7 +130,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   }
 
   it should "still decline a type-changing pair map from tryGroupedSum" in {
-    val source = DatasetSource.fromIterable(Seq(1 -> 4, 2 -> 5), 1)
+    val source = DatasetPlans.fromIterable(Seq(1 -> 4, 2 -> 5), 1)
     val widened = source.map { case (key, value) => (key.toLong, value) }
     PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
@@ -142,7 +143,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
     // ColumnarFallback, and the narrowed catch returns None.
     val rows = Seq[Any](1, "a", 3)
     val expected = Seq[Any](1, "a", 3)
-    val filtered = DatasetSource.fromIterable(rows, 1).filter((_: Any) => true)
+    val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: Any) => true)
     PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
     TypedActs.tryRun(filtered.plan).shouldBeEmpty
     TypedActs.tryCount(filtered.plan).shouldBeEmpty
@@ -150,18 +151,18 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
     filtered.collect() shouldBe expected
     filtered.count() shouldBe 3L
     filtered.take(3) shouldBe expected.toList
-    DatasetSource.fromIterable(rows, 1).distinct().collect().toSet shouldBe expected.toSet
+    DatasetPlans.fromIterable(rows, 1).distinct().collect().toSet shouldBe expected.toSet
   }
 
   "a mixed-type source" should "fall back for each scalar kind and action" in {
     def check[A](rows: Seq[A], expected: Seq[A]): Unit =
-      val filtered = DatasetSource.fromIterable(rows, 1).filter((_: A) => true)
+      val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: A) => true)
       PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       filtered.collect() shouldBe expected
       filtered.count() shouldBe expected.size.toLong
       filtered.take(expected.size) shouldBe expected.toList
-      DatasetSource.fromIterable(rows, 1).distinct().collect().toSet shouldBe expected.toSet
+      DatasetPlans.fromIterable(rows, 1).distinct().collect().toSet shouldBe expected.toSet
 
     check(Seq[Any](1, 2L), Seq[Any](1, 2L))
     check(Seq[Any](1L, 2), Seq[Any](1L, 2))
@@ -173,17 +174,17 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   it should "fall back for mixed int pairs" in {
     val rows = Seq[Any]((1, 2), (3L, 4L))
-    val filtered = DatasetSource.fromIterable(rows, 1).filter((_: Any) => true)
+    val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: Any) => true)
     PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
     TypedActs.tryRun(filtered.plan).shouldBeEmpty
     filtered.collect() shouldBe rows
     val stringKey = Seq[Any]((1, 2), ("x", 4))
-    DatasetSource.fromIterable(stringKey, 1).filter((_: Any) => true).collect() shouldBe stringKey
+    DatasetPlans.fromIterable(stringKey, 1).filter((_: Any) => true).collect() shouldBe stringKey
   }
 
   it should "fall back when a later pair row is not a Tuple2" in {
     def check(rows: Seq[Any]): Unit =
-      val filtered = DatasetSource.fromIterable(rows, 1).filter((_: Any) => true)
+      val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: Any) => true)
       PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       TypedActs.tryCount(filtered.plan).shouldBeEmpty
@@ -199,7 +200,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   it should "fall back when a later pair row is a non-Tuple2 Product2" in {
     def check(rows: Seq[Any]): Unit =
-      val filtered = DatasetSource.fromIterable(rows, 1).filter((_: Any) => true)
+      val filtered = DatasetPlans.fromIterable(rows, 1).filter((_: Any) => true)
       PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       TypedActs.tryCount(filtered.plan).shouldBeEmpty
@@ -214,13 +215,13 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   it should "decline a later null in an int or long source and keep the null" in {
     val ints = Seq[Any](1, null, 3)
-    val intFiltered = DatasetSource.fromIterable(ints, 1).filter((_: Any) => true)
+    val intFiltered = DatasetPlans.fromIterable(ints, 1).filter((_: Any) => true)
     PhysicalPlanner.lower(intFiltered.plan).isDefined shouldBe true
     TypedActs.tryRun(intFiltered.plan).shouldBeEmpty
     intFiltered.collect() shouldBe ints
 
     val longs = Seq[Any](1L, null)
-    val longFiltered = DatasetSource.fromIterable(longs, 1).filter((_: Any) => true)
+    val longFiltered = DatasetPlans.fromIterable(longs, 1).filter((_: Any) => true)
     PhysicalPlanner.lower(longFiltered.plan).isDefined shouldBe true
     TypedActs.tryRun(longFiltered.plan).shouldBeEmpty
     longFiltered.collect() shouldBe longs
@@ -228,7 +229,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user IllegalArgumentException in a typed filter" should "propagate and not rerun on rows" in {
     val hits = new AtomicInteger
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3), 1).filter { value =>
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).filter { value =>
       hits.incrementAndGet()
       if (value == 2) then throw new IllegalArgumentException("user")
       value > 0
@@ -243,12 +244,12 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user IllegalArgumentException on a mixed join" should "propagate and not rerun on rows" in {
     val hits = new AtomicInteger
-    val left = DatasetSource.fromIterable(Seq(1 -> 2, 3 -> 4, 5 -> 6), 1).filter { case (key, _) =>
+    val left = DatasetPlans.fromIterable(Seq(1 -> 2, 3 -> 4, 5 -> 6), 1).filter { case (key, _) =>
       hits.incrementAndGet()
       if (key == 3) then throw new IllegalArgumentException("user")
       true
     }
-    val right = DatasetSource.fromIterable(Seq(1 -> 9, 3 -> 9), 1).flatMap(pair => Seq(pair))
+    val right = DatasetPlans.fromIterable(Seq(1 -> 9, 3 -> 9), 1).flatMap(pair => Seq(pair))
     PhysicalPlanner.lower(left.join(right).plan).shouldBeEmpty
     val thrown = intercept[IllegalArgumentException] {
       left.join(right).collect()
@@ -260,7 +261,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
 
   "a user IllegalArgumentException under mapPartitions" should "propagate and not rerun on rows" in {
     val hits = new AtomicInteger
-    val filtered = DatasetSource.fromIterable(Seq(1, 2, 3), 1).filter { value =>
+    val filtered = DatasetPlans.fromIterable(Seq(1, 2, 3), 1).filter { value =>
       hits.incrementAndGet()
       if (value == 2) then throw new IllegalArgumentException("user")
       true

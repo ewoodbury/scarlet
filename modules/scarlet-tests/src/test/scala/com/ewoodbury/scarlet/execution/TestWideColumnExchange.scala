@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -120,7 +121,7 @@ class TestWideColumnExchange
   "an empty plain-row global group with no planning-time schema" should
     "not throw and should release shuffle data" in {
       val planned =
-        plain(Vector.empty, parts = 4).groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+        plain(Vector.empty, parts = 4).groupColumns(Vector.empty[Int], Vector(Measure.Sum(1)))
       val staged = ExecutionService.get.executePartitions(planned.plan)
       // No planning-time fields means no typed measure column; the result is still produced and
       // the shuffle is released. A known-schema empty global group emits one row.
@@ -180,7 +181,7 @@ class TestWideColumnExchange
       val data = rows.zipWithIndex.collect { case (row, at) if at % n == index => row }
       Partition(data)
     }
-    Dataset(Plan.Source(slices, Plan.SourceDescriptor.Unknown))
+    DatasetPlans(Plan.Source(slices, Plan.SourceDescriptor.Unknown))
 
   private def sourceRows: Vector[Row] =
     val fields = Vector(ColumnField("k", ColumnKind.Int32), ColumnField("q", ColumnKind.Int32))
@@ -202,7 +203,7 @@ class TestWideColumnExchange
     )
 
   private def decimalLeft: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(-1, -1, 0, 2, 2, 3)),
         WideInput.ints("q", Array(10, 11, 7, 4, 8, 9)),
@@ -211,7 +212,7 @@ class TestWideColumnExchange
     )
 
   private def decimalRight: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(-1, 2, 2, 3, 3)),
         WideInput.decimals("v", 4, 2, Array(100L, 50L, 25L, 75L, 10L)),
@@ -220,7 +221,7 @@ class TestWideColumnExchange
     )
 
   private def source: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("k", Array(1, 1, 0, 2, 2), Array(true, true, false, true, true)),
         WideInput.ints("q", Array(10, 0, 7, 4, 8)),
@@ -229,7 +230,7 @@ class TestWideColumnExchange
     )
 
   private def right: Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),

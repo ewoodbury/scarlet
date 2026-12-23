@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -193,7 +194,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
   }
 
   it should "leave a two-field case class on the row path" in {
-    val labels = DatasetSource.fromIterable(Seq(Label("red", 1), Label("blue", 2)), 1)
+    val labels = DatasetPlans.fromIterable(Seq(Label("red", 1), Label("blue", 2)), 1)
 
     PhysicalPlanner.lower(labels.plan).shouldBeEmpty
   }
@@ -234,7 +235,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
   }
 
   private def source: Dataset[(String, Int)] =
-    Dataset(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
+    DatasetPlans(Plan.Source(Seq(Partition(leftRows), Partition(rightRows))))
 
   private def leftRows: Seq[(String, Int)] = Seq(
     "red" -> 1,
@@ -261,7 +262,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     rows.map { case (key, values) => key -> values.toSeq }.toMap
 
   private def pairs(rows: Seq[(String, Int)]): Dataset[(String, Int)] =
-    Dataset(Plan.Source(Seq(Partition(rows))))
+    DatasetPlans(Plan.Source(Seq(Partition(rows))))
 
   private def batchSize: Int = EngineConfig.get.columnarBatchSize
 

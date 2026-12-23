@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -94,7 +95,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int and a long key" should "match a row fold" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("a", Array(1, 1, 1, 2)),
         WideInput
@@ -125,7 +126,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "two long keys" should "match a row fold" in {
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.longs("a", Array(1L, 1L, -4L)),
         WideInput.longs("b", Array(8L, 9L, 8L)),
@@ -167,7 +168,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a float key" should "stay off the wide group" in {
-    val table = Dataset
+    val table = DatasetPlans
       .ofColumns(
         Vector(
           WideInput.ints("a", Array(1, 2)),
@@ -189,7 +190,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       measure: Array[Int],
       measurePresent: Array[Boolean],
   ): Dataset[Row] =
-    Dataset
+    DatasetPlans
       .ofColumns(
         Vector(
           WideInput.nullableInts("a", left, leftPresent),

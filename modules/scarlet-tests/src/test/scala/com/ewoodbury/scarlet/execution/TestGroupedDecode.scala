@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
@@ -50,7 +51,7 @@ class TestGroupedDecode
     ()
 
   "a map above int groupByKey" should "match the row path, including a null key and a key seen once" in {
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         (1, 10),
         erased(None, Some(99)),
@@ -84,7 +85,7 @@ class TestGroupedDecode
   }
 
   it should "read both the key and the values" in {
-    val source = DatasetSource.ofIntPairs(Array(4, 4, 7), Array(1, 2, 3), 2)
+    val source = DatasetPlans.ofIntPairs(Array(4, 4, 7), Array(1, 2, 3), 2)
     val mapped = source.groupByKey.map { case (key, values) => (key, values.sum) }
 
     TypedActs.tryRun(mapped.plan) shouldBe defined
@@ -94,7 +95,7 @@ class TestGroupedDecode
 
   it should "scan the group once" in {
     val calls = new AtomicInteger
-    val source = DatasetSource.ofIntPairs(Array(1, 1, 2, 3), Array(10, 11, 20, 30), 2)
+    val source = DatasetPlans.ofIntPairs(Array(1, 1, 2, 3), Array(10, 11, 20, 30), 2)
     val grouped = source.filterKeys { (_: Int) =>
       val _ = calls.incrementAndGet()
       true
@@ -118,7 +119,7 @@ class TestGroupedDecode
   }
 
   "a map above string groupByKey" should "drop a null key and keep a key seen once" in {
-    val source = DatasetSource.fromIterable(Seq("a" -> 1, nullKey(9), "a" -> 2, "b" -> 3), 2)
+    val source = DatasetPlans.fromIterable(Seq("a" -> 1, nullKey(9), "a" -> 2, "b" -> 3), 2)
     val mapped = source.groupByKey.map { case (key, values) => (key, values.toSeq) }
 
     PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
@@ -132,7 +133,7 @@ class TestGroupedDecode
   }
 
   "a map above long groupByKey" should "drop a null key and read the key and the values" in {
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         (1L, 10L),
         erasedLong(None, Some(99L)),
@@ -154,7 +155,7 @@ class TestGroupedDecode
   }
 
   "a second map" should "stay on the row path" in {
-    val twice = DatasetSource
+    val twice = DatasetPlans
       .ofIntPairs(Array(1, 1), Array(4, 5), 2)
       .groupByKey
       .map { case (key, values) => (key, values.sum) }
@@ -166,7 +167,7 @@ class TestGroupedDecode
   }
 
   "a filter above the map" should "stay on the row path" in {
-    val filtered = DatasetSource
+    val filtered = DatasetPlans
       .ofIntPairs(Array(1, 2), Array(4, 5), 2)
       .groupByKey
       .map { case (key, values) => (key, values.sum) }
@@ -177,7 +178,7 @@ class TestGroupedDecode
   }
 
   "a map above a sort" should "stay on the row path" in {
-    val mapped = DatasetSource
+    val mapped = DatasetPlans
       .ofIntPairs(Array(2, 1), Array(20, 10), 2)
       .sortByIntKey
       .map { case (key, value) => (key, value + 1) }
@@ -187,8 +188,8 @@ class TestGroupedDecode
   }
 
   "a map above an int join" should "stay the triple project" in {
-    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val right = DatasetSource.ofIntPairs(Array(1, 2), Array(100, 200), 2)
+    val left = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DatasetPlans.ofIntPairs(Array(1, 2), Array(100, 200), 2)
     val mapped = left.join(right).map { case (key, pair) => (key, (pair._1, pair._2)) }
 
     PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
@@ -198,8 +199,8 @@ class TestGroupedDecode
   }
 
   "a map above a long join" should "stay on the row path" in {
-    val left = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
-    val right = DatasetSource.ofLongPairs(Array(1L, 2L), Array(100L, 200L), 2)
+    val left = DatasetPlans.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
+    val right = DatasetPlans.ofLongPairs(Array(1L, 2L), Array(100L, 200L), 2)
     val mapped = left.join(right).map { case (key, pair) => (key, pair._1 + pair._2) }
 
     PhysicalPlanner.lower(mapped.plan).shouldBeEmpty

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -38,18 +38,18 @@ class TestSqlBetweenExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   protected def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", Array(0, 1, 2, 3, 4))),
         1,
       ),
-      "pairs" -> Dataset.ofColumns(
+      "pairs" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3)),
           WideInput.ints("hi", Array(1, 2, 2, 1)),
         ),
         1,
       ),
-      "nullable" -> Dataset.ofColumns(
+      "nullable" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 2, 3)),
           WideInput.nullableInts("hi", Array(0, 3, 4), Array(false, true, true)),

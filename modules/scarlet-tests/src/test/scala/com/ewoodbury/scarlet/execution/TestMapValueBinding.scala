@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{ColumnPick, Expr, Plan, Rel, TypedKeyValue}
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
@@ -29,7 +30,7 @@ class TestMapValueBinding extends BindingSources:
   }
 
   it should "store mapValues as an opaque value project with the closure in the spec" in {
-    val pairs = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = DatasetPlans.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val increment = (value: Int) => value + 1
     pairs.mapValues(increment).plan match
       case Plan.RelOp(
@@ -47,7 +48,7 @@ class TestMapValueBinding extends BindingSources:
       case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) =>
         spec shouldBe empty
       case other => fail(s"expected values with an empty spec, got $other")
-    DatasetSource.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
+    DatasetPlans.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
       case Plan.RelOp(Rel.Project(_, _, None), _) => ()
       case other => fail(s"expected an element map without a pick, got $other")
   }

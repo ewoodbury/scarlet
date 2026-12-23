@@ -5,7 +5,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -485,7 +486,7 @@ class TestProjectedSlotReduce
   }
 
   private def pairs(): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+    DatasetPlans.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
 
   /** The arm did not run: the project was published and nothing was fused into the reduce. */
   private def collectPublished(reduced: Dataset[(Int, Int)]): Map[Int, Int] =

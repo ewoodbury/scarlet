@@ -9,7 +9,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -42,7 +42,7 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
       ColumnField("big", ColumnKind.Int64),
       ColumnField("amt", ColumnKind.Decimal(9, 2)),
     )
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableStrings("name", nameValues, namePresent),
         WideInput.nullableInts("id", ids, idPresent),
@@ -87,7 +87,7 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
     val nameValues = Array.tabulate(n)(i => names(i % names.length))
     val present = Array.fill(n)(true)
     val schema = Vector(ColumnField("name", ColumnKind.Utf8))
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(WideInput.nullableStrings("name", nameValues, present)),
       1,
     )
@@ -113,7 +113,7 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
     val values = Array.tabulate(n)(i => s"distinct-$i-value")
     val present = Array.fill(n)(true)
     val schema = Vector(ColumnField("name", ColumnKind.Utf8))
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(WideInput.nullableStrings("name", values, present)),
       1,
     )
@@ -145,7 +145,7 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
       else acc
     }
     val schema = Vector(ColumnField("name", ColumnKind.Utf8))
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(WideInput.nullableStrings("name", values, present)),
       1,
     )
@@ -174,7 +174,7 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
     val nameValues = Array.tabulate(n)(i => names(i % names.length))
     val present = Array.tabulate(n)(i => i % 11 != 0)
     val presentCount = present.count(identity)
-    val data = Dataset.ofColumns(
+    val data = DatasetPlans.ofColumns(
       Vector(WideInput.nullableStrings("name", nameValues, present)),
       1,
     )

@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -43,8 +44,8 @@ class TestSortMergeJoin
   }
 
   it should "return no rows when either side is empty" in {
-    val emptyPairs = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val present = DatasetSource.ofIntPairs(Array(1, -4), Array(2, 5), 2)
+    val emptyPairs = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
+    val present = DatasetPlans.ofIntPairs(Array(1, -4), Array(2, 5), 2)
     val noRows = Seq.empty[(Int, (Int, Int))]
 
     PhysicalPlanner.lower(emptyPairs.sortMergeJoin(present).plan) shouldBe defined
@@ -144,7 +145,7 @@ class TestSortMergeJoin
     val left = (0 until copies).map(row => 11 -> row)
     val right = (0 until 6).map(row => 11 -> (100 + row))
     val plan =
-      DatasetSource.fromIterable(left, 1).sortMergeJoin(DatasetSource.fromIterable(right, 1)).plan
+      DatasetPlans.fromIterable(left, 1).sortMergeJoin(DatasetPlans.fromIterable(right, 1)).plan
     val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
 
     parts.length shouldBe 4
@@ -194,7 +195,7 @@ class TestSortMergeJoin
 
     EngineConfig.set(originalConf.copy(columnarExecution = true, defaultPartitions = 4))
     val plan =
-      DatasetSource.fromIterable(left, 2).sortMergeJoin(DatasetSource.fromIterable(right, 2)).plan
+      DatasetPlans.fromIterable(left, 2).sortMergeJoin(DatasetPlans.fromIterable(right, 2)).plan
     val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
     parts.length shouldBe 4
     nonDecreasing(parts)
@@ -207,13 +208,13 @@ class TestSortMergeJoin
   }
 
   it should "accept int sort-merge, string inner sort-merge, and string outer sort-merge" in {
-    val strings = DatasetSource
+    val strings = DatasetPlans
       .fromIterable(Seq("a" -> 1), 1)
-      .sortMergeJoin(DatasetSource.fromIterable(Seq("a" -> 2), 1))
-    val doubles = DatasetSource
+      .sortMergeJoin(DatasetPlans.fromIterable(Seq("a" -> 2), 1))
+    val doubles = DatasetPlans
       .fromIterable(Seq(1.0 -> 1), 1)
-      .sortMergeJoin(DatasetSource.fromIterable(Seq(1.0 -> 2), 1))
-    val pairs = DatasetSource.ofIntPairs(Array(1), Array(2), 1).plan
+      .sortMergeJoin(DatasetPlans.fromIterable(Seq(1.0 -> 2), 1))
+    val pairs = DatasetPlans.ofIntPairs(Array(1), Array(2), 1).plan
     val outers = Seq(
       TypedJoin.leftOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
       TypedJoin.rightOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
@@ -224,8 +225,8 @@ class TestSortMergeJoin
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
-    val stringLeft = DatasetSource.fromIterable(Seq("a" -> 1), 1).plan
-    val stringRight = DatasetSource.fromIterable(Seq("a" -> 2), 1).plan
+    val stringLeft = DatasetPlans.fromIterable(Seq("a" -> 1), 1).plan
+    val stringRight = DatasetPlans.fromIterable(Seq("a" -> 2), 1).plan
     val stringOuters = Seq(
       TypedJoin
         .leftOuter(stringLeft, stringRight, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
@@ -251,23 +252,23 @@ class TestSortMergeJoin
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     refuseOuter(
-      DatasetSource.fromIterable(Seq(1.0 -> 1), 1).plan,
-      DatasetSource.fromIterable(Seq(1.0 -> 2), 1).plan,
+      DatasetPlans.fromIterable(Seq(1.0 -> 1), 1).plan,
+      DatasetPlans.fromIterable(Seq(1.0 -> 2), 1).plan,
     )
     outers.zip(shapes).foreach { (plan, shape) =>
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     TypedActs.tryTake(strings.plan, 1).shouldBeEmpty
-    val hinted = DatasetSource
+    val hinted = DatasetPlans
       .ofIntPairs(Array(1), Array(2), 1)
-      .sortMergeJoin(DatasetSource.ofIntPairs(Array(1), Array(3), 1))
+      .sortMergeJoin(DatasetPlans.ofIntPairs(Array(1), Array(3), 1))
     TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
     PhysicalPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
-    val plain = DatasetSource
+    val plain = DatasetPlans
       .ofIntPairs(Array(1), Array(2), 1)
-      .join(DatasetSource.ofIntPairs(Array(1), Array(3), 1))
+      .join(DatasetPlans.ofIntPairs(Array(1), Array(3), 1))
     PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
       "BroadcastJoin(Scan, Scan)",
     )
@@ -295,9 +296,9 @@ class TestSortMergeJoin
       parts: Int,
   ): Seq[(Int, (Int, Int))] =
     ScarletRuntime.get.shuffle.clear()
-    DatasetSource
+    DatasetPlans
       .fromIterable(left, parts)
-      .sortMergeJoin(DatasetSource.fromIterable(right, parts))
+      .sortMergeJoin(DatasetPlans.fromIterable(right, parts))
       .collect()
       .toSeq
 
@@ -310,9 +311,9 @@ class TestSortMergeJoin
     try
       EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      DatasetSource
+      DatasetPlans
         .fromIterable(left, parts)
-        .sortMergeJoin(DatasetSource.fromIterable(right, parts))
+        .sortMergeJoin(DatasetPlans.fromIterable(right, parts))
         .collect()
         .toSeq
     finally
@@ -324,7 +325,7 @@ class TestSortMergeJoin
     try
       EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      Dataset(plan).collect().toSeq
+      DatasetPlans(plan).collect().toSeq
     finally
       EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

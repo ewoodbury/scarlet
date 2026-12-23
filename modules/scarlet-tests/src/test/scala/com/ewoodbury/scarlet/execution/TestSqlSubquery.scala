@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 import com.ewoodbury.scarlet.support.Check
@@ -35,7 +36,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "an exists inequality" should "match the row path with nulls and duplicates" in {
-    val side = Dataset.ofColumns(
+    val side = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5)),
         WideInput.nullableInts(
@@ -46,7 +47,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
       2,
     )
-    val line = Dataset.ofColumns(
+    val line = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("k", Array(1, 1, 2, 2, 3, 3, 5)),
         WideInput.nullableInts(
@@ -223,7 +224,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     nullableIds(Vector(Some(1), Some(2), Some(1), Some(2)))
 
   private def twoKeys(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 2, 1, 2)),
         WideInput.ints("k", Array(1, 1, 2, 2)),
@@ -232,7 +233,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def nullableIds(values: Vector[Option[Int]]): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "id",
@@ -251,7 +252,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar
 
   private def nullLines(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 1, 2, 2)),
         WideInput.ints("quantity", Array(7, 3, 4, 9)),
@@ -260,7 +261,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   private def nullHist(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("part", Array(1, 2, 1, 1)),
         WideInput.nullableInts(

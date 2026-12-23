@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
@@ -38,7 +38,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     ColumnField("clock", ColumnKind.Time),
   )
 
-  private val boundaryTable = Dataset.ofColumns(
+  private val boundaryTable = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("i32", Array(Int.MinValue, Int.MaxValue, 0)),
       WideInput.longs("i64", Array(Long.MinValue, Long.MaxValue, 0L)),
@@ -138,7 +138,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
   private val nullTable =
     val present = Array(false, true, false)
     val gone = Array(false, false, false)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("i32", Array(0, 1, 0), present),
         WideInput.nullableLongs("i64", Array(0L, 2L, 0L), present),
@@ -211,7 +211,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     val ids = Array(1, 2, 3, 4, 5, 6, 7, 8, 9)
     val texts = (awkwardValues :+ "unused-null-placeholder").toArray
     val present = Array(true, true, true, true, true, true, true, true, false)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", ids),
         WideInput.nullableStrings("txt", texts, present),
@@ -254,7 +254,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       ColumnField("txt", ColumnKind.Utf8),
       ColumnField("clock", ColumnKind.Time),
     )
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4)),
         WideInput
@@ -375,7 +375,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     }
 
   private def writerRefusal(input: WideInput, kindName: String): Unit =
-    val table = Dataset.ofColumns(Vector(input), 1)
+    val table = DatasetPlans.ofColumns(Vector(input), 1)
     val csv = the[IllegalArgumentException] thrownBy
       CsvWriter.write(table, new ByteArrayOutputStream(), ',', includeHeader = false)
     csv.getMessage should include("row 1, column 1")

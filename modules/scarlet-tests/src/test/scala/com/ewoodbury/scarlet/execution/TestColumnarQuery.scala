@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel}
 
@@ -40,7 +41,7 @@ class TestColumnarQuery
 
   it should "take the top 100 of an int value sort through the entry" in {
     val pairs = (0 until 200).map(index => (index, (index * 13) % 50))
-    val sorted = DatasetSource.fromIterable(pairs, 4).sortByIntValueDesc
+    val sorted = DatasetPlans.fromIterable(pairs, 4).sortByIntValueDesc
     val taken = sorted.take(100)
 
     Executor.runsForTest should be > 0
@@ -80,4 +81,4 @@ class TestColumnarQuery
   }
 
   private def ints: Dataset[Int] =
-    DatasetSource.ofInts(rows, 2)
+    DatasetPlans.ofInts(rows, 2)

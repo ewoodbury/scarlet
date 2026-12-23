@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -239,7 +240,7 @@ class TestCountKeyScale
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
-    DatasetSource
+    DatasetPlans
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key >= 0)
       .filterValues((value: Int) => value >= 0)
@@ -251,7 +252,7 @@ class TestCountKeyScale
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = parts))
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetEmitsForTest()
-    DatasetSource
+    DatasetPlans
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

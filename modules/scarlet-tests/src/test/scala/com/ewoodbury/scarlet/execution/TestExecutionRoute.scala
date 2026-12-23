@@ -3,7 +3,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -174,7 +175,7 @@ class TestExecutionRoute
   }
 
   "a long count" should "run the long kernel" in {
-    val counted = DatasetSource.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
+    val counted = DatasetPlans.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
     val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("long count did not lower"))
@@ -190,7 +191,7 @@ class TestExecutionRoute
   }
 
   "a string count" should "run the string kernel" in {
-    val counted = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
+    val counted = DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
     val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("string count did not lower"))
@@ -223,7 +224,7 @@ class TestExecutionRoute
   private def intAdd: (Int, Int) => Int = (left, right) => left + right
 
   private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(keys, values, 2)
+    DatasetPlans.ofIntPairs(keys, values, 2)
 
   private def intPairs: Plan[(Int, Int)] =
     Plan.Source(Seq(Partition(Seq((1, 10)))))

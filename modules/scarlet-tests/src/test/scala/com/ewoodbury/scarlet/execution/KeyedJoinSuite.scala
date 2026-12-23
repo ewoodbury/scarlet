@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -162,11 +163,11 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   it should s"keep a broadcast hint on a $joinName outer join on the same nodes" in {
     val hint = Some(Plan.JoinStrategy.Broadcast)
     val leftOuter =
-      Dataset(TypedJoin.leftOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      DatasetPlans(TypedJoin.leftOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     val rightOuter =
-      Dataset(TypedJoin.rightOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      DatasetPlans(TypedJoin.rightOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     val fullOuter =
-      Dataset(TypedJoin.fullOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
+      DatasetPlans(TypedJoin.fullOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     PhysicalPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastLeftOuter(Scan, Scan)")
     PhysicalPlanner.lower(rightOuter.plan).map(_.shape) shouldBe

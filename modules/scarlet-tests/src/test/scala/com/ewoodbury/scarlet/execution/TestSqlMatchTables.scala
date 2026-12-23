@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -87,7 +87,7 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   private def containsHaystacks: Map[String, Dataset[Row]] =
     Map(
-      "haystacks" -> Dataset.ofColumns(
+      "haystacks" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)),
           WideInput.nullableStrings(
@@ -199,7 +199,7 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   private def ilikeWords: Map[String, Dataset[Row]] =
     Map(
-      "words" -> Dataset.ofColumns(
+      "words" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableStrings(
@@ -214,7 +214,7 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   private def ilikeGlyphs: Map[String, Dataset[Row]] =
     Map(
-      "glyphs" -> Dataset.ofColumns(
+      "glyphs" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.strings("w", Array("Straße", "İ", "ß", "STRAẞE")),
@@ -300,7 +300,7 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   private def startsAffixes: Map[String, Dataset[Row]] =
     Map(
-      "affixes" -> Dataset.ofColumns(
+      "affixes" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(
@@ -374,7 +374,7 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   private def positionFinds: Map[String, Dataset[Row]] =
     Map(
-      "finds" -> Dataset.ofColumns(
+      "finds" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5, 6, 7, 8)),
           WideInput.nullableStrings(

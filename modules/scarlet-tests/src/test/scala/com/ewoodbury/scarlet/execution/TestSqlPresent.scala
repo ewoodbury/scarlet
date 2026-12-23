@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
@@ -12,7 +12,7 @@ class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
 
   "an empty string" should "count, and a null should not" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 1)),
           WideInput.nullableStrings("phrase", Array("", "a", ""), Array(true, true, false)),
@@ -39,7 +39,7 @@ class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
       Vector(Cell.Int64(1L), Cell.Int64(3L)),
     )
     val empty = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableInts("v", Array.empty[Int], Array.empty[Boolean])),
         1,
       ),
@@ -51,7 +51,7 @@ class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
 
   "a bool" should "stay refused" in {
     val tables = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1)),
           WideInput.bools("flag", Array(true)),
@@ -66,7 +66,7 @@ class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
   }
 
   private def measured(): Dataset[Row] =
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 1, 2)),
         WideInput.nullableInts("v", Array(4, 0, 0), Array(true, false, false)),

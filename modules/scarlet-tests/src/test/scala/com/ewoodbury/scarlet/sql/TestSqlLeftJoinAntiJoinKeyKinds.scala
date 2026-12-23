@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -49,7 +49,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       keyB: Cell,
       keyC: Cell,
   ): KeyFixture =
-    val left = Dataset.ofColumns(
+    val left = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("lid", Array(1, 2, 3, 4, 5)),
         leftKey,
@@ -57,7 +57,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       3,
     )
-    val right = Dataset.ofColumns(
+    val right = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("rn", Array(1, 2, 3, 4)),
         rightKey,
@@ -65,7 +65,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       2,
     )
-    val rightClean = Dataset.ofColumns(
+    val rightClean = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("rn", Array(1, 2, 3)),
         cleanKey,
@@ -73,7 +73,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       ),
       2,
     )
-    val emptyRight = Dataset.ofColumns(
+    val emptyRight = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("rn", Array.empty[Int]),
         emptyKey,
@@ -521,15 +521,15 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
 
   "a left join on an unsupported key kind" should "refuse Bool and Utf8 and run Binary and Uuid" in {
     refusedKey(
-      Dataset.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
+      DatasetPlans.ofColumns(Vector(WideInput.bools("k", Array(true, false))), 2),
       "found Bool and Bool",
     )
     refusedKey(
-      Dataset.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
+      DatasetPlans.ofColumns(Vector(WideInput.strings("k", Array("a", "b"))), 2),
       "found Utf8 and Utf8",
     )
     val binaryKey = BinaryBytes(Array[Byte](1))
-    val binaryTable = Dataset.ofColumns(
+    val binaryTable = DatasetPlans.ofColumns(
       Vector(WideInput.binaries("k", Array(binaryKey, BinaryBytes.empty))),
       2,
     )
@@ -537,7 +537,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       "select l.k from l left join r on l.k = r.k",
       Map("l" -> binaryTable, "r" -> binaryTable),
     )._1.toSet shouldBe Set(Vector(Cell.Binary(binaryKey)), Vector(Cell.Binary(BinaryBytes.empty)))
-    val uuidTable = Dataset.ofColumns(
+    val uuidTable = DatasetPlans.ofColumns(
       Vector(WideInput.uuids("k", Array(1L, 2L), Array(3L, 4L))),
       2,
     )

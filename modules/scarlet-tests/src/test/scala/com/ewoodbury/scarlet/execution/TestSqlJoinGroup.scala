@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
 
   private val tables = Map(
-    "t" -> Dataset.ofColumns(
+    "t" -> DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",
@@ -32,7 +32,7 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
       ),
       3,
     ),
-    "s" -> Dataset.ofColumns(
+    "s" -> DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts(
           "k",

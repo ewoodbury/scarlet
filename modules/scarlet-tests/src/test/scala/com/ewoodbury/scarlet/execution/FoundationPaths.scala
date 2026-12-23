@@ -4,7 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -30,7 +31,7 @@ trait FoundationPaths
 
   /** Present positive ints. Two partitions. Key 1 sits in both partitions. */
   protected def intPairs: Dataset[(Int, Int)] =
-    DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+    DatasetPlans.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
 
   /** Int value widened to long, with no filter under the map. */
   protected def widened: Dataset[(Int, Long)] =

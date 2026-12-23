@@ -5,7 +5,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.column
@@ -278,13 +279,13 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
     val budget = LongKind.literal(half + 1)
     LongKind.literal(present.length + 1) should be > budget
     withSpill(LongKind, enabled = true, budget) { dir =>
-      val left = DatasetSource.fromIterable(
+      val left = DatasetPlans.fromIterable(
         present
           .map((key, value) => pair(longRef(key), longRef(value))) :+ pair(longRef(0L), absent),
         width,
       )
       val right =
-        DatasetSource.fromIterable(
+        DatasetPlans.fromIterable(
           Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))),
           width,
         )
@@ -426,9 +427,9 @@ object TestHashJoinSpill:
       def ints(rows: Seq[(Long, Long)]) = rows.map((key, value) => (key.toInt, value.toInt))
       rowPath {
         joinedRows(
-          DatasetSource
+          DatasetPlans
             .fromIterable(ints(build), width)
-            .join(DatasetSource.fromIterable(ints(probe), width))
+            .join(DatasetPlans.fromIterable(ints(probe), width))
             .collect()
             .toSeq,
           _.toLong,
@@ -484,9 +485,9 @@ object TestHashJoinSpill:
     rowJoin = (build, probe) =>
       rowPath {
         joinedRows(
-          DatasetSource
+          DatasetPlans
             .fromIterable(build, width)
-            .join(DatasetSource.fromIterable(probe, width))
+            .join(DatasetPlans.fromIterable(probe, width))
             .collect()
             .toSeq,
           identity,

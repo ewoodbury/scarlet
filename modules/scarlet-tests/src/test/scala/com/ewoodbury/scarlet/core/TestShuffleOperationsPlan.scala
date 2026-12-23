@@ -3,11 +3,12 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans, TestDatasetSupport}
 
 class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>
-    (seq: Seq[T]) => Dataset(Plan.Source(Seq(Partition(seq))))
+    (seq: Seq[T]) => DatasetPlans(Plan.Source(Seq(Partition(seq))))
 
   "Shuffle transformations" should "create groupByKey transformations without triggering computation" in {
     val source = toDataset(Seq(1 -> "one", 2 -> "two", 3 -> "three"))

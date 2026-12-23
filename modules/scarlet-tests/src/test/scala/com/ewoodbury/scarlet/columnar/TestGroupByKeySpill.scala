@@ -4,7 +4,8 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.row
 import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, PhysicalPlanner, SpillSuiteSupport}
@@ -186,7 +187,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val values = Array.tabulate(spillingRows)(key => key * 2)
     withConf(IntKind, enabled = true, budget = IntKind.literal(morselRows), partitions = 1) {
       dir =>
-        val grouped = DatasetSource.ofIntPairs(keys, values, 1).groupByKey
+        val grouped = DatasetPlans.ofIntPairs(keys, values, 1).groupByKey
         val (found, batches) = ColumnMetrics.withSink(new CountingSink) {
           valuesByKey(grouped.collect()) -> ColumnMetrics.batchCount
         }
@@ -206,7 +207,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     val values = Array.tabulate(keys.length)(_.toLong)
     withConf(LongKind, enabled = true, budget = LongKind.literal(morselRows), partitions = 1) {
       dir =>
-        val filtered = DatasetSource
+        val filtered = DatasetPlans
           .ofLongPairs(keys, values, 1)
           .filterKeys((key: Long) => key != Long.MinValue)
           .filterValues((value: Long) => value != (keys.length - 1).toLong)

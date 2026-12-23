@@ -7,7 +7,8 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Column, Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.NarrowPipeline
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}
@@ -36,7 +37,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
 
   it should "keep ties, nulls, mixed directions, and offset" in {
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3, 4)),
           WideInput.nullableInts("k", Array(1, 1, 2, 0, 2), Array(true, true, true, false, true)),
@@ -79,7 +80,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
     val present = Array(true, true, true, true, true, false)
     val withNull = values :+ 0.0
     val table = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(0, 1, 2, 3, 4, 5)),
           WideInput.nullableDoubles("v", withNull, present),
@@ -105,7 +106,7 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
     sql(s"select id from t order by id limit ${rows + 5}", table) should have size rows
     ColumnSort.heapRunsForTest shouldBe 0
     val empty = Map(
-      "t" -> Dataset.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 1),
+      "t" -> DatasetPlans.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 1),
     )
     sql("select id from t order by id limit 5", empty) shouldBe List.empty[Vector[Cell]]
   }
@@ -230,10 +231,14 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
       )
       val ndSource =
         NdjsonReader.source(() => counted(Files.newInputStream(ndjson), ndBytes), schema, 32)
-      sqlSource("select a from t limit 3", Map("t" -> Dataset.fromSource(csvSource))) shouldBe (0 until 3).map(id =>
-        Vector(Cell.Int32(id)),
-      )
-      sqlSource("select a from t where a >= 10 limit 2", Map("t" -> Dataset.fromSource(ndSource))) shouldBe List(
+      sqlSource(
+        "select a from t limit 3",
+        Map("t" -> Dataset.fromSource(csvSource)),
+      ) shouldBe (0 until 3).map(id => Vector(Cell.Int32(id)))
+      sqlSource(
+        "select a from t where a >= 10 limit 2",
+        Map("t" -> Dataset.fromSource(ndSource)),
+      ) shouldBe List(
         Vector(Cell.Int32(10)),
         Vector(Cell.Int32(11)),
       )
@@ -251,14 +256,14 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
   /** A permutation of `0 until n`, so the smallest ids are not a prefix of the scan. */
   private def permutation(n: Int): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.ints("id", (0 until n).map(i => (i * 17 + 3) % n).toArray)),
         1,
       ),
     )
 
   private def tableOf(n: Int): Dataset[Row] =
-    Dataset.ofColumns(Vector(WideInput.ints("id", (0 until n).toArray)), 1)
+    DatasetPlans.ofColumns(Vector(WideInput.ints("id", (0 until n).toArray)), 1)
 
   private def sql(statement: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     rowsOf(Sql.run(statement, tables))

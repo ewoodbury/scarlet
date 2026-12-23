@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DatasetSource
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -54,17 +55,17 @@ object PerfCheck:
     val values = lcgValues(rows)
     val keys = Array.tabulate(rows)(row => row % groups)
     val sortKeys = permutation(rows)
-    val pairs = DatasetSource.ofIntPairs(keys, values, 2)
+    val pairs = DatasetPlans.ofIntPairs(keys, values, 2)
     val filtered = pairs
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
-    val sorted = DatasetSource
+    val sorted = DatasetPlans
       .ofIntPairs(sortKeys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
       .sortByIntKey
 
-    val top = DatasetSource
+    val top = DatasetPlans
       .ofIntPairs(sortKeys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

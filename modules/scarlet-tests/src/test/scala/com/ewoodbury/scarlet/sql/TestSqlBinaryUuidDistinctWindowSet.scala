@@ -4,7 +4,7 @@ import java.sql.DriverManager
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -33,7 +33,7 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
   private val bytesB = BinaryBytes(Array[Byte](-1, 0))
   private val emptyBytes = BinaryBytes.empty
 
-  private val events: Dataset[Row] = Dataset.ofColumns(
+  private val events: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4, 5)),
       WideInput.ints("tag", Array(10, 20, 30, 40, 50)),
@@ -64,7 +64,7 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
     3,
   )
 
-  private val more: Dataset[Row] = Dataset.ofColumns(
+  private val more: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("tag", Array(15, 25, 35, 45)),
       WideInput.nullableBinaries(

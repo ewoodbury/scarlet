@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  */
 class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
-  private val events: Dataset[Row] = Dataset.ofColumns(
+  private val events: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 1, 2, 2, 3)),
       WideInput.nullableDates("d", Array(5, -2, 4, 0, 7), Array(true, true, true, false, true)),
@@ -29,7 +29,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val legacy: Dataset[Row] = Dataset.ofColumns(
+  private val legacy: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3)),
       WideInput.ints("day", Array(5, 4, 7)),
@@ -38,7 +38,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val pairs: Dataset[Row] = Dataset.ofColumns(
+  private val pairs: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k2", Array(1, 2, 3)),
       WideInput.dates("d2", Array(5, 4, 7)),
@@ -47,7 +47,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     1,
   )
 
-  private val castTable: Dataset[Row] = Dataset.ofColumns(
+  private val castTable: Dataset[Row] = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("k", Array(1, 2, 3, 4)),
       WideInput.nullableStrings(

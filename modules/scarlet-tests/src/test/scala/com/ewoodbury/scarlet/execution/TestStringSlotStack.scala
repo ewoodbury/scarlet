@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.{
   ColumnBatch,
   HashCount,
@@ -80,4 +81,4 @@ class TestStringSlotStack
       .filterValues((value: Int) => value > 3)
 
   private def pairs: Dataset[(String, Int)] =
-    DatasetSource.fromIterable(Seq("" -> 1, "a" -> 2, "b" -> 0, "a" -> 4), 2)
+    DatasetPlans.fromIterable(Seq("" -> 1, "a" -> 2, "b" -> 0, "a" -> 4), 2)

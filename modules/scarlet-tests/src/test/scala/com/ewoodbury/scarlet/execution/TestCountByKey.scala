@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
+import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -32,8 +33,8 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     WideGroup.resetEmitsForTest()
 
   "countByKey" should "match the row path for an empty source" in {
-    assertInt(DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1), Map.empty)
-    val wide = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).countByKey
+    assertInt(DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1), Map.empty)
+    val wide = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).countByKey
     assertColumnar(wide.plan, "WideGroup(Scan)")
     val parts = ExecutionService.get.executePartitions(wide.plan)
     parts.size shouldBe EngineConfig.get.defaultPartitions
@@ -43,7 +44,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
 
   it should "match the row path for duplicate keys in one partition" in {
     assertInt(
-      DatasetSource
+      DatasetPlans
         .ofIntPairs(Array(5, 5, 6, Int.MinValue, Int.MinValue), Array(1, 2, 3, 4, 5), 1),
       Map(5 -> 2, 6 -> 1, Int.MinValue -> 2),
     )
@@ -52,14 +53,14 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   it should "match the row path across four partitions, including a key on two of them" in {
     // Contiguous split of four rows puts key 5 on the first and third partitions.
     assertInt(
-      DatasetSource.ofIntPairs(Array(5, 6, 5, 7), Array(1, 2, 3, 4), 4),
+      DatasetPlans.ofIntPairs(Array(5, 6, 5, 7), Array(1, 2, 3, 4), 4),
       Map(5 -> 2, 6 -> 1, 7 -> 1),
     )
   }
 
   it should "match the row path for a key seen once" in {
     assertInt(
-      DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
+      DatasetPlans.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
       Map(1 -> 1, 2 -> 1, 3 -> 1, 4 -> 1),
     )
   }
@@ -67,13 +68,13 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   it should "count a key that arrives on both input partitions" in {
     // Length 3 and two partitions: the first partition holds (5, 6) and the second holds 5.
     assertInt(
-      DatasetSource.ofIntPairs(Array(5, 6, 5), Array(1, 2, 3), 2),
+      DatasetPlans.ofIntPairs(Array(5, 6, 5), Array(1, 2, 3), 2),
       Map(5 -> 2, 6 -> 1),
     )
   }
 
   it should "drop null keys on both engines" in {
-    val source = Dataset(Plan.Source(Seq(Partition(Seq(nullKey(1), nullKey(2))))))
+    val source = DatasetPlans(Plan.Source(Seq(Partition(Seq(nullKey(1), nullKey(2))))))
     val counted = source.countByKey
     PhysicalPlanner.lower(counted.plan).shouldBeEmpty
     countsOf(counted.collect()) shouldBe Map.empty[String, Int]
@@ -81,7 +82,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "count a null value without reading it" in {
-    val source = Dataset(
+    val source = DatasetPlans(
       Plan.Source(Seq(Partition(Seq(nullValue(1), (1, "kept"), nullValue(2))))),
     )
     val counted = source.countByKey
@@ -100,7 +101,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "lower two filters and match the row path" in {
-    val source = DatasetSource.ofIntPairs(Array(1, 2, 3, 1, 3), Array(1, -1, 4, 5, 0), 4)
+    val source = DatasetPlans.ofIntPairs(Array(1, 2, 3, 1, 3), Array(1, -1, 4, 5, 0), 4)
     val counted = source
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -116,7 +117,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val keys = Array.fill(rows)(4)
     val values = Array.fill(rows)(1)
     val filtered = (parts: Int) =>
-      DatasetSource
+      DatasetPlans
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key > 0)
         .filterValues((value: Int) => value >= 0)
@@ -134,7 +135,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       else seen
     }
     assertGrouped(
-      DatasetSource
+      DatasetPlans
         .ofIntPairs(keys, values, 4)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0),
@@ -149,7 +150,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val keys = Array(4221, 0, 4221, 0, 4221, 0)
     val values = Array(1, 2, 3, -4, 5, 6)
     assertGrouped(
-      DatasetSource
+      DatasetPlans
         .ofIntPairs(keys, values, 1)
         .filterKeys((key: Int) => key >= 0)
         .filterValues((value: Int) => value >= 0),
@@ -158,7 +159,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "fold one filter and a two-filter stack in the hash path's key order" in {
-    val source = DatasetSource.ofIntPairs(
+    val source = DatasetPlans.ofIntPairs(
       Array(5, 5, 6, 1, 5, 7, 6, 1, 8, 5),
       Array(1, -2, 3, 4, 0, -5, 6, 7, 8, 9),
       2,
@@ -176,18 +177,18 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "fold duplicate keys, both partitions, nulls, and an empty source" in {
-    val duplicates = DatasetSource.ofIntPairs(Array(4, 4, 4, 9), Array(1, 2, 3, 4), 1)
+    val duplicates = DatasetPlans.ofIntPairs(Array(4, 4, 4, 9), Array(1, 2, 3, 4), 1)
     assertGrouped(duplicates.filterValues((value: Int) => value > 0), Map(4 -> 3, 9 -> 1))
 
     /* Length 3 and two partitions: key 5 is on both, and the batch size cuts each side into
      * morsels. */
-    val both = DatasetSource.ofIntPairs(Array(5, 6, 5, 6, 7, 5), Array(1, -1, 2, 3, 0, 4), 2)
+    val both = DatasetPlans.ofIntPairs(Array(5, 6, 5, 6, 7, 5), Array(1, -1, 2, 3, 0, 4), 2)
     assertGrouped(
       both.filterKeys((key: Int) => key != 7).filterValues((value: Int) => value >= 0),
       Map(5 -> 3, 6 -> 1),
     )
 
-    val empty = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    val empty = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
     assertGrouped(empty.filterKeys((key: Int) => key > 0), Map.empty)
 
     WideGroup.resetEmitsForTest()
@@ -200,7 +201,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "choose the folded path only for an int slot stack" in {
-    val ints = DatasetSource.ofIntPairs(Array(1, 2, 3, 1, 3), Array(1, -1, 4, 5, 0), 2)
+    val ints = DatasetPlans.ofIntPairs(Array(1, 2, 3, 1, 3), Array(1, -1, 4, 5, 0), 2)
     val two = ints
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -218,7 +219,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     plain.collect()
     WideGroup.emitCallsForTest shouldBe 1
 
-    val strings = Dataset(
+    val strings = DatasetPlans(
       Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2)), Partition(Seq("a" -> 3)))),
     )
     val wholeRow = strings.filter((pair: (String, Int)) => !Check.same(pair._1, "b")).countByKey
@@ -244,7 +245,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     }
 
     List(1, 4).foreach { parts =>
-      val source = DatasetSource.ofIntPairs(Array(5, 5, 6, 7, 5), Array(1, 2, 3, 4, 5), parts)
+      val source = DatasetPlans.ofIntPairs(Array(5, 5, 6, 7, 5), Array(1, 2, 3, 4, 5), parts)
       val once = source.mapValues(plus).countByKey
       groupsOf(once.plan) shouldBe true
       calls.set(0)
@@ -272,14 +273,14 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       WideGroup.emitCallsForTest shouldBe 1
     }
 
-    val duplicates = DatasetSource.ofIntPairs(Array(4, 4, 4, 9), Array(1, 2, 3, 4), 1)
+    val duplicates = DatasetPlans.ofIntPairs(Array(4, 4, 4, 9), Array(1, 2, 3, 4), 1)
     val folded = duplicates.mapValues((value: Int) => value + 1).countByKey
     groupsOf(folded.plan) shouldBe true
     WideGroup.resetEmitsForTest()
     countsOf(folded.collect()) shouldBe Map(4 -> 3, 9 -> 1)
     WideGroup.emitCallsForTest shouldBe 1
 
-    val under = DatasetSource
+    val under = DatasetPlans
       .ofIntPairs(Array(1, 1, 2), Array(0, 5, -1), 1)
       .filterValues((value: Int) => value > 0)
       .mapValues(plus)
@@ -305,7 +306,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "count an int pair map without publishing the pair batch" in {
-    val source = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 4)
+    val source = DatasetPlans.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 4)
     val changed = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2)).countByKey
     PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "WideGroup(Project(Scan))",
@@ -382,11 +383,11 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     )
     groupsOf(filteredKey.plan) shouldBe true
 
-    val longPairs = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+    val longPairs = DatasetPlans.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
     PhysicalPlanner
       .lower(longPairs.map((pair: (Long, Long)) => (pair._1, pair._2)).plan)
       .map(_.shape) shouldBe Some("Project(Scan)")
-    val strings = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 1)
+    val strings = DatasetPlans.fromIterable(Seq("a" -> 1, "b" -> 2), 1)
     val identity = strings.map((pair: (String, Int)) => (pair._1, pair._2))
     PhysicalPlanner.lower(identity.plan).map(_.shape) shouldBe Some("Project(Scan)")
     val remapped = strings.map((pair: (String, Int)) => (pair._1 + "!", pair._2)).countByKey
@@ -396,7 +397,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "count a long pair map without publishing the pair batch" in {
-    val source = DatasetSource.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
+    val source = DatasetPlans.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val changed = mapped.countByKey
     PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
@@ -471,7 +472,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       EngineConfig.get
         .copy(columnarBatchSize = 8192, threadPoolSize = 4, defaultPartitions = 4),
     )
-    val counted = DatasetSource
+    val counted = DatasetPlans
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -543,7 +544,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val rows = 20
     val keys = Array.tabulate(rows)(row => row)
     val values = Array.tabulate(rows)(row => if ((row & 1) == 0) then 1 else -1)
-    val counted = DatasetSource
+    val counted = DatasetPlans
       .ofIntPairs(keys, values, 1)
       .filterValues((value: Int) => value >= 0)
       .countByKey
@@ -562,14 +563,14 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "lower string keys and match the row path" in {
-    val strings = Dataset(
+    val strings = DatasetPlans(
       Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2)), Partition(Seq("a" -> 3)))),
     )
     assertString(strings, Map("a" -> 2, "b" -> 1))
   }
 
   it should "drop a null string key, keep an empty key, and count a null int" in {
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         stringPair("a", java.lang.Integer.valueOf(1)),
         nullKey(9),
@@ -583,7 +584,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "lower a string-pair filter stack and match the row path" in {
-    val source = Dataset(
+    val source = DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq("a" -> 1, "b" -> -1, "a" -> 4, "c" -> 0)),
@@ -607,13 +608,13 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val wide = 1L << 32
     java.lang.Long.hashCode(1L) shouldBe java.lang.Long.hashCode(wide)
     assertLong(
-      DatasetSource.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), 2),
+      DatasetPlans.ofLongPairs(Array(1L, 1L, 2L, wide), Array(9L, 8L, 7L, 1L), 2),
       Map(1L -> 2, 2L -> 1, wide -> 1),
     )
   }
 
   it should "count a null long value and drop a null long key" in {
-    val source = DatasetSource.fromIterable(
+    val source = DatasetPlans.fromIterable(
       Seq(
         longPair(longRef(1L), longRef(2L)),
         longPair(longRef(1L), absent),
@@ -627,7 +628,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
 
   it should "lower a long-pair filter stack and match the row path" in {
     val source =
-      DatasetSource.ofLongPairs(Array(1L, -2L, 3L, 1L, 4L), Array(1L, 8L, -4L, 5L, 0L), 4)
+      DatasetPlans.ofLongPairs(Array(1L, -2L, 3L, 1L, 4L), Array(1L, 8L, -4L, 5L, 0L), 4)
     val counted = source
       .filterKeys((key: Long) => key > 0L)
       .filterValues((value: Long) => value >= 0L)
@@ -641,10 +642,10 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
 
   it should "lower an empty long-pair source" in {
     assertLong(
-      DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
+      DatasetPlans.ofLongPairs(Array.empty[Long], Array.empty[Long], 1),
       Map.empty,
     )
-    val wide = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 4).countByKey
+    val wide = DatasetPlans.ofLongPairs(Array.empty[Long], Array.empty[Long], 4).countByKey
     val lowered = PhysicalPlanner.lower(wide.plan)
     lowered.map(CountByGroup.longKeyed) shouldBe Some(true)
     val parts = ExecutionService.get.executePartitions(wide.plan)
@@ -654,7 +655,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "hash-shuffle, and bypass that shuffle when the keys are already hashed" in {
-    val pairs = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(3, 4, 5), 1).plan
+    val pairs = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(3, 4, 5), 1).plan
     val width = EngineConfig.get.defaultPartitions
     val direct = StageBuilder.buildStageGraph(TypedAggregate.count(pairs))
     direct.stages.size shouldBe 2
@@ -672,7 +673,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   }
 
   it should "sort a typed countByKey" in {
-    val pairs = DatasetSource.ofIntPairs(Array(2, 1, 2), Array(20, 10, 30), 2)
+    val pairs = DatasetPlans.ofIntPairs(Array(2, 1, 2), Array(20, 10, 30), 2)
     val sorted = pairs.countByKey.sortByIntKey
     sorted.plan match
       case Plan.RelOp(
@@ -759,7 +760,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val groups = 1000
     val keys = Array.tabulate(rows)(row => row % groups)
     val values = Array.fill(rows)(1)
-    val source = DatasetSource
+    val source = DatasetPlans
       .ofIntPairs(keys, values, 1)
       .filterValues((value: Int) => value >= 0)
     val expected = (0 until groups).map(key => key -> (rows / groups)).toMap
@@ -808,12 +809,12 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       EngineConfig.get.copy(columnarExecution = true, spillBudgetBytes = 0L, spillEnabled = false),
     )
     ScarletRuntime.get.shuffle.clear()
-    val source = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
+    val source = DatasetPlans.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
     countsOf(source.countByKey.collect()) shouldBe Map.empty[Int, Int]
   }
 
   it should "fail the action when the columnar budget refuses" in {
-    val source = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(4, 5, 6), 2)
+    val source = DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(4, 5, 6), 2)
     List(false, true).foreach { enabled =>
       EngineConfig.set(
         EngineConfig.get

@@ -7,7 +7,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
@@ -37,7 +38,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
     ColumnField("moment", ColumnKind.Timestamp),
   )
 
-  private val parquetTable = Dataset.ofColumns(
+  private val parquetTable = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("i32", Array(Int.MinValue, Int.MaxValue, 0)),
       WideInput.longs("i64", Array(Long.MinValue, Long.MaxValue, 0L)),
@@ -133,7 +134,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
   private val nullTable =
     val present = Array(false, true, false, false, true, false)
     val gone = Array(false, false, false, false, false, false)
-    Dataset.ofColumns(
+    DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableInts("i32", Array(0, 1, 0, 0, 2, 0), present),
         WideInput.nullableLongs("i64", Array(0L, 10L, 0L, 0L, 20L, 0L), present),
@@ -215,7 +216,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
     ColumnField("txt", ColumnKind.Utf8),
   )
 
-  private val stringTable = Dataset.ofColumns(
+  private val stringTable = DatasetPlans.ofColumns(
     Vector(
       WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
       WideInput.nullableStrings(
@@ -263,7 +264,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       ColumnField("n", ColumnKind.Int32),
       ColumnField("txt", ColumnKind.Utf8),
     )
-    val optionTable = Dataset.ofColumns(
+    val optionTable = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("n", Array(1, 2, 3, 4, 5)),
         WideInput.strings("txt", Array("a", "b", "c", "d", "e")),
@@ -338,7 +339,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
 
   "refusals" should "refuse TIME by name, unknown projection, schema mismatch, and bad files" in {
     withTempDir { dir =>
-      val timeTable = Dataset.ofColumns(
+      val timeTable = DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1)),
           WideInput.times("clock", Array(0L)),

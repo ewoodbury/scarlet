@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -68,7 +68,7 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def shares: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> Dataset.ofColumns(
+      "sale" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1)),
           WideInput.ints("part", Array(1, 2)),
@@ -80,7 +80,7 @@ class TestSqlRatio extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def nations: Map[String, Dataset[Row]] =
     Map(
-      "sale" -> Dataset.ofColumns(
+      "sale" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("o_year", Array(1995, 1995, 1996, 1996)),
           WideInput.strings("nation", Array("BRAZIL", "FRANCE", "BRAZIL", "FRANCE")),

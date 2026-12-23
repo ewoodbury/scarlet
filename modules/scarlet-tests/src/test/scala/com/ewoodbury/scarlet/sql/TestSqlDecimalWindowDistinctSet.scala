@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
 
@@ -47,7 +47,7 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
       v4: Long,
       extra: Long,
   ): DecimalFixture =
-    val table = Dataset.ofColumns(
+    val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
         WideInput.nullableStrings(
@@ -66,7 +66,7 @@ class TestSqlDecimalWindowDistinctSet extends AnyFlatSpec with SqlBatch with Sql
       ),
       3,
     )
-    val moreTable = Dataset.ofColumns(
+    val moreTable = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
           "v",

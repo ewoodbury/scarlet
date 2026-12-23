@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.support.Check

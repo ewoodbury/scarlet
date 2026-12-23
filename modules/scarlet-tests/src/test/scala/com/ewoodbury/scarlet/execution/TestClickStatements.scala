@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -230,7 +230,7 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
         case LoadKind.Utf8 => WideInput.strings(field.name, Array(textOf(field.name)))
         case LoadKind.Int64 => WideInput.longs(field.name, Array(longOf(field.name)))
     }
-    Dataset.ofColumns(inputs, 1)
+    DatasetPlans.ofColumns(inputs, 1)
 
   private def longOf(name: String): Long =
     val pinned = Map(

@@ -4,7 +4,7 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -58,7 +58,7 @@ object ParquetReader:
       (0 until reader.groupCount).foreach { group =>
         if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
       }
-      Dataset.ofColumns(buffers.map(_.input), numPartitions)
+      DatasetPlans.ofColumns(buffers.map(_.input), numPartitions)
     finally file.close()
 
   /** A row group is read unless the filter's statistics prove it holds no matching rows. */
@@ -109,7 +109,7 @@ object ParquetReader:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]] = None,
   ): Iterator[Vector[Column]] & AutoCloseable =
-    Column.batches(openBatches(path, schema, projection))
+    ColumnPlans.batches(openBatches(path, schema, projection))
 
   private[parquet] def openBatches(
       path: Path,

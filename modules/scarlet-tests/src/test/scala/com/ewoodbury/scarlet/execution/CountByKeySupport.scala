@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 
@@ -129,7 +130,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   )
   protected def nullKeySource(): Dataset[(Any, Any)] =
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
-    Dataset(
+    DatasetPlans(
       Plan.Source(
         Seq(
           Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
@@ -226,7 +227,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   protected def lateNullSource(): Dataset[(Any, Any)] =
-    Dataset(
+    DatasetPlans(
       Plan.Source(Seq(Partition(Seq[(Any, Any)]((1, 2), (1, null), (2, 3))))),
     )
 
@@ -340,7 +341,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       cell(longRef(2L), -1L),
     )
     val second = Seq(cell(longRef(2L), 6L), cell(null, 8L))
-    Dataset(Plan.Source(Seq(Partition(first), Partition(second))))
+    DatasetPlans(Plan.Source(Seq(Partition(first), Partition(second))))
 
   @SuppressWarnings(
     Array(
@@ -352,7 +353,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def nullLongValueSource(): Dataset[(Long, Long)] =
     def cell(key: Long, value: Any): (Long, Long) =
       Tuple2(Long.box(key), value).asInstanceOf[(Long, Long)]
-    Dataset(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
+    DatasetPlans(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   protected def nullKey(value: Int): (String, Int) = (null: String) -> value

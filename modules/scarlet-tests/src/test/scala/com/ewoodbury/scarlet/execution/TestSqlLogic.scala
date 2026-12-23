@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -170,7 +170,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
    */
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(5, 1, 2, 3, 4, 6)),
           WideInput.ints("flag", Array(1, 1, 0, 0, 0, 2)),
@@ -186,7 +186,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
 
   private def existsTables: Map[String, Dataset[Row]] =
     Map(
-      "outerline" -> Dataset.ofColumns(
+      "outerline" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(2, 1)),
           WideInput.ints("orderkey", Array(1, 1)),
@@ -194,7 +194,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
         ),
         1,
       ),
-      "lineitem" -> Dataset.ofColumns(
+      "lineitem" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("orderkey", Array(1, 1)),
           WideInput.ints("suppkey", Array(10, 20)),

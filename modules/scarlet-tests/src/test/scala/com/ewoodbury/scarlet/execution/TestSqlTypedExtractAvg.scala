@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -109,7 +109,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   "extract minute of an int32" should "stay refused" in {
     val ints = Map(
-      "t" -> Dataset.ofColumns(Vector(WideInput.ints("n", Array(1))), 1),
+      "t" -> DatasetPlans.ofColumns(Vector(WideInput.ints("n", Array(1))), 1),
     )
     refused("select extract(minute from n) from t", "minute of Int32", ints)
   }
@@ -132,7 +132,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
         |group by id
         |order by id""".stripMargin
     val groups = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("id", Array(1, 1, 2)),
           WideInput.nullableDecimals(
@@ -155,7 +155,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   "a promo share and a sum divided by seven" should "match DuckDB's double" in {
     val promo = Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.strings("kind", Array("P", "B")),
           WideInput.decimals("price", 15, 2, Array(1000L, 1000L)),
@@ -189,7 +189,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   "an integer average" should "leave each later sum on its own column" in {
     val line = Map(
-      "line" -> Dataset.ofColumns(
+      "line" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("q", Array(3, 5)),
           WideInput.longs("p", Array(10L, 30L)),
@@ -229,7 +229,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def days: Map[String, Dataset[Row]] =
     Map(
-      "days" -> Dataset.ofColumns(
+      "days" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableDates(
@@ -244,7 +244,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def stamps: Map[String, Dataset[Row]] =
     Map(
-      "stamps" -> Dataset.ofColumns(
+      "stamps" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4, 5)),
           WideInput.nullableTimestamps(
@@ -265,7 +265,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def clocks: Map[String, Dataset[Row]] =
     Map(
-      "clocks" -> Dataset.ofColumns(
+      "clocks" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("k", Array(1, 2, 3, 4)),
           WideInput.nullableTimes(
@@ -280,7 +280,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def prices(values: Array[Long], present: Array[Boolean]): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.nullableDecimals("price", 15, 2, values, present)),
         1,
       ),
@@ -288,7 +288,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def longs(values: Long*): Map[String, Dataset[Row]] =
     Map(
-      "t" -> Dataset.ofColumns(
+      "t" -> DatasetPlans.ofColumns(
         Vector(WideInput.longs("n", values.toArray)),
         1,
       ),

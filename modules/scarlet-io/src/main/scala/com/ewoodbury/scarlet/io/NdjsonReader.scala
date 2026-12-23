@@ -4,7 +4,7 @@ import java.io.{BufferedReader, InputStream, InputStreamReader}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import com.ewoodbury.scarlet.api.{Column, Dataset}
+import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, WideInput}
 
 /**
@@ -81,7 +81,7 @@ object NdjsonReader:
         .foreach { (next, index) =>
           if next.trim.nonEmpty then parser.parse(next, index + 1)
         }
-      Dataset.ofColumns(inputsOf(plan), numPartitions)
+      DatasetPlans.ofColumns(inputsOf(plan), numPartitions)
     finally reader.close()
 
   def batches(
@@ -101,7 +101,7 @@ object NdjsonReader:
       chunkRows: Int,
       projection: Option[Vector[String]],
   ): Iterator[Vector[Column]] & AutoCloseable =
-    Column.batches(openBatches(in, schema, chunkRows, projection))
+    ColumnPlans.batches(openBatches(in, schema, chunkRows, projection))
 
   private[io] def openBatches(
       in: InputStream,

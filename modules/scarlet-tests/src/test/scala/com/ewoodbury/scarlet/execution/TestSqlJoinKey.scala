@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -53,14 +53,14 @@ class TestSqlJoinKey extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def tables: Map[String, Dataset[Row]] =
     Map(
-      "part" -> Dataset.ofColumns(
+      "part" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("p_partkey", Array(1, 2)),
           WideInput.strings("p_name", Array("green", "red")),
         ),
         1,
       ),
-      "line" -> Dataset.ofColumns(
+      "line" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("l_partkey", Array(1, 1, 2)),
           WideInput.ints("l_suppkey", Array(10, 11, 10)),
@@ -68,7 +68,7 @@ class TestSqlJoinKey extends AnyFlatSpec with Matchers with SqlBatch:
         ),
         1,
       ),
-      "supply" -> Dataset.ofColumns(
+      "supply" -> DatasetPlans.ofColumns(
         Vector(
           WideInput.ints("ps_partkey", Array(1, 1, 9)),
           WideInput.ints("ps_suppkey", Array(10, 11, 10)),

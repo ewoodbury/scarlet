@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 
+import com.ewoodbury.scarlet.api.DatasetPlans.*
+
 /**
  * Hash outer joins of `mapValues` from `(Int, Int)` to `(Int, Long)`.
  *
