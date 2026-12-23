@@ -621,27 +621,37 @@ private[execution] object TableScanRun:
         throw ScarletFailure.user(s"column $ordinal is not in the batch")
 
   private def cellsOf(batch: ColumnarBatch, ordinal: Int): Vector[Cell] =
-    val kind = columnField(batch.fields, ordinal).kind
-    val present = batch.presence(ordinal)
-    Vector.tabulate(batch.length) { row =>
-      if row >= present.length || !present(row) then Cell.Null
-      else
-        kind match
-          case ColumnKind.Int32 => Cell.Int32(batch.ints(ordinal)(row))
-          case ColumnKind.Int64 => Cell.Int64(batch.longs(ordinal)(row))
-          case ColumnKind.Float64 => Cell.Float64(batch.doubles(ordinal)(row))
-          case ColumnKind.Float32 => Cell.Float32(batch.floats(ordinal)(row))
-          case ColumnKind.Bool => Cell.Bool(batch.bools(ordinal)(row))
-          case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(row))
-          case ColumnKind.Decimal(precision, scale) =>
-            Cell.Decimal(precision, scale, batch.longs(ordinal)(row))
-          case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(row))
-          case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(row))
-          case ColumnKind.Time => Cell.Time(batch.times(ordinal)(row))
-          case ColumnKind.Binary => Cell.Binary(batch.binaries(ordinal)(row))
-          case ColumnKind.Uuid =>
-            Cell.Uuid(batch.uuidMsbs(ordinal)(row), batch.uuidLsbs(ordinal)(row))
-    }
+    def cells[A](values: Array[A], present: Array[Boolean])(build: A => Cell): Vector[Cell] =
+      Vector.tabulate(batch.length) { row =>
+        if row >= present.length || !present(row) then Cell.Null else build(values(row))
+      }
+    batch.raw(ordinal) match
+      case found: WideInt32 => cells(found.values, found.present)(Cell.Int32.apply)
+      case found: WideInt64 =>
+        val precision = batch.fields.lift(ordinal).map(_.kind) match
+          case Some(ColumnKind.Decimal(p, s)) => (p, s)
+          case _ => (0, 0)
+        if precision._1 == 0 then cells(found.values, found.present)(Cell.Int64.apply)
+        else
+          val (p, s) = precision
+          cells(found.values, found.present)(value => Cell.Decimal(p, s, value))
+      case found: WideFloat64 => cells(found.values, found.present)(Cell.Float64.apply)
+      case found: WideFloat32 => cells(found.values, found.present)(Cell.Float32.apply)
+      case found: WideBool => cells(found.values, found.present)(Cell.Bool.apply)
+      case found: WideUtf8 => cells(found.values, found.present)(Cell.Utf8.apply)
+      case found: WideDate => cells(found.values, found.present)(Cell.Date.apply)
+      case found: WideTimestamp => cells(found.values, found.present)(Cell.Timestamp.apply)
+      case found: WideTime => cells(found.values, found.present)(Cell.Time.apply)
+      case found: WideBinary => cells(found.values, found.present)(Cell.Binary.apply)
+      case found: WideUuid =>
+        val msbs = found.msbs
+        val lssbs = found.lssbs
+        val present = found.present
+        Vector.tabulate(batch.length) { row =>
+          if row >= present.length || !present(row) then Cell.Null
+          else Cell.Uuid(msbs(row), lssbs(row))
+        }
+      case other => throw new IllegalArgumentException(s"column $ordinal is not wide: $other")
 
   private def checkedProjection(
       schema: Vector[ColumnField],
