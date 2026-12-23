@@ -1061,8 +1061,7 @@ private[scarlet] object WideGroup:
         // Sample 64-row blocks so clustered keys see their duplicates.
         var block = from
         while block < until do
-          val end = math.min(until, block + 64)
-          var row = block
+          val end = math.min(until, block + 64); var row = block
           while row < end do
             if column.isValid(row) then
               val value = column match
