@@ -263,12 +263,12 @@ public final class JavaApiInteropTest {
         try {
             PreparedQuery prepared = engine.prepare(
                     "select customer, amount from orders where amount > ? order by amount");
-            QueryResult above20 = prepared.run(tables, java.util.List.of(20L));
+            QueryResult above20 = prepared.run(tables, java.util.List.of(20L), QueryOptions.builder().build());
             Row[] rows = above20.rows();
             checkEquals(3, rows.length, "amount above 20");
             checkEquals("a", rows[0].values()[0], "first customer above 20");
             checkEquals(Long.valueOf(30L), rows[0].values()[1], "first amount above 20");
-            QueryResult above40 = prepared.run(tables, java.util.List.of(40L));
+            QueryResult above40 = prepared.run(tables, java.util.List.of(40L), QueryOptions.builder().build());
             checkEquals(1, above40.rows().length, "amount above 40");
 
             String plan = prepared.explain(tables, java.util.List.of(20L));
@@ -308,7 +308,7 @@ public final class JavaApiInteropTest {
             PreparedQuery all = engine.prepare("select customer from orders");
             QueryOptions tight = QueryOptions.builder().maxResultRows(1L).build();
             try {
-                all.run(tables, tight).rows();
+                all.run(tables, java.util.List.of(), tight).rows();
                 throw new AssertionError("expected a result row limit");
             } catch (IllegalArgumentException failed) {
                 check(failed.getMessage().contains("result row limit exceeded"), "row limit");

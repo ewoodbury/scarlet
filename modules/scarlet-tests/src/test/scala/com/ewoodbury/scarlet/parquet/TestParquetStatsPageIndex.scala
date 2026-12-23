@@ -187,7 +187,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
         sqlFile.seek(second)
         sqlFile.write(0)
       finally sqlFile.close()
-      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))
       Sql.run("select id, name from t where id < 10", tables) match
         case QueryResult.Rows(result) =>
           result.collect().toList.map(_.cells) shouldBe (0 until 10)
@@ -195,7 +195,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
             .toList
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       an[Exception] should be thrownBy {
-        Sql.run("select id from t", Map("t" -> ParquetReader.source(path, schema))) match
+        Sql.run("select id from t", Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))) match
           case QueryResult.Rows(result) => result.collect()
           case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       }

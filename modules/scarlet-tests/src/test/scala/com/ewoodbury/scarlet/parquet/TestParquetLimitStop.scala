@@ -37,13 +37,13 @@ class TestParquetLimitStop extends AnyFlatSpec with Matchers:
         file.seek(chunk.dataPageOffset)
         file.write(0)
       finally file.close()
-      val tables = Map("t" -> ParquetReader.source(path, schema))
+      val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))
       Sql.run("select id from t limit 1", tables) match
         case QueryResult.Rows(rows) =>
           rows.collect().toList.map(_.cells) shouldBe List(Vector(Cell.Int32(0)))
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       an[Exception] should be thrownBy {
-        Sql.run("select id from t", Map("t" -> ParquetReader.source(path, schema))) match
+        Sql.run("select id from t", Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema)))) match
           case QueryResult.Rows(rows) => rows.collect()
           case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
       }

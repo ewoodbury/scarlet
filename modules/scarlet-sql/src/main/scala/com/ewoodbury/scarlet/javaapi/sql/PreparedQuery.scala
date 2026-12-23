@@ -20,14 +20,6 @@ final class PreparedQuery private[javaapi] (
   def run(tables: java.util.Map[String, Table]): QueryResult =
     result(prepared.run(Sql.scalaTables(tables)))
 
-  /** Like [[run]], binding each `?` from `params`. */
-  def run(tables: java.util.Map[String, Table], params: java.util.List[?]): QueryResult =
-    result(prepared.run(Sql.scalaTables(tables), Sql.scalaParams(params)))
-
-  /** Like [[run]], under per-query `options`. */
-  def run(tables: java.util.Map[String, Table], options: QueryOptions): QueryResult =
-    result(prepared.run(Sql.scalaTables(tables), QueryOptions.Access.options(options)))
-
   /** Like [[run]] with `params` and per-query `options`. */
   def run(
       tables: java.util.Map[String, Table],

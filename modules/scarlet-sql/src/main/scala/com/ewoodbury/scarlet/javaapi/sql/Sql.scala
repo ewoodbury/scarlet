@@ -1,7 +1,12 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{BinaryBytes, Row, ScarletFailure}
+import com.ewoodbury.scarlet.core.{
+  BinaryBytes,
+  QueryOptions as CoreQueryOptions,
+  Row,
+  ScarletFailure,
+}
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
 import com.ewoodbury.scarlet.sql.{Sql as ScalaSql, SqlParam}
 
@@ -23,14 +28,6 @@ object Sql:
     new QueryResult(ScalaSql.run(sql, toScala(tables)), None)
 
   /** Like [[run]], with per-query `options` applied to the bind and the returned rows' actions. */
-  def run(
-      sql: String,
-      tables: java.util.Map[String, Table],
-      options: QueryOptions,
-  ): QueryResult =
-    new QueryResult(ScalaSql.run(sql, toScala(tables), QueryOptions.Access.options(options)), None)
-
-  /** Like [[run]] with `params`, with per-query `options` applied to the bind and row actions. */
   def run(
       sql: String,
       tables: java.util.Map[String, Table],
@@ -56,10 +53,8 @@ object Sql:
       sql: String,
       tables: java.util.Map[String, Table],
   ): QueryResult =
-    new QueryResult(
-      ScalaSql.run(ScarletEngine.Access.engine(engine), sql, toScala(tables)),
-      Some(ScarletEngine.Access.engine(engine)),
-    )
+    val bound = ScarletEngine.Access.engine(engine)
+    new QueryResult(bound.scoped(ScalaSql.run(sql, toScala(tables))), Some(bound))
 
   /**
    * Like [[run]], binding each `?` from `params` in order. A value is data, not SQL text. Null,
@@ -68,22 +63,17 @@ object Sql:
    * An integral [[java.math.BigDecimal]] is a long. Any other class is refused.
    */
   def run(
-      sql: String,
-      tables: java.util.Map[String, Table],
-      params: java.util.List[?],
-  ): QueryResult =
-    new QueryResult(ScalaSql.run(sql, toScala(tables), decodeAll(params)), None)
-
-  /** Like [[run]] with `params`, under `engine`. */
-  def run(
       engine: ScarletEngine,
       sql: String,
       tables: java.util.Map[String, Table],
       params: java.util.List[?],
   ): QueryResult =
+    val bound = ScarletEngine.Access.engine(engine)
     new QueryResult(
-      ScalaSql.run(ScarletEngine.Access.engine(engine), sql, toScala(tables), decodeAll(params)),
-      Some(ScarletEngine.Access.engine(engine)),
+      bound.scoped(
+        ScalaSql.run(sql, toScala(tables), decodeAll(params), CoreQueryOptions()),
+      ),
+      Some(bound),
     )
 
   /** Like [[run(engine, sql, tables)]], with per-query `options` applied like [[run]]. */
@@ -95,7 +85,14 @@ object Sql:
   ): QueryResult =
     val bound = ScarletEngine.Access.engine(engine)
     new QueryResult(
-      ScalaSql.run(bound, sql, toScala(tables), QueryOptions.Access.options(options)),
+      bound.scoped(
+        ScalaSql.run(
+          sql,
+          toScala(tables),
+          Seq.empty,
+          QueryOptions.Access.options(options),
+        ),
+      ),
       Some(bound),
     )
 
@@ -109,23 +106,20 @@ object Sql:
   ): QueryResult =
     val bound = ScarletEngine.Access.engine(engine)
     new QueryResult(
-      ScalaSql.run(
-        bound,
-        sql,
-        toScala(tables),
-        decodeAll(params),
-        QueryOptions.Access.options(options),
+      bound.scoped(
+        ScalaSql.run(
+          sql,
+          toScala(tables),
+          decodeAll(params),
+          QueryOptions.Access.options(options),
+        ),
       ),
       Some(bound),
     )
 
-  /** Returns the stable description of what `sql` will run. Executes nothing. */
-  def explain(sql: String, tables: java.util.Map[String, Table]): String =
-    ScalaSql.explain(sql, toScala(tables))
-
   /** Like [[explain]], planned under `engine`'s conf. Executes nothing. */
   def explain(engine: ScarletEngine, sql: String, tables: java.util.Map[String, Table]): String =
-    ScalaSql.explain(ScarletEngine.Access.engine(engine), sql, toScala(tables))
+    ScarletEngine.Access.engine(engine).scoped(ScalaSql.explain(sql, toScala(tables)))
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(
@@ -142,7 +136,11 @@ object Sql:
       tables: java.util.Map[String, Table],
       params: java.util.List[?],
   ): String =
-    ScalaSql.explain(ScarletEngine.Access.engine(engine), sql, toScala(tables), decodeAll(params))
+    ScarletEngine.Access
+      .engine(engine)
+      .scoped(
+        ScalaSql.explain(sql, toScala(tables), decodeAll(params)),
+      )
 
   // The wildcard list is a reference list. Naming that erasure keeps the decoder off `Any`.
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))

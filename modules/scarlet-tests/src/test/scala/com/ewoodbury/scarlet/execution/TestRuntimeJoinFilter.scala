@@ -53,7 +53,7 @@ final class TestRuntimeJoinFilter
     val build = recordingSource(buildSchema, intPairs((150, 1), (160, 2)))
     val sql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk, b.bv"
     rowsOf(
-      Sql.run(sql, Map[String, TableSource]("p" -> probe.source, "b" -> build.source)),
+      Sql.run(sql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(build.source))),
     ) shouldBe
       Vector(Vector(Cell.Int32(150), Cell.Int32(1)), Vector(Cell.Int32(160), Cell.Int32(2)))
     RuntimeFilter.filtersBuiltForTest shouldBe 1
@@ -73,7 +73,7 @@ final class TestRuntimeJoinFilter
     val build = recordingSource(buildSchema, intPairs((100, 1)))
     val sql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk"
     rowsOf(
-      Sql.run(sql, Map[String, TableSource]("p" -> probe.source, "b" -> build.source)),
+      Sql.run(sql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(build.source))),
     ) shouldBe
       Vector.empty[Vector[Cell]]
     RuntimeFilter.filtersBuiltForTest shouldBe 1
@@ -102,7 +102,7 @@ final class TestRuntimeJoinFilter
     )
     val sql = "select p.pk, p.pv, b.bv from p join b on p.pk = b.bk order by p.pk, p.pv, b.bv"
     val got =
-      rowsOf(Sql.run(sql, Map[String, TableSource]("p" -> probe.source, "b" -> build.source)))
+      rowsOf(Sql.run(sql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(build.source))))
     got shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(100)),
       Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(101)),
@@ -119,7 +119,7 @@ final class TestRuntimeJoinFilter
     val empty = recordingSource(buildSchema, Vector.empty)
     val emptySql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk"
     rowsOf(
-      Sql.run(emptySql, Map[String, TableSource]("p" -> probe.source, "b" -> empty.source)),
+      Sql.run(emptySql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(empty.source))),
     ) shouldBe
       Vector.empty[Vector[Cell]]
     RuntimeFilter.filtersBuiltForTest shouldBe 0
@@ -129,7 +129,7 @@ final class TestRuntimeJoinFilter
     val large = recordingSource(buildSchema, intRows((1 to 9000).toVector, k => k))
     val largeSql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk"
     rowsOf(
-      Sql.run(largeSql, Map[String, TableSource]("p" -> probe.source, "b" -> large.source)),
+      Sql.run(largeSql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(large.source))),
     ) shouldBe
       Vector(
         Vector(Cell.Int32(1), Cell.Int32(1)),
@@ -142,7 +142,7 @@ final class TestRuntimeJoinFilter
     RuntimeFilter.resetForTest()
     val manyKeys = recordingSource(buildSchema, intRows((1 to 5000).toVector, k => k))
     rowsOf(
-      Sql.run(largeSql, Map[String, TableSource]("p" -> probe.source, "b" -> manyKeys.source)),
+      Sql.run(largeSql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(manyKeys.source))),
     ) shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Int32(1)),
       Vector(Cell.Int32(2), Cell.Int32(2)),
@@ -202,7 +202,7 @@ final class TestRuntimeJoinFilter
     val build = recordingSource(buildSchema, intPairs((2, 20)))
     val sql = "select p.pk, b.bv from p left join b on p.pk = b.bk order by p.pk"
     rowsOf(
-      Sql.run(sql, Map[String, TableSource]("p" -> probe.source, "b" -> build.source)),
+      Sql.run(sql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe.source), "b" -> Dataset.fromSource(build.source))),
     ) shouldBe
       Vector(
         Vector(Cell.Int32(1), Cell.Null),
@@ -241,7 +241,7 @@ final class TestRuntimeJoinFilter
       )
       val build = recordingSource(buildSchema, intPairs((150, 1), (160, 2)))
       val sql = "select p.k, b.bv from p join b on p.k = b.bk order by p.k, b.bv"
-      rowsOf(Sql.run(sql, Map[String, TableSource]("p" -> probe, "b" -> build.source))) shouldBe
+      rowsOf(Sql.run(sql, Map[String, Dataset[Row]]("p" -> Dataset.fromSource(probe), "b" -> Dataset.fromSource(build.source)))) shouldBe
         Vector(Vector(Cell.Int32(150), Cell.Int32(1)), Vector(Cell.Int32(160), Cell.Int32(2)))
       seen.get().map(_._1).distinct shouldBe Vector(1)
       RuntimeFilter.filtersBuiltForTest shouldBe 1

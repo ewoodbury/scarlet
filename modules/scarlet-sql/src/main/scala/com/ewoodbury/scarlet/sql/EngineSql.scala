@@ -16,7 +16,7 @@ extension (engine: ScarletEngine)
 
   /** Runs `statement` over `tables` under this engine's conf and runtime. */
   def sql(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
-    Sql.run(engine, statement, tables)
+    engine.scoped(Sql.run(statement, tables))
 
   /** Like [[sql]] with per-query `options`. */
   def sql(
@@ -24,7 +24,7 @@ extension (engine: ScarletEngine)
       tables: Map[String, Dataset[Row]],
       options: QueryOptions,
   ): QueryResult =
-    Sql.run(engine, statement, tables, options)
+    engine.scoped(Sql.run(statement, tables, Seq.empty, options))
 
   /** Like [[sql]], binding each `?` from `params`. */
   def sql(
@@ -32,11 +32,11 @@ extension (engine: ScarletEngine)
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
   ): QueryResult =
-    Sql.run(engine, statement, tables, params)
+    engine.scoped(Sql.run(statement, tables, params, QueryOptions()))
 
   /** The stable description of `statement`. Executes nothing. */
   def explain(statement: String, tables: Map[String, Dataset[Row]]): String =
-    Sql.explain(engine, statement, tables)
+    engine.scoped(Sql.explain(statement, tables))
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(
@@ -44,4 +44,4 @@ extension (engine: ScarletEngine)
       tables: Map[String, Dataset[Row]],
       params: Seq[SqlParam],
   ): String =
-    Sql.explain(engine, statement, tables, params)
+    engine.scoped(Sql.explain(statement, tables, params))

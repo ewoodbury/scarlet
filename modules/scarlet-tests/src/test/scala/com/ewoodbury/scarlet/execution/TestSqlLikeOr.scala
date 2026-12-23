@@ -159,7 +159,8 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
   private def once(sql: String, columnar: Boolean): Counted =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, plan) =>
+      case QueryResult.Value(result, rows) =>
+        val plan = rows.plan
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         Counted(result, shape, plan)

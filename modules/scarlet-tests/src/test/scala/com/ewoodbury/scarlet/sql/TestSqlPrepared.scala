@@ -67,7 +67,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       val prepared = engine.prepare("select id from items where id = ? and name <> ''")
       val parsed = SqlParse.parserCalls
       parsed should be > before
-      val found = prepared.run(tables, Seq(SqlParam.Int(2))) match
+      val found = prepared.run(tables, Seq(SqlParam.Int(2)), QueryOptions.default) match
         case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
         case QueryResult.Value(_, _) => fail("expected rows")
       found shouldBe List(Vector(Cell.Int32(2)))
@@ -85,7 +85,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
         val job: Runnable = () =>
           (0 until 3).foreach { round =>
             val id = (worker + round) % 3 + 1
-            val found = prepared.run(tables, Seq(SqlParam.Int(id.toLong))) match
+            val found = prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
               case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
               case QueryResult.Value(_, _) => fail("expected rows")
             found shouldBe List(Vector(Cell.Int32(id)))
@@ -145,7 +145,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       2,
     )
     def total(table: Dataset[Row], bound: Long): Long =
-      prepared.run(Map("nums" -> table), Seq(SqlParam.Int(bound))) match
+      prepared.run(Map("nums" -> table), Seq(SqlParam.Int(bound)), QueryOptions.default) match
         case QueryResult.Value(value, _) => value
         case QueryResult.Rows(_) => fail("expected a scalar")
     total(first, 0L) shouldBe 60L
@@ -163,7 +163,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     limited.getMessage should include("input row limit exceeded")
     val rows = Sql.prepare("select k from nums where k > ?")
     def keys(table: Dataset[Row], bound: Long): List[Vector[Cell]] =
-      rows.run(Map("nums" -> table), Seq(SqlParam.Int(bound))) match
+      rows.run(Map("nums" -> table), Seq(SqlParam.Int(bound)), QueryOptions.default) match
         case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
         case QueryResult.Value(_, _) => fail("expected rows")
     keys(first, 0L) shouldBe List(
@@ -182,7 +182,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
   it should "apply query options to a prepared run" in {
     val prepared = Sql.prepare("select id from items")
     val thrown = the[RowLimitExceededException] thrownBy {
-      prepared.run(tables, QueryOptions(maxResultRows = Some(1L))) match
+      prepared.run(tables, Seq.empty, QueryOptions(maxResultRows = Some(1L))) match
         case QueryResult.Rows(rows) =>
           val _ = rows.collect()
         case QueryResult.Value(_, _) => fail("expected rows")
@@ -194,7 +194,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     val source = new MemoryTable(Vector((1, "a"), (2, "b")))
     val prepared = Sql.prepare("select a from t where a = ?")
     val before = SqlParse.parserCalls
-    val found = prepared.run(Map("t" -> source), Seq(SqlParam.Int(2))) match
+    val found = prepared.run(Map("t" -> Dataset.fromSource(source)), Seq(SqlParam.Int(2)), QueryOptions.default) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
       case QueryResult.Value(_, _) => fail("expected rows")
     found shouldBe List(Vector(Cell.Int32(2)))
@@ -243,12 +243,12 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   private def runIds(prepared: PreparedQuery, id: Int): List[Vector[Cell]] =
-    prepared.run(tables, Seq(SqlParam.Int(id.toLong))) match
+    prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
       case QueryResult.Value(_, _) => fail("expected rows")
 
   private def runAdHoc(sql: String, id: Int): List[Vector[Cell]] =
-    Sql.run(sql, tables, Seq(SqlParam.Int(id.toLong))) match
+    Sql.run(sql, tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
       case QueryResult.Value(_, _) => fail("expected rows")
 

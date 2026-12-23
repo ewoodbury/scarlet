@@ -5,8 +5,11 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.{SqlBatch, SqlQueryCheck}
-import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.javaapi.sql.Sql as JavaSql
+import com.ewoodbury.scarlet.javaapi.{
+  QueryOptions as JavaQueryOptions,
+  Table,
+}
 
 /**
  * `?` placeholders bound from [[SqlParam]] and from a Java list.
@@ -86,7 +89,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       params: Seq[SqlParam],
       input: Map[String, Dataset[Row]] = tables,
   ): List[Vector[Cell]] =
-    Sql.run(sql, input, params) match
+    Sql.run(sql, input, params, QueryOptions.default) match
       case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
       case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
 
@@ -544,16 +547,17 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val javaTables = new java.util.HashMap[String, Table]()
     val _ = javaTables.put("items", table)
     EngineConfig.set(base)
+    val javaDefaults = JavaQueryOptions.builder().build()
     val params = new java.util.ArrayList[Object]()
     val _ = params.add(Integer.valueOf(2))
     val _ = params.add("bob")
     val matched =
-      JavaSql.run("select name from items where id = ? and name = ?", javaTables, params)
+      JavaSql.run("select name from items where id = ? and name = ?", javaTables, params, javaDefaults)
     matched.rows().toList.map(row => row.values().toList) shouldBe List(List("bob"))
 
     params.clear()
     val _ = params.add(java.time.LocalDate.of(2020, 1, 15))
-    val dated = JavaSql.run("select id from items where day = ?", javaTables, params)
+    val dated = JavaSql.run("select id from items where day = ?", javaTables, params, javaDefaults)
     dated.rows().toList.map(row => row.values().toList) shouldBe List(
       List(Integer.valueOf(1)),
       List(Integer.valueOf(3)),
@@ -561,7 +565,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
     params.clear()
     val _ = params.add(java.util.UUID(uuid1._1, uuid1._2))
-    val identified = JavaSql.run("select id from items where idu = ?", javaTables, params)
+    val identified = JavaSql.run("select id from items where idu = ?", javaTables, params, javaDefaults)
     identified.rows().toList.map(row => row.values()(0)) shouldBe List(
       Integer.valueOf(1),
       Integer.valueOf(3),
@@ -569,23 +573,23 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
     params.clear()
     val _ = params.add(bytesA.toArray)
-    val binary = JavaSql.run("select id from items where blob = ?", javaTables, params)
+    val binary = JavaSql.run("select id from items where blob = ?", javaTables, params, javaDefaults)
     binary.rows().length shouldBe 2
 
     params.clear()
     val _ = params.add(null)
-    val absent = JavaSql.run("select id from items where name = ?", javaTables, params)
+    val absent = JavaSql.run("select id from items where name = ?", javaTables, params, javaDefaults)
     absent.rows().length shouldBe 0
 
     params.clear()
     val _ = params.add(new java.math.BigDecimal("2"))
-    val integral = JavaSql.run("select name from items where id = ?", javaTables, params)
+    val integral = JavaSql.run("select name from items where id = ?", javaTables, params, javaDefaults)
     integral.rows().toList.map(row => row.values().toList) shouldBe List(List("bob"))
 
     params.clear()
     val _ = params.add(new java.math.BigDecimal("1.5"))
     val scale = the[IllegalArgumentException] thrownBy {
-      JavaSql.run("select id from items where id = ?", javaTables, params)
+      JavaSql.run("select id from items where id = ?", javaTables, params, javaDefaults)
     }
     scale.getMessage shouldBe "a decimal parameter must be an integer"
     scale shouldBe a[ScarletUserFailure]
@@ -593,21 +597,21 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     params.clear()
     val _ = params.add(new java.util.Date())
     val foreign = the[IllegalArgumentException] thrownBy {
-      JavaSql.run("select id from items where id = ?", javaTables, params)
+      JavaSql.run("select id from items where id = ?", javaTables, params, javaDefaults)
     }
     foreign.getMessage shouldBe "parameter java.util.Date is not supported"
     foreign shouldBe a[ScarletUserFailure]
 
     val noParams: java.util.List[?] = null
     val missing = the[IllegalArgumentException] thrownBy {
-      JavaSql.run("select id from items where id = ?", javaTables, noParams)
+      JavaSql.run("select id from items where id = ?", javaTables, noParams, javaDefaults)
     }
     missing.getMessage shouldBe "sql parameters must not be null"
     missing shouldBe a[ScarletUserFailure]
 
     params.clear()
     val _ = params.add(Integer.valueOf(2))
-    val limited = JavaSql.run("select id from items order by id limit ?", javaTables, params)
+    val limited = JavaSql.run("select id from items order by id limit ?", javaTables, params, javaDefaults)
     limited.rows().toList.map(row => row.values().toList) shouldBe List(
       List(Integer.valueOf(1)),
       List(Integer.valueOf(2)),
@@ -616,7 +620,7 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     params.clear()
     val _ = params.add(null)
     val badLimit = the[IllegalArgumentException] thrownBy {
-      JavaSql.run("select id from items limit ?", javaTables, params)
+      JavaSql.run("select id from items limit ?", javaTables, params, javaDefaults)
     }
     badLimit.getMessage shouldBe "limit must not be null"
     badLimit shouldBe a[ScarletUserFailure]

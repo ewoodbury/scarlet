@@ -37,7 +37,7 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
       ParquetWriter.write(data, path, rowGroupRows = 10)
       val source = ParquetReader.source(path, schema)
       val sql = "select id from t where 1 = 0 or id = 1 order by id"
-      val optimized = Sql.run(sql, Map("t" -> source))
+      val optimized = Sql.run(sql, Map("t" -> Dataset.fromSource(source)))
       val compare = scanCompare(relOf(optimized)).getOrElse(fail("filter stayed off the scan"))
       compare shouldBe ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(1))
       val predicate = TablePredicate.Compare("id", TableCompareOp.Eq, Cell.Int32(1))

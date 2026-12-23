@@ -254,8 +254,8 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val tables = Map("t" -> numbers)
     val prepared = Sql.prepare("select n from t where 1 = 0 or n > ? order by n")
     val params = Vector(SqlParam.Int(0L))
-    val first = cells(prepared.run(tables, params))
-    val second = cells(prepared.run(tables, params))
+    val first = cells(prepared.run(tables, params, QueryOptions.default))
+    val second = cells(prepared.run(tables, params, QueryOptions.default))
     first shouldBe second
     first shouldBe cells(Sql.run("select n from t where n > 0 order by n", tables))
   }

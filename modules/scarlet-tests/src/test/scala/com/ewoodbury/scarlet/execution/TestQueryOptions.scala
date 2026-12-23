@@ -346,7 +346,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
     val tables = Map("sales" -> sales)
     val plain = Sql.run("select count(*) from sales", tables)
-    val withDefault = Sql.run("select count(*) from sales", tables, QueryOptions())
+    val withDefault = Sql.run("select count(*) from sales", tables, Seq.empty, QueryOptions())
     (plain, withDefault) match
       case (QueryResult.Value(value, _), QueryResult.Value(other, _)) =>
         value shouldBe other
@@ -355,7 +355,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val token = CancellationToken()
     token.cancel()
     intercept[CancellationException] {
-      Sql.run("select count(*) from sales", tables, QueryOptions(cancellation = Some(token)))
+      Sql.run("select count(*) from sales", tables, Seq.empty, QueryOptions(cancellation = Some(token)))
     }
   }
 

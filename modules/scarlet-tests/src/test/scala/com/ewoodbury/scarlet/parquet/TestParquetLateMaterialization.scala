@@ -277,7 +277,7 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
       ParquetWriter.write(wideTable(), path, rowGroupRows = 4)
       val source = ParquetReader.source(path, wideSchema)
       val eager = ParquetReader.read(path, wideSchema)
-      val lazyTables: Map[String, TableSource] = Map("t" -> source)
+      val lazyTables: Map[String, Dataset[Row]] = Map("t" -> Dataset.fromSource(source))
       val eagerTables: Map[String, Dataset[Row]] = Map("t" -> eager)
       def check(sql: String): Unit =
         withClue(sql) {
@@ -302,18 +302,18 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
       ParquetWriter.write(wideTable(), path, rowGroupRows = 4)
       val source = ParquetReader.source(path, wideSchema)
       val eager = ParquetReader.read(path, wideSchema)
-      val lazyTables: Map[String, TableSource] = Map("t" -> source)
+      val lazyTables: Map[String, Dataset[Row]] = Map("t" -> Dataset.fromSource(source))
       val eagerTables: Map[String, Dataset[Row]] = Map("t" -> eager)
       val sql = "select id, name from t where id > 2 and id < 3 order by id"
       val high = QueryOptions(maxInputRows = Some(20L))
-      comparable(Sql.run(sql, lazyTables, high)) shouldBe
-        comparable(Sql.run(sql, eagerTables, high))
+      comparable(Sql.run(sql, lazyTables, Seq.empty, high)) shouldBe
+        comparable(Sql.run(sql, eagerTables, Seq.empty, high))
       val low = QueryOptions(maxInputRows = Some(1L))
       val lazyFailure = intercept[RowLimitExceededException] {
-        val _ = cellsOf(Sql.run(sql, lazyTables, low))
+        val _ = cellsOf(Sql.run(sql, lazyTables, Seq.empty, low))
       }
       val eagerFailure = intercept[RowLimitExceededException] {
-        val _ = cellsOf(Sql.run(sql, eagerTables, low))
+        val _ = cellsOf(Sql.run(sql, eagerTables, Seq.empty, low))
       }
       lazyFailure.limitRows shouldBe eagerFailure.limitRows
       lazyFailure.observedRows should be > lazyFailure.limitRows
