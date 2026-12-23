@@ -127,7 +127,9 @@ private[scarlet] object WideBatch:
     case bool: WideBool =>
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
-      DictCode.encode(utf8.values, utf8.present, utf8.length)
+      if hasAnyPresent(utf8.present, 0, utf8.length) then
+        DictCode.encode(utf8.values, utf8.present, utf8.length)
+      else emptyStrings(utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
     case timestamp: WideTimestamp =>
@@ -180,6 +182,19 @@ private[scarlet] object WideBatch:
     case c: WideUuid => pack(c.present, c.length)
 
   // Build one validity word per 64 rows from the column's presence flags.
+  @tailrec private def hasAnyPresent(
+      present: Array[Boolean],
+      row: Int,
+      length: Int,
+  ): Boolean =
+    if row >= length then false
+    else if present(row) then true
+    else hasAnyPresent(present, row + 1, length)
+
+  private def emptyStrings(length: Int): DictUtf8Column =
+    val validity = Validity.fromWords(Validity.allocate(length), length)
+    DictUtf8Column.of(Array.empty[String], new Array[Int](length), validity, length)
+
   private def pack(present: Array[Boolean], length: Int): Validity =
     val words = Validity.allocate(length)
     @tailrec

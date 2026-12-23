@@ -223,27 +223,32 @@ private[scarlet] object Validity:
     if ((capacity & 63) != 0) then words(capacity >>> 6) = word
     new Validity(words, capacity)
 
-  /** One bit per flag: `bits(row)` set means row `row` is not null. */
-  @tailrec
-  private def packedWord(
+  @tailrec private def packWord(
+      bits: Array[Boolean],
+      row: Int,
+      end: Int,
+      bit: Int,
+      acc: Long,
+  ): Long =
+    if row >= end then acc
+    else if bits(row) then packWord(bits, row + 1, end, bit + 1, acc | (1L << bit))
+    else packWord(bits, row + 1, end, bit + 1, acc)
+
+  @tailrec private def packedWords(
       bits: Array[Boolean],
       words: Array[Long],
       wordAt: Int,
-      bit: Int,
-      acc: Long,
+      row: Int,
   ): Unit =
-    if bit >= bits.length then
-      if bit > (wordAt << 6) then words(wordAt) = acc
-    else
-      val next = if bits(bit) then acc | (1L << (bit & 63)) else acc
-      if (bit & 63) == 63 then
-        words(wordAt) = next
-        packedWord(bits, words, wordAt + 1, bit + 1, 0L)
-      else packedWord(bits, words, wordAt, bit + 1, next)
+    if row < bits.length then
+      val end = math.min(row + 64, bits.length)
+      words(wordAt) = packWord(bits, row, end, 0, 0L)
+      packedWords(bits, words, wordAt + 1, row + 64)
 
+  /** One bit per flag: `bits(row)` set means row `row` is not null. */
   def packed(bits: Array[Boolean]): Validity =
     val words = new Array[Long](wordCount(bits.length))
-    packedWord(bits, words, 0, 0, 0L)
+    packedWords(bits, words, 0, 0)
     new Validity(words, bits.length)
 
   /**
