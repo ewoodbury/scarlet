@@ -29,7 +29,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
   protected def growValues(next: Int): Unit
   protected def writeAbsent(slot: Int): Unit
 
-  protected final def reserve(): Int =
+  protected inline def reserve(): Int =
     val slot = sizeRef(0)
     if slot == capacity then
       val next = math.max(16, capacity * 2)
@@ -38,7 +38,7 @@ private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuff
     sizeRef(0) = slot + 1
     slot
 
-  protected final def markPresent(slot: Int): Unit = presentRef(0)(slot) = true
+  protected inline def markPresent(slot: Int): Unit = presentRef(0)(slot) = true
 
   protected final def presentArray: Array[Boolean] = presentRef(0)
 

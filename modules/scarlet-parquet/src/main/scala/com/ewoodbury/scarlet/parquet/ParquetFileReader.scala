@@ -578,21 +578,24 @@ private[parquet] final class ParquetFileReader(
   ): Unit =
     val count = header.numValues
     if count > 0 then
-      val levels = new Array[Int](count)
-      var valueStart = 0
-      if leaf.optional then
-        var at = 0
-        // Data page v1 length-prefixes the definition-level section: four little-endian bytes of
-        // byte count, then the RLE/bit-packed hybrid runs. The bit width is not stored; it is the
-        // schema's maximum definition level, one for a flat optional leaf.
-        val defLength = Cursor(page, 0).littleEndian(4).toInt
-        if defLength < 0 || 4 + defLength > page.length then
-          throw new IllegalArgumentException(
-            s"$where: the definition-level section claims $defLength bytes, past the end of the page",
-          )
-        val _ = Rle.decode(page, 4, count, 1, v => { levels(at) = v; at += 1 })
-        valueStart = 4 + defLength
-      else java.util.Arrays.fill(levels, 1)
+      // A data page v1 length-prefixes its definition-level section: four little-endian bytes of
+      // byte count, then the RLE/bit-packed runs at bit width one for a flat optional leaf.
+      val defLength =
+        if leaf.optional then
+          val length = Cursor(page, 0).littleEndian(4).toInt
+          if length < 0 || 4 + length > page.length then
+            throw new IllegalArgumentException(
+              s"$where: the definition-level section claims $length bytes, past the end of the page",
+            )
+          length
+        else 0
+      val levels =
+        if leaf.optional then Rle.decodeInts(page, 4, count, 1)
+        else
+          val all = new Array[Int](count)
+          java.util.Arrays.fill(all, 1)
+          all
+      val valueStart = if leaf.optional then 4 + defLength else 0
       val nonNull = levels.count(_ == 1)
       header.encoding match
         case ParquetFormat.Plain =>
@@ -624,21 +627,15 @@ private[parquet] final class ParquetFileReader(
             throw new IllegalArgumentException(
               s"$where: dictionary index bit width $indexWidth is above 32",
             )
-          val indices = new Array[Int](nonNull)
-          var emitted = 0
-          val _ = Rle.decode(
-            page,
-            valueStart + 1,
-            nonNull,
-            indexWidth,
-            index =>
-              if index < 0 || index >= dict.size then
-                throw new IllegalArgumentException(
-                  s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
-                )
-              indices(emitted) = index
-              emitted += 1,
-          )
+          val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
+          var check = 0
+          while check < nonNull do
+            val index = indices(check)
+            if index < 0 || index >= dict.size then
+              throw new IllegalArgumentException(
+                s"$where: dictionary index $index is outside the ${dict.size}-entry dictionary",
+              )
+            check += 1
           walkLevels(buffer, levels)(slot =>
             addFromDictionary(where, leaf, buffer, dict, indices(slot)),
           )
@@ -655,13 +652,14 @@ private[parquet] final class ParquetFileReader(
   private def walkLevels(buffer: ColumnBuffer, levels: Array[Int])(
       present: Int => Unit,
   ): Unit =
-    val slot = new Array[Int](1)
-    levels.foreach { level =>
-      if level == 0 then buffer.addAbsent()
+    var slot = 0
+    var index = 0
+    while index < levels.length do
+      if levels(index) == 0 then buffer.addAbsent()
       else
-        present(slot(0))
-        slot(0) = slot(0) + 1
-    }
+        present(slot)
+        slot += 1
+      index += 1
 
   /** One PLAIN value of the leaf's physical type, straight into the buffer. */
   private def decodeOne(

@@ -321,6 +321,27 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
     }
   }
 
+  it should "read nullable batches with the same cells as an eager scan" in {
+    withTempPath { path =>
+      ParquetWriter.write(wideTable(), path, rowGroupRows = 4)
+      val eager = ParquetReader.read(path, wideSchema).collect().map(_.cells).toVector
+      val batches = ParquetReader.batches(path, wideSchema)
+      val batched =
+        try
+          batches.toVector.flatMap { columns =>
+            Dataset.fromColumns(columns).collect().map(_.cells)
+          }
+        finally batches.close()
+      def normalize(rows: Vector[Vector[Cell]]): Vector[Vector[Cell]] =
+        rows.map(_.map {
+          case Cell.Float64(value) if value.isNaN => Cell.Utf8("NaN")
+          case Cell.Float32(value) if value.isNaN => Cell.Utf8("NaN")
+          case other => other
+        })
+      normalize(batched) shouldBe normalize(eager)
+    }
+  }
+
   private def wideTable(): Dataset[Row] =
     val ids = (1 to 12).toArray
     val present = Array.fill(12)(true)

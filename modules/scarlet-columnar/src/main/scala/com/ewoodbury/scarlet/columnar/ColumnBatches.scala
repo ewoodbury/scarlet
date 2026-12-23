@@ -876,67 +876,81 @@ private[scarlet] object ColumnBatches:
         slot += 1
     inline def fillSome(inline put: (Int, Int) => Unit): Unit =
       var slot = 0
+      var word = 0L
+      var wordAt = 0
       while (slot < count) do
         val row = rows(slot)
         if (Validity.isSet(src, row)) then
           put(slot, row)
-          Validity.setBit(dst, slot)
+          word |= 1L << (slot & 63)
+        if (slot & 63) == 63 then
+          dst(wordAt) = word
+          word = 0L
+          wordAt += 1
         slot += 1
+      if (count & 63) != 0 then dst(wordAt) = word
     def validity =
       if (whole) then Validity.prefixValid(capacity, count) else Validity.fromWords(dst, capacity)
     column match
       case source: Int32Column =>
         val values = new Array[Int](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         Int32Column.of(values, validity, count)
       case source: Int64Column =>
         val values = new Array[Long](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         Int64Column.of(values, validity, count)
       case source: Float64Column =>
         val values = new Array[Double](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         Float64Column.of(values, validity, count)
       case source: Float32Column =>
         val values = new Array[Float](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         Float32Column.of(values, validity, count)
       case source: BoolColumn =>
         val values = new Array[Byte](capacity)
+        val sourceValues = source.values
         if (whole) then
-          fillAll((slot, row) =>
-            values(slot) = if (source.values(row) != 0) 1.toByte else 0.toByte,
-          )
+          fillAll((slot, row) => values(slot) = if (sourceValues(row) != 0) 1.toByte else 0.toByte)
         else
           fillSome((slot, row) =>
-            values(slot) = if (source.values(row) != 0) 1.toByte else 0.toByte,
+            values(slot) = if (sourceValues(row) != 0) 1.toByte else 0.toByte,
           )
         BoolColumn.of(values, validity, count)
       case source: DictUtf8Column =>
         val codes = new Array[Int](capacity)
-        if (whole) then fillAll((slot, row) => codes(slot) = source.codes(row))
-        else fillSome((slot, row) => codes(slot) = source.codes(row))
+        val sourceCodes = source.codes
+        if (whole) then fillAll((slot, row) => codes(slot) = sourceCodes(row))
+        else fillSome((slot, row) => codes(slot) = sourceCodes(row))
         DictUtf8Column.of(source.dictionary, codes, validity, count)
       case source: DecimalColumn =>
         DecimalColumn.gather(source, rows, count, capacity)
       case source: DateColumn =>
         val values = new Array[Int](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         DateColumn.of(values, validity, count)
       case source: TimestampColumn =>
         val values = new Array[Long](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         TimestampColumn.of(values, validity, count)
       case source: TimeColumn =>
         val values = new Array[Long](capacity)
-        if (whole) then fillAll((slot, row) => values(slot) = source.values(row))
-        else fillSome((slot, row) => values(slot) = source.values(row))
+        val sourceValues = source.values
+        if (whole) then fillAll((slot, row) => values(slot) = sourceValues(row))
+        else fillSome((slot, row) => values(slot) = sourceValues(row))
         TimeColumn.of(values, validity, count)
       case source: BinaryColumn =>
         BinaryColumn.gather(source, rows, count, capacity)

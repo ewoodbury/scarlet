@@ -75,6 +75,29 @@ class TestLongHashJoin
     )
   }
 
+  it should "match int-range build keys and skip out-of-range probe keys" in {
+    val buildRows = Seq(
+      (Some(1L), Some(10L)),
+      (Some(1L), Some(11L)),
+      (Some(-4L), Some(20L)),
+      (None, Some(99L)),
+    )
+    val probeRows = Seq(
+      (Some(1L), Some(100L)),
+      (Some(1L << 32), Some(200L)),
+      (Some(Long.MinValue), Some(300L)),
+      (Some(-4L), Some(400L)),
+      (None, Some(500L)),
+    )
+    val joined = join(pairs(buildRows), pairs(probeRows))
+    sorted(joined) shouldBe Seq(
+      (1L, Some(10L), Some(100L)),
+      (1L, Some(11L), Some(100L)),
+      (-4L, Some(20L), Some(400L)),
+    ).sorted
+    joined.length shouldBe 3
+  }
+
   it should "preserve null values and drop null keys" in {
     val buildRows = Seq(
       (Some(1L), Some(10L)),
