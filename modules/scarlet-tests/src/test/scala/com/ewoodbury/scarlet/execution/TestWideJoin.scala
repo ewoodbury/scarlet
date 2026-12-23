@@ -209,6 +209,96 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     cells(both(left.broadcastLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(outerExpected)
   }
 
+  it should "gather nullable payload columns of every kind across duplicate and null keys" in {
+    val p = Array(true, false, true, true)
+    val left = Dataset.ofColumns(
+      Vector(
+        WideInput.nullableLongs("k", Array(1L, 1L, 2L, 3L), Array(true, true, true, false)),
+        WideInput.nullableInts("i32", Array(10, 0, 20, 30), p),
+        WideInput.nullableLongs("i64", Array(100L, 0L, 200L, 300L), p),
+        WideInput.nullableDoubles("f64", Array(1.5, 0.0, 2.5, 3.5), p),
+        WideInput.nullableFloats("f32", Array(1.5f, 0.0f, 2.5f, 3.5f), p),
+        WideInput.nullableBools("b", Array(true, false, true, false), p),
+        WideInput.nullableStrings("s", Array("a", "", "c", "d"), p),
+        WideInput.nullableDecimals("d", 10, 2, Array(125L, 0L, 250L, 375L), p),
+        WideInput.nullableDates("day", Array(19701, 0, 19703, 19704), p),
+        WideInput.nullableTimestamps("ts", Array(1000L, 0L, 3000L, 4000L), p),
+        WideInput.nullableTimes("tm", Array(100L, 0L, 300L, 400L), p),
+        WideInput.nullableBinaries(
+          "bin",
+          Array(
+            BinaryBytes(Array[Byte](1)),
+            BinaryBytes.empty,
+            BinaryBytes(Array[Byte](3)),
+            BinaryBytes(Array[Byte](4)),
+          ),
+          p,
+        ),
+        WideInput.nullableUuids("u", Array(1L, 0L, 3L, 4L), Array(10L, 0L, 30L, 40L), p),
+      ),
+      4,
+    )
+    val right = Dataset.ofColumns(
+      Vector(
+        WideInput.longs("k", Array(2L, 1L, 1L)),
+        WideInput.nullableDecimals("rd", 10, 2, Array(900L, 800L, 0L), Array(true, true, false)),
+        WideInput.nullableStrings("rs", Array("x", "y", "z"), Array(true, true, false)),
+      ),
+      2,
+    )
+    val hashed = cells(both(left.hashJoinColumns(right, 0, 0)))
+    val broadcast = cells(both(left.broadcastJoinColumns(right, 0, 0)))
+    hashed shouldBe broadcast
+    hashed.length shouldBe 5
+    hashed.foreach(_.length shouldBe 15)
+    hashed.flatMap(_.headOption) shouldBe List(
+      Cell.Int64(1L),
+      Cell.Int64(1L),
+      Cell.Int64(1L),
+      Cell.Int64(1L),
+      Cell.Int64(2L),
+    )
+    val presentLeft = Vector(
+      Cell.Int64(1L),
+      Cell.Int32(10),
+      Cell.Int64(100L),
+      Cell.Float64(1.5),
+      Cell.Float32(1.5f),
+      Cell.Bool(true),
+      Cell.Utf8("a"),
+      Cell.Decimal(10, 2, 125L),
+      Cell.Date(19701),
+      Cell.Timestamp(1000L),
+      Cell.Time(100L),
+      Cell.Binary(BinaryBytes(Array[Byte](1))),
+      Cell.Uuid(1L, 10L),
+    )
+    val nullLeft = Vector(Cell.Int64(1L)) ++ Vector.fill(12)(Cell.Null)
+    val key2Row = Vector(
+      Cell.Int64(2L),
+      Cell.Int32(20),
+      Cell.Int64(200L),
+      Cell.Float64(2.5),
+      Cell.Float32(2.5f),
+      Cell.Bool(true),
+      Cell.Utf8("c"),
+      Cell.Decimal(10, 2, 250L),
+      Cell.Date(19703),
+      Cell.Timestamp(3000L),
+      Cell.Time(300L),
+      Cell.Binary(BinaryBytes(Array[Byte](3))),
+      Cell.Uuid(3L, 30L),
+    )
+    val expected = List(
+      presentLeft :+ Cell.Null :+ Cell.Null,
+      presentLeft :+ Cell.Decimal(10, 2, 800L) :+ Cell.Utf8("y"),
+      nullLeft :+ Cell.Null :+ Cell.Null,
+      nullLeft :+ Cell.Decimal(10, 2, 800L) :+ Cell.Utf8("y"),
+      key2Row :+ Cell.Decimal(10, 2, 900L) :+ Cell.Utf8("x"),
+    ).sortBy(_.toString)
+    hashed shouldBe expected
+  }
+
   it should "keep empty sides empty or unmatched on int and long keys" in {
     val emptyIntLeft =
       side(WideInput.ints("k", Array.emptyIntArray), WideInput.ints("d", Array.emptyIntArray))

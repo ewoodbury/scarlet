@@ -184,9 +184,105 @@ private[scarlet] object LongHashJoin:
 
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
       if (intKeys) then
-        if (denseSlots.length > 0) then writeIndicesDense(probeKeys)
+        if (denseSlots.length > 0) then
+          if (uniqueKeys) then writeIndicesDenseUnique(probeKeys)
+          else writeIndicesDense(probeKeys)
+        else if (uniqueKeys) then writeIndicesIntUnique(probeKeys)
         else writeIndicesInt(probeKeys)
       else writeIndicesLong(probeKeys)
+
+    private def writeIndicesDenseUnique(
+        probeKeys: Int64Column,
+    ): (Array[Int], Array[Int], Int) =
+      var outCapacity = math.max(16, probeKeys.length)
+      var filled = 0
+      var outBuild = new Array[Int](outCapacity)
+      var outProbe = new Array[Int](outCapacity)
+      val probeKeyValues = probeKeys.values
+      val probeKeyWords = probeKeys.validity.words
+      val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
+      val slots = denseSlots
+      val base = keyMin
+      val span = slots.length
+      var row = 0
+      var haveLast = false
+      var lastKey = 0
+      var lastHead = -1
+      while (row < probeRows) do
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
+          val keyLong = probeKeyValues(row)
+          if (keyLong == keyLong.toInt.toLong) then
+            val key = keyLong.toInt
+            val buildHead =
+              if (haveLast && key == lastKey) then lastHead
+              else
+                val index = key - base
+                val found = if (index >= 0 && index < span) then slots(index) else -1
+                haveLast = true
+                lastKey = key
+                lastHead = found
+                found
+            if (buildHead != -1) then
+              if (filled == outCapacity) then
+                outCapacity = ColumnHash.doubled(outCapacity)
+                outBuild = Arrays.copyOf(outBuild, outCapacity)
+                outProbe = Arrays.copyOf(outProbe, outCapacity)
+              outBuild(filled) = buildHead
+              outProbe(filled) = row
+              filled += 1
+        row += 1
+      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else if (filled == outCapacity) then (outBuild, outProbe, filled)
+      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+
+    private def writeIndicesIntUnique(
+        probeKeys: Int64Column,
+    ): (Array[Int], Array[Int], Int) =
+      var outCapacity = math.max(16, probeKeys.length)
+      var filled = 0
+      var outBuild = new Array[Int](outCapacity)
+      var outProbe = new Array[Int](outCapacity)
+      val probeKeyValues = probeKeys.values
+      val probeKeyWords = probeKeys.validity.words
+      val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
+      var row = 0
+      var haveLast = false
+      var lastKey = 0
+      var lastSlot = -1
+      while (row < probeRows) do
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
+          val keyLong = probeKeyValues(row)
+          if (keyLong == keyLong.toInt.toLong) then
+            val key = keyLong.toInt
+            val slot =
+              if (haveLast && key == lastKey) then lastSlot
+              else
+                var found = ColumnHash.mix(key) & mask
+                var entry = 0L
+                var resolved = false
+                while (!resolved) do
+                  entry = packedSlots(found)
+                  if (entry == 0L) then resolved = true
+                  else if (entry.toInt == key) then resolved = true
+                  else found = (found + 1) & mask
+                haveLast = true
+                lastKey = key
+                lastSlot = if (entry == 0L) then -1 else found
+                lastSlot
+            if (slot >= 0) then
+              if (filled == outCapacity) then
+                outCapacity = ColumnHash.doubled(outCapacity)
+                outBuild = Arrays.copyOf(outBuild, outCapacity)
+                outProbe = Arrays.copyOf(outProbe, outCapacity)
+              outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
+              outProbe(filled) = row
+              filled += 1
+        row += 1
+      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else if (filled == outCapacity) then (outBuild, outProbe, filled)
+      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     private def writeIndicesDense(
         probeKeys: Int64Column,
