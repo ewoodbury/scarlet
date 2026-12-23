@@ -499,7 +499,9 @@ object DuckDbProfile:
   ): Option[String] =
     val ordered = sql.toLowerCase(Locale.ROOT).contains("order by")
     if canon(left, ordered) == canon(right, ordered) then Some("match")
-    else if keysAgree(sql, left, right) then Some("tie")
+    // Same rows in a different order, with the same order-key values, differ only in tie order.
+    else if canon(left, false) == canon(right, false) && keysAgree(sql, left, right) then
+      Some("tie")
     else None
 
   private def keysAgree(
@@ -518,7 +520,7 @@ object DuckDbProfile:
 
   private def keyColumn(sql: String, width: Int): Option[Int] =
     val lower = sql.toLowerCase(Locale.ROOT)
-    if width <= 0 || !lower.contains("limit") then None
+    if width <= 0 then None
     else if !lower.contains("order by") then Some(width - 1)
     else
       orderKey(sql).flatMap { token =>
@@ -533,7 +535,13 @@ object DuckDbProfile:
           val named = items.zipWithIndex.collectFirst {
             case (item, index) if bare(item) == token => index
           }
-          alias.orElse(named).filter(index => index >= 0 && index < width)
+          val starred =
+            if items.exists(item => item.trim == "*") then
+              hitsSchema.zipWithIndex.collectFirst {
+                case (field, index) if field.name.toLowerCase(Locale.ROOT) == token => index
+              }
+            else None
+          alias.orElse(named).orElse(starred).filter(index => index >= 0 && index < width)
       }
 
   private def hasAlias(item: String, token: String): Boolean =
@@ -686,7 +694,7 @@ object DuckDbProfile:
       case QueryResult.Value(value, _) => Vector(Vector(value.toString))
       case QueryResult.Rows(found) =>
         found.collect().toVector.map(row => row.cells.map(cellText))
-    if rows.length > 10000 then throw new IllegalStateException(s"result has ${rows.length} rows")
+    if rows.length > 100000 then throw new IllegalStateException(s"result has ${rows.length} rows")
     rows
 
   private def cellText(cell: Cell): String = cell match
@@ -865,9 +873,9 @@ object DuckDbProfile:
       .continually(rs.next())
       .takeWhile(identity)
       .map(_ => readRow(rs))
-      .take(10001)
+      .take(100001)
       .toVector
-    if found.length > 10000 then throw new IllegalStateException("result has more than 10000 rows")
+    if found.length > 100000 then throw new IllegalStateException("result has more than 100000 rows")
     found
 
   private def readRow(rs: ResultSet): Vector[String] =

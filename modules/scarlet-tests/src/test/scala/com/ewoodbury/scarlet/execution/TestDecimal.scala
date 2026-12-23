@@ -323,16 +323,34 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       DecimalRules.add(1L, 18, 0, 1L, 18, 0)
     }
     kind.getMessage shouldBe "decimal precision exceeds 18"
-    val table = WideColumns(
+    // An expression whose operands declare 18 digits each is allowed: the capped kind applies
+    // and a sum that fits 18 digits stores. Only a sum past 18 digits refuses, at store time.
+    val fitting = WideColumns(
       Vector(
         WideInput.decimals("a", 18, 0, Array(1L)),
         WideInput.decimals("b", 18, 0, Array(1L)),
       ),
     )
+    val (appendedFields, appended) =
+      WideExpr.append(WideBatch.encode(fitting), fitting.fields, ColumnExpr.Add(0, 1), "sum")
+    WideBatch.decode(appended, appendedFields).map(_.cells) shouldBe List(
+      Vector(Cell.Decimal(18, 0, 1L), Cell.Decimal(18, 0, 1L), Cell.Decimal(18, 0, 2L)),
+    )
+    val overflowing = WideColumns(
+      Vector(
+        WideInput.decimals("a", 18, 0, Array(DecimalRules.pow10(18) - 1L)),
+        WideInput.decimals("b", 18, 0, Array(1L)),
+      ),
+    )
     val thrown = the[IllegalArgumentException] thrownBy {
-      WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Add(0, 1), "sum")
+      WideExpr.append(
+        WideBatch.encode(overflowing),
+        overflowing.fields,
+        ColumnExpr.Add(0, 1),
+        "sum",
+      )
     }
-    thrown.getMessage should include("does not apply")
+    thrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
   it should "store a product whose precisions sum past 18" in {
