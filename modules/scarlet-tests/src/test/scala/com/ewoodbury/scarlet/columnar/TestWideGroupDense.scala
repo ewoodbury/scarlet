@@ -126,6 +126,23 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
     check(low, values, longKey = true)
   }
 
+  it should "match the reference when sparse sampled keys pre-size and then grow past that size" in {
+    val n = 3000
+    val keys = Seq.tabulate(n) { row =>
+      if (row % 7 == 0) then None
+      else if (row % 64 == 0) then Some(0L)
+      else Some(row.toLong + 1000000L)
+    }
+    val values = Seq.tabulate(n)(row => if (row % 5 == 0) then None else Some((row % 17).toLong))
+    check(keys, values, longKey = true)
+    val mixed = Seq.tabulate(n) { row =>
+      if (row % 11 == 0) then None
+      else if (row % 64 == 0) then Some(-3L)
+      else Some((row % 400).toLong * 100000L - 5L)
+    }
+    check(mixed, values, longKey = true)
+  }
+
   it should "keep direct slots correct for narrow long keys at either end of the long range" in {
     val values = Seq.tabulate(300)(row => if (row % 4 == 0) then None else Some(row.toLong))
     val atMin = Seq.tabulate(300)(row => Some(Long.MinValue + (row % 6).toLong))

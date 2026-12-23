@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
+import scala.annotation.tailrec
+
 /**
  * Presence bits for a column. Bit 0 of word 0 is row 0. A set bit means the value is present; a
  * clear bit means null. The payload array is not consulted for a null row.
@@ -202,7 +204,27 @@ private[scarlet] object Validity:
     new Validity(words, capacity)
 
   /** One bit per flag: `bits(row)` set means row `row` is not null. */
-  def packed(bits: Array[Boolean]): Validity = pack(bits.length, row => bits(row))
+  @tailrec
+  private def packedWord(
+      bits: Array[Boolean],
+      words: Array[Long],
+      wordAt: Int,
+      bit: Int,
+      acc: Long,
+  ): Unit =
+    if bit >= bits.length then
+      if bit > (wordAt << 6) then words(wordAt) = acc
+    else
+      val next = if bits(bit) then acc | (1L << (bit & 63)) else acc
+      if (bit & 63) == 63 then
+        words(wordAt) = next
+        packedWord(bits, words, wordAt + 1, bit + 1, 0L)
+      else packedWord(bits, words, wordAt, bit + 1, next)
+
+  def packed(bits: Array[Boolean]): Validity =
+    val words = new Array[Long](wordCount(bits.length))
+    packedWord(bits, words, 0, 0, 0L)
+    new Validity(words, bits.length)
 
   /**
    * Copy `words` to cover `rowCapacity` rows. The same array is returned when it already has that

@@ -824,11 +824,8 @@ private[scarlet] object WideGroup:
       sides.foreach(_.reindex(mapping, oldCap, next))
 
   /**
-   * One int or long key (an int key widens to long) with the measures of each key. A stride-64
-   * sample of the live keys picks the table. When the sampled span is under `rows + 64` and 2^20,
-   * a key takes the direct slot `key - base`; the window has a quarter of slack plus 16 slots, and
-   * the first key outside it rehashes every live key into the probing table. A wider sample probes
-   * from the start. The direct table is no larger than a probing table for the same rows.
+   * One int or long key with its measures. A stride-64 sample picks a direct window when the span
+   * is under `rows + 64` and 2^21; otherwise the probing table is pre-sized from the sample.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[scarlet] final class Keys(
@@ -865,10 +862,14 @@ private[scarlet] object WideGroup:
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
+      val single = sides.length == 1 && ordinals.length == 1
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
-        sides.lazyZip(ordinals).foreach { (side, ordinal) =>
-          if (intKey) then
+        if single then
+          val side = sides.headOption.getOrElse(throw new IllegalStateException("no measure"))
+          val ordinal =
+            ordinals.headOption.getOrElse(throw new IllegalStateException("no ordinal"))
+          if intKey then
             val ints = intColumn(batch, key).values
             side.take(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
@@ -878,7 +879,19 @@ private[scarlet] object WideGroup:
             side.take(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
             }
-        }
+        else
+          sides.lazyZip(ordinals).foreach { (side, ordinal) =>
+            if (intKey) then
+              val ints = intColumn(batch, key).values
+              side.take(batch, ordinal) { row =>
+                if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+              }
+            else
+              val longs = longColumn(batch, key).values
+              side.take(batch, ordinal) { row =>
+                if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+              }
+          }
       }
 
     /**
@@ -1040,9 +1053,14 @@ private[scarlet] object WideGroup:
       var low = Long.MaxValue
       var high = Long.MinValue
       var rows = 0
-      spans.foreach { (column, from, until) =>
-        Range(from, until, 64).foreach { row =>
-          if (column.isValid(row)) then
+      var sampled = 0
+      val sample = new LongSet(64)
+      val iterator = spans.iterator
+      while iterator.hasNext do
+        val (column, from, until) = iterator.next()
+        var row = from
+        while row < until do
+          if column.isValid(row) then
             val value = column match
               case c: Int32Column => c.values(row).toLong
               case c: Int64Column => c.values(row)
@@ -1050,21 +1068,29 @@ private[scarlet] object WideGroup:
               case c: TimestampColumn => c.values(row)
               case c: TimeColumn => c.values(row)
               case other => throw new IllegalStateException(s"key ${other.logicalType}")
-            low = math.min(low, value)
-            high = math.max(high, value)
-        }
+            if value < low then low = value
+            if value > high then high = value
+            val _ = sample.add(value)
+            sampled += 1
+          row += 64
         rows += until - from
-      }
       val span = high - low
-      if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
+      val denseFit = low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 21)
+      val next =
+        if denseFit then math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
+        else if sampled > 0 && rows > 0 then
+          val estimate = math.ceil(sample.count.toDouble * rows.toDouble / sampled.toDouble)
+          val need = math.min(1L << 22, math.max(16L, (estimate * 10.0 / 7.0).toLong))
+          math.max(cap, ColumnHash.nextPowerOfTwo(need.toInt))
+        else cap
+      if denseFit || next > cap then
         lastSlot = -1
-        val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
         sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
-        base = low - (cap - span) / 2L
-        dense = true
+        base = if denseFit then low - (cap - span) / 2L else 0L
+        dense = denseFit
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
