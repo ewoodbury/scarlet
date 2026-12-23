@@ -64,6 +64,40 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     compared.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Bool(true), Cell.Bool(false))
   }
 
+  it should "compare equal-scale decimal columns directly and keep nulls" in {
+    val count = 130
+    val left = Array.tabulate(count)(row => (row % 7 - 3).toLong)
+    val right = Array.tabulate(count)(row => ((row + 2) % 7 - 3).toLong)
+    val leftPresent = Array.tabulate(count)(row => row % 11 != 0)
+    val rightPresent = Array.tabulate(count)(row => row % 13 != 0)
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableDecimals("a", 4, 2, left, leftPresent),
+        WideInput.nullableDecimals("b", 4, 2, right, rightPresent),
+      ),
+    )
+    val less = computed(table, ColumnExpr.Compare(CompareOp.Lt, 0, 1), "lt")
+    less.map(row => Check.last(row.cells)) shouldBe Vector.tabulate(count) { row =>
+      if leftPresent(row) && rightPresent(row) then Cell.Bool(left(row) < right(row))
+      else Cell.Null
+    }
+    val equal = computed(table, ColumnExpr.Compare(CompareOp.Eq, 0, 1), "eq")
+    equal.map(row => Check.last(row.cells)) shouldBe Vector.tabulate(count) { row =>
+      if leftPresent(row) && rightPresent(row) then Cell.Bool(left(row) == right(row))
+      else Cell.Null
+    }
+    val whole = WideColumns(
+      Vector(
+        WideInput.decimals("a", 4, 2, left),
+        WideInput.decimals("b", 4, 2, right),
+      ),
+    )
+    val ge = computed(whole, ColumnExpr.Compare(CompareOp.Ge, 0, 1), "ge")
+    ge.map(row => Check.last(row.cells)) shouldBe Vector.tabulate(count)(row =>
+      Cell.Bool(left(row) >= right(row)),
+    )
+  }
+
   it should "cast between a long and a decimal toward zero" in {
     val ints = WideColumns(Vector(WideInput.ints("n", Array(5, -1))))
     val widened = computed(ints, ColumnExpr.Cast(0, ColumnKind.Decimal(4, 2)), "money")

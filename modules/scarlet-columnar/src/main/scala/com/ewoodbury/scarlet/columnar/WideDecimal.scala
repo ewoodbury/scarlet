@@ -57,6 +57,31 @@ private[scarlet] object WideDecimal:
     val bothWhole = leftWhole && rightWhole
     val leftWords = leftColumn.validity.words
     val rightWords = rightColumn.validity.words
+    // Equal scales compare raw unscaled longs: no factor, no overflow check, one pass.
+    if leftColumn.scale == rightColumn.scale then
+      val out = new Array[Byte](length)
+      var row = 0
+      if leftWhole && rightWhole then
+        while row < length do
+          if keep(op, java.lang.Long.compare(leftValues(row), rightValues(row))) then
+            out(row) = 1.toByte
+          row += 1
+        return BoolColumn.of(out, Validity.prefixValid(length, length), length)
+      val words = Validity.allocate(length)
+      var word = 0L
+      while row < length do
+        if (leftWhole || Validity.isSet(leftWords, row)) &&
+          (rightWhole || Validity.isSet(rightWords, row))
+        then
+          if keep(op, java.lang.Long.compare(leftValues(row), rightValues(row))) then
+            out(row) = 1.toByte
+          word |= 1L << (row & 63)
+        if (row & 63) == 63 then
+          words(row >>> 6) = word
+          word = 0L
+        row += 1
+      if (length & 63) != 0 then words(length >>> 6) = word
+      return BoolColumn.of(out, Validity.fromWords(words, length), length)
     val scale = math.max(leftColumn.scale, rightColumn.scale)
     val leftFactor = DecimalRules.pow10(scale - leftColumn.scale)
     val rightFactor = DecimalRules.pow10(scale - rightColumn.scale)
