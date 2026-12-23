@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind, ColumnarBatch, Row as CoreRow}
+import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 
 /**
  * One row of a Java-facing result: the cells in column order. [[values]] boxes each cell as its
@@ -187,36 +187,38 @@ object Row:
     val fieldArray = batch.fields.toArray
     var ordinal = 0
     while ordinal < batch.columnCount do
-      val present = batch.presence(ordinal)
+      val present = rawPresence(batch, ordinal)
       if index < present.length && present(index) then
         fieldArray(ordinal).kind match
-          case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(batch.ints(ordinal)(index))
+          case ColumnKind.Int32 => out(ordinal) = Integer.valueOf(rawInts(batch, ordinal)(index))
           case ColumnKind.Int64 =>
-            out(ordinal) = java.lang.Long.valueOf(batch.longs(ordinal)(index))
+            out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
           case ColumnKind.Float64 =>
-            out(ordinal) = java.lang.Double.valueOf(batch.doubles(ordinal)(index))
+            out(ordinal) = java.lang.Double.valueOf(rawDoubles(batch, ordinal)(index))
           case ColumnKind.Float32 =>
-            out(ordinal) = java.lang.Float.valueOf(batch.floats(ordinal)(index))
+            out(ordinal) = java.lang.Float.valueOf(rawFloats(batch, ordinal)(index))
           case ColumnKind.Bool =>
-            out(ordinal) = java.lang.Boolean.valueOf(batch.bools(ordinal)(index))
-          case ColumnKind.Utf8 => out(ordinal) = batch.strings(ordinal)(index)
+            out(ordinal) = java.lang.Boolean.valueOf(rawBools(batch, ordinal)(index))
+          case ColumnKind.Utf8 => out(ordinal) = rawStrings(batch, ordinal)(index)
           case ColumnKind.Decimal(_, _) =>
-            out(ordinal) = java.lang.Long.valueOf(batch.longs(ordinal)(index))
-          case ColumnKind.Date => out(ordinal) = Integer.valueOf(batch.dates(ordinal)(index))
+            out(ordinal) = java.lang.Long.valueOf(rawLongs(batch, ordinal)(index))
+          case ColumnKind.Date => out(ordinal) = Integer.valueOf(rawDates(batch, ordinal)(index))
           case ColumnKind.Timestamp =>
-            out(ordinal) = java.lang.Long.valueOf(batch.timestamps(ordinal)(index))
+            out(ordinal) = java.lang.Long.valueOf(rawTimestamps(batch, ordinal)(index))
           case ColumnKind.Time =>
-            out(ordinal) = java.lang.Long.valueOf(batch.times(ordinal)(index))
-          case ColumnKind.Binary => out(ordinal) = batch.binaries(ordinal)(index).toArray
+            out(ordinal) = java.lang.Long.valueOf(rawTimes(batch, ordinal)(index))
+          case ColumnKind.Binary => out(ordinal) = rawBinaries(batch, ordinal)(index).toArray
           case ColumnKind.Uuid =>
-            out(ordinal) =
-              new java.util.UUID(batch.uuidMsbs(ordinal)(index), batch.uuidLsbs(ordinal)(index))
+            out(ordinal) = new java.util.UUID(
+              rawUuidMsbs(batch, ordinal)(index),
+              rawUuidLsbs(batch, ordinal)(index),
+            )
       ordinal += 1
     out
 
   /** One cell of a batch row, as a `Cell`. A clear presence bit is `Cell.Null`. */
   private[javaapi] def cellAt(batch: ColumnarBatch, ordinal: Int, index: Int): Cell =
-    val present = batch.presence(ordinal)
+    val present = rawPresence(batch, ordinal)
     if index >= present.length || !present(index) then Cell.Null
     else
       batch.fields.lift(ordinal) match
@@ -226,18 +228,93 @@ object Row:
           )
         case Some(field) =>
           field.kind match
-            case ColumnKind.Int32 => Cell.Int32(batch.ints(ordinal)(index))
-            case ColumnKind.Int64 => Cell.Int64(batch.longs(ordinal)(index))
-            case ColumnKind.Float64 => Cell.Float64(batch.doubles(ordinal)(index))
-            case ColumnKind.Float32 => Cell.Float32(batch.floats(ordinal)(index))
-            case ColumnKind.Bool => Cell.Bool(batch.bools(ordinal)(index))
-            case ColumnKind.Utf8 => Cell.Utf8(batch.strings(ordinal)(index))
+            case ColumnKind.Int32 => Cell.Int32(rawInts(batch, ordinal)(index))
+            case ColumnKind.Int64 => Cell.Int64(rawLongs(batch, ordinal)(index))
+            case ColumnKind.Float64 => Cell.Float64(rawDoubles(batch, ordinal)(index))
+            case ColumnKind.Float32 => Cell.Float32(rawFloats(batch, ordinal)(index))
+            case ColumnKind.Bool => Cell.Bool(rawBools(batch, ordinal)(index))
+            case ColumnKind.Utf8 => Cell.Utf8(rawStrings(batch, ordinal)(index))
             case ColumnKind.Decimal(precision, scale) =>
-              Cell.Decimal(precision, scale, batch.longs(ordinal)(index))
-            case ColumnKind.Date => Cell.Date(batch.dates(ordinal)(index))
-            case ColumnKind.Timestamp => Cell.Timestamp(batch.timestamps(ordinal)(index))
-            case ColumnKind.Time => Cell.Time(batch.times(ordinal)(index))
+              Cell.Decimal(precision, scale, rawLongs(batch, ordinal)(index))
+            case ColumnKind.Date => Cell.Date(rawDates(batch, ordinal)(index))
+            case ColumnKind.Timestamp => Cell.Timestamp(rawTimestamps(batch, ordinal)(index))
+            case ColumnKind.Time => Cell.Time(rawTimes(batch, ordinal)(index))
             case ColumnKind.Binary =>
-              Cell.Binary(BinaryBytes(batch.binaries(ordinal)(index).toArray))
+              Cell.Binary(BinaryBytes(rawBinaries(batch, ordinal)(index).toArray))
             case ColumnKind.Uuid =>
-              Cell.Uuid(batch.uuidMsbs(ordinal)(index), batch.uuidLsbs(ordinal)(index))
+              Cell.Uuid(rawUuidMsbs(batch, ordinal)(index), rawUuidLsbs(batch, ordinal)(index))
+
+  private def rawPresence(batch: ColumnarBatch, ordinal: Int): Array[Boolean] =
+    batch.raw(ordinal) match
+      case found: WideInt32 => found.present
+      case found: WideInt64 => found.present
+      case found: WideFloat64 => found.present
+      case found: WideFloat32 => found.present
+      case found: WideBool => found.present
+      case found: WideUtf8 => found.present
+      case found: WideDate => found.present
+      case found: WideTimestamp => found.present
+      case found: WideTime => found.present
+      case found: WideBinary => found.present
+      case found: WideUuid => found.present
+      case other => throw new IllegalArgumentException(s"column $ordinal is not wide: $other")
+
+  private def rawInts(batch: ColumnarBatch, ordinal: Int): Array[Int] =
+    batch.raw(ordinal) match
+      case found: WideInt32 => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Int32: $other")
+
+  private def rawLongs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
+    batch.raw(ordinal) match
+      case found: WideInt64 => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Int64: $other")
+
+  private def rawDoubles(batch: ColumnarBatch, ordinal: Int): Array[Double] =
+    batch.raw(ordinal) match
+      case found: WideFloat64 => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Float64: $other")
+
+  private def rawFloats(batch: ColumnarBatch, ordinal: Int): Array[Float] =
+    batch.raw(ordinal) match
+      case found: WideFloat32 => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Float32: $other")
+
+  private def rawBools(batch: ColumnarBatch, ordinal: Int): Array[Boolean] =
+    batch.raw(ordinal) match
+      case found: WideBool => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Bool: $other")
+
+  private def rawStrings(batch: ColumnarBatch, ordinal: Int): Array[String] =
+    batch.raw(ordinal) match
+      case found: WideUtf8 => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Utf8: $other")
+
+  private def rawDates(batch: ColumnarBatch, ordinal: Int): Array[Int] =
+    batch.raw(ordinal) match
+      case found: WideDate => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Date: $other")
+
+  private def rawTimestamps(batch: ColumnarBatch, ordinal: Int): Array[Long] =
+    batch.raw(ordinal) match
+      case found: WideTimestamp => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Timestamp: $other")
+
+  private def rawTimes(batch: ColumnarBatch, ordinal: Int): Array[Long] =
+    batch.raw(ordinal) match
+      case found: WideTime => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Time: $other")
+
+  private def rawBinaries(batch: ColumnarBatch, ordinal: Int): Array[BinaryBytes] =
+    batch.raw(ordinal) match
+      case found: WideBinary => found.values
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Binary: $other")
+
+  private def rawUuidMsbs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
+    batch.raw(ordinal) match
+      case found: WideUuid => found.msbs
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Uuid: $other")
+
+  private def rawUuidLsbs(batch: ColumnarBatch, ordinal: Int): Array[Long] =
+    batch.raw(ordinal) match
+      case found: WideUuid => found.lssbs
+      case other => throw new IllegalArgumentException(s"column $ordinal is not Uuid: $other")

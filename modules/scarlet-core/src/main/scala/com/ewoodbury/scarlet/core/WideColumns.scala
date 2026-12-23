@@ -160,58 +160,71 @@ private[scarlet] object WideInput:
   ): Option[WideInput] =
     batch.fields.lift(ordinal) match
       case Some(found) if found.kind == field.kind =>
-        val present = batch.presence(ordinal)
-        if present.length != batch.length then None
-        else
-          def column[A](values: Array[A])(build: Array[A] => WideInput): Option[WideInput] =
-            if values.length == batch.length then Some(build(values)) else None
-
-          field.kind match
-            case ColumnKind.Int32 =>
-              column(batch.ints(ordinal))(values => nullableInts(field.name, values, present))
-            case ColumnKind.Int64 =>
-              column(batch.longs(ordinal))(values => nullableLongs(field.name, values, present))
-            case ColumnKind.Float64 =>
-              column(batch.doubles(ordinal))(values =>
-                nullableDoubles(field.name, values, present),
-              )
-            case ColumnKind.Float32 =>
-              column(batch.floats(ordinal))(values => nullableFloats(field.name, values, present))
-            case ColumnKind.Bool =>
-              column(batch.bools(ordinal))(values => nullableBools(field.name, values, present))
-            case ColumnKind.Utf8 =>
-              column(batch.strings(ordinal)) { values =>
-                val cleaned =
-                  Array.tabulate(values.length)(row => if present(row) then values(row) else "")
-                ownedNullableStrings(field.name, cleaned, present.clone())
+        def column[A](
+            values: Array[A],
+            present: Array[Boolean],
+        )(build: Array[A] => WideInput): Option[WideInput] =
+          if present.length == batch.length && values.length == batch.length then
+            Some(build(values))
+          else None
+        batch.raw(ordinal) match
+          case source: WideInt32 =>
+            val present = source.present
+            column(source.values, present)(values => nullableInts(field.name, values, present))
+          case source: WideInt64 =>
+            val present = source.present
+            field.kind match
+              case ColumnKind.Decimal(precision, scale) =>
+                column(source.values, present)(values =>
+                  nullableDecimals(field.name, precision, scale, values, present),
+                )
+              case _ =>
+                column(source.values, present)(values =>
+                  nullableLongs(field.name, values, present),
+                )
+          case source: WideFloat64 =>
+            val present = source.present
+            column(source.values, present)(values => nullableDoubles(field.name, values, present))
+          case source: WideFloat32 =>
+            val present = source.present
+            column(source.values, present)(values => nullableFloats(field.name, values, present))
+          case source: WideBool =>
+            val present = source.present
+            column(source.values, present)(values => nullableBools(field.name, values, present))
+          case source: WideUtf8 =>
+            val present = source.present
+            column(source.values, present) { values =>
+              val cleaned =
+                Array.tabulate(values.length)(row => if present(row) then values(row) else "")
+              ownedNullableStrings(field.name, cleaned, present.clone())
+            }
+          case source: WideDate =>
+            val present = source.present
+            column(source.values, present)(values => nullableDates(field.name, values, present))
+          case source: WideTimestamp =>
+            val present = source.present
+            column(source.values, present)(values =>
+              nullableTimestamps(field.name, values, present),
+            )
+          case source: WideTime =>
+            val present = source.present
+            column(source.values, present)(values => nullableTimes(field.name, values, present))
+          case source: WideBinary =>
+            val present = source.present
+            column(source.values, present) { values =>
+              val cleaned = Array.tabulate(values.length) { row =>
+                if present(row) then values(row) else BinaryBytes.empty
               }
-            case ColumnKind.Decimal(precision, scale) =>
-              column(batch.longs(ordinal)) { values =>
-                nullableDecimals(field.name, precision, scale, values, present)
-              }
-            case ColumnKind.Date =>
-              column(batch.dates(ordinal))(values => nullableDates(field.name, values, present))
-            case ColumnKind.Timestamp =>
-              column(batch.timestamps(ordinal))(values =>
-                nullableTimestamps(field.name, values, present),
-              )
-            case ColumnKind.Time =>
-              column(batch.times(ordinal))(values => nullableTimes(field.name, values, present))
-            case ColumnKind.Binary =>
-              column(batch.binaries(ordinal)) { values =>
-                val cleaned = Array.tabulate(values.length) { row =>
-                  if present(row) then values(row) else BinaryBytes.empty
-                }
-                requireLength(field.name, cleaned.length, present.length)
-                requireNoNull(field.name, cleaned)
-                new BinaryInput(field.name, cleaned, present.clone())
-              }
-            case ColumnKind.Uuid =>
-              val msbs = batch.uuidMsbs(ordinal)
-              val lssbs = batch.uuidLsbs(ordinal)
-              if msbs.length == batch.length && lssbs.length == batch.length then
-                Some(nullableUuids(field.name, msbs, lssbs, present))
-              else None
+              requireLength(field.name, cleaned.length, present.length)
+              requireNoNull(field.name, cleaned)
+              new BinaryInput(field.name, cleaned, present.clone())
+            }
+          case source: WideUuid =>
+            val present = source.present
+            if source.msbs.length == batch.length && source.lssbs.length == batch.length then
+              Some(nullableUuids(field.name, source.msbs, source.lssbs, present))
+            else None
+          case _ => None
       case _ => None
 
   /** An all-null column of `field`'s kind with `length` rows. */

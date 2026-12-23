@@ -89,6 +89,19 @@ class TestExternalUserColumnarBatch extends AnyFunSuite with Matchers:
     first.presence(1).toVector shouldBe Vector(true, true, false)
   }
 
+  test("batch array accessors return copies") {
+    val batch = table.collectColumns().headOption.getOrElse(fail("expected a batch"))
+    val ints = batch.ints(0)
+    ints(0) = 99
+    batch.ints(0)(0) shouldBe 1
+    val present = batch.presence(1)
+    present(0) = false
+    batch.presence(1)(0) shouldBe true
+    val strings = batch.strings(5)
+    strings(0) = "changed"
+    batch.strings(5)(0) shouldBe "ada"
+  }
+
   test("SQL select projects one column and collectColumns names that column") {
     val projected = Sql.run("select amount from sales", Map("sales" -> table)) match
       case QueryResult.Rows(rows) => rows
