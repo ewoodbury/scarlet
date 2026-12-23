@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.javaapi
 import java.lang.invoke.MethodHandles
 import java.util.concurrent.ExecutorService
 
-import com.ewoodbury.scarlet.api.{ScarletEngine as Engine, ScarletEngineAccess}
+import com.ewoodbury.scarlet.api.ScarletEngine as Engine
+import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.{EngineConfig, Row as CoreRow}
 
 /**
