@@ -350,6 +350,165 @@ class TestHashJoin
     }
   }
 
+  it should "share all-absent arrays across scattered join columns with uneven parts" in {
+    val schema = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("i1", ColumnKind.Int32),
+      ColumnField("i2", ColumnKind.Int32),
+      ColumnField("s1", ColumnKind.Utf8),
+      ColumnField("s2", ColumnKind.Utf8),
+      ColumnField("l1", ColumnKind.Int64),
+      ColumnField("l2", ColumnKind.Int64),
+    )
+    def batch(keys: Array[Int]): ColumnBatch =
+      val absent = Validity.pack(keys.length, _ => false)
+      new ColumnBatch(
+        Vector(
+          LogicalType.Int32,
+          LogicalType.Int32,
+          LogicalType.Int32,
+          LogicalType.Utf8Dict,
+          LogicalType.Utf8Dict,
+          LogicalType.Int64,
+          LogicalType.Int64,
+        ),
+        Vector(
+          Int32Column.of(keys, Validity.allValid(keys.length), keys.length),
+          Int32Column.of(new Array[Int](keys.length), absent, keys.length),
+          Int32Column.of(new Array[Int](keys.length), absent, keys.length),
+          DictUtf8Column.of(Array.empty[String], new Array[Int](keys.length), absent, keys.length),
+          DictUtf8Column.of(Array.empty[String], new Array[Int](keys.length), absent, keys.length),
+          Int64Column.of(new Array[Long](keys.length), absent, keys.length),
+          Int64Column.of(new Array[Long](keys.length), absent, keys.length),
+        ),
+        keys.length,
+      )
+    def int32(part: ColumnBatch, ordinal: Int): Int32Column =
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: Int32Column => column
+        case other => fail(s"expected Int32 at $ordinal, got ${other.logicalType}")
+    def int64(part: ColumnBatch, ordinal: Int): Int64Column =
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: Int64Column => column
+        case other => fail(s"expected Int64 at $ordinal, got ${other.logicalType}")
+    def utf8(part: ColumnBatch, ordinal: Int): DictUtf8Column =
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: DictUtf8Column => column
+        case other => fail(s"expected Utf8 at $ordinal, got ${other.logicalType}")
+    val (_, parts) =
+      WideJoin.hash(
+        Seq(batch(Array(1, 2, 3))),
+        Seq(batch(Array(1, 2, 3))),
+        schema,
+        schema,
+        0,
+        0,
+        2,
+        EngineConfig.get,
+      )
+    val joined = parts.filter(_.length > 0)
+    joined.map(_.length).toSet shouldBe Set(1, 2)
+    joined.foreach { part =>
+      ColumnKernel.columnAt(part, 0).validity.capacity shouldBe part.length
+      (1 until part.columns.length).foreach { ordinal =>
+        ColumnKernel.columnAt(part, ordinal).validity.capacity shouldBe 2
+      }
+      (0 until part.length).foreach { row =>
+        ColumnKernel.columnAt(part, 0).isValid(row) shouldBe true
+        (1 until part.columns.length).foreach { ordinal =>
+          ColumnKernel.columnAt(part, ordinal).isValid(row) shouldBe false
+        }
+      }
+      val probeValidity = ColumnKernel.columnAt(part, 1).validity
+      val buildValidity = ColumnKernel.columnAt(part, 7).validity
+      (1 to 6).foreach { ordinal =>
+        (ColumnKernel.columnAt(part, ordinal).validity eq probeValidity) shouldBe true
+      }
+      (7 to 12).foreach { ordinal =>
+        (ColumnKernel.columnAt(part, ordinal).validity eq buildValidity) shouldBe true
+      }
+      (int32(part, 1).values eq int32(part, 2).values) shouldBe true
+      (utf8(part, 3).codes eq utf8(part, 4).codes) shouldBe true
+      (int64(part, 5).values eq int64(part, 6).values) shouldBe true
+      (int32(part, 7).values eq int32(part, 8).values) shouldBe true
+      (utf8(part, 9).codes eq utf8(part, 10).codes) shouldBe true
+      (int64(part, 11).values eq int64(part, 12).values) shouldBe true
+    }
+  }
+
+  it should "share all-absent arrays when gather copies join payloads" in {
+    val schema = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("i1", ColumnKind.Int32),
+      ColumnField("i2", ColumnKind.Int32),
+      ColumnField("s1", ColumnKind.Utf8),
+      ColumnField("s2", ColumnKind.Utf8),
+    )
+    def batch(keys: Array[Int]): ColumnBatch =
+      val absent = Validity.pack(keys.length, _ => false)
+      new ColumnBatch(
+        Vector(
+          LogicalType.Int32,
+          LogicalType.Int32,
+          LogicalType.Int32,
+          LogicalType.Utf8Dict,
+          LogicalType.Utf8Dict,
+        ),
+        Vector(
+          Int32Column.of(keys, Validity.allValid(keys.length), keys.length),
+          Int32Column.of(new Array[Int](keys.length), absent, keys.length),
+          Int32Column.of(new Array[Int](keys.length), absent, keys.length),
+          DictUtf8Column.of(Array.empty[String], new Array[Int](keys.length), absent, keys.length),
+          DictUtf8Column.of(Array.empty[String], new Array[Int](keys.length), absent, keys.length),
+        ),
+        keys.length,
+      )
+    def int32(part: ColumnBatch, ordinal: Int): Int32Column =
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: Int32Column => column
+        case other => fail(s"expected Int32 at $ordinal, got ${other.logicalType}")
+    def utf8(part: ColumnBatch, ordinal: Int): DictUtf8Column =
+      ColumnKernel.columnAt(part, ordinal) match
+        case column: DictUtf8Column => column
+        case other => fail(s"expected Utf8 at $ordinal, got ${other.logicalType}")
+    val (_, parts) =
+      WideJoin.hash(
+        Seq(batch(Array(1, 1, 2))),
+        Seq(batch(Array(1, 2, 3))),
+        schema,
+        schema,
+        0,
+        0,
+        2,
+        EngineConfig.get,
+      )
+    val joined = parts.filter(_.length > 0)
+    joined.map(_.length).toSet shouldBe Set(1, 2)
+    joined.foreach { part =>
+      (0 until part.columns.length).foreach { ordinal =>
+        ColumnKernel.columnAt(part, ordinal).validity.capacity should be >= part.length
+      }
+      (0 until part.length).foreach { row =>
+        ColumnKernel.columnAt(part, 0).isValid(row) shouldBe true
+        (1 until part.columns.length).foreach { ordinal =>
+          ColumnKernel.columnAt(part, ordinal).isValid(row) shouldBe false
+        }
+      }
+      val probeValidity = ColumnKernel.columnAt(part, 1).validity
+      val buildValidity = ColumnKernel.columnAt(part, 5).validity
+      (1 to 4).foreach { ordinal =>
+        (ColumnKernel.columnAt(part, ordinal).validity eq probeValidity) shouldBe true
+      }
+      (5 to 8).foreach { ordinal =>
+        (ColumnKernel.columnAt(part, ordinal).validity eq buildValidity) shouldBe true
+      }
+      (int32(part, 1).values eq int32(part, 2).values) shouldBe true
+      (utf8(part, 3).codes eq utf8(part, 4).codes) shouldBe true
+      (int32(part, 5).values eq int32(part, 6).values) shouldBe true
+      (utf8(part, 7).codes eq utf8(part, 8).codes) shouldBe true
+    }
+  }
+
   it should "reject a bad ordinal or a non-int key" in {
     val batch = pairs(Seq((Some(1), Some(1))))
 

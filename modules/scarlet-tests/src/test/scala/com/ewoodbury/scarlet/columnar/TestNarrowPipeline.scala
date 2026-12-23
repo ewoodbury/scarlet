@@ -374,6 +374,64 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     NarrowPipeline.sum(input.fields, batch, steps, 0, 0, rows).isEmpty shouldBe true // k: int
   }
 
+  it should "share all-absent columns after a filter" in {
+    val absent = Validity.pack(3, _ => false)
+    val batch = new ColumnBatch(
+      Vector(
+        LogicalType.Int32,
+        LogicalType.Int32,
+        LogicalType.Int32,
+        LogicalType.Utf8Dict,
+        LogicalType.Utf8Dict,
+      ),
+      Vector(
+        Int32Column.of(Array(1, 2, 3), Validity.allValid(3), 3),
+        Int32Column.of(new Array[Int](3), absent, 3),
+        Int32Column.of(new Array[Int](3), absent, 3),
+        DictUtf8Column.of(Array.empty[String], new Array[Int](3), absent, 3),
+        DictUtf8Column.of(Array.empty[String], new Array[Int](3), absent, 3),
+      ),
+      3,
+    )
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("i1", ColumnKind.Int32),
+      ColumnField("i2", ColumnKind.Int32),
+      ColumnField("s1", ColumnKind.Utf8),
+      ColumnField("s2", ColumnKind.Utf8),
+    )
+    val (_, out) = NarrowPipeline.run(
+      fields,
+      batch,
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))),
+    )
+    out.length shouldBe 2
+    def int32(ordinal: Int): Int32Column =
+      ColumnKernel.columnAt(out, ordinal) match
+        case column: Int32Column => column
+        case other => fail(s"expected Int32 at $ordinal, got ${other.logicalType}")
+    def utf8(ordinal: Int): DictUtf8Column =
+      ColumnKernel.columnAt(out, ordinal) match
+        case column: DictUtf8Column => column
+        case other => fail(s"expected Utf8 at $ordinal, got ${other.logicalType}")
+    int32(0).values.take(2).toVector shouldBe Vector(2, 3)
+    (0 until out.columns.length).foreach { ordinal =>
+      ColumnKernel.columnAt(out, ordinal).validity.capacity shouldBe 2
+    }
+    (0 until out.length).foreach { row =>
+      ColumnKernel.columnAt(out, 0).isValid(row) shouldBe true
+      (1 until out.columns.length).foreach { ordinal =>
+        ColumnKernel.columnAt(out, ordinal).isValid(row) shouldBe false
+      }
+    }
+    val sharedValidity = ColumnKernel.columnAt(out, 1).validity
+    (1 until out.columns.length).foreach { ordinal =>
+      (ColumnKernel.columnAt(out, ordinal).validity eq sharedValidity) shouldBe true
+    }
+    (int32(1).values eq int32(2).values) shouldBe true
+    (utf8(3).codes eq utf8(4).codes) shouldBe true
+  }
+
   it should "read a float and a decimal beside a double at double" in {
     val source = WideColumns(
       Vector(
