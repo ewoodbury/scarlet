@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.published
@@ -26,7 +26,7 @@ class TestGroupByKeyColumnar
   private val values = Array(10, 20, 30, 40, 50, 11, 21, 12, 41)
 
   "groupByKey" should "match the row path value order and count groups" in {
-    val source = Dataset.ofIntPairs(keys, values, 4)
+    val source = DatasetSource.ofIntPairs(keys, values, 4)
     val grouped = source.groupByKey
     val found = valuesByKey(grouped.collect())
 
@@ -63,7 +63,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "keep duplicate values and several input partitions" in {
-    val source = Dataset.ofIntPairs(Array(3, 3, 5, 3), Array(1, 2, 3, 4), 4)
+    val source = DatasetSource.ofIntPairs(Array(3, 3, 5, 3), Array(1, 2, 3, 4), 4)
     val grouped = source.groupByKey
 
     valuesByKey(grouped.collect()) shouldBe valuesByKey(row(grouped.collect()))
@@ -72,7 +72,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "publish an empty partition for every shuffle slot of an empty source" in {
-    val grouped = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).groupByKey
+    val grouped = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
     parts.size shouldBe EngineConfig.get.defaultPartitions
@@ -82,7 +82,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "keep empty shuffle partitions beside the populated ones" in {
-    val grouped = Dataset.ofIntPairs(Array(4, 8, 0, 4), Array(1, 2, 3, 4), 3).groupByKey
+    val grouped = DatasetSource.ofIntPairs(Array(4, 8, 0, 4), Array(1, 2, 3, 4), 3).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
     parts.size shouldBe 4
@@ -92,7 +92,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "lower a filterValues child and int keys, decode a map, and refuse values and take" in {
-    val source = Dataset.ofIntPairs(keys, values, 4)
+    val source = DatasetSource.ofIntPairs(keys, values, 4)
     val filtered = source.filterValues((value: Int) => value > 10).groupByKey
     val grouped = source.groupByKey
 
@@ -114,7 +114,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "match the row path for two pair filters and skip the compact" in {
-    val source = Dataset.ofIntPairs(keys, values, 4)
+    val source = DatasetSource.ofIntPairs(keys, values, 4)
     val filtered = source
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 20)
@@ -170,8 +170,8 @@ class TestGroupByKeyColumnar
   }
 
   it should "refuse a union of two grouped results" in {
-    val left = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 2).groupByKey
-    val right = Dataset.ofIntPairs(Array(1, 3), Array(11, 30), 2).groupByKey
+    val left = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 2).groupByKey
+    val right = DatasetSource.ofIntPairs(Array(1, 3), Array(11, 30), 2).groupByKey
     val union = left.union(right)
 
     PhysicalPlanner.lower(union.plan).shouldBeEmpty
@@ -205,7 +205,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "drop a null key on count and keep a null value's key" in {
-    val source = Dataset(
+    val source = DatasetSource.fromIterable(
       Seq(
         "a" -> 1,
         erasedString(None, Some(9)),
@@ -226,7 +226,8 @@ class TestGroupByKeyColumnar
   }
 
   it should "keep duplicate values and several input partitions" in {
-    val source = Dataset(Seq("red" -> 1, "red" -> 1, "blue" -> 2, "red" -> 3), 4)
+    val source =
+      DatasetSource.fromIterable(Seq("red" -> 1, "red" -> 1, "blue" -> 2, "red" -> 3), 4)
     val grouped = source.groupByKey
 
     stringValues(grouped.collect()) shouldBe stringValues(row(grouped.collect()))
@@ -236,7 +237,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "leave an empty iterable on the row path" in {
-    val grouped = Dataset(Seq.empty[(String, Int)], 2).groupByKey
+    val grouped = DatasetSource.fromIterable(Seq.empty[(String, Int)], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
     PhysicalPlanner.lower(grouped.plan).shouldBeEmpty
@@ -289,8 +290,8 @@ class TestGroupByKeyColumnar
   }
 
   it should "refuse a union of two grouped string results" in {
-    val left = Dataset(Seq("a" -> 1, "b" -> 2), 2).groupByKey
-    val right = Dataset(Seq("a" -> 3, "c" -> 4), 2).groupByKey
+    val left = DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 2).groupByKey
+    val right = DatasetSource.fromIterable(Seq("a" -> 3, "c" -> 4), 2).groupByKey
     val union = left.union(right)
 
     PhysicalPlanner.lower(union.plan).shouldBeEmpty
@@ -298,7 +299,7 @@ class TestGroupByKeyColumnar
   }
 
   "long groupByKey" should "match the row path value order and count groups" in {
-    val source = Dataset.ofLongPairs(longKeys, longPayloads, 4)
+    val source = DatasetSource.ofLongPairs(longKeys, longPayloads, 4)
     val grouped = source.groupByKey
     val found = longByKey(grouped.collect())
 
@@ -324,7 +325,7 @@ class TestGroupByKeyColumnar
 
   it should "count hash-colliding longs as distinct groups" in {
     val collided = 1L << 32
-    val grouped = Dataset
+    val grouped = DatasetSource
       .ofLongPairs(
         Array(1L, collided, Long.MinValue, 1L, collided),
         Array(1L, 2L, 3L, 4L, 5L),
@@ -340,7 +341,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "drop a null key on count and keep a null value's key" in {
-    val source = Dataset(
+    val source = DatasetSource.fromIterable(
       Seq(
         (1L, 4L),
         erasedLong(None, Some(9L)),
@@ -399,7 +400,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "publish an empty batch for every shuffle slot of an empty source" in {
-    val grouped = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).groupByKey
+    val grouped = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
     parts.size shouldBe EngineConfig.get.defaultPartitions
@@ -410,7 +411,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "keep duplicate values and several input partitions" in {
-    val source = Dataset.ofLongPairs(Array(3L, 3L, 5L, 3L), Array(1L, 2L, 3L, 4L), 4)
+    val source = DatasetSource.ofLongPairs(Array(3L, 3L, 5L, 3L), Array(1L, 2L, 3L, 4L), 4)
     val grouped = source.groupByKey
 
     longByKey(grouped.collect()) shouldBe longByKey(row(grouped.collect()))
@@ -419,7 +420,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "lower a whole-row filter and a slot filter, decode a map, and lower keys" in {
-    val source = Dataset.ofLongPairs(longKeys, longPayloads, 4)
+    val source = DatasetSource.ofLongPairs(longKeys, longPayloads, 4)
     val filtered = source.filter((pair: (Long, Long)) => pair._2 > 10L).groupByKey
     val keyed = source.filterKeys[Long, Long](_ > 0L).groupByKey
     val valued = source.filterValues[Long, Long](_ > 10L).groupByKey
@@ -451,8 +452,8 @@ class TestGroupByKeyColumnar
   }
 
   it should "refuse a union of two grouped long results" in {
-    val left = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).groupByKey
-    val right = Dataset.ofLongPairs(Array(1L, 3L), Array(11L, 30L), 2).groupByKey
+    val left = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2).groupByKey
+    val right = DatasetSource.ofLongPairs(Array(1L, 3L), Array(11L, 30L), 2).groupByKey
     val union = left.union(right)
 
     PhysicalPlanner.lower(union.plan).shouldBeEmpty
@@ -460,7 +461,7 @@ class TestGroupByKeyColumnar
   }
 
   it should "refuse grouped batches as column batches" in {
-    val source = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
+    val source = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
     val grouped = source.groupByKey
     val op = PhysicalPlanner.lower(grouped.plan).getOrElse(fail("expected long groupByKey"))
     val columns = RunColumns.interpret(op)
@@ -565,12 +566,12 @@ class TestGroupByKeyColumnar
 
   private def countedAt(size: Int): Long =
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
-    val grouped = Dataset.ofIntPairs(keys, values, 4).groupByKey
+    val grouped = DatasetSource.ofIntPairs(keys, values, 4).groupByKey
     TypedActs.tryCount(grouped.plan).getOrElse(fail(s"batch $size did not count"))
 
   private def longCountedAt(size: Int): Long =
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
-    val grouped = Dataset.ofLongPairs(longKeys, longPayloads, 4).groupByKey
+    val grouped = DatasetSource.ofLongPairs(longKeys, longPayloads, 4).groupByKey
     TypedActs.tryCount(grouped.plan).getOrElse(fail(s"long batch $size did not count"))
 
   private def stringCountedAt(size: Int): Long =
@@ -580,7 +581,7 @@ class TestGroupByKeyColumnar
 
   private def filteredCount(size: Int): Long =
     EngineConfig.set(EngineConfig.get.copy(columnarBatchSize = size))
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, values, 4)
       .filterKeys((key: Int) => key > 0)
       .filterValues((value: Int) => value > 20)

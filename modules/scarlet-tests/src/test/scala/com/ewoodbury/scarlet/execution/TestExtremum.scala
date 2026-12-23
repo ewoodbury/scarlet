@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.{AggKind, EngineConfig, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -66,11 +66,8 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   }
 
   it should "keep the extreme int" in {
-    val data = Dataset.ofIntPairs(
-      Array(1, 1, 2, 2),
-      Array(Int.MinValue, 1, Int.MaxValue, -1),
-      2,
-    )
+    val data =
+      DatasetSource.ofIntPairs(Array(1, 1, 2, 2), Array(Int.MinValue, 1, Int.MaxValue, -1), 2)
     data.minByKey.collect().toMap shouldBe Map(1 -> Int.MinValue, 2 -> -1)
     data.maxByKey.collect().toMap shouldBe Map(1 -> 1, 2 -> Int.MaxValue)
   }
@@ -87,11 +84,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   }
 
   private def pairs(): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(
-      Array(1, 2, 1, 3, 2, 1),
-      Array(5, 8, 3, 0, -4, 9),
-      2,
-    )
+    DatasetSource.ofIntPairs(Array(1, 2, 1, 3, 2, 1), Array(5, 8, 3, 0, -4, 9), 2)
 
   @SuppressWarnings(
     Array(

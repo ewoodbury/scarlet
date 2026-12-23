@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{Assertions, BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -46,10 +46,10 @@ trait IntLongJoinSupport
     ()
 
   protected def widened(keys: Array[Int], values: Array[Int]): Dataset[(Int, Long)] =
-    Dataset.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
+    DatasetSource.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
 
   protected def pairs(rows: Seq[(Int, Int)]): Dataset[(Int, Int)] =
-    Dataset(rows, 1)
+    DatasetSource.fromIterable(rows, 1)
 
   protected def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")

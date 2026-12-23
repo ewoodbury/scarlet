@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -350,7 +350,11 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     try
       EngineConfig.set(saved.copy(columnarExecution = false))
       ScarletRuntime.get.shuffle.clear()
-      Dataset(left, 1).sortMergeJoin(Dataset(right, 1)).collect().toSeq
+      DatasetSource
+        .fromIterable(left, 1)
+        .sortMergeJoin(DatasetSource.fromIterable(right, 1))
+        .collect()
+        .toSeq
     finally
       EngineConfig.set(saved)
       ScarletRuntime.get.shuffle.clear()

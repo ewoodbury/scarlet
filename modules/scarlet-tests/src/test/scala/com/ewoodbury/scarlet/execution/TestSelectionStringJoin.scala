@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
@@ -148,10 +148,7 @@ class TestSelectionStringJoin
   it should "drop a null key on a selected row and match an empty string" in {
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
-    val build = Dataset(
-      Seq("" -> 1, nullKey(99), "red" -> 5, "no" -> 3),
-      2,
-    )
+    val build = DatasetSource.fromIterable(Seq("" -> 1, nullKey(99), "red" -> 5, "no" -> 3), 2)
     val filtered = build
       .filterKeys { (key: String) =>
         val _ = keyCalls.incrementAndGet()
@@ -161,7 +158,7 @@ class TestSelectionStringJoin
         val _ = valueCalls.incrementAndGet()
         value > 0
       }
-    val probe = Dataset(Seq("" -> 10, nullKey(7), "red" -> 8), 2)
+    val probe = DatasetSource.fromIterable(Seq("" -> 10, nullKey(7), "red" -> 8), 2)
     val joined = filtered.join(probe)
     val expected = Seq("" -> ((1, 10)), "red" -> ((5, 8)))
 
@@ -179,10 +176,12 @@ class TestSelectionStringJoin
   }
 
   it should "emit the cartesian product of duplicate keys" in {
-    val build = Dataset(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
+    val build = DatasetSource
+      .fromIterable(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
-    val probe = Dataset(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
+    val probe = DatasetSource
+      .fromIterable(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
     val joined = build.join(probe)
@@ -231,8 +230,8 @@ class TestSelectionStringJoin
   }
 
   it should "keep every row when both filters pass" in {
-    val build = Dataset(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
-    val probe = Dataset(Seq("" -> 10, nullKey(8), "red" -> 3), 2)
+    val build = DatasetSource.fromIterable(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
+    val probe = DatasetSource.fromIterable(Seq("" -> 10, nullKey(8), "red" -> 3), 2)
     val joined = build
       .filterKeys((_: String) => true)
       .filterValues((_: Int) => true)
@@ -249,10 +248,11 @@ class TestSelectionStringJoin
 
   it should "join one hot key across morsels" in {
     val rows = 20
-    val build = Dataset(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
+    val build = DatasetSource
+      .fromIterable(Seq.tabulate(rows)(index => "hot" -> (index + 1)), 2)
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 0)
-    val joined = build.join(Dataset(Seq("hot" -> 100), 2))
+    val joined = build.join(DatasetSource.fromIterable(Seq("hot" -> 100), 2))
     val expected = (1 to rows).map(value => "hot" -> ((value, 100)))
 
     shape(joined) shouldBe broadcastBuildShape
@@ -332,7 +332,8 @@ class TestSelectionStringJoin
     val source = Dataset(
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("red"), "red" -> 2)))),
     )
-    val joined = source.filterKeys((_: String) => true).join(Dataset(Seq("red" -> 3), 1))
+    val joined =
+      source.filterKeys((_: String) => true).join(DatasetSource.fromIterable(Seq("red" -> 3), 1))
     val op = PhysicalPlanner.lower(joined.plan).getOrElse(fail("null value join did not lower"))
 
     op.shape should include("StringBroadcastJoin")

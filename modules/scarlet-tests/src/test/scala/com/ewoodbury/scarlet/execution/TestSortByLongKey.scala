@@ -3,7 +3,7 @@ import java.nio.file.Path
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -46,7 +46,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       longPair(boxedLong(0L), boxedLong(7L)),
       longPair(noLong, noLong),
     )
-    val source = Dataset(rows, 3)
+    val source = DatasetSource.fromIterable(rows, 3)
     val sorted = source.sortByLongKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)
@@ -64,7 +64,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       longPair(boxedLong(2L), boxedLong(21L)),
       longPair(boxedLong(0L), boxedLong(1L)),
     )
-    val source = Dataset(rows, 2)
+    val source = DatasetSource.fromIterable(rows, 2)
     val sorted = source.sortByLongKey
     val columnar = collect(sorted)
 
@@ -74,7 +74,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "sort an empty long-pair source into empty output partitions" in {
-    val source = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    val source = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
     val sorted = source.sortByLongKey
     val parts = sortedParts(sorted.plan)
 
@@ -89,7 +89,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
 
   it should "split ranks so partition sizes differ by at most one" in {
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = 8))
-    val source = Dataset.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
+    val source = DatasetSource.ofLongPairs(Array(2L, 0L, 1L), Array(20L, 0L, 10L), 2)
     val parts = sortedParts(source.sortByLongKey.plan)
 
     parts.map(_.length) shouldBe Vector(1, 0, 1, 0, 0, 1, 0, 0)
@@ -102,7 +102,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "report range distribution, ascending order, and SortByLongKey(Scan)" in {
-    val source = Dataset.ofLongPairs(Array(3L, 1L, 2L), Array(30L, 10L, 20L), 2)
+    val source = DatasetSource.ofLongPairs(Array(3L, 1L, 2L), Array(30L, 10L, 20L), 2)
     val sorted = source.sortByLongKey
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
@@ -117,7 +117,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "decode the same prefix as the row path, including zero and past the end" in {
-    val source = Dataset.ofLongPairs(
+    val source = DatasetSource.ofLongPairs(
       Array(3L, -1L, 3L, 0L, 2L, 8L, -4L, 1L),
       Array(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L),
       3,
@@ -140,7 +140,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       longPair(noLong, noLong),
       longPair(boxedLong(2L), noLong),
     )
-    val source = Dataset(rows, 3)
+    val source = DatasetSource.fromIterable(rows, 3)
     val sorted = source.sortByLongKey
     val full = rowCollect(sorted)
     Seq(0, 2, 4, full.length).foreach { count =>
@@ -154,7 +154,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "filter one present-key row predicate over the sort and match the row path" in {
-    val source = Dataset.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
+    val source = DatasetSource.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
     val above = source.sortByLongKey.filter((pair: (Long, Long)) => pair._2 != 20L)
     val below = source.filter((pair: (Long, Long)) => pair._1 > 0L).sortByLongKey
     val mapped = source.map((pair: (Long, Long)) => (pair._1, pair._2)).sortByLongKey
@@ -193,7 +193,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "sort one long-pair project through RankSplitLong and leave other maps empty" in {
-    val source = Dataset.ofLongPairs(Array(3L, 1L, 2L), Array(30L, 10L, 20L), 2)
+    val source = DatasetSource.ofLongPairs(Array(3L, 1L, 2L), Array(30L, 10L, 20L), 2)
     val shifted = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2)).sortByLongKey
     val identity = (pair: (Long, Long)) => (pair._1, pair._2)
     val mapped = source.map(identity).sortByLongKey
@@ -222,7 +222,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       .filter((pair: (Long, Long)) => pair._2 > 0L)
       .sortByLongKey
     val values = source.mapValues((value: Long) => value + 1L).sortByLongKey
-    val ints = Dataset.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 1)
+    val ints = DatasetSource.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 1)
     val keyed = ints.mapIntKey((key: Int) => key + 1)
     val byDesc = ints.map((pair: (Int, Int)) => (pair._1, pair._2)).sortByIntValueDesc
     val bad = source.map(stringKey).sortByLongKey
@@ -346,7 +346,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       longPair(boxedLong(0L), boxedLong(7L)),
       longPair(noLong, noLong),
     )
-    val source = Dataset(rows, 2)
+    val source = DatasetSource.fromIterable(rows, 2)
     val mapped = source.map(copyPair).sortByLongKey
     val plain = source.sortByLongKey
 
@@ -380,7 +380,10 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       longPair(boxedLong(0L), boxedLong(8L)),
     )
     val filtered =
-      Dataset(rows, 2).sortByLongKey.filter((pair: (Long, Long)) => pair._2 < 20L)
+      DatasetSource
+        .fromIterable(rows, 2)
+        .sortByLongKey
+        .filter((pair: (Long, Long)) => pair._2 < 20L)
     val row = rowCollect(filtered)
     val keptNull = row.lift(1).getOrElse(fail("missing null-key row"))
 
@@ -413,7 +416,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   }
 
   it should "lower filterKeys then sortByLongKey and match the row path" in {
-    val source = Dataset.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
+    val source = DatasetSource.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
     val sorted = source.filterKeys[Long, Long]((key: Long) => key > 1L).sortByLongKey
     val scan = source.sortByLongKey
     val above = scan.filterKeys[Long, Long]((key: Long) => key > 1L)
@@ -434,7 +437,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     /* Pins spillMaxFiles and spillMaxBytes to the store defaults, so ambient config cannot leak
      * in. */
     new TestRankSplitLongRuns().withConf(0L, batchSize = 2, fanIn = 8) { dir =>
-      val source = Dataset.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
+      val source = DatasetSource.ofLongPairs(Array(3L, 1L, 2L, 2L), Array(30L, 10L, 20L, 21L), 2)
       val sorted = source.sortByLongKey
 
       collect(sorted) shouldBe rowCollect(sorted)
@@ -601,7 +604,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     }
 
   private def agree(rows: Seq[(Long, Long)]): Unit =
-    val source = Dataset(rows, 4)
+    val source = DatasetSource.fromIterable(rows, 4)
     val sorted = source.sortByLongKey
     val columnar = collect(sorted)
     val row = rowCollect(sorted)

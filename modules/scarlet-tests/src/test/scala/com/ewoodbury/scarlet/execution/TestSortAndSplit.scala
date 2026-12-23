@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -13,11 +13,13 @@ class TestSortAndSplit extends SelectionSortSupport:
     val twice = source
       .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
-    val longs = Dataset
+    val longs = DatasetSource
       .ofLongPairs(Array(3L, 1L), Array(30L, 10L), 1)
       .map((pair: (Long, Long)) => (pair._1.toInt, pair._2.toInt))
     val strings =
-      Dataset(Seq("b" -> 2, "a" -> 1), 1).map((pair: (String, Int)) => (pair._2, pair._2))
+      DatasetSource
+        .fromIterable(Seq("b" -> 2, "a" -> 1), 1)
+        .map((pair: (String, Int)) => (pair._2, pair._2))
     val bad = source.map((pair: (Int, Int)) => stringKey(pair)).sortByIntKey
     val declined = Seq[(String, Dataset[(Int, Int)])](
       "values" -> source.mapValues((value: Int) => value + 1).sortByIntKey,

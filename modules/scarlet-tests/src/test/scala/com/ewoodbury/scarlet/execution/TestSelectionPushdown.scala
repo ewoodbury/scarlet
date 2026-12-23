@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -51,7 +51,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "FilterValue(FilterKey(Scan)) then keys" should "keep both columns" in {
-    val source = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), parts)
+    val source = DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 5, 30, 40), parts)
     val queried = source
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -75,7 +75,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "reduceByKey after a key filter" should "still see values" in {
-    val source = Dataset.ofIntPairs(Array(1, 1, 2, 2), Array(10, 5, 7, 1), parts)
+    val source = DatasetSource.ofIntPairs(Array(1, 1, 2, 2), Array(10, 5, 7, 1), parts)
     val queried = source.filterKeys((key: Int) => key > 0).reduceByKey[Int, Int](_ + _)
 
     shape(queried.plan) shouldBe "HashAggregate(Exchange(FilterKey(Scan)))"
@@ -122,7 +122,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   "a join after a key filter" should "demand both columns" in {
     val source = pairs()
     val left = source.filterKeys((key: Int) => key > 1)
-    val right = Dataset.ofIntPairs(Array(2, 4), Array(7, 8), parts)
+    val right = DatasetSource.ofIntPairs(Array(2, 4), Array(7, 8), parts)
     val joined = left.join(right)
 
     shape(joined.plan) shouldBe "BroadcastJoin(FilterKey(Scan), Scan)"
@@ -184,7 +184,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   "a string filter stack" should "publish one batch per filter and skip Selection" in {
-    val stacked = Dataset(Seq("US", "CA", "US"), 1)
+    val stacked = DatasetSource
+      .fromIterable(Seq("US", "CA", "US"), 1)
       .filterStringIn("US")
       .filterStringIn("US")
 
@@ -199,7 +200,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   }
 
   private def pairs(): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
+    DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
 
   private def demanded(plan: Plan[?]): Set[Int] =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))

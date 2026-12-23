@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -44,8 +44,8 @@ class TestSetOpKindlessParity
     ScarletRuntime.get.shuffle.clear()
     super.afterEach()
 
-  private def ints: Dataset[Int] = Dataset(Seq(1, 2, 3, 2), 2)
-  private def subset: Dataset[Int] = Dataset(Seq(2, 3), 2)
+  private def ints: Dataset[Int] = DatasetSource.fromIterable(Seq(1, 2, 3, 2), 2)
+  private def subset: Dataset[Int] = DatasetSource.fromIterable(Seq(2, 3), 2)
 
   private def table: Dataset[Row] =
     Dataset.ofColumns(Vector(WideInput.ints("v", Array(1, 2, 3, 2))), 2)
@@ -90,7 +90,7 @@ class TestSetOpKindlessParity
   }
 
   it should "stay empty on both routes when a side is empty" in {
-    val empty = Dataset(Seq.empty[Int], 2)
+    val empty = DatasetSource.fromIterable(Seq.empty[Int], 2)
     ints.intersect(empty).collect() shouldBe Seq.empty[Int]
     ints.intersect(empty).collect() shouldBe onRows(ints.intersect(empty).collect())
     empty.except(subset).collect() shouldBe Seq.empty[Int]

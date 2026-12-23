@@ -6,7 +6,7 @@ import java.util.Locale
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SortMergeRuns, SumSpill}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -366,14 +366,14 @@ object SpillBench:
   private def groupedSource(): Dataset[(Int, Int)] =
     val keys = Array.tabulate(groupedRows)(row => row % groupedKeys)
     val values = Array.tabulate(groupedRows)(row => row)
-    Dataset.ofIntPairs(keys, values, sourcePartitions)
+    DatasetSource.ofIntPairs(keys, values, sourcePartitions)
 
   private def sortMergeSides(): (Dataset[(Int, Int)], Dataset[(Int, Int)]) =
     val keys = Array.tabulate(sortMergeRows)(row => row)
     val leftValues = Array.tabulate(sortMergeRows)(row => row + 1)
     val rightValues = Array.tabulate(sortMergeRows)(row => row * 3 + 7)
-    val left = Dataset.ofIntPairs(keys, leftValues, sourcePartitions)
-    val right = Dataset.ofIntPairs(keys, rightValues, sourcePartitions)
+    val left = DatasetSource.ofIntPairs(keys, leftValues, sourcePartitions)
+    val right = DatasetSource.ofIntPairs(keys, rightValues, sourcePartitions)
     (left, right)
 
   private def verify(

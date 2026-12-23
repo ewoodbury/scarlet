@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
@@ -191,7 +191,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     val budget = morselBudget(kept)
     StringGroupByKeySpill.inputRowBytes(kept) should be > budget
     withConf(enabled = true, budget = budget, partitions = 1) { dir =>
-      val source = Dataset(rows, 1)
+      val source = DatasetSource.fromIterable(rows, 1)
       val filtered = source
         .filterKeys((key: String) => !Check.same(key, "00"))
         .filterValues((value: Int) => value != 11)

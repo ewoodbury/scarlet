@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
@@ -24,7 +24,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   override protected def emptyPairs(width: Int): Dataset[(String, Int)] =
     presentPairs(width).filterKeys((_: String) => false)
   override protected def presentPairs(width: Int): Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 1, "b" -> 2), width)
+    DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), width)
 
   override protected def emptyCaseShapes: Seq[String] =
     Seq(
@@ -87,9 +87,9 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
     )
 
   override protected def tenTimesLeft(width: Int): Dataset[(String, Int)] =
-    Dataset(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
+    DatasetSource.fromIterable(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
   override protected def tenTimesRight(width: Int): Dataset[(String, Int)] =
-    Dataset(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
+    DatasetSource.fromIterable(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
   override protected def tenTimesExpected: Iterable[Product] =
     for
       leftValue <- 0 until 10
@@ -99,8 +99,8 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   it should "match an empty string and keep an accent distinct from its decomposition" in {
     accent should not be decomposed
     Seq(1, 4).foreach { width =>
-      val left = Dataset(Seq("" -> 1, accent -> 2, decomposed -> 3), width)
-      val right = Dataset(Seq("" -> 10, decomposed -> 20, accent -> 30), width)
+      val left = DatasetSource.fromIterable(Seq("" -> 1, accent -> 2, decomposed -> 3), width)
+      val right = DatasetSource.fromIterable(Seq("" -> 10, decomposed -> 20, accent -> 30), width)
       val expected = Seq(
         "" -> ((1, 10)),
         accent -> ((2, 30)),
@@ -111,9 +111,9 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   }
 
   override protected def lowerLeft: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 1, "b" -> 2), 4)
+    DatasetSource.fromIterable(Seq("a" -> 1, "b" -> 2), 4)
   override protected def lowerRight: Dataset[(String, Int)] =
-    Dataset(Seq("a" -> 10, "c" -> 3), 4)
+    DatasetSource.fromIterable(Seq("a" -> 10, "c" -> 3), 4)
 
   override protected def agreeValues(columnar: List[Row], expected: Iterable[Product]): Unit =
     shown(columnar) should contain theSameElementsAs shown(expected)

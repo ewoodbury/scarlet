@@ -5,7 +5,7 @@ import java.util.concurrent.CountDownLatch
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.{DatasetSource, TestDatasetSupport}
 import com.ewoodbury.scarlet.execution.{Stage, Task}
 
 class TestPartitionSemantics extends AnyFlatSpec with Matchers {
@@ -28,7 +28,7 @@ class TestPartitionSemantics extends AnyFlatSpec with Matchers {
 
   it should "stay intact after an action consumes the collection" in {
     // LazyList-backed partitions memoize; earlier actions must not drain later ones
-    val dc = Dataset(1 to 100, 4)
+    val dc = DatasetSource.fromIterable(1 to 100, 4)
 
     dc.count() shouldEqual 100L
     dc.collect().toSeq shouldEqual (1 to 100)
@@ -58,7 +58,7 @@ class TestPartitionSemantics extends AnyFlatSpec with Matchers {
   }
 
   it should "support action-after-action on wide plans without losing data" in {
-    val dc = Dataset(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
+    val dc = DatasetSource.fromIterable(Seq(("a", 1), ("b", 2), ("a", 3)), 2)
 
     val firstCount = dc.groupByKey.count()
     val collected = dc.groupByKey.collect().toMap

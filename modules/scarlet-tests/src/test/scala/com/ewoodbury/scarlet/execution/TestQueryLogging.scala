@@ -16,7 +16,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
@@ -39,10 +39,13 @@ class TestQueryLogging
 
   "the row fallback" should "log one INFO line with the job id and the plan node" in {
     // A null pair is a ColumnarFallback: flatMap's decode declines and the plan runs on rows.
-    val plan = Dataset(Seq(Option((1, 2)), None), 2).flatMap {
-      case Some((key, value)) => Seq((key, value))
-      case None => Seq.empty[(Int, Int)]
-    }.plan
+    val plan = DatasetSource
+      .fromIterable(Seq(Option((1, 2)), None), 2)
+      .flatMap {
+        case Some((key, value)) => Seq((key, value))
+        case None => Seq.empty[(Int, Int)]
+      }
+      .plan
     val lines = logged(serviceName) {
       val _ = ExecutionService.get.execute(plan)
     }
@@ -56,7 +59,7 @@ class TestQueryLogging
     val token = new CancellationToken
     token.cancel()
     val options = QueryOptions.default.copy(cancellation = Some(token))
-    val plan = Dataset(Seq(1, 2, 3), 1).plan
+    val plan = DatasetSource.fromIterable(Seq(1, 2, 3), 1).plan
     val lines = logged(serviceName) {
       QueryOptions.using(options) {
         val _ = intercept[CancellationException](ExecutionService.get.execute(plan))
@@ -69,7 +72,7 @@ class TestQueryLogging
     val token = new CancellationToken
     val _ = token.fireTimeout(FiniteDuration(50L, TimeUnit.MILLISECONDS))
     val options = QueryOptions.default.copy(cancellation = Some(token))
-    val plan = Dataset(Seq(1, 2, 3), 1).plan
+    val plan = DatasetSource.fromIterable(Seq(1, 2, 3), 1).plan
     val lines = logged(serviceName) {
       QueryOptions.using(options) {
         val _ = intercept[TimeoutException](ExecutionService.get.execute(plan))

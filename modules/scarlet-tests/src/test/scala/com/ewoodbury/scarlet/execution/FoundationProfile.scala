@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -165,10 +165,10 @@ object FoundationProfile:
   private def intPairs(rows: Int): Dataset[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
-    Dataset.ofIntPairs(keys, values, 2)
+    DatasetSource.ofIntPairs(keys, values, 2)
 
   private def ints(rows: Int): Dataset[Int] =
-    Dataset.ofInts(Array.tabulate(rows)(i => i + 1), 2)
+    DatasetSource.ofInts(Array.tabulate(rows)(i => i + 1), 2)
 
   private def widened(rows: Int): Dataset[(Int, Long)] =
     intPairs(rows).mapValues[Int, Int, Long](value => value.toLong)

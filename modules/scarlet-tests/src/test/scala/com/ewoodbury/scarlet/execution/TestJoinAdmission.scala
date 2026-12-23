@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{
@@ -183,7 +183,7 @@ class TestJoinAdmission
     case NullPolicy.Present | NullPolicy.Nullable => false
 
   private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, 2)
+    DatasetSource.ofIntPairs(keys, values, 2)
 
   private def boundOf(plan: Plan[?]): Bound =
     PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)

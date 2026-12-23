@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
@@ -120,27 +120,27 @@ class TestCrossEnginePlans
     case other => fail(s"unknown query $other")
 
   private def intSource: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(
+    DatasetSource.ofIntPairs(
       Array.tabulate(rows)(index => index % 1024),
       Array.tabulate(rows)(index => index - 24),
       partitions,
     )
 
   private def longSource: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(
+    DatasetSource.ofLongPairs(
       Array.tabulate(rows)(index => (index % 1024).toLong),
       Array.tabulate(rows)(index => (index - 24).toLong),
       partitions,
     )
 
   private def joinSide: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(0, 1, 2, 3), Array(1, 2, 3, 4), partitions)
+    DatasetSource.ofIntPairs(Array(0, 1, 2, 3), Array(1, 2, 3, 4), partitions)
 
   private def nullInts: Dataset[(Int, Int)] =
-    Dataset(Seq.tabulate(rows)(nullInt), partitions)
+    DatasetSource.fromIterable(Seq.tabulate(rows)(nullInt), partitions)
 
   private def nullLongs: Dataset[(Long, Long)] =
-    Dataset(Seq.tabulate(rows)(nullLong), partitions)
+    DatasetSource.fromIterable(Seq.tabulate(rows)(nullLong), partitions)
 
   private def nullInt(index: Int): (Int, Int) =
     val key = index % 1024

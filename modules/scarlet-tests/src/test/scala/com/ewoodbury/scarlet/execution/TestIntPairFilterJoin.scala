@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -43,7 +43,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val probeKeys = Array(1, 9, 4, 1)
     val probeValues = Array(10, 11, 12, 13)
     val left = filtered(keys, values)
-    val right = Dataset.ofIntPairs(probeKeys, probeValues, 2)
+    val right = DatasetSource.ofIntPairs(probeKeys, probeValues, 2)
     val joined = left.shuffleHashJoin(right)
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
@@ -71,8 +71,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
   it should "keep an empty side, a miss, and duplicate build keys" in {
     val present = filtered(Array(1, 1, 2), Array(10, 11, 20))
     val empty = filtered(Array.empty[Int], Array.empty[Int])
-    val miss = Dataset.ofIntPairs(Array(8, 9), Array(1, 2), 2)
-    val duplicated = Dataset.ofIntPairs(Array(1, 1), Array(100, 101), 1)
+    val miss = DatasetSource.ofIntPairs(Array(8, 9), Array(1, 2), 2)
+    val duplicated = DatasetSource.ofIntPairs(Array(1, 1), Array(100, 101), 1)
 
     agree(empty.shuffleHashJoin(present))
     agree(present.shuffleHashJoin(empty))
@@ -100,10 +100,10 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val rows = 100000
     val keys = Array.tabulate(rows)(row => row % 1024)
     val values = Array.fill(rows)(1)
-    val left = Dataset
+    val left = DatasetSource
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
-    val right = Dataset.ofIntPairs(Array(0, 1, 2), Array(1, 1, 1), 2)
+    val right = DatasetSource.ofIntPairs(Array(0, 1, 2), Array(1, 1, 1), 2)
     val before = MorselScheduler.submittedOnCaller
     val sink = new CountingSink
     val counted = ColumnMetrics.withSink(sink)(left.join(right).count())
@@ -113,10 +113,11 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "leave a boxed source on the survivor index" in {
-    val left = Dataset(Seq((1, 5), (3, 6), (1, 4)), 2)
+    val left = DatasetSource
+      .fromIterable(Seq((1, 5), (3, 6), (1, 4)), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
-    val right = Dataset.ofIntPairs(Array(1, 1), Array(10, 11), 1)
+    val right = DatasetSource.ofIntPairs(Array(1, 1), Array(10, 11), 1)
     val joined = left.shuffleHashJoin(right)
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
@@ -138,7 +139,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     joined.count() shouldBe folded.length.toLong
 
   private def filtered(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, values, 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

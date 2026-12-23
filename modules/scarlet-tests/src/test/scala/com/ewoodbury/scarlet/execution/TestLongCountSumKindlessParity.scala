@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -49,7 +49,7 @@ class TestLongCountSumKindlessParity
     Array.tabulate(rows)(row => if (row % 7 == 0) then -row.toLong else row.toLong)
 
   private def longs: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(keys, values, 4)
+    DatasetSource.ofLongPairs(keys, values, 4)
 
   private def table: Dataset[Row] =
     Dataset.ofColumns(
@@ -96,7 +96,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep the extreme longs and the empty input" in {
-    val extremes = Dataset.ofLongPairs(
+    val extremes = DatasetSource.ofLongPairs(
       Array(Long.MinValue, 1L, Long.MaxValue, -1L),
       Array(4L, 1L, -5L, Long.MaxValue),
       2,
@@ -108,11 +108,7 @@ class TestLongCountSumKindlessParity
         Long.MaxValue -> (1, -5L),
         -1L -> (1, Long.MaxValue),
       )
-    val wide = Dataset.ofLongPairs(
-      Array(1L, 1L),
-      Array(1L << 40, 1L << 41),
-      2,
-    )
+    val wide = DatasetSource.ofLongPairs(Array(1L, 1L), Array(1L << 40, 1L << 41), 2)
     // The sum stays a `Long` past the `Int` range; the count narrows with the two's-complement
     // wrap the contract documents.
     groupsOf(wide.countSumByLongKey.collect()) shouldBe Map(1L -> (2, (1L << 40) + (1L << 41)))
@@ -136,7 +132,7 @@ class TestLongCountSumKindlessParity
     val patternValue = Array(4L, -3L, 5L)
     val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
     val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
-    val dense = Dataset.ofLongPairs(denseKeys, denseValues, 4)
+    val dense = DatasetSource.ofLongPairs(denseKeys, denseValues, 4)
     PhysicalPlanner.lower(dense.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "WideGroup(Scan)",
     )
@@ -177,7 +173,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
-    val data = Dataset
+    val data = DatasetSource
       .ofLongPairs(keys, values, 4)
       .filter((pair: (Long, Long)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
@@ -196,7 +192,7 @@ class TestLongCountSumKindlessParity
   }
 
   it should "match the row fold on the filtered long two-group fixture" in {
-    val data = Dataset
+    val data = DatasetSource
       .ofLongPairs(
         Array(0L, 1L, 2L, 3L, 4L, 5L, 1L, 3L, 6L, 9L),
         Array(4L, -2L, 5L, 1L, 0L, 8L, 3L, 7L, -4L, 2L),

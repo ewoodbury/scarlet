@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
@@ -209,13 +209,13 @@ class TestFoldedLongReduce
     reduced(keys, values, partitions = 1).map { case (key, value) => key -> value }.toMap shouldBe
       Map(1L -> 11L, 2L -> 7L, 4L -> 8L, 5L -> 9L)
 
-    val empty = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    val empty = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
     empty
       .filterKeys((key: Long) => keepKey(key))
       .reduceByKey[Long, Long](_ + _)
       .collect() shouldBe Seq.empty[(Long, Long)]
 
-    val dropped = Dataset
+    val dropped = DatasetSource
       .ofLongPairs(keys, values, 2)
       .filterKeys((key: Long) => keepNone(key))
       .reduceByKey[Long, Long](_ + _)
@@ -243,7 +243,7 @@ class TestFoldedLongReduce
       pair(longRef(4L), absent),
       pair(longRef(4L), absent),
     )
-    val rows = Dataset(input, 4)
+    val rows = DatasetSource.fromIterable(input, 4)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reducedPairs = rows
       .filterKeys((key: Long) => keepAll(key))
@@ -280,7 +280,7 @@ class TestFoldedLongReduce
     parts.flatMap(batch => BatchCodec.decodeLongPairs(batch))
 
   private def reduced(keys: Array[Long], values: Array[Long], partitions: Int): Seq[(Long, Long)] =
-    Dataset
+    DatasetSource
       .ofLongPairs(keys, values, partitions)
       .filterKeys((key: Long) => keepKey(key))
       .filterValues((value: Long) => keepValue(value))

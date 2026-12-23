@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -33,18 +33,14 @@ class TestDecodePrefix
     ScarletRuntime.get.shuffle.clear()
 
   "decodePrefixFor" should "match tryTake and the row path for each take-eligible kind" in {
-    agree("ints", Dataset.ofInts(Array(10, 20, 30, 40, 50), 3))
-    agree("longs", Dataset.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
-    agree("doubles", Dataset.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
-    agree("bools", Dataset.ofBools(Array(true, false, true, false, true), 3))
-    agree("strings", Dataset.ofStrings(Array("a", "b", "c", "d", "e"), 3))
+    agree("ints", DatasetSource.ofInts(Array(10, 20, 30, 40, 50), 3))
+    agree("longs", DatasetSource.ofLongs(Array(10L, 20L, 30L, 40L, 50L), 3))
+    agree("doubles", DatasetSource.ofDoubles(Array(1.0, 2.0, 3.0, 4.0, 5.0), 3))
+    agree("bools", DatasetSource.ofBools(Array(true, false, true, false, true), 3))
+    agree("strings", DatasetSource.ofStrings(Array("a", "b", "c", "d", "e"), 3))
     agree(
       "int pairs",
-      Dataset.ofIntPairs(
-        Array(4, 1, 3, 2, 0),
-        Array(10, 20, 30, 40, 50),
-        3,
-      ),
+      DatasetSource.ofIntPairs(Array(4, 1, 3, 2, 0), Array(10, 20, 30, 40, 50), 3),
     )
     agree("long pairs", longSort)
     agree("string pairs", stringSort)
@@ -101,8 +97,8 @@ class TestDecodePrefix
   }
 
   it should "refuse tryTake of a broadcast left outer join" in {
-    val probe = Dataset.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
-    val build = Dataset.ofIntPairs(Array(0), Array(100), 1)
+    val probe = DatasetSource.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
+    val build = DatasetSource.ofIntPairs(Array(0), Array(100), 1)
     val joined = Dataset(
       TypedJoin.leftOuter(
         probe.plan,
@@ -156,43 +152,49 @@ class TestDecodePrefix
       case other => fail(s"expected pair batches, got $other")
 
   private def intKeySort: Dataset[(Int, Int)] =
-    Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(10)),
-        intPair(noInt, boxedInt(5)),
-        intPair(boxedInt(4), boxedInt(1)),
-        intPair(boxedInt(2), boxedInt(8)),
-        intPair(boxedInt(3), boxedInt(7)),
-        intPair(boxedInt(0), boxedInt(2)),
-      ),
-      2,
-    ).sortByIntKey
+    DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(10)),
+          intPair(noInt, boxedInt(5)),
+          intPair(boxedInt(4), boxedInt(1)),
+          intPair(boxedInt(2), boxedInt(8)),
+          intPair(boxedInt(3), boxedInt(7)),
+          intPair(boxedInt(0), boxedInt(2)),
+        ),
+        2,
+      )
+      .sortByIntKey
 
   private def valueDesc: Dataset[(Int, Int)] =
-    Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(1)),
-        intPair(noInt, boxedInt(9)),
-        intPair(boxedInt(2), boxedInt(3)),
-        intPair(boxedInt(3), boxedInt(2)),
-        intPair(boxedInt(4), boxedInt(0)),
-        intPair(boxedInt(5), boxedInt(4)),
-      ),
-      2,
-    ).sortByIntValueDesc
+    DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(1)),
+          intPair(noInt, boxedInt(9)),
+          intPair(boxedInt(2), boxedInt(3)),
+          intPair(boxedInt(3), boxedInt(2)),
+          intPair(boxedInt(4), boxedInt(0)),
+          intPair(boxedInt(5), boxedInt(4)),
+        ),
+        2,
+      )
+      .sortByIntValueDesc
 
   private def longSort: Dataset[(Long, Long)] =
-    Dataset(
-      Seq(
-        longPair(boxedLong(1L), boxedLong(10L)),
-        longPair(noLong, boxedLong(5L)),
-        longPair(boxedLong(4L), boxedLong(1L)),
-        longPair(boxedLong(2L), boxedLong(8L)),
-        longPair(boxedLong(3L), boxedLong(7L)),
-        longPair(boxedLong(0L), boxedLong(2L)),
-      ),
-      2,
-    ).sortByLongKey
+    DatasetSource
+      .fromIterable(
+        Seq(
+          longPair(boxedLong(1L), boxedLong(10L)),
+          longPair(noLong, boxedLong(5L)),
+          longPair(boxedLong(4L), boxedLong(1L)),
+          longPair(boxedLong(2L), boxedLong(8L)),
+          longPair(boxedLong(3L), boxedLong(7L)),
+          longPair(boxedLong(0L), boxedLong(2L)),
+        ),
+        2,
+      )
+      .sortByLongKey
 
   private def stringSort: Dataset[(String, Int)] =
     Dataset(

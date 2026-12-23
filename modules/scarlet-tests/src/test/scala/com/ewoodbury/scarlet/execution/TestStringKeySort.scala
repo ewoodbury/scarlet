@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -87,7 +87,7 @@ class TestStringKeySort
   }
 
   it should "leave an empty source on the row path and split empty batches in the kernel" in {
-    val empty = Dataset(Seq.empty[(String, Int)], 4).sortByStringKey
+    val empty = DatasetSource.fromIterable(Seq.empty[(String, Int)], 4).sortByStringKey
     PhysicalPlanner.lower(empty.plan).shouldBeEmpty
     collect(empty) shouldBe List.empty[(String, Int)]
     rowOf(empty) shouldBe List.empty[(String, Int)]
@@ -159,7 +159,7 @@ class TestStringKeySort
   }
 
   it should "lower one present-key filter above the sort and leave null keys on the row path" in {
-    val present = Dataset(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
+    val present = DatasetSource.fromIterable(Seq("b" -> 2, "" -> 4, "a" -> 1, "a" -> 3), 2)
     val above = present.sortByStringKey.filter((pair: (String, Int)) => pair._2 != 1)
     val twice = above.filter((pair: (String, Int)) => pair._2 != 2)
     val sorted = mixed.sortByStringKey

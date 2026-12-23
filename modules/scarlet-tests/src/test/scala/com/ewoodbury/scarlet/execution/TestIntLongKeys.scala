@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
@@ -42,7 +42,7 @@ class TestIntLongKeys
   }
 
   "present rows" should "match the row path for keys, values, filters, and a long map" in {
-    val source = Dataset.ofIntPairs(Array(1, 2, 3, 2), Array(10, 1, 30, 8), 1)
+    val source = DatasetSource.ofIntPairs(Array(1, 2, 3, 2), Array(10, 1, 30, 8), 1)
     val widened = source.mapValues((value: Int) => value.toLong)
     val keyed = widened.filterKeys((key: Int) => key > 1)
     val valued = widened.filterValues((value: Long) => value > 5L)
@@ -129,7 +129,7 @@ class TestIntLongKeys
   }
 
   "other parents" should "stay empty" in {
-    val widened = Dataset
+    val widened = DatasetSource
       .ofIntPairs(Array(1, 2), Array(10, 20), 1)
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
@@ -151,7 +151,7 @@ class TestIntLongKeys
 
   /** Present pair, null value, null key. One partition, input order. */
   private def nullPairs: Dataset[(Int, Int)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(intRef(1), intRef(4)),
         pair(intRef(2), absentInt),

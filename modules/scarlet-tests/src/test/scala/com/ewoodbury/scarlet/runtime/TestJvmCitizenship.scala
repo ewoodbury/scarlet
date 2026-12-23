@@ -14,7 +14,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.MorselScheduler
 import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors, Partition}
 import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, SuiteFixtures}
@@ -47,7 +47,8 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
     // Typed query: a shuffle reduce runs its op on the row pool.
     EngineConfig.set(originalConf.copy(columnarExecution = false))
-    val typed = Dataset(Vector.range(1, 65), 8)
+    val typed = DatasetSource
+      .fromIterable(Vector.range(1, 65), 8)
       .map(value => (value % 4, value))
       .reduceByKey { (left, right) =>
         val _ = seen.add(Thread.currentThread.getName)
@@ -57,7 +58,7 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
     // Wide query: the columnar kernel dispatches on the morsel pool.
     EngineConfig.set(originalConf.copy(columnarExecution = true))
-    val wide = Dataset(Vector.range(1, 65), 8).map { value =>
+    val wide = DatasetSource.fromIterable(Vector.range(1, 65), 8).map { value =>
       val _ = seen.add(Thread.currentThread.getName)
       value + 2
     }

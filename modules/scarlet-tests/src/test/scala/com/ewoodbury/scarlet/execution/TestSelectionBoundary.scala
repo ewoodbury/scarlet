@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, IntJoinTriplePredicate}
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource, IntJoinTriplePredicate}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
@@ -29,7 +29,8 @@ class TestSelectionBoundary
     val rows = Seq(true, false, true)
     val firstCalls = new AtomicInteger
     val secondCalls = new AtomicInteger
-    val stacked = Dataset(rows, 1)
+    val stacked = DatasetSource
+      .fromIterable(rows, 1)
       .filter { (value: Boolean) =>
         firstCalls.incrementAndGet()
         value || !value
@@ -55,7 +56,8 @@ class TestSelectionBoundary
   }
 
   it should "publish one batch for each of three filters" in {
-    val stacked = Dataset(Seq(true, false, true, false), 1)
+    val stacked = DatasetSource
+      .fromIterable(Seq(true, false, true, false), 1)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value)
@@ -70,7 +72,7 @@ class TestSelectionBoundary
   }
 
   "dictionary literals" should "publish one batch per equals filter and count without that chain" in {
-    val source = Dataset(Seq("US", "CA", "US", "GB"), 1)
+    val source = DatasetSource.fromIterable(Seq("US", "CA", "US", "GB"), 1)
     val stacked = source.filterStringIn("US").filterStringIn("US")
 
     shape(stacked.plan) shouldBe "Filter(Filter(Scan))"
@@ -87,7 +89,7 @@ class TestSelectionBoundary
   }
 
   it should "run a general predicate on an empty cell and then a dictionary literal" in {
-    val source = Dataset(stringsWithNull(), 1)
+    val source = DatasetSource.fromIterable(stringsWithNull(), 1)
     val calls = new AtomicInteger
     val sawAbsent = new AtomicInteger
     val stacked = source
@@ -115,7 +117,8 @@ class TestSelectionBoundary
   it should "not call a later general predicate on rows a dictionary literal dropped" in {
     val calls = new AtomicInteger
     val sawAbsent = new AtomicInteger
-    val stacked = Dataset(stringsWithNull(), 1)
+    val stacked = DatasetSource
+      .fromIterable(stringsWithNull(), 1)
       .filterStringIn("US")
       .filter { (value: String) =>
         calls.incrementAndGet()
@@ -138,7 +141,7 @@ class TestSelectionBoundary
   }
 
   it should "keep two general filters on the pipeline and publish a hand-built chain twice" in {
-    val source = Dataset(stringsWithNull(), 1)
+    val source = DatasetSource.fromIterable(stringsWithNull(), 1)
     val logical = Plan.FilterOp(
       Plan.FilterOp(source.plan, keepsAbsentOrUs),
       keepsAbsentOrUs,
@@ -173,7 +176,8 @@ class TestSelectionBoundary
   "pair filters" should "decode FilterValue(FilterKey) without publishing the compact" in {
     val firstCalls = new AtomicInteger
     val secondCalls = new AtomicInteger
-    val stacked = Dataset(Seq((1, 2), (3, 4), (5, 0), (0, 7)), 1)
+    val stacked = DatasetSource
+      .fromIterable(Seq((1, 2), (3, 4), (5, 0), (0, 7)), 1)
       .filterKeys { (key: Int) =>
         firstCalls.incrementAndGet()
         key % 2 == 1
@@ -199,7 +203,8 @@ class TestSelectionBoundary
   }
 
   it should "decode two FilterKey nodes without publishing the compact" in {
-    val stacked = Dataset(Seq((1, 2), (3, 4), (4, 8), (0, 3)), 1)
+    val stacked = DatasetSource
+      .fromIterable(Seq((1, 2), (3, 4), (4, 8), (0, 3)), 1)
       .filterKeys((key: Int) => key != 4)
       .filterKeys((key: Int) => key >= 0)
 
@@ -212,7 +217,8 @@ class TestSelectionBoundary
   }
 
   it should "decode FilterRow(FilterKey) without publishing the compact" in {
-    val stacked = Dataset(Seq((1, 5), (4, 1), (0, 3)), 1)
+    val stacked = DatasetSource
+      .fromIterable(Seq((1, 5), (4, 1), (0, 3)), 1)
       .filterKeys((key: Int) => key > 0)
       .filter { case (key, value) => key < value }
 
@@ -228,7 +234,7 @@ class TestSelectionBoundary
     val rows = nullPairs()
     val firstCalls = new AtomicInteger
     val secondCalls = new AtomicInteger
-    val source = Dataset(rows, 1)
+    val source = DatasetSource.fromIterable(rows, 1)
     val stacked = source
       .filterKeys { (key: Int) =>
         firstCalls.incrementAndGet()
@@ -290,8 +296,8 @@ class TestSelectionBoundary
   }
 
   "triple filters" should "decode two column filters without publishing the compact" in {
-    val build = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 1)
-    val probe = Dataset.ofIntPairs(Array(1, 2, 4), Array(7, 8, 9), 1)
+    val build = DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 1)
+    val probe = DatasetSource.ofIntPairs(Array(1, 2, 4), Array(7, 8, 9), 1)
     val stacked = build.shuffleHashJoin(probe).filterJoinKey(_ % 2 == 0).filterJoinLeft(_ >= 20)
     val joined = build.shuffleHashJoin(probe)
 
@@ -328,7 +334,7 @@ class TestSelectionBoundary
   }
 
   "collect and take" should "decode a two-filter int-pair stack and skip the compact" in {
-    val source = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
+    val source = DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
     val keyCalls = new AtomicInteger
     val valueCalls = new AtomicInteger
     val stacked = source
@@ -448,8 +454,8 @@ class TestSelectionBoundary
   }
 
   it should "decode a two-filter int-triple stack on collect and match take to the row path" in {
-    val build = Dataset.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 1)
-    val probe = Dataset.ofIntPairs(Array(1, 2, 4), Array(7, 8, 9), 1)
+    val build = DatasetSource.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 1)
+    val probe = DatasetSource.ofIntPairs(Array(1, 2, 4), Array(7, 8, 9), 1)
     val joined = build.join(probe)
     val stacked = joined.filterJoinKey(_ % 2 == 0).filterJoinLeft(_ >= 20)
     val rejected = joined.filterJoinKey(_ < 0).filterJoinLeft(_ >= 0)
@@ -498,7 +504,8 @@ class TestSelectionBoundary
   }
 
   "take" should "decode only the requested prefix of a filter stack" in {
-    val stacked = Dataset(stringsWithNull(), 1)
+    val stacked = DatasetSource
+      .fromIterable(stringsWithNull(), 1)
       .filter((value: String) => BatchCodec.isAbsent(value) || value.nonEmpty)
       .filterStringIn("US")
 
@@ -519,7 +526,7 @@ class TestSelectionBoundary
   }
 
   "an int stack" should "publish one batch per hand-built filter" in {
-    val source = Dataset(Seq(1, 0, -1, 2), 1)
+    val source = DatasetSource.fromIterable(Seq(1, 0, -1, 2), 1)
     val logical = Plan.FilterOp(
       Plan.FilterOp(source.plan, (value: Int) => value >= 0),
       (value: Int) => value != 0,
@@ -543,7 +550,7 @@ class TestSelectionBoundary
 
   it should "call the first predicate zero times when the second predicate is ill-typed" in {
     val calls = new AtomicInteger
-    val source = Dataset(Seq(1, 2, 3), 1)
+    val source = DatasetSource.fromIterable(Seq(1, 2, 3), 1)
     val logical = Plan.FilterOp(
       Plan.FilterOp(
         source.plan,
@@ -562,7 +569,7 @@ class TestSelectionBoundary
   }
 
   "long filters" should "stay one publish per step, including a hand-built chain" in {
-    val source = Dataset.ofLongs(Array(0L, 1L, -1L, 0L), 1)
+    val source = DatasetSource.ofLongs(Array(0L, 1L, -1L, 0L), 1)
     val piped = source.filter((value: Long) => value >= 0L).filter((value: Long) => value == 0L)
     shape(piped.plan) shouldBe "Pipeline2(Scan)"
     val expected = row(piped.collect())
@@ -606,7 +613,8 @@ class TestSelectionBoundary
 
   it should "agree with the row path when morsels run in parallel" in {
     val values = (0 until 200).map(row => row % 3 == 0)
-    val stacked = Dataset(values, 1)
+    val stacked = DatasetSource
+      .fromIterable(values, 1)
       .filter((value: Boolean) => value || !value)
       .filter((value: Boolean) => value)
     val expected = row(stacked.collect())
@@ -619,7 +627,7 @@ class TestSelectionBoundary
 
   it should "run a long-pair filter stack and match the row path" in {
     val calls = new AtomicInteger
-    val source = Dataset.ofLongPairs(Array(1L, -2L, 0L), Array(4L, 5L, 6L), 1)
+    val source = DatasetSource.ofLongPairs(Array(1L, -2L, 0L), Array(4L, 5L, 6L), 1)
     val keep = (pair: (Long, Long)) => {
       calls.incrementAndGet()
       pair._1 >= 0L && pair._2 > 0L
@@ -649,7 +657,7 @@ class TestSelectionBoundary
 
   it should "name a type-changing pair map and keep a same-type map fused" in {
     arm()
-    val source = Dataset(Seq(1 -> 4, 2 -> 5), 1)
+    val source = DatasetSource.fromIterable(Seq(1 -> 4, 2 -> 5), 1)
     val stayed = source.map { case (key, value) => (key + 1, value) }
     PhysicalPlanner.lower(stayed.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryGroupedSum(stayed.plan) shouldBe Some(9L)
@@ -668,9 +676,11 @@ class TestSelectionBoundary
 
   it should "fail an outer-batch filter without falling back" in {
     arm()
-    val joined = Dataset(Seq(1 -> 10, 2 -> 20), 1).leftOuterJoin(
-      Dataset(Seq(1 -> 100), 1),
-    )
+    val joined = DatasetSource
+      .fromIterable(Seq(1 -> 10, 2 -> 20), 1)
+      .leftOuterJoin(
+        DatasetSource.fromIterable(Seq(1 -> 100), 1),
+      )
     val predicate = new IntJoinTriplePredicate[(Int, (Int, Option[Int]))]:
       val selectedSlot: IntJoinTriplePredicate.Slot = IntJoinTriplePredicate.Slot.Key
       def keep(value: Int): Boolean = value > 0
@@ -689,7 +699,7 @@ class TestSelectionBoundary
   it should "publish a second kernel pass for a string stack across morsels" in {
     val rows = dictionaryRows()
     val partitions = 2
-    val once = Dataset(rows, partitions).filterStringIn("US")
+    val once = DatasetSource.fromIterable(rows, partitions).filterStringIn("US")
     val stacked = once.filterStringIn("US", "FR")
     val expected = row(stacked.collect().toList)
     val onceExpected = row(once.collect().toList)
@@ -719,7 +729,7 @@ class TestSelectionBoundary
     val pairRows = 18
     val keys = Array.tabulate(pairRows)(row => row - 1)
     val values = Array.tabulate(pairRows)(row => if (row == 1) 0 else row)
-    val pairs = Dataset
+    val pairs = DatasetSource
       .ofIntPairs(keys, values, 1)
       .filterKeys((key: Int) => key >= 0)
       .filterValues((value: Int) => value % 2 == 0)
@@ -732,7 +742,8 @@ class TestSelectionBoundary
     pairVisits should be > 1L
     assertSurvivorsValid(pairs.plan)
 
-    val nullable = Dataset(nullablePairs(), 1)
+    val nullable = DatasetSource
+      .fromIterable(nullablePairs(), 1)
       .filterKeys((key: Int) => key % 2 == 0)
       .filterKeys((key: Int) => key >= 0)
     wide()
@@ -762,8 +773,8 @@ class TestSelectionBoundary
 
     val joinRows = 20
     val joinKeys = Array.tabulate(joinRows)(identity)
-    val build = Dataset.ofIntPairs(joinKeys, Array.tabulate(joinRows)(_ * 10), 1)
-    val probe = Dataset.ofIntPairs(joinKeys, Array.tabulate(joinRows)(identity), 1)
+    val build = DatasetSource.ofIntPairs(joinKeys, Array.tabulate(joinRows)(_ * 10), 1)
+    val probe = DatasetSource.ofIntPairs(joinKeys, Array.tabulate(joinRows)(identity), 1)
     val triples = build.join(probe).filterJoinKey(_ % 2 == 0).filterJoinLeft(_ % 20 == 0)
     wide()
     val tripleExpected = rowUnder(triples.collect().toList)
@@ -774,7 +785,8 @@ class TestSelectionBoundary
     tripleVisits should be > 1L
     assertSurvivorsValid(triples.plan)
 
-    val texts = Dataset(dictionaryRows(), 2)
+    val texts = DatasetSource
+      .fromIterable(dictionaryRows(), 2)
       .filterStringIn("US")
       .filterStringIn("US", "FR")
     val textExpected = row(texts.collect().toList)

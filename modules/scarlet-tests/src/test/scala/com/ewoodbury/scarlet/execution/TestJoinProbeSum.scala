@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -411,7 +411,7 @@ class TestJoinProbeSum
   private def cell(key: Any, value: Any): (Any, Any) = (key, value)
 
   private def pairs(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, partitions)
+    DatasetSource.ofIntPairs(keys, values, partitions)
 
   @SuppressWarnings(
     Array(

@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -46,7 +46,7 @@ class TestExtremumKindlessParity
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
   private def ints: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(keys, values, 4)
+    DatasetSource.ofIntPairs(keys, values, 4)
 
   private def table: Dataset[Row] =
     Dataset.ofColumns(
@@ -98,11 +98,8 @@ class TestExtremumKindlessParity
   }
 
   it should "keep the extreme int and the empty input" in {
-    val extremes = Dataset.ofIntPairs(
-      Array(1, 1, 2, 2),
-      Array(Int.MinValue, 1, Int.MaxValue, -1),
-      2,
-    )
+    val extremes =
+      DatasetSource.ofIntPairs(Array(1, 1, 2, 2), Array(Int.MinValue, 1, Int.MaxValue, -1), 2)
     extremes.minByKey.collect().toMap shouldBe Map(1 -> Int.MinValue, 2 -> -1)
     extremes.maxByKey.collect().toMap shouldBe Map(1 -> 1, 2 -> Int.MaxValue)
     val empty = emptyPairs()

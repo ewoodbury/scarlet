@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
@@ -86,19 +86,19 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
     "long outer sort-merge spill retains about"
 
   override protected def presentPairs: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+    DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
   override protected def otherPairs: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
+    DatasetSource.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
   override protected def rowPathLeft: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 1L, 2L, 0L), Array(10L, 11L, 20L, 0L), 4)
+    DatasetSource.ofLongPairs(Array(1L, 1L, 2L, 0L), Array(10L, 11L, 20L, 0L), 4)
   override protected def rowPathRight: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 0L), 4)
+    DatasetSource.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 0L), 4)
   override protected def emptyPairs: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
+    DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
   override protected def budgetRight: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(1L), Array(100L), 4)
+    DatasetSource.ofLongPairs(Array(1L), Array(100L), 4)
   override protected def nullValueLeft: Dataset[(Long, Long)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(longRef(2L), absent),
@@ -106,7 +106,7 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
       1,
     )
   override protected def nullValueRight: Dataset[(Long, Long)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(longRef(2L), longRef(20L)),
         pair(longRef(3L), absent),
@@ -114,7 +114,7 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
       1,
     )
   override protected def nullKeyLeft: Dataset[(Long, Long)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(longRef(1L), longRef(10L)),
         pair(absent, longRef(20L)),
@@ -122,7 +122,7 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
       1,
     )
   override protected def nullKeyRight: Dataset[(Long, Long)] =
-    Dataset(
+    DatasetSource.fromIterable(
       Seq(
         pair(longRef(0L), longRef(30L)),
         pair(longRef(Long.MinValue), longRef(40L)),
@@ -131,9 +131,9 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
     )
 
   it should "not match a null build key to probe key 0" in {
-    val probeZero = Dataset(Seq(pair(longRef(0L), longRef(10L))), 1)
+    val probeZero = DatasetSource.fromIterable(Seq(pair(longRef(0L), longRef(10L))), 1)
     // The present pair is first so the source classifies as `(Long, Long)`.
-    val buildNull = Dataset(
+    val buildNull = DatasetSource.fromIterable(
       Seq(
         pair(longRef(1L), longRef(30L)),
         pair(absent, longRef(20L)),

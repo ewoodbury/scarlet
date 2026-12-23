@@ -5,7 +5,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{HashReduce, WideGroup}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -35,7 +35,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     EngineConfig.set(original.copy(columnarExecution = true, threadPoolSize = 1))
 
   "mapIntKey" should "store the key map as an opaque key project with the closure in the spec" in {
-    val pairs = Dataset.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val pairs = DatasetSource.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val remap = (key: Int) => key + 1
     pairs.mapIntKey(remap).plan match
       case Plan.RelOp(
@@ -53,7 +53,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) =>
         spec shouldBe empty
       case other => fail(s"expected keys with an empty spec, got $other")
-    Dataset.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
+    DatasetSource.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
       case Plan.RelOp(Rel.Project(_, _, None), _) => ()
       case other => fail(s"expected an element map without a pick, got $other")
   }
@@ -222,7 +222,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect keys and values of one slot above the map" in {
-    val pairs = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
+    val pairs = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
     val filtered = pairs.mapIntKey(_ + 1).filterKeys((key: Int) => key > 2)
     val keyed = filtered.keys
     val valued = filtered.values
@@ -313,7 +313,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect mapped keys in partition order and keep a null key" in {
-    val keyed = Dataset
+    val keyed = DatasetSource
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .keys
@@ -348,7 +348,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "collect mapped values in partition order and keep a value beside a null key" in {
-    val valued = Dataset
+    val valued = DatasetSource
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .values
@@ -401,7 +401,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "count a key filter above the map without publishing the pair batch" in {
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .filterKeys((key: Int) => key > 2)
@@ -500,7 +500,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     EngineConfig.set(EngineConfig.get.copy(defaultPartitions = width))
     val keys = Array(0, 1, 2, 3, 4, 5)
     val values = Array.fill(keys.length)(1)
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(keys, values, numPartitions = 2)
       .partitionBy(width)
       .mapIntKey(key => key % 2)
@@ -518,7 +518,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "count filtered owned pairs by the mapped key and skip dropped rows" in {
     val calls = new AtomicInteger
-    val counted = Dataset
+    val counted = DatasetSource
       .ofIntPairs(Array(1, 2, 3, 4, -5), Array(1, -1, 2, 3, 1), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -564,7 +564,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "reduce a mapped key without publishing the pair batch" in {
-    val source = Dataset.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
+    val source = DatasetSource.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
     val mapped = source.mapIntKey(_ + 1)
     val changed = mapped.reduceByKey[Int, Int](_ + _)
     PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
@@ -615,7 +615,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "reduce filtered owned pairs by the mapped key and skip dropped rows" in {
     val calls = new AtomicInteger
-    val reduced = Dataset
+    val reduced = DatasetSource
       .ofIntPairs(Array(1, 2, 3, 4, -5), Array(1, -1, 2, 3, 1), 2)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -642,10 +642,10 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   private val present: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(1, 5, 100), Array(3, 8, 0), 2)
+    DatasetSource.ofIntPairs(Array(1, 5, 100), Array(3, 8, 0), 2)
 
   private val signed: Dataset[(Int, Int)] =
-    Dataset.ofIntPairs(Array(-5, 105), Array(1, 2), 2)
+    DatasetSource.ofIntPairs(Array(-5, 105), Array(1, 2), 2)
 
   /** Present keys 1, 1, 2, 2 and two null keys. Values stay present. */
   private def nullable: Dataset[(Int, Int)] =

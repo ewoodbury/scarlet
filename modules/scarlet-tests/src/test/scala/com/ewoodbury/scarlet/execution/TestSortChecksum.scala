@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -55,8 +55,8 @@ class TestSortChecksum
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row - rows / 2)
     val data =
-      if (nullAt < 0) then Dataset.ofIntPairs(keys, values, 2)
-      else Dataset(withNull(keys, values, nullAt), 2)
+      if (nullAt < 0) then DatasetSource.ofIntPairs(keys, values, 2)
+      else DatasetSource.fromIterable(withNull(keys, values, nullAt), 2)
     data
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

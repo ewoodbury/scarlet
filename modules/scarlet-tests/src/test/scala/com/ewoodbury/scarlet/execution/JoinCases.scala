@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
@@ -304,4 +304,4 @@ private[execution] object JoinCases:
       values(index) = valueOf(index)
       index += 1
     }
-    Dataset.ofIntPairs(keys, values, sourcePartitions)
+    DatasetSource.ofIntPairs(keys, values, sourcePartitions)

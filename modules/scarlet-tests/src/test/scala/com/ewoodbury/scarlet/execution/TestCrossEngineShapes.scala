@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.PlanInfo.ReducerWitness
@@ -27,12 +27,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
 
   private def joinSides: (Dataset[(Int, Int)], Dataset[(Int, Int)]) =
     (
-      Dataset.ofIntPairs(Array(1, 2, 3, 4, 5), Array(10, 20, 5, -1, 7), partitions),
-      Dataset.ofIntPairs(
-        Array(1, 1, 2, 3, 4, 5),
-        Array(10, 20, 10, 5, 0, 60),
-        partitions,
-      ),
+      DatasetSource.ofIntPairs(Array(1, 2, 3, 4, 5), Array(10, 20, 5, -1, 7), partitions),
+      DatasetSource.ofIntPairs(Array(1, 1, 2, 3, 4, 5), Array(10, 20, 10, 5, 0, 60), partitions),
     )
 
   private val partitions = 2
@@ -82,7 +78,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       erased(Some(4), Some(9)),
       erased(Some(2), Some(7)),
     )
-    val data = Dataset(rows, partitions)
+    val data = DatasetSource.fromIterable(rows, partitions)
     val byValue = data.filterValues((value: Int) => value >= 0).keys.distinct()
     PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(FilterValue(Scan))))",
@@ -512,8 +508,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .countByKey
     assertProbedCount(broadcastCounted, Map(2 -> 1))
-    val mixedLeft = Dataset.ofIntPairs(Array(1, 1, 2), Array(10, 30, 20), partitions)
-    val mixedRight = Dataset.ofIntPairs(Array(1, 1, 2), Array(7, 8, 9), partitions)
+    val mixedLeft = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(10, 30, 20), partitions)
+    val mixedRight = DatasetSource.ofIntPairs(Array(1, 1, 2), Array(7, 8, 9), partitions)
     val mixed = mixedLeft
       .sortMergeJoin(mixedRight)
       .filter { case (_, (leftValue, _)) => leftValue > 10 }
@@ -588,8 +584,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filter { case (key, _) => key > 0 }
       .countByKey
     PhysicalPlanner.lower(above.plan).isEmpty shouldBe true
-    val longLeft = Dataset.ofLongPairs(Array(1L, 2L), Array(10L, 20L), partitions)
-    val longRight = Dataset.ofLongPairs(Array(1L), Array(3L), partitions)
+    val longLeft = DatasetSource.ofLongPairs(Array(1L, 2L), Array(10L, 20L), partitions)
+    val longRight = DatasetSource.ofLongPairs(Array(1L), Array(3L), partitions)
     PhysicalPlanner.lower(longLeft.join(longRight).countByKey.plan).isEmpty shouldBe true
     PhysicalPlanner
       .lower(filteredLeft.leftOuterJoin(filteredRight).countByKey.plan)
@@ -619,8 +615,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       None,
     )
     PlanAggregate.count(longJoin).isEmpty shouldBe true
-    val boxed = Dataset(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
-      .join(Dataset(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
+    val boxed = DatasetSource
+      .fromIterable(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
+      .join(DatasetSource.fromIterable(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
       .countByKey
     val boxedShape = PhysicalPlanner.lower(boxed.plan).get.shape
     boxedShape should include("CountByKey(HashJoin(")
@@ -858,7 +855,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     finally EngineConfig.set(saved)
 
   private def filtered(keys: Array[Int], values: Array[Int]): Dataset[(Int, Int)] =
-    Dataset
+    DatasetSource
       .ofIntPairs(keys, values, partitions)
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)

@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, Rel, SortKind}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -26,7 +26,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   "sortByIntKey" should "sort int pairs ascending by column 0, including ties" in {
     val keys = Array(3, -1, 3, 0, Int.MinValue, 2, -1, 8)
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8)
-    val source = Dataset.ofIntPairs(keys, values, partitions)
+    val source = DatasetSource.ofIntPairs(keys, values, partitions)
     val expected = keys.zip(values).sortBy(_._1).toSeq
     val sorted = source.sortByIntKey
     val generic = source.sortBy(_._1)
@@ -54,7 +54,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "sort an empty int-pair source" in {
-    val source = Dataset.ofIntPairs(Array.empty[Int], Array.empty[Int], partitions)
+    val source = DatasetSource.ofIntPairs(Array.empty[Int], Array.empty[Int], partitions)
     val sorted = source.sortByIntKey
 
     sorted.plan match
@@ -68,7 +68,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   "sortByLongKey" should "sort long pairs ascending by column 0, including ties" in {
     val keys = Array(3L, -4L, Long.MinValue, 3L, 0L, -4L, Long.MaxValue, 1L)
     val values = Array(10L, 20L, 30L, 11L, 40L, 21L, 50L, 60L)
-    val source = Dataset.ofLongPairs(keys, values, partitions)
+    val source = DatasetSource.ofLongPairs(keys, values, partitions)
     val expected = keys.zip(values).sortBy(_._1)(using Ordering.Long).toSeq
     val sorted = source.sortByLongKey
     val generic = source.sortBy(_._1)
@@ -94,7 +94,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "sort an empty long-pair source" in {
-    val source = Dataset.ofLongPairs(Array.empty[Long], Array.empty[Long], partitions)
+    val source = DatasetSource.ofLongPairs(Array.empty[Long], Array.empty[Long], partitions)
     val sorted = source.sortByLongKey
 
     sorted.plan match
@@ -119,8 +119,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       longPair(boxedLong(2L), boxedLong(21L)),
     )
 
-    val intSource = Dataset(ints, partitions)
-    val longSource = Dataset(longs, partitions)
+    val intSource = DatasetSource.fromIterable(ints, partitions)
+    val longSource = DatasetSource.fromIterable(longs, partitions)
     val expectedInts = ints.sortBy(_._1)
     val expectedLongs = longs.sortBy(_._1)(using Ordering.Long)
 
@@ -148,8 +148,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       longPair(boxedLong(0L), boxedLong(7L)),
       longPair(noLong, boxedLong(98L)),
     )
-    val intSource = Dataset(ints, partitions)
-    val longSource = Dataset(longs, partitions)
+    val intSource = DatasetSource.fromIterable(ints, partitions)
+    val longSource = DatasetSource.fromIterable(longs, partitions)
     val expectedInts = ints.sortBy(_._1)
     val expectedLongs = longs.sortBy(_._1)(using Ordering.Long)
 
@@ -160,7 +160,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   it should "sort a typed count, a typed distinct, and a typed union" in {
-    val source = Dataset.ofIntPairs(Array(2, 1, 2, 1), Array(20, 10, 21, 11), partitions)
+    val source = DatasetSource.ofIntPairs(Array(2, 1, 2, 1), Array(20, 10, 21, 11), partitions)
     val counted = source.countByKey.sortByIntKey
     counted.plan match
       case Plan.RelOp(
@@ -182,7 +182,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       case other => fail(s"expected a sort over a typed distinct, got $other")
     collect(distinct) shouldBe collect(source.distinct().sortBy(_._1))
 
-    val right = Dataset.ofIntPairs(Array(0, 2), Array(1, 9), partitions)
+    val right = DatasetSource.ofIntPairs(Array(0, 2), Array(1, 9), partitions)
     val united = source.union(right).sortByIntKey
     united.plan match
       case Plan.RelOp(

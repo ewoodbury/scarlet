@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -142,7 +142,7 @@ class TestStringKeyReduce
   it should "keep a long value on the row path, lower groupByKey, and lower an inner join" in {
     val rows = source
     val grouped = rows.groupByKey
-    val longs = Dataset(Seq("a" -> 1L, "b" -> 2L), 2)
+    val longs = DatasetSource.fromIterable(Seq("a" -> 1L, "b" -> 2L), 2)
     val nullValue = Dataset(
       Plan.Source(Seq(Partition(Seq(erasedNullValue("blue"), "red" -> 1)))),
     )

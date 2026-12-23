@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.execution.ConfLifecycleNoClear
@@ -23,8 +23,9 @@ class TestLongHashJoin
     val buildRows = Seq((1L, 10L), (1L, 11L), (2L, 20L), (-4L, 1L), (Long.MinValue, 7L), (0L, -1L))
     val probeRows =
       Seq((1L, 100L), (3L, 30L), (2L, 200L), (1L, 101L), (0L, 5L), (Long.MinValue, 8L))
-    val fromEngine = Dataset(buildRows, 4)
-      .join(Dataset(probeRows, 3))
+    val fromEngine = DatasetSource
+      .fromIterable(buildRows, 4)
+      .join(DatasetSource.fromIterable(probeRows, 3))
       .collect()
       .map { case (key, (buildValue, probeValue)) => (key, Some(buildValue), Some(probeValue)) }
       .toSeq

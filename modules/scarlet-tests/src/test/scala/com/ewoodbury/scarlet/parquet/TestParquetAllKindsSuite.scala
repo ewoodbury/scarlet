@@ -111,7 +111,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       try
         val batches = iterator.toList
         batches.length shouldBe 2
-        val rows = batches.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1)))
+        val rows = batches.flatMap(batch => cellsOf(Dataset.fromColumns(batch)))
         sameRows(rows, parquetExpected)
       finally iterator.close()
     }
@@ -199,7 +199,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       try
         val batches = iterator.toList
         batches.length shouldBe 3
-        val batchRows = batches.map(batch => cellsOf(Dataset.fromColumns(batch, 1)))
+        val batchRows = batches.map(batch => cellsOf(Dataset.fromColumns(batch)))
         batchRows
           .lift(1)
           .foreach(rows => rows.foreach(row => row shouldBe Vector.fill(10)(Cell.Null)))
@@ -251,7 +251,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       val iterator = ParquetReader.batches(path, stringSchema)
       try
         sameRows(
-          iterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1))),
+          iterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch))),
           stringExpected,
         )
       finally iterator.close()
@@ -287,7 +287,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
           val batches = iterator.toList
           val expectedCount = (5 + size - 1) / size
           batches.length shouldBe expectedCount
-          val batchRows = batches.map(batch => cellsOf(Dataset.fromColumns(batch, 1)))
+          val batchRows = batches.map(batch => cellsOf(Dataset.fromColumns(batch)))
           batchRows.map(_.length).sum shouldBe 5
           sameRows(batchRows.flatten, optionExpected)
         finally iterator.close()
@@ -324,7 +324,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
       )
       try
         sameRows(
-          batchIterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch, 1))),
+          batchIterator.toList.flatMap(batch => cellsOf(Dataset.fromColumns(batch))),
           parquetExpected.map(row => Vector(at(row, 5), at(row, 0))),
         )
       finally batchIterator.close()

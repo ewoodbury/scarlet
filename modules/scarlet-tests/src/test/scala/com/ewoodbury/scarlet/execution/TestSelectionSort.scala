@@ -3,7 +3,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 
@@ -44,7 +44,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   it should "keep duplicate keys in input order, including across partitions" in {
-    val source = Dataset.ofIntPairs(
+    val source = DatasetSource.ofIntPairs(
       Array(1, 2, 1, 2, 1, 2, 1, 2),
       Array(10, 20, 30, 40, 50, 60, 70, 80),
       2,
@@ -67,7 +67,8 @@ class TestSelectionSort extends SelectionSortSupport:
       intPair(noInt, boxedInt(3)),
       intPair(boxedInt(1), noInt),
     )
-    val sorted = Dataset(rows, 2)
+    val sorted = DatasetSource
+      .fromIterable(rows, 2)
       .filterValues((value: Int) => value > 0)
       .filterValues((value: Int) => value < 100)
       .sortByIntKey
@@ -100,7 +101,8 @@ class TestSelectionSort extends SelectionSortSupport:
       intPair(boxedInt(0), noInt),
       intPair(boxedInt(2), boxedInt(20)),
     )
-    val sorted = Dataset(rows, 2)
+    val sorted = DatasetSource
+      .fromIterable(rows, 2)
       .filterKeys((key: Int) => key > -1)
       .filterKeys((key: Int) => key < 10)
       .sortByIntKey
@@ -130,7 +132,8 @@ class TestSelectionSort extends SelectionSortSupport:
       intPair(noInt, boxedInt(99)),
       intPair(boxedInt(2), boxedInt(20)),
     )
-    val sorted = Dataset(rows, 2)
+    val sorted = DatasetSource
+      .fromIterable(rows, 2)
       .filterKeys((key: Int) => key > -1)
       .sortByIntKey
     val found = collect(sorted)
@@ -146,7 +149,7 @@ class TestSelectionSort extends SelectionSortSupport:
 
   it should "sort one hot key in input order" in {
     val rows = 8
-    val source = Dataset.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
+    val source = DatasetSource.ofIntPairs(Array.fill(rows)(7), Array.tabulate(rows)(_ + 1), 2)
     val sorted = source
       .filterKeys((key: Int) => key == 7)
       .filterValues((value: Int) => value > 0)
@@ -189,7 +192,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   it should "publish empty output partitions for an empty source" in {
-    val sorted = Dataset
+    val sorted = DatasetSource
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
       .filterKeys((_: Int) => true)
       .filterValues((_: Int) => true)
@@ -270,7 +273,7 @@ class TestSelectionSort extends SelectionSortSupport:
     shape(mapped) shouldBe "SortByIntKey(Project(Scan))"
     collect(mapped) shouldBe collect(sorted)
     collect(mapped) shouldBe row(mapped.collect().toSeq)
-    val shifted = Dataset
+    val shifted = DatasetSource
       .ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
       .sortByIntKey
@@ -302,7 +305,7 @@ class TestSelectionSort extends SelectionSortSupport:
       intPair(boxedInt(0), boxedInt(7)),
       intPair(noInt, noInt),
     )
-    val source = Dataset(rows, 2)
+    val source = DatasetSource.fromIterable(rows, 2)
     val mapped = source.map((pair: (Int, Int)) => copyPair(pair)).sortByIntKey
     val plain = source.sortByIntKey
 
@@ -317,7 +320,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   it should "sort one slot above an int pair project through rank split" in {
-    val shifted = Dataset
+    val shifted = DatasetSource
       .ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
     val keyed = shifted.filterKeys((key: Int) => key > 2).sortByIntKey
@@ -341,16 +344,18 @@ class TestSelectionSort extends SelectionSortSupport:
     shape(onStack) shouldBe "SortByIntKey(FilterKey(Project(FilterKey(Scan))))"
     collect(onStack) shouldBe row(onStack.collect().toSeq)
 
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(10)),
-        intPair(noInt, boxedInt(99)),
-        intPair(boxedInt(-5), boxedInt(3)),
-        intPair(boxedInt(0), boxedInt(7)),
-        intPair(noInt, noInt),
-      ),
-      2,
-    ).map((pair: (Int, Int)) => copyPair(pair))
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(10)),
+          intPair(noInt, boxedInt(99)),
+          intPair(boxedInt(-5), boxedInt(3)),
+          intPair(boxedInt(0), boxedInt(7)),
+          intPair(noInt, noInt),
+        ),
+        2,
+      )
+      .map((pair: (Int, Int)) => copyPair(pair))
       .filterValues((value: Int) => value > 0)
       .sortByIntKey
     shape(nulls) shouldBe "SortByIntKey(FilterValue(Project(Scan)))"
@@ -380,7 +385,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   "sortByIntValueDesc" should "sort one int-pair project through IntTopN" in {
-    val shifted = Dataset
+    val shifted = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
       .sortByIntValueDesc
@@ -391,7 +396,7 @@ class TestSelectionSort extends SelectionSortSupport:
     shifted.take(2) shouldBe row(shifted.take(2))
     collectAt(shifted, 1) shouldBe collectAt(shifted, 8192)
 
-    val under = Dataset
+    val under = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -419,15 +424,18 @@ class TestSelectionSort extends SelectionSortSupport:
     IntPairProject.publishedForTest should be > 0
     IntTopN.batchCallsForTest should be > 0
 
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-        intPair(boxedInt(4), boxedInt(-1)),
-      ),
-      2,
-    ).map((pair: (Int, Int)) => copyPair(pair)).sortByIntValueDesc
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+          intPair(boxedInt(4), boxedInt(-1)),
+        ),
+        2,
+      )
+      .map((pair: (Int, Int)) => copyPair(pair))
+      .sortByIntValueDesc
     shape(nulls) shouldBe "SortByIntValueDesc(Project(Scan))"
     val nullFound = collect(nulls)
     shown(nullFound) shouldBe Seq("1:5", "2:null", "3:0", "4:-1")
@@ -438,7 +446,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   "sortByIntValueDesc" should "sort one MapKey through IntTopN" in {
-    val keyedDesc = Dataset
+    val keyedDesc = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapIntKey((key: Int) => key + 1)
       .sortByIntValueDesc
@@ -449,7 +457,7 @@ class TestSelectionSort extends SelectionSortSupport:
     keyedDesc.take(2) shouldBe row(keyedDesc.take(2))
     collectAt(keyedDesc, 1) shouldBe collectAt(keyedDesc, 8192)
 
-    val under = Dataset
+    val under = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .filterValues((value: Int) => value > 15)
@@ -478,18 +486,21 @@ class TestSelectionSort extends SelectionSortSupport:
     IntTopN.batchCallsForTest should be > 0
 
     val calls = new AtomicInteger
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(noInt, boxedInt(9)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-      ),
-      2,
-    ).mapIntKey { (key: Int) =>
-      val _ = calls.incrementAndGet()
-      key + 1
-    }.sortByIntValueDesc
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(noInt, boxedInt(9)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+        ),
+        2,
+      )
+      .mapIntKey { (key: Int) =>
+        val _ = calls.incrementAndGet()
+        key + 1
+      }
+      .sortByIntValueDesc
     shape(nulls) shouldBe "SortByIntValueDesc(MapKey(Scan))"
     calls.set(0)
     val nullFound = collect(nulls)
@@ -505,7 +516,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   it should "sort one key or value filter above MapKey through IntTopN" in {
-    val slotAboveMap = Dataset
+    val slotAboveMap = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapIntKey((key: Int) => key + 1)
       .filterKeys((key: Int) => key > 2)
@@ -518,7 +529,7 @@ class TestSelectionSort extends SelectionSortSupport:
     slotAboveMap.take(1) shouldBe row(slotAboveMap.take(1))
     collectAt(slotAboveMap, 1) shouldBe collectAt(slotAboveMap, 8192)
 
-    val byValue = Dataset
+    val byValue = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .mapIntKey((key: Int) => key + 1)
       .filterValues((value: Int) => value > 15)
@@ -529,7 +540,7 @@ class TestSelectionSort extends SelectionSortSupport:
     valuesFound shouldBe row(byValue.collect().toSeq)
     collectAt(byValue, 1) shouldBe collectAt(byValue, 8192)
 
-    val under = Dataset
+    val under = DatasetSource
       .ofIntPairs(Array(1, 2, 3), Array(10, 30, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)
@@ -557,18 +568,21 @@ class TestSelectionSort extends SelectionSortSupport:
     IntTopN.batchCallsForTest should be > 0
 
     val calls = new AtomicInteger
-    val nulls = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(noInt, boxedInt(5)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-      ),
-      2,
-    ).mapIntKey { (key: Int) =>
-      val _ = calls.incrementAndGet()
-      key + 1
-    }.filterValues((value: Int) => value > 0)
+    val nulls = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(noInt, boxedInt(5)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+        ),
+        2,
+      )
+      .mapIntKey { (key: Int) =>
+        val _ = calls.incrementAndGet()
+        key + 1
+      }
+      .filterValues((value: Int) => value > 0)
       .sortByIntValueDesc
     shape(nulls) shouldBe "SortByIntValueDesc(FilterValue(MapKey(Scan)))"
     calls.set(0)
@@ -580,18 +594,21 @@ class TestSelectionSort extends SelectionSortSupport:
     calls.get() shouldBe 3
 
     val valueCalls = new AtomicInteger
-    val nullValues = Dataset(
-      Seq(
-        intPair(boxedInt(1), boxedInt(5)),
-        intPair(noInt, boxedInt(9)),
-        intPair(boxedInt(2), noInt),
-        intPair(boxedInt(3), boxedInt(0)),
-      ),
-      2,
-    ).mapIntKey { (key: Int) =>
-      val _ = valueCalls.incrementAndGet()
-      key + 1
-    }.filterKeys((key: Int) => key > 0)
+    val nullValues = DatasetSource
+      .fromIterable(
+        Seq(
+          intPair(boxedInt(1), boxedInt(5)),
+          intPair(noInt, boxedInt(9)),
+          intPair(boxedInt(2), noInt),
+          intPair(boxedInt(3), boxedInt(0)),
+        ),
+        2,
+      )
+      .mapIntKey { (key: Int) =>
+        val _ = valueCalls.incrementAndGet()
+        key + 1
+      }
+      .filterKeys((key: Int) => key > 0)
       .sortByIntValueDesc
     shape(nullValues) shouldBe "SortByIntValueDesc(FilterKey(MapKey(Scan)))"
     valueCalls.set(0)
@@ -604,7 +621,7 @@ class TestSelectionSort extends SelectionSortSupport:
   }
 
   it should "sort one key or value filter above MapKey through RankSplit" in {
-    val mappedKey = Dataset
+    val mappedKey = DatasetSource
       .ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       .mapIntKey((key: Int) => key + 1)
       .filterKeys((key: Int) => key > 2)
@@ -615,7 +632,7 @@ class TestSelectionSort extends SelectionSortSupport:
     collectAt(mappedKey, 1) shouldBe collectAt(mappedKey, 8192)
 
     // Value 10 fails `> 10`, so the mapped `(2, 10)` is dropped.
-    val byValue = Dataset
+    val byValue = DatasetSource
       .ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       .mapIntKey((key: Int) => key + 1)
       .filterValues((value: Int) => value > 10)
@@ -625,7 +642,7 @@ class TestSelectionSort extends SelectionSortSupport:
     collect(byValue) shouldBe row(byValue.collect().toSeq)
     collectAt(byValue, 1) shouldBe collectAt(byValue, 8192)
 
-    val under = Dataset
+    val under = DatasetSource
       .ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)

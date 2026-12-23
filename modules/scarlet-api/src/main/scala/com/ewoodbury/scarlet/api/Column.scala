@@ -1,9 +1,9 @@
 package com.ewoodbury.scarlet.api
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnarBatch, WideInput}
+import com.ewoodbury.scarlet.core.*
 
 /** One named column of a [[Table]]. Copying factories copy the caller's arrays. */
-final class Column private[scarlet] (private[scarlet] val input: WideInput):
+final class Column private (private[api] val input: WideInput):
   def name: String = input.name
 
 object Column:

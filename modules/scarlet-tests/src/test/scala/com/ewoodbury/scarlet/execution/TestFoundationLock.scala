@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{ColumnPick, Expr, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.execution.schema.*
@@ -74,7 +74,7 @@ class TestFoundationLock extends FoundationPaths:
   }
 
   "a long-pair mapValues" should "choose MapValue and not build IntLongMapValue" in {
-    val mapped = Dataset
+    val mapped = DatasetSource
       .ofLongPairs(Array(1L, 2L, 3L, 4L), Array(10L, 20L, 30L, 40L), 2)
       .mapValues((value: Long) => value + 1L)
     val root = lowered(mapped.plan)
@@ -105,7 +105,7 @@ class TestFoundationLock extends FoundationPaths:
   }
 
   "an element map from int to long" should "stay empty and not ask the binder" in {
-    val mapped = Dataset.ofInts(Array(1, 2, 3, 4), 2).map((value: Int) => value.toLong)
+    val mapped = DatasetSource.ofInts(Array(1, 2, 3, 4), 2).map((value: Int) => value.toLong)
     PlanInfo.resetChooseCallsForTest()
     PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
@@ -136,7 +136,7 @@ class TestFoundationLock extends FoundationPaths:
   }
 
   "an int scan under flatMap" should "keep the row boundary and publish a batch" in {
-    val scanned = Dataset.ofInts(Array(1, 2, 3, 4), 2)
+    val scanned = DatasetSource.ofInts(Array(1, 2, 3, 4), 2)
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>

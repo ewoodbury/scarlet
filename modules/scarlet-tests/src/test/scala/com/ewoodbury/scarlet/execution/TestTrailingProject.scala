@@ -6,7 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -27,7 +27,7 @@ class TestTrailingProject
 
   "sum" should "fold five int maps without an output column" in {
     val values = generate(elementRows)
-    val source = Dataset.ofInts(values, sourcePartitions)
+    val source = DatasetSource.ofInts(values, sourcePartitions)
     val four = plus(source, 4)
     val five = plus(source, 5)
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
@@ -59,7 +59,7 @@ class TestTrailingProject
   }
 
   it should "fold five maps over an empty source to zero" in {
-    val empty = plus(Dataset.ofInts(Array.empty[Int], sourcePartitions), 5)
+    val empty = plus(DatasetSource.ofInts(Array.empty[Int], sourcePartitions), 5)
 
     armStudy()
     shape(empty) shouldBe "Pipeline5(Scan)"
@@ -74,7 +74,7 @@ class TestTrailingProject
 
   "count" should "fold five int maps without writing a column" in {
     val values = generate(elementRows)
-    val five = plus(Dataset.ofInts(values, sourcePartitions), 5)
+    val five = plus(DatasetSource.ofInts(values, sourcePartitions), 5)
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
     armStudy()
@@ -90,7 +90,7 @@ class TestTrailingProject
   }
 
   it should "count one trailing int map without writing that column" in {
-    val mapped = Dataset(Seq(1, 2, 3, 4), 2).map(_ + 1)
+    val mapped = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 2).map(_ + 1)
 
     armStudy()
     shape(mapped) shouldBe "Pipeline1(Scan)"
@@ -100,11 +100,11 @@ class TestTrailingProject
     counted.result shouldBe row(mapped.count())
     counted.batches shouldBe 2L
     counted.visits shouldBe 2L
-    Dataset.ofInts(Array.empty[Int], 2).map(_ + 1).count() shouldBe 0L
+    DatasetSource.ofInts(Array.empty[Int], 2).map(_ + 1).count() shouldBe 0L
   }
 
   it should "fold two steps that end in a filter without writing a column" in {
-    val chained = Dataset(Seq(1, 2, 3, 4), 1).map(_ + 1).filter(_ > 2)
+    val chained = DatasetSource.fromIterable(Seq(1, 2, 3, 4), 1).map(_ + 1).filter(_ > 2)
 
     armStudy()
     shape(chained) shouldBe "Pipeline2(Scan)"
@@ -119,7 +119,7 @@ class TestTrailingProject
 
   "a filter followed by five maps" should "sum without writing a column" in {
     val values = generate(elementRows)
-    val chained = plus(Dataset.ofInts(values, sourcePartitions).filter(_ > 0), 5)
+    val chained = plus(DatasetSource.ofInts(values, sourcePartitions).filter(_ > 0), 5)
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
     armStudy()
@@ -144,7 +144,7 @@ class TestTrailingProject
   "a filter that rejects every row after five maps" should
     "sum and count zero without an output column" in {
       val values = generate(elementRows)
-      val chained = plus(Dataset.ofInts(values, sourcePartitions), 5).filter(_ => false)
+      val chained = plus(DatasetSource.ofInts(values, sourcePartitions), 5).filter(_ => false)
       val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
       armStudy()
@@ -168,7 +168,8 @@ class TestTrailingProject
 
   "a filter inside a long chain" should "run in source order and skip maps after a rejection" in {
     val calls = Array.fill(7)(new AtomicInteger)
-    val chained = Dataset(Seq(1, 2, 3), 1)
+    val chained = DatasetSource
+      .fromIterable(Seq(1, 2, 3), 1)
       .map { value =>
         calls(0).incrementAndGet()
         value + 1
@@ -211,7 +212,8 @@ class TestTrailingProject
 
   "five int maps" should "run each mapper once per row" in {
     val calls = Array.fill(5)(new AtomicInteger)
-    val chained = Dataset(Seq(1, 2, 3), 1)
+    val chained = DatasetSource
+      .fromIterable(Seq(1, 2, 3), 1)
       .map { value =>
         calls(0).incrementAndGet()
         value + 1
@@ -247,7 +249,8 @@ class TestTrailingProject
 
   "a type-changing trailing map" should "keep the int prefix and match the row values" in {
     val calls = Array.fill(5)(new AtomicInteger)
-    val chained = Dataset(Seq(1, 2, 3), 1)
+    val chained = DatasetSource
+      .fromIterable(Seq(1, 2, 3), 1)
       .map { value =>
         calls(0).incrementAndGet()
         value + 1
@@ -297,8 +300,8 @@ class TestTrailingProject
 
   "sum" should "keep a long total when five increments wrap" in {
     val values = Seq(Int.MaxValue, Int.MaxValue)
-    val four = plus(Dataset(values, 1), 4)
-    val five = plus(Dataset(values, 1), 5)
+    val four = plus(DatasetSource.fromIterable(values, 1), 4)
+    val five = plus(DatasetSource.fromIterable(values, 1), 5)
 
     armStudy()
     four.sum shouldBe 2L * (Int.MinValue.toLong + 3L)
@@ -308,7 +311,8 @@ class TestTrailingProject
   }
 
   "a six-step int chain" should "sum without writing a column" in {
-    val chained = Dataset(Seq(1), 1)
+    val chained = DatasetSource
+      .fromIterable(Seq(1), 1)
       .map(_ + 1)
       .map(_ * 10)
       .map(_ + 2)
@@ -327,7 +331,7 @@ class TestTrailingProject
   }
 
   "five maps on a pair column" should "sum and count without writing the pipeline" in {
-    val pairs = Dataset.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
+    val pairs = DatasetSource.ofIntPairs(Array(1, 2, 3), Array(10, 20, 30), 1)
 
     def check(base: String, rows: Dataset[Int]): Unit =
       val four = plus(rows, 4)
@@ -355,7 +359,7 @@ class TestTrailingProject
 
   "collect" should "still write the column after five int maps" in {
     val width = 4
-    val rows = Dataset(1 to 20, 1)
+    val rows = DatasetSource.fromIterable(1 to 20, 1)
     val five = plus(rows, 5)
     EngineConfig.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = width, threadPoolSize = 4),

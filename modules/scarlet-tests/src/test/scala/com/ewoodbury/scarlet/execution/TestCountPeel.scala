@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
@@ -20,19 +20,22 @@ class TestCountPeel extends AnyFlatSpec with Matchers with SingleThreadColumnarL
 
   it should "count a repartition without writing a shuffle" in {
     ScarletRuntime.get.shuffle.clear()
-    val rows = Dataset(Seq(1, 2, 3), 2)
+    val rows = DatasetSource.fromIterable(Seq(1, 2, 3), 2)
     rows.repartition(8).count() shouldBe 3L
     rows.coalesce(1).count() shouldBe 3L
     stored shouldBe 0
 
-    Dataset(Seq(-1, 0, 1), 2).filter((value: Int) => value > 0).count() shouldBe 1L
+    DatasetSource
+      .fromIterable(Seq(-1, 0, 1), 2)
+      .filter((value: Int) => value > 0)
+      .count() shouldBe 1L
 
-    val pairs = Dataset(Seq[(String, Int)]((null, 1), ("k", 2)), 2)
+    val pairs = DatasetSource.fromIterable(Seq[(String, Int)]((null, 1), ("k", 2)), 2)
     pairs.partitionBy(4).count() shouldBe 2L
     stored shouldBe 0
 
     val hits = new AtomicInteger
-    val mapped = Dataset(Seq(1, 2, 3), 1).map { (value: Int) =>
+    val mapped = DatasetSource.fromIterable(Seq(1, 2, 3), 1).map { (value: Int) =>
       val _ = hits.incrementAndGet()
       value.toString
     }

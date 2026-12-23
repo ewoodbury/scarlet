@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.DatasetSource
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, ShuffleId, StageId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{HashPartitioner, LocalShuffleService}
@@ -87,16 +87,16 @@ class TestMapSideCombine extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   }
 
   "reduceByKey" should "return the same result with map-side combine" in {
-    val reduced = Dataset(
-      Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5, "a" -> 6),
-      3,
-    ).reduceByKey[String, Int](_ + _)
+    val reduced = DatasetSource
+      .fromIterable(Seq("a" -> 1, "b" -> 2, "a" -> 3, "c" -> 4, "b" -> 5, "a" -> 6), 3)
+      .reduceByKey[String, Int](_ + _)
 
     reduced.collect().toMap shouldBe Map("a" -> 10, "b" -> 7, "c" -> 4)
   }
 
   it should "reduce an empty collection to empty" in {
-    Dataset(Seq.empty[(String, Int)], 2)
+    DatasetSource
+      .fromIterable(Seq.empty[(String, Int)], 2)
       .reduceByKey[String, Int](_ + _)
       .collect() shouldBe empty
   }
@@ -105,7 +105,7 @@ class TestMapSideCombine extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     // StageBuilder still recomputes a shared Dataset per branch, so this public-API
     // diamond is correct even without the write-reason guard. The guard itself is pinned in
     // TestShuffleWriteReason ("skip combine for a groupByKey plus reduceByKey diamond").
-    val base = Dataset(Seq("a" -> 1, "a" -> 2, "a" -> 3), 1)
+    val base = DatasetSource.fromIterable(Seq("a" -> 1, "a" -> 2, "a" -> 3), 1)
     val groupedSizes = base.groupByKey.map { case (key, values) => (key, values.size) }
     val reduced = base.reduceByKey[String, Int](_ + _)
     val both = groupedSizes.union(reduced)

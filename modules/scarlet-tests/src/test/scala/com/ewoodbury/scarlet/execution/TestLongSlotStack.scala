@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.{Dataset, DatasetSource}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -86,7 +86,7 @@ class TestLongSlotStack
       .filterValues((value: Long) => value > 3L)
 
   private def pairs: Dataset[(Long, Long)] =
-    Dataset.ofLongPairs(Array(0L, 1L, 1L, -2L), Array(1L, 2L, 10L, 5L), 2)
+    DatasetSource.ofLongPairs(Array(0L, 1L, 1L, -2L), Array(1L, 2L, 10L, 5L), 2)
 
   private def otherSelected: Int =
     HashCount.byKeySelectedCallsForTest + HashReduce.byKeySelectedCallsForTest +

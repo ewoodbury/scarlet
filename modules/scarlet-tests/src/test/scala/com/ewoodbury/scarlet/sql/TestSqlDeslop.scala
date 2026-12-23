@@ -15,10 +15,7 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
 
   ExecutionModuleSupport.initialize()
 
-  private val outer: Dataset[Row] = Dataset.fromColumns(
-    Vector(Column.int32("id", Array(1, 2))),
-    1,
-  )
+  private val outer: Dataset[Row] = Dataset.fromColumns(Vector(Column.int32("id", Array(1, 2))))
 
   private def cells(sql: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     Sql.run(sql, tables) match
@@ -33,8 +30,8 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
   }
 
   test("a scalar subquery keeps Float32 for a present and a missing value") {
-    val one = Dataset.fromColumns(Vector(Column.float32("f", Array(1.5f))), 1)
-    val empty = Dataset.fromColumns(Vector(Column.float32("f", Array.empty[Float])), 1)
+    val one = Dataset.fromColumns(Vector(Column.float32("f", Array(1.5f))))
+    val empty = Dataset.fromColumns(Vector(Column.float32("f", Array.empty[Float])))
     cells(
       "select (select f from one) as x from t limit 1",
       Map("t" -> outer, "one" -> one),
@@ -58,7 +55,6 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
         Column.int32("k", Array(1)),
         Column.utf8("s", Array("x")),
       ),
-      1,
     )
     val tables = Map("t" -> outer, "i" -> inner)
     cells(
@@ -77,7 +73,7 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
       ("tm", Column.time("tm", Array(0L)), "Time"),
     )
     cases.foreach { (name, column, kindName) =>
-      val inner = Dataset.fromColumns(Vector(Column.int32("k", Array(1)), column), 1)
+      val inner = Dataset.fromColumns(Vector(Column.int32("k", Array(1)), column))
       val thrown = the[ScarletUnsupportedFailure] thrownBy cells(
         s"select t.id, (select i.$name from i where i.k = t.id) as v from t order by t.id",
         Map("t" -> outer, "i" -> inner),

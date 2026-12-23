@@ -156,7 +156,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
         val batches = iterator.toList
         batches.length shouldBe 3
         batches
-          .map(batch => Dataset.fromColumns(batch, 1).collect().size) shouldBe List(2, 2, 1)
+          .map(batch => Dataset.fromColumns(batch).collect().size) shouldBe List(2, 2, 1)
         iterator.hasNext shouldBe false
       finally iterator.close()
       cellsOf(ParquetReader.read(path, Vector(ColumnField("n", ColumnKind.Int32)))) shouldBe
@@ -239,7 +239,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
       val iterator = ParquetReader.batches(path, Vector(ColumnField("n", ColumnKind.Int32)))
       try
         iterator.hasNext shouldBe true
-        cellsOf(Dataset.fromColumns(iterator.next(), 1)) shouldBe Vector(
+        cellsOf(Dataset.fromColumns(iterator.next())) shouldBe Vector(
           Vector(Cell.Int32(7)),
         )
         iterator.hasNext shouldBe false
