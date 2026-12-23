@@ -426,6 +426,40 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     an[IllegalArgumentException] should be thrownBy joined.collect()
   }
 
+  it should "scatter duplicate dense keys and distinct string dictionaries across batches" in {
+    val left = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2, 1, 2, 1)),
+        WideInput.nullableStrings(
+          "s",
+          Array("a", "b", "", "d", "e"),
+          Array(true, true, false, true, true),
+        ),
+      ),
+      2,
+    )
+    val right = Dataset.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2, 2, 1)),
+        WideInput.strings("t", Array("p", "q", "r", "s")),
+      ),
+      3,
+    )
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Utf8("s")),
+      Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Utf8("p")),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Utf8("s")),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Utf8("p")),
+      Vector(Cell.Int32(1), Cell.Utf8("e"), Cell.Utf8("s")),
+      Vector(Cell.Int32(1), Cell.Utf8("e"), Cell.Utf8("p")),
+      Vector(Cell.Int32(2), Cell.Utf8("b"), Cell.Utf8("r")),
+      Vector(Cell.Int32(2), Cell.Utf8("b"), Cell.Utf8("q")),
+      Vector(Cell.Int32(2), Cell.Utf8("d"), Cell.Utf8("r")),
+      Vector(Cell.Int32(2), Cell.Utf8("d"), Cell.Utf8("q")),
+    )
+    cells(both(left.hashJoinColumns(right, 0, 0))) shouldBe cellsOf(expected)
+  }
+
   private val overlapFields = Vector(
     ColumnField("k", ColumnKind.Int32),
     ColumnField("v", ColumnKind.Int32),
