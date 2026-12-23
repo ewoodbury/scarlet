@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * The per-batch driver [[HashCount]] and [[LongHashCount]] share: argument checks, the budget
@@ -222,8 +222,9 @@ private[scarlet] abstract class HashCountCore:
     inputRowBytes(1L) > EngineConfig.get.spillBudgetBytes
 
   /**
-   * Refuse before a table exists. This does not read [[EngineConfig.spillEnabled]]. The throw is
-   * not a [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
+   * Refuse before a table exists. This does not read
+   * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillEnabled]]. The throw is not a
+   * [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
    * whole-input call when a one-row table fits, spill on or off. A morsel, a partial combine, and
    * a spill fold still call this.
    */

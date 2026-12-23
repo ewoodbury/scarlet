@@ -7,21 +7,23 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
  * Assignment 74 pins: a Scala wide-row plan runs the existing [[Optimize]] rules the way a SQL
  * plan does. Every Scala wide transformation is built in [[WideRel.map]]; there the stored rel is
- * simplified under [[EngineConfig]].optimize, the way [[com.ewoodbury.scarlet.sql.SqlBind]] does,
- * so `filterColumn`, `groupColumns`, and the wide sum read a plan the rules have already run over.
- * The pins: an existing rule (the filter-below-project pushdown) rewrites a Scala column plan and
- * keeps the same rows; with the flag off the plan stays as it is today; grouped answers and wide
- * sums read the same values with the rule on and off; a project under a limit keeps the same rows
- * across the rewrite; and the SQL order-by rows, whose sort wrap is also built in [[WideRel.map]],
- * do not move. Typed element plans never reach [[WideRel.map]] (they are not `Plan[Row]`), and
- * [[Optimize]] keeps their kind, pick, function, and place anyway — TestSetOpKindlessParity pins
- * the rules leave a typed plan unchanged.
+ * simplified under [[com.ewoodbury.scarlet.core.internal.EngineConfig]].optimize, the way
+ * [[com.ewoodbury.scarlet.sql.SqlBind]] does, so `filterColumn`, `groupColumns`, and the wide sum
+ * read a plan the rules have already run over. The pins: an existing rule (the
+ * filter-below-project pushdown) rewrites a Scala column plan and keeps the same rows; with the
+ * flag off the plan stays as it is today; grouped answers and wide sums read the same values with
+ * the rule on and off; a project under a limit keeps the same rows across the rewrite; and the SQL
+ * order-by rows, whose sort wrap is also built in [[WideRel.map]], do not move. Typed element
+ * plans never reach [[WideRel.map]] (they are not `Plan[Row]`), and [[Optimize]] keeps their kind,
+ * pick, function, and place anyway — TestSetOpKindlessParity pins the rules leave a typed plan
+ * unchanged.
  */
 class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycle:
 

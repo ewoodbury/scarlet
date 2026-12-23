@@ -10,7 +10,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
-import com.ewoodbury.scarlet.core.{BroadcastId, EngineConfig, Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{BroadcastId, Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}

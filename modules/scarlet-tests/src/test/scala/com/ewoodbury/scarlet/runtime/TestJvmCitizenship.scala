@@ -16,7 +16,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors, Partition}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{MorselExecutors, Partition}
 import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, SuiteFixtures}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler

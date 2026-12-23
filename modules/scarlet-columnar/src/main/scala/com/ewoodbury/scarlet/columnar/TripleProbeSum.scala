@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Grouped sum of a triple project, updated from an int inner probe.

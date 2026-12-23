@@ -7,7 +7,8 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{EngineConfig, ExecutionService, Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{ExecutionService, Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

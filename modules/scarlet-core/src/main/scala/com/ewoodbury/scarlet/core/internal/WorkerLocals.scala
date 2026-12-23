@@ -1,4 +1,6 @@
-package com.ewoodbury.scarlet.core
+package com.ewoodbury.scarlet.core.internal
+
+import com.ewoodbury.scarlet.core.{JobScope, QueryOptions}
 
 /** Opaque bag for a snapshot of caller-scoped worker state. */
 private[scarlet] final class WorkerSnapshot private[core] (
@@ -15,7 +17,8 @@ private[scarlet] final class WorkerSnapshot private[core] (
  * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
  * the submitting job, the [[QueryOptions]] bound on the submitting thread so the worker's
  * checkpoints, spill stores, and nested actions see the same per-query options, and the
- * thread-scoped [[EngineConfig]] engine override so a ScarletEngine's conf reaches its workers.
+ * thread-scoped [[com.ewoodbury.scarlet.core.internal.EngineConfig]] engine override so a
+ * ScarletEngine's conf reaches its workers.
  */
 @SuppressWarnings(
   Array(

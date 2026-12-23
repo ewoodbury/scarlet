@@ -3,16 +3,17 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, NoOpSink}
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Shared conf save/restore lifecycles. Each trait snapshots [[EngineConfig]] at construction and
- * restores it after each test; suites keep their own `beforeEach` unless a lifecycle trait
- * supplies one (e.g. [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle;
- * `ConfLifecycleNoClear` does not; `ConfLifecycleSink` additionally restores the column metrics
- * sink. `SelectionSinkLifecycle` restores the metrics sink and conf without a `beforeEach`;
- * `SingleThreadColumnarLifecycle` runs the single-thread columnar `beforeEach`.
+ * Shared conf save/restore lifecycles. Each trait snapshots
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig]] at construction and restores it after each
+ * test; suites keep their own `beforeEach` unless a lifecycle trait supplies one (e.g.
+ * [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle; `ConfLifecycleNoClear` does
+ * not; `ConfLifecycleSink` additionally restores the column metrics sink. `SelectionSinkLifecycle`
+ * restores the metrics sink and conf without a `beforeEach`; `SingleThreadColumnarLifecycle` runs
+ * the single-thread columnar `beforeEach`.
  */
 trait ConfLifecycle extends BeforeAndAfterEach:
   this: Suite =>

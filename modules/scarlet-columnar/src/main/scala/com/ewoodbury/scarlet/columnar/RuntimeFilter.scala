@@ -279,8 +279,11 @@ private[scarlet] object RuntimeFilter:
             val count = collect(column, rows)
             if count == batch.length then batch
             else
-              val columns =
-                batch.columns.map(source => ColumnBatches.gather(source, rows, count, count))
+              val placeholders = new AbsentColumns(count)
+              val columns = batch.columns.map { source =>
+                if placeholders.isAllAbsent(source) then placeholders.column(source, count)
+                else ColumnBatches.gather(source, rows, count, count)
+              }
               new ColumnBatch(batch.schema, columns, count)
           case None => batch
 

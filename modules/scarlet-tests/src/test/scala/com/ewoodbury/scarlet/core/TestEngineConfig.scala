@@ -4,6 +4,8 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+
 class TestEngineConfig extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
   private val originalConf = EngineConfig.get

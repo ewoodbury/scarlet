@@ -12,11 +12,12 @@ import scala.util.Try
 import org.duckdb.{DuckDBAppender, DuckDBConnection}
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{
   Cell,
   ColumnField,
   ColumnKind,
-  EngineConfig,
   QueryOptions,
   Row,
   TableSource,
@@ -26,7 +27,6 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
 
 /** One Java record used by the embedded ingest comparison. */
 final case class ProfileIntPair(k: Int, v: Int)

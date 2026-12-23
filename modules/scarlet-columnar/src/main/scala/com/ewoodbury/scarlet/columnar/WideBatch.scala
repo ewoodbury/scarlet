@@ -91,9 +91,10 @@ private[scarlet] object WideBatch:
     lazy val codes: Array[Int] = new Array[Int](length)
     lazy val boolBytes: Array[Byte] = new Array[Byte](length)
     lazy val offsets: Array[Int] = new Array[Int](length + 1)
+    lazy val validity: Validity = Validity.fromWords(Validity.allocate(length), length)
 
   private def encodeAbsent(column: WideColumn, shared: AbsentArrays): Column =
-    val validity = Validity.fromWords(Validity.allocate(column.length), column.length)
+    val validity = shared.validity
     column match
       case c: WideInt32 => Int32Column.of(c.values, validity, c.length)
       case c: WideInt64 =>

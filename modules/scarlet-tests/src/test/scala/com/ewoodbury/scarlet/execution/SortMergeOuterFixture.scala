@@ -7,7 +7,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{EngineConfig, Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -77,8 +78,8 @@ object SortMergeOuterFixture extends Assertions with Matchers:
 
   /**
    * Collects `plan` after setting columnar execution. Other settings stay as the caller left them.
-   * This uses the current [[EngineConfig]]. Every caller establishes the suite baseline first;
-   * this does not reinstall a saved base.
+   * This uses the current [[com.ewoodbury.scarlet.core.internal.EngineConfig]]. Every caller
+   * establishes the suite baseline first; this does not reinstall a saved base.
    */
   private[execution] def collect(plan: Plan[?], columnar: Boolean): Seq[Any] =
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = columnar))

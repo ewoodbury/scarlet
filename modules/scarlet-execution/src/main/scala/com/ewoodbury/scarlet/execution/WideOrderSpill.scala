@@ -4,6 +4,7 @@ import scala.collection.mutable
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Spills a gathered wide sort whose input does not fit in the query budget.
@@ -11,9 +12,10 @@ import com.ewoodbury.scarlet.core.*
  * Spill off, or an estimate at or under the budget, leaves the in-memory gather sort in place and
  * writes nothing. Over the budget, each child partition is sorted as one or more runs (sliced when
  * a partition itself exceeds the budget), written through [[SpillStore]], and merged with a
- * [[EngineConfig.spillFanIn]] fan-in. The final merge streams into a column builder. Ties break by
- * the gather index so the order matches concatenating the child partitions and then sorting
- * stably. Stores are opened with [[SpillStore.withSpill]] and job-tagged by [[SpillJobs]].
+ * [[com.ewoodbury.scarlet.core.internal.EngineConfig.spillFanIn]] fan-in. The final merge streams
+ * into a column builder. Ties break by the gather index so the order matches concatenating the
+ * child partitions and then sorting stably. Stores are opened with [[SpillStore.withSpill]] and
+ * job-tagged by [[SpillJobs]].
  */
 @SuppressWarnings(
   Array(

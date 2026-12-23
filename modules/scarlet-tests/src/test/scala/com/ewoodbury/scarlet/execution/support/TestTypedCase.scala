@@ -6,7 +6,7 @@ import org.scalatest.exceptions.TestFailedException
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.WideGroup
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** The [[TypedCase]] harness passes good rows and fails each kind of wrong row. */

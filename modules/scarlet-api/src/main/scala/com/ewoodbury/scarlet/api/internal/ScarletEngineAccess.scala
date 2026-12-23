@@ -5,7 +5,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicReference
 
 import com.ewoodbury.scarlet.api.{DatasetService, ScarletEngine}
-import com.ewoodbury.scarlet.core.EngineConfig
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /** Internal engine construction and runtime registration for the scarlet modules. */
 private[scarlet] object ScarletEngineAccess:

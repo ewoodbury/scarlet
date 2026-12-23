@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.core
 
-import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
-
 import scala.concurrent.duration.FiniteDuration
+
+import com.ewoodbury.scarlet.core.internal.{QueryOptionsAccess, SpillCaps}
 
 /**
  * Per-query bounds for one action: a memory limit on the working set the query accounts, input and
@@ -10,9 +10,10 @@ import scala.concurrent.duration.FiniteDuration
  * defaults to today's behavior: no limit, the process-wide spill caps, no timeout, no
  * cancellation.
  *
- * Options are per query and never mutate [[EngineConfig]] for other queries. The public entry
- * points that take them bind them for the duration of the action with `using`; pool workers
- * inherit the bound options through [[WorkerLocals]], so nested work of the same query sees them
+ * Options are per query and never mutate [[com.ewoodbury.scarlet.core.internal.EngineConfig]] for
+ * other queries. The public entry points that take them bind them for the duration of the action
+ * with `using`; pool workers inherit the bound options through
+ * [[com.ewoodbury.scarlet.core.internal.WorkerLocals]], so nested work of the same query sees them
  * too. A host can wrap any action in `using` itself.
  *
  * `memoryLimitBytes` bounds the working set the execution engine's `MemoryAccount` accounts for
@@ -38,9 +39,6 @@ import scala.concurrent.duration.FiniteDuration
  * [[java.util.concurrent.TimeoutException]]. Cancellation is cooperative: checkpoints sit at query
  * start, task attempts, and morsel dispatches, so a single long user function cannot be preempted.
  */
-/** Internal per-query spill caps, hidden from the public bytecode of [[QueryOptions]]. */
-private[scarlet] final class SpillCaps(val files: Option[Int], val bytes: Option[Long])
-
 final class QueryOptions private (
     val memoryLimitBytes: Option[Long],
     private val spill: SpillCaps,
@@ -136,73 +134,3 @@ object QueryOptions:
       maxInputRows,
       maxResultRows,
     )
-
-/** Internal factories and spill-cap readers for [[QueryOptions]]. */
-private[scarlet] object QueryOptionsAccess:
-
-  private val ctor: MethodHandle =
-    MethodHandles
-      .privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
-      .findConstructor(
-        classOf[QueryOptions],
-        MethodType.methodType(
-          java.lang.Void.TYPE,
-          classOf[Option[?]],
-          classOf[SpillCaps],
-          classOf[Option[?]],
-          classOf[Option[?]],
-          classOf[Option[?]],
-          classOf[Option[?]],
-        ),
-      )
-
-  private val spillGetter: MethodHandle =
-    MethodHandles
-      .privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
-      .findGetter(classOf[QueryOptions], "spill", classOf[SpillCaps])
-
-  def build(
-      memoryLimitBytes: Option[Long],
-      spill: SpillCaps,
-      timeout: Option[FiniteDuration],
-      cancellation: Option[CancellationToken],
-      maxInputRows: Option[Long],
-      maxResultRows: Option[Long],
-  ): QueryOptions =
-    ctor.invoke(
-      memoryLimitBytes,
-      spill,
-      timeout,
-      cancellation,
-      maxInputRows,
-      maxResultRows,
-    ) match
-      case found: QueryOptions => found
-      case _ => throw new IllegalStateException("QueryOptions constructor returned another type")
-
-  def withSpill(
-      memoryLimitBytes: Option[Long] = None,
-      spillMaxFiles: Option[Int] = None,
-      spillMaxBytes: Option[Long] = None,
-      timeout: Option[FiniteDuration] = None,
-      cancellation: Option[CancellationToken] = None,
-      maxInputRows: Option[Long] = None,
-      maxResultRows: Option[Long] = None,
-  ): QueryOptions =
-    build(
-      memoryLimitBytes,
-      SpillCaps(spillMaxFiles, spillMaxBytes),
-      timeout,
-      cancellation,
-      maxInputRows,
-      maxResultRows,
-    )
-
-  private def spillOf(options: QueryOptions): SpillCaps =
-    spillGetter.invoke(options) match
-      case found: SpillCaps => found
-      case _ => throw new IllegalStateException("QueryOptions is missing its spill caps")
-
-  def spillMaxFiles(options: QueryOptions): Option[Int] = spillOf(options).files
-
-  def spillMaxBytes(options: QueryOptions): Option[Long] = spillOf(options).bytes
