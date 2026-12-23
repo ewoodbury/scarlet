@@ -22,7 +22,8 @@ import com.ewoodbury.scarlet.core.*
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
  * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
  * qualifier that names the inner from stays inner when that same name is also outside. A comma
- * join takes one equality from the where clause and does not filter on it again. A conjunct
+ * join takes one equality from the where clause and does not filter on it again. When several
+ * equalities link the new table, the one into an already filtered input is that key. A conjunct
  * written after IN is still that where clause. The membership keeps only its list or its subquery.
  * A comma table with no equality yet waits, and a later comma table that does connect joins first.
  * A table alias is that input's name. When one alias is present, each input keeps its own columns.
@@ -32,7 +33,12 @@ import com.ewoodbury.scarlet.core.*
  */
 private object SqlFrom:
 
-  private final case class Side(name: String, ordinals: Vector[Int], aliased: Boolean)
+  private final case class Side(
+      name: String,
+      ordinals: Vector[Int],
+      aliased: Boolean,
+      filtered: Boolean = false,
+  )
 
   private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
 
@@ -138,7 +144,8 @@ private object SqlFrom:
     else if missingOn(join) then
       if join.isSimple then comma(chain, join, tables, rightItem, rest)
       else SqlConvert.unsupported(join)
-    else (link(chain, join, tables), rest)
+    else if join.isLeft || join.isOuter then link(chain, join, tables, rest, false)
+    else link(chain, join, tables, rest, true)
 
   /** `getOnExpression` indexes the first element and throws when a comma join stored none. */
   private def missingOn(join: Join): Boolean =
@@ -149,14 +156,29 @@ private object SqlFrom:
       chain: Chain,
       join: Join,
       tables: Map[String, Dataset[Row]],
-  ): Chain =
+      rest: List[Expression],
+      push: Boolean,
+  ): (Chain, List[Expression]) =
     val rightItem = join.getRightItem
     val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw ScarletFailure.user(s"table $rightName is already joined")
     val rightFields = SqlConvert.fieldsOf(right)
+    val (pushed, pending) =
+      if push then rest.partition(part => pushSide(part, chain, rightName, rightFields).isDefined)
+      else (Nil, rest)
     val (equation, filters) = splitOn(join)
-    linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, filters)
+    val linked = linkOn(
+      chain,
+      join,
+      rightName,
+      right,
+      rightAliased,
+      rightFields,
+      equation,
+      filters ::: pushed,
+    )
+    (linked, pending)
 
   /** One where-clause equality becomes the inner join. The right key is still dropped. */
   private def comma(
@@ -194,17 +216,32 @@ private object SqlFrom:
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw ScarletFailure.user(s"table $rightName is already joined")
     val rightFields = SqlConvert.fieldsOf(right)
-    val found = rest.indexWhere(part => linksTables(part, chain, rightName, rightFields))
+    val (pushed, pending) = rest.partition { part =>
+      pushSide(part, chain, rightName, rightFields).isDefined
+    }
+    val links = pending.zipWithIndex.filter { (part, _) =>
+      linksTables(part, chain, rightName, rightFields)
+    }
     val shared =
-      if found >= 0 then None else sharedEquality(rest, chain, rightName, rightFields)
-    if found < 0 && shared.isEmpty then SqlConvert.unsupported(join)
+      if links.nonEmpty then None else sharedEquality(pending, chain, rightName, rightFields)
+    if links.isEmpty && shared.isEmpty then SqlConvert.unsupported(join)
     val (equation, kept) = shared match
       case Some(split) => split
       case None =>
-        val equation = rest.lift(found).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
-        (equation, rest.patch(found, Nil, 1))
+        val chosen = links match
+          case Nil => SqlConvert.unsupported(join)
+          case head :: tail =>
+            tail.foldLeft(head) { (best, candidate) =>
+              val bestRank = linkRank(best._1, chain, rightName, rightFields)
+              val rank = linkRank(candidate._1, chain, rightName, rightFields)
+              val tighter = rank > bestRank || (rank == bestRank && candidate._2 < best._2)
+              if tighter then candidate else best
+            }
+        val equation =
+          pending.lift(chosen._2).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
+        (equation, pending.patch(chosen._2, Nil, 1))
     (
-      linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, Nil),
+      linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, pushed),
       kept,
     )
 
@@ -247,7 +284,14 @@ private object SqlFrom:
         leftFrame.tables,
         keptKeys = survived,
       ),
-      chain.sides :+ Side(rightName, rightOrdinals, rightAliased),
+      notedSides(chain, rightName, rightFields, filters) :+ Side(
+        rightName,
+        rightOrdinals,
+        rightAliased,
+        filtered = filters.exists { part =>
+          sideOf(part, chain, rightName, rightFields).contains(false)
+        },
+      ),
     )
 
   /** A table name, a table alias, or a parenthesized select under its alias. */
@@ -319,6 +363,106 @@ private object SqlFrom:
       else next
     }
 
+  /** 1 when the left key sits on an input that already had a one-sided filter. */
+  private def linkRank(
+      part: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Int =
+    equationOf(part) match
+      case Some(equation) =>
+        val (leftKey, _) = equiKeys(equation, chain, rightName, rightFields)
+        val filtered = chain.sides.exists { side =>
+          side.filtered && side.ordinals.contains(leftKey)
+        }
+        if filtered then 1 else 0
+      case None => 0
+
+  /** Inputs whose columns a pushed left filter names, so a later key can prefer them. */
+  private def notedSides(
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+      filters: List[Expression],
+  ): Vector[Side] =
+    val touched = filters.flatMap { part =>
+      if sideOf(part, chain, rightName, rightFields).contains(true) then
+        columnsIn(part).flatMap { column =>
+          locate(column, chain, rightName, rightFields).collect { case (true, ordinal) =>
+            ordinal
+          }
+        }
+      else Nil
+    }.toSet
+    if touched.isEmpty then chain.sides
+    else
+      chain.sides.map { side =>
+        if side.ordinals.exists(touched.contains) then side.copy(filtered = true) else side
+      }
+
+  /** The surviving left ordinal of a right key an earlier inner join dropped. */
+  private def keptPlace(chain: Chain, column: Column): Option[Int] =
+    val name = column.getColumnName
+    if name == null then None
+    else
+      val wanted = qualifier(column)
+      val hits = chain.frame.keptKeys.flatMap { (side, columnName, ordinal) =>
+        val named = columnName.equalsIgnoreCase(name)
+        val sided = wanted.forall(label => side.equalsIgnoreCase(label))
+        if named && sided then Some(ordinal) else None
+      }
+      hits match
+        case Vector(ordinal) => Some(ordinal)
+        case _ => None
+
+  /**
+   * A column compared with a column, an OR, or a subquery stays above the join. Pushing it would
+   * add a column or run the subquery before the join. A one-sided column filter may move below.
+   */
+  private def plainFilter(expr: Expression): Boolean =
+    if expr == null then true
+    else
+      SqlConvert.unwrap(expr) match
+        case _: OrExpression => false
+        case _: Select => false
+        case _: ExistsExpression => false
+        case between: Between =>
+          plainFilter(between.getLeftExpression) &&
+          plainFilter(between.getBetweenExpressionStart) &&
+          plainFilter(between.getBetweenExpressionEnd)
+        case binary: BinaryExpression =>
+          val left = SqlConvert.unwrap(binary.getLeftExpression)
+          val right = SqlConvert.unwrap(binary.getRightExpression)
+          val columns = left.isInstanceOf[Column] && right.isInstanceOf[Column]
+          !columns && plainFilter(left) && plainFilter(right)
+        case in: InExpression =>
+          val right = in.getRightExpression
+          (right == null || plainFilter(right)) && plainFilter(in.getLeftExpression)
+        case not: NotExpression => plainFilter(not.getExpression)
+        case _ => true
+
+  /**
+   * Some(true) when every column is already joined. Some(false) when every column is on the table
+   * about to join. A later table, a join equality, or an empty expression stays unpushed.
+   */
+  private def pushSide(
+      expr: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[Boolean] =
+    val columns = columnsIn(expr)
+    if columns.isEmpty || !plainFilter(expr) then None
+    else
+      val places = columns.map(column => placed(column, chain, rightName, rightFields))
+      if places.exists(_.isEmpty) then None
+      else
+        val onLeft = places.flatten.map(_._1)
+        if onLeft.forall(identity) then Some(true)
+        else if onLeft.forall(flag => !flag) then Some(false)
+        else None
+
   /** Some(true) is the left input. Some(false) is the right input. */
   private def sideOf(
       expr: Expression,
@@ -368,7 +512,12 @@ private object SqlFrom:
         Some((false, ordinalIn(rightFields, column)))
       case Some(name) =>
         chain.sides.find(side => side.name.equalsIgnoreCase(name)) match
-          case Some(side) => Some((true, ordinalOn(chain, side, column)))
+          case Some(side) =>
+            val columnName = column.getColumnName
+            val live = if columnName == null then None else ordinalNamed(chain, side, columnName)
+            live.orElse(keptPlace(chain, column)) match
+              case Some(ordinal) => Some((true, ordinal))
+              case None => Some((true, ordinalOn(chain, side, column)))
           case None => SqlConvert.unsupported(column)
       case None =>
         val name = column.getColumnName
@@ -385,7 +534,10 @@ private object SqlFrom:
             case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
             case more if more.size > 1 =>
               throw ScarletFailure.user(s"column $name is on both sides of the join")
-            case _ => throw ScarletFailure.user(s"column $name is not in the table")
+            case _ =>
+              keptPlace(chain, column) match
+                case Some(ordinal) => Some((true, ordinal))
+                case None => throw ScarletFailure.user(s"column $name is not in the table")
 
   private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
     val name = column.getColumnName
@@ -652,7 +804,10 @@ private object SqlFrom:
         chain.sides.find(side => side.name.equalsIgnoreCase(name)).flatMap { side =>
           val columnName = column.getColumnName
           if columnName == null then None
-          else ordinalNamed(chain, side, columnName).map(ordinal => (true, ordinal))
+          else
+            ordinalNamed(chain, side, columnName)
+              .orElse(keptPlace(chain, column))
+              .map(ordinal => (true, ordinal))
         }
       case None =>
         val name = column.getColumnName
@@ -664,7 +819,8 @@ private object SqlFrom:
           val rightHit = fieldOrdinal(rightFields, name).map(ordinal => (false, ordinal))
           (leftHits ++ rightHit.toList) match
             case Vector(one) => Some(one)
-            case _ => None
+            case many if many.nonEmpty => None
+            case _ => keptPlace(chain, column).map(ordinal => (true, ordinal))
 
   /** The non-empty qualifier written on `column`, when it has one. */
   private def qualifier(column: Column): Option[String] =
