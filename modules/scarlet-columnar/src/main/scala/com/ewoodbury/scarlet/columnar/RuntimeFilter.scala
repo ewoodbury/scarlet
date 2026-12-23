@@ -308,103 +308,142 @@ private[scarlet] object RuntimeFilter:
         rows(row) = row
         copyAll(rows, row + 1, length)
 
-    @tailrec
+    private def finish(dropped: Int, written: Int): Int =
+      if dropped > 0 then
+        val _ = droppedRows.addAndGet(dropped.toLong)
+      written
+
     private def collectInts(
         values: Array[Int],
         words: Array[Long],
         length: Int,
         rows: Array[Int],
-        row: Int,
-        written: Int,
+        rowStart: Int,
+        writtenStart: Int,
     ): Int =
-      if row >= length then written
-      else if !Validity.isSet(words, row) then
-        rows(written) = row
-        collectInts(values, words, length, rows, row + 1, written + 1)
-      else if keepLong(values(row).toLong) then
-        rows(written) = row
-        collectInts(values, words, length, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectInts(values, words, length, rows, row + 1, written)
+      val (low, high, bounded) = bounds match
+        case Some(Bounds.Longs(min, max)) => (min, max, true)
+        case _ => (0L, 0L, false)
+      @tailrec def loop(row: Int, written: Int, dropped: Int): Int =
+        if row >= length then finish(dropped, written)
+        else if !Validity.isSet(words, row) then
+          rows(written) = row
+          loop(row + 1, written + 1, dropped)
+        else
+          val value = values(row).toLong
+          if bloom.mightContain(mix64(value)) &&
+            (!bounded || (value >= low && value <= high))
+          then
+            rows(written) = row
+            loop(row + 1, written + 1, dropped)
+          else loop(row + 1, written, dropped + 1)
+      @tailrec def dense(row: Int, written: Int, dropped: Int): Int =
+        if row >= length then finish(dropped, written)
+        else
+          val value = values(row).toLong
+          if bloom.mightContain(mix64(value)) &&
+            (!bounded || (value >= low && value <= high))
+          then
+            rows(written) = row
+            dense(row + 1, written + 1, dropped)
+          else dense(row + 1, written, dropped + 1)
+      if Validity.livePresent(words, length) then dense(rowStart, writtenStart, 0)
+      else loop(rowStart, writtenStart, 0)
 
-    @tailrec
     private def collectLongs(
         values: Array[Long],
         words: Array[Long],
         length: Int,
         rows: Array[Int],
-        row: Int,
-        written: Int,
+        rowStart: Int,
+        writtenStart: Int,
     ): Int =
-      if row >= length then written
-      else if !Validity.isSet(words, row) then
-        rows(written) = row
-        collectLongs(values, words, length, rows, row + 1, written + 1)
-      else if keepLong(values(row)) then
-        rows(written) = row
-        collectLongs(values, words, length, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectLongs(values, words, length, rows, row + 1, written)
+      val (low, high, bounded) = bounds match
+        case Some(Bounds.Longs(min, max)) => (min, max, true)
+        case _ => (0L, 0L, false)
+      @tailrec def loop(row: Int, written: Int, dropped: Int): Int =
+        if row >= length then finish(dropped, written)
+        else if !Validity.isSet(words, row) then
+          rows(written) = row
+          loop(row + 1, written + 1, dropped)
+        else
+          val value = values(row)
+          if bloom.mightContain(mix64(value)) &&
+            (!bounded || (value >= low && value <= high))
+          then
+            rows(written) = row
+            loop(row + 1, written + 1, dropped)
+          else loop(row + 1, written, dropped + 1)
+      @tailrec def dense(row: Int, written: Int, dropped: Int): Int =
+        if row >= length then finish(dropped, written)
+        else
+          val value = values(row)
+          if bloom.mightContain(mix64(value)) &&
+            (!bounded || (value >= low && value <= high))
+          then
+            rows(written) = row
+            dense(row + 1, written + 1, dropped)
+          else dense(row + 1, written, dropped + 1)
+      if Validity.livePresent(words, length) then dense(rowStart, writtenStart, 0)
+      else loop(rowStart, writtenStart, 0)
 
     private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
       val dictionary = column.dictionary
       val keep = Array.tabulate(dictionary.length)(index => keepText(dictionary(index)))
       val codes = column.codes
       val words = column.validity.words
-      @tailrec def loop(row: Int, written: Int): Int =
-        if row >= column.length then written
+      @tailrec def loop(row: Int, written: Int, dropped: Int): Int =
+        if row >= column.length then finish(dropped, written)
         else if !Validity.isSet(words, row) then
           rows(written) = row
-          loop(row + 1, written + 1)
+          loop(row + 1, written + 1, dropped)
         else if keep(codes(row)) then
           rows(written) = row
-          loop(row + 1, written + 1)
-        else
-          val _ = droppedRows.incrementAndGet()
-          loop(row + 1, written)
-      loop(0, 0)
+          loop(row + 1, written + 1, dropped)
+        else loop(row + 1, written, dropped + 1)
+      loop(0, 0, 0)
 
-    @tailrec
     private def collectBinary(
         column: BinaryColumn,
         rows: Array[Int],
-        row: Int,
-        written: Int,
+        rowStart: Int,
+        writtenStart: Int,
     ): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
-        rows(written) = row
-        collectBinary(column, rows, row + 1, written + 1)
-      else
-        val start = column.offsets(row)
-        if bloom.mightContain(hashBytes(column.bytes, start, column.offsets(row + 1) - start))
-        then
+      val words = column.validity.words
+      val offsets = column.offsets
+      val bytes = column.bytes
+      @tailrec def loop(row: Int, written: Int, dropped: Int): Int =
+        if row >= column.length then finish(dropped, written)
+        else if !Validity.isSet(words, row) then
           rows(written) = row
-          collectBinary(column, rows, row + 1, written + 1)
+          loop(row + 1, written + 1, dropped)
         else
-          val _ = droppedRows.incrementAndGet()
-          collectBinary(column, rows, row + 1, written)
+          val start = offsets(row)
+          if bloom.mightContain(hashBytes(bytes, start, offsets(row + 1) - start)) then
+            rows(written) = row
+            loop(row + 1, written + 1, dropped)
+          else loop(row + 1, written, dropped + 1)
+      loop(rowStart, writtenStart, 0)
 
-    @tailrec
-    private def collectUuid(column: UuidColumn, rows: Array[Int], row: Int, written: Int): Int =
-      if row >= column.length then written
-      else if !Validity.isSet(column.validity.words, row) then
-        rows(written) = row
-        collectUuid(column, rows, row + 1, written + 1)
-      else if bloom.mightContain(hashUuid(column.msbs(row), column.lssbs(row))) then
-        rows(written) = row
-        collectUuid(column, rows, row + 1, written + 1)
-      else
-        val _ = droppedRows.incrementAndGet()
-        collectUuid(column, rows, row + 1, written)
-
-    private def keepLong(value: Long): Boolean =
-      val inRange = bounds match
-        case Some(Bounds.Longs(min, max)) => value >= min && value <= max
-        case _ => true
-      inRange && bloom.mightContain(mix64(value))
+    private def collectUuid(
+        column: UuidColumn,
+        rows: Array[Int],
+        rowStart: Int,
+        writtenStart: Int,
+    ): Int =
+      val words = column.validity.words
+      val msbs = column.msbs
+      val lssbs = column.lssbs
+      @tailrec def loop(row: Int, written: Int, dropped: Int): Int =
+        if row >= column.length then finish(dropped, written)
+        else if !Validity.isSet(words, row) then
+          rows(written) = row
+          loop(row + 1, written + 1, dropped)
+        else if bloom.mightContain(hashUuid(msbs(row), lssbs(row))) then
+          rows(written) = row
+          loop(row + 1, written + 1, dropped)
+        else loop(row + 1, written, dropped + 1)
+      loop(rowStart, writtenStart, 0)
 
     private def keepText(text: String): Boolean =
       val inRange = bounds match

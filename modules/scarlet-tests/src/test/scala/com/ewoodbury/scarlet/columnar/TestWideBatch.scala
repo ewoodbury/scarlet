@@ -78,6 +78,25 @@ class TestWideBatch extends AnyFlatSpec with Matchers:
     decoded shouldBe Vector.empty[Row]
   }
 
+  it should "encode columns that share an all-clear presence array as null" in {
+    val length = 5
+    val clear = new Array[Boolean](length)
+    val emptyStrings = Array.fill(length)("")
+    val zeros = new Array[Long](length)
+    val table = WideColumns(
+      Vector(
+        WideInput.ownedNullableStrings("s", emptyStrings, clear),
+        WideInput.ownedNullableLongs("k", zeros, clear),
+        WideInput.ownedNullableInts("n", new Array[Int](length), clear),
+        WideInput.ownedNullableDecimals("d", 10, 2, zeros, clear),
+        WideInput.ints("v", Array(1, 2, 3, 4, 5)),
+      ),
+    )
+    val batch = WideBatch.encode(table)
+    WideBatch.decode(batch, table.fields) shouldBe table.rows
+    table.rows.foreach(row => row.cells.take(4).foreach(_ shouldBe Cell.Null))
+  }
+
   it should "refuse a compare the column does not support" in {
     val table = sample()
     an[IllegalArgumentException] should be thrownBy {

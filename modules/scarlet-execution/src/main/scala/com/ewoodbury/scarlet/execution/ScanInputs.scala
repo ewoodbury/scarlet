@@ -1,0 +1,46 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Owned wide inputs over a scan batch's columns. A cursor yields each batch once and the wide path
+ * never writes a value or presence array, so the scan partition can keep the batch's arrays
+ * instead of cloning them again when it aligns the batch to the source schema.
+ */
+private[execution] object ScanInputs:
+
+  def owned(field: ColumnField, batch: ColumnarBatch, ordinal: Int): Option[WideInput] =
+    if batch.fields.lift(ordinal).exists(_.kind == field.kind) then
+      BatchAccess.column(batch, ordinal) match
+        case source: WideInt32
+            if source.length == batch.length && source.present.length == batch.length =>
+          Some(WideInput.ownedNullableInts(field.name, source.values, source.present))
+        case source: WideInt64
+            if source.length == batch.length && source.present.length == batch.length =>
+          field.kind match
+            case ColumnKind.Decimal(precision, scale) =>
+              Some(
+                WideInput.ownedNullableDecimals(
+                  field.name,
+                  precision,
+                  scale,
+                  source.values,
+                  source.present,
+                ),
+              )
+            case _ =>
+              Some(WideInput.ownedNullableLongs(field.name, source.values, source.present))
+        case source: WideFloat64
+            if source.length == batch.length && source.present.length == batch.length =>
+          Some(WideInput.ownedNullableDoubles(field.name, source.values, source.present))
+        case source: WideFloat32
+            if source.length == batch.length && source.present.length == batch.length =>
+          Some(WideInput.ownedNullableFloats(field.name, source.values, source.present))
+        case source: WideBool
+            if source.length == batch.length && source.present.length == batch.length =>
+          Some(WideInput.ownedNullableBools(field.name, source.values, source.present))
+        case source: WideUtf8
+            if source.length == batch.length && source.present.length == batch.length =>
+          Some(WideInput.ownedNullableStrings(field.name, source.values, source.present))
+        case _ => None
+    else None
