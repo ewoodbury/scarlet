@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DatasetPlans
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice

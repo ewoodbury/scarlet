@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 
 /**
  * Shared sources, the identity flatMap and reference printers for the row/column boundary suites.

@@ -6,8 +6,8 @@ import scala.util.Using
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DatasetPlans
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedJoin, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice

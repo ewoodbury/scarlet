@@ -1,8 +1,9 @@
 package com.ewoodbury.scarlet.execution
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.EngineConfig
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

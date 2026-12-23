@@ -8,7 +8,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
 import com.ewoodbury.scarlet.core.{BroadcastId, EngineConfig, Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime

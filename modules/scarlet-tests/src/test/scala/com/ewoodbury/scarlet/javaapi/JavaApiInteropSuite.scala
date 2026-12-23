@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.javaapi
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 

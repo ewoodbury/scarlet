@@ -12,8 +12,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{DatasetPlans, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.TestDatasetSupport
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{EngineConfig, Partition, PartitionId, Plan, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime

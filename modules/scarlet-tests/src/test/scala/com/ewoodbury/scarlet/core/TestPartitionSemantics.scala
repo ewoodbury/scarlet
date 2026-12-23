@@ -5,8 +5,9 @@ import java.util.concurrent.CountDownLatch
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{DatasetPlans, TestDatasetSupport}
+import com.ewoodbury.scarlet.api.TestDatasetSupport
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.execution.{Stage, Task}
 
 class TestPartitionSemantics extends AnyFlatSpec with Matchers {

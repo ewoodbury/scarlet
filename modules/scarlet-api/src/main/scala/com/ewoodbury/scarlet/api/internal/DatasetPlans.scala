@@ -1,5 +1,6 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
+import com.ewoodbury.scarlet.api.*
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -8,10 +9,10 @@ import com.ewoodbury.scarlet.core.*
  */
 private[scarlet] object DatasetPlans:
 
-  def apply[A](plan: Plan[A]): Dataset[A] = DatasetBridge.make(plan)
+  def apply[A](plan: Plan[A]): Dataset[A] = DatasetAccess.make(plan)
 
   private def retained[A, B](dataset: Dataset[A])(body: => B): B =
-    RetainedQueryOptions.find(DatasetBridge.plan(dataset)) match
+    RetainedQueryOptions.find(DatasetAccess.plan(dataset)) match
       case Some(options) => QueryOptions.using(options)(body)
       case None => body
 
@@ -53,7 +54,7 @@ private[scarlet] object DatasetPlans:
 
   extension [A](dataset: Dataset[A])
     /** The logical plan. Visible to Scarlet code, not as a member of [[Dataset]]. */
-    def plan: Plan[A] = DatasetBridge.plan(dataset)
+    def plan: Plan[A] = DatasetAccess.plan(dataset)
 
     /**
      * Filters one wide-row column against a constant. A null in that column is dropped. A compare
