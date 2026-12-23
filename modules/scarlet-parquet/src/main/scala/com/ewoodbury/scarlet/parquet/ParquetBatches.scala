@@ -129,12 +129,11 @@ private[parquet] final class ParquetBatches private[parquet] (
                   schemaArray(leaf).name -> buffer.input.toColumn
                 }
                 .toMap
+            val evaluator = ParquetPredicateEval.compiled(pushed, columns)
             while row < rows do
-              ParquetPredicateEval.eval(pushed, columns, row) match
-                case Some(false) => ()
-                case _ =>
-                  survivors(count) = row
-                  count += 1
+              if evaluator.eval(row) != ParquetPredicateEval.False then
+                survivors(count) = row
+                count += 1
               row += 1
         if count == 0 then None
         else

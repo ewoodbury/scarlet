@@ -197,6 +197,81 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
     ) shouldBe Some(false)
   }
 
+  it should "compile row predicates to the same decisions as the general evaluator" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableInts("i", Array(5, 0, 7), Array(true, false, true)),
+        WideInput.nullableLongs("l", Array(5L, 9L, 0L), Array(true, true, false)),
+        WideInput.nullableDecimals("d", 9, 2, Array(1234L, 0L, -500L), Array(true, false, true)),
+        WideInput.nullableDates("day", Array(19789, 0, 19700), Array(true, false, true)),
+        WideInput.nullableTimestamps("ts", Array(1000L, 0L, 2000L), Array(true, false, true)),
+        WideInput.nullableTimes("t", Array(100L, 0L, 300L), Array(true, false, true)),
+        WideInput.nullableBools("b", Array(true, false, true), Array(true, true, false)),
+        WideInput.nullableStrings("s", Array("alpha", "", "beta"), Array(true, false, true)),
+        WideInput.nullableDoubles("f", Array(1.5, Double.NaN, -2.0), Array(true, true, false)),
+        WideInput.nullableFloats("g", Array(1.5f, 2.0f, 0.0f), Array(true, true, false)),
+        WideInput.nullableBinaries(
+          "bin",
+          Array(BinaryBytes(Array[Byte](1, 2)), BinaryBytes.empty, BinaryBytes(Array[Byte](3))),
+          Array(true, false, true),
+        ),
+        WideInput.nullableUuids(
+          "uid",
+          Array(10L, 0L, 30L),
+          Array(20L, 0L, 40L),
+          Array(true, false, true),
+        ),
+      ),
+    )
+    val columns = table.columns.map(column => column.field.name -> column).toMap
+    val predicates = Vector(
+      TablePredicate.Compare("i", TableCompareOp.Gt, Cell.Int32(5)),
+      TablePredicate.Compare("i", TableCompareOp.Ne, Cell.Int32(5)),
+      TablePredicate.Compare("l", TableCompareOp.Le, Cell.Int64(5L)),
+      TablePredicate.Compare("d", TableCompareOp.Eq, Cell.Decimal(9, 2, 1234L)),
+      TablePredicate.Compare("d", TableCompareOp.Lt, Cell.Decimal(9, 2, 0L)),
+      TablePredicate.Compare("day", TableCompareOp.Ge, Cell.Date(19700)),
+      TablePredicate.Compare("ts", TableCompareOp.Ne, Cell.Timestamp(1000L)),
+      TablePredicate.Compare("t", TableCompareOp.Gt, Cell.Time(100L)),
+      TablePredicate.Compare("b", TableCompareOp.Eq, Cell.Bool(true)),
+      TablePredicate.Compare("b", TableCompareOp.Ne, Cell.Bool(false)),
+      TablePredicate.Compare("s", TableCompareOp.Eq, Cell.Utf8("alpha")),
+      TablePredicate.Compare("s", TableCompareOp.Ne, Cell.Utf8("alpha")),
+      TablePredicate.Compare("s", TableCompareOp.Like, Cell.Utf8("a%")),
+      TablePredicate.Compare("s", TableCompareOp.Unlike, Cell.Utf8("a%")),
+      TablePredicate.Compare("f", TableCompareOp.Gt, Cell.Float64(0.0)),
+      TablePredicate.Compare("g", TableCompareOp.Lt, Cell.Float32(1.5f)),
+      TablePredicate
+        .Compare("bin", TableCompareOp.Eq, Cell.Binary(BinaryBytes(Array[Byte](1, 2)))),
+      TablePredicate.Compare("uid", TableCompareOp.Eq, Cell.Uuid(10L, 20L)),
+      TablePredicate.Compare("uid", TableCompareOp.Ne, Cell.Uuid(10L, 20L)),
+      TablePredicate.IsNull("s"),
+      TablePredicate.IsNotNull("s"),
+      TablePredicate.Compare("missing", TableCompareOp.Eq, Cell.Int32(1)),
+      TablePredicate.Not(TablePredicate.Compare("f", TableCompareOp.Gt, Cell.Float64(0.0))),
+      TablePredicate.Or(
+        TablePredicate.Compare("i", TableCompareOp.Eq, Cell.Int32(5)),
+        TablePredicate.Compare("s", TableCompareOp.Like, Cell.Utf8("b%")),
+      ),
+      TablePredicate.And(
+        TablePredicate.Compare("i", TableCompareOp.Ge, Cell.Int32(5)),
+        TablePredicate.Not(TablePredicate.IsNull("b")),
+      ),
+    )
+    predicates.foreach { predicate =>
+      val compiled = ParquetPredicateEval.compiled(predicate, columns)
+      (0 until table.length).foreach { row =>
+        val expected = ParquetPredicateEval.eval(predicate, columns, row) match
+          case Some(true) => ParquetPredicateEval.True
+          case Some(false) => ParquetPredicateEval.False
+          case None => ParquetPredicateEval.Unknown
+        withClue(s"$predicate row $row") {
+          compiled.eval(row) shouldBe expected
+        }
+      }
+    }
+  }
+
   "SQL over a Parquet source" should "match a full scan for predicates, nulls, NaN, LIMIT, and all kinds" in {
     withTempPath { path =>
       ParquetWriter.write(wideTable(), path, rowGroupRows = 4)

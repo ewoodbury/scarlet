@@ -170,6 +170,221 @@ private[parquet] object ParquetPredicateEval:
     case TablePredicate.Not(input) =>
       eval(input, columns, row).map(value => !value)
 
+  /** A compiled row evaluator over decoded columns; no boxed cell or Option per row. */
+  private[parquet] trait RowEval:
+    def eval(row: Int): Byte
+
+  private object UnknownEval extends RowEval:
+    def eval(row: Int): Byte = Unknown
+
+  private def boolByte(flag: Boolean): Byte = if flag then True else False
+
+  private def orderedByte(op: TableCompareOp, order: Int): Byte = op match
+    case TableCompareOp.Gt => boolByte(order > 0)
+    case TableCompareOp.Ge => boolByte(order >= 0)
+    case TableCompareOp.Lt => boolByte(order < 0)
+    case TableCompareOp.Le => boolByte(order <= 0)
+    case TableCompareOp.Eq => boolByte(order == 0)
+    case TableCompareOp.Ne => boolByte(order != 0)
+    case TableCompareOp.Like | TableCompareOp.Unlike => Unknown
+
+  private def textByte(op: TableCompareOp, value: String, constant: String): Byte =
+    op match
+      case TableCompareOp.Gt => boolByte(TextRule.compare(value, constant) > 0)
+      case TableCompareOp.Ge => boolByte(TextRule.compare(value, constant) >= 0)
+      case TableCompareOp.Lt => boolByte(TextRule.compare(value, constant) < 0)
+      case TableCompareOp.Le => boolByte(TextRule.compare(value, constant) <= 0)
+      case TableCompareOp.Eq => boolByte(value == constant)
+      case TableCompareOp.Ne => boolByte(value != constant)
+      case TableCompareOp.Like => boolByte(LikeMatch.matches(value, constant))
+      case TableCompareOp.Unlike => boolByte(!LikeMatch.matches(value, constant))
+
+  private def floatByte(op: TableCompareOp, value: Double, constant: Double): Byte =
+    op match
+      case TableCompareOp.Gt => boolByte(value > constant)
+      case TableCompareOp.Ge => boolByte(value >= constant)
+      case TableCompareOp.Lt => boolByte(value < constant)
+      case TableCompareOp.Le => boolByte(value <= constant)
+      case TableCompareOp.Eq => boolByte(value == constant)
+      case TableCompareOp.Ne => boolByte(value != constant)
+      case TableCompareOp.Like | TableCompareOp.Unlike => Unknown
+
+  def compiled(predicate: TablePredicate, columns: Map[String, WideColumn]): RowEval =
+    predicate match
+      case TablePredicate.Compare(column, op, literal) =>
+        columns.get(column).map(compareEval(_, op, literal)).getOrElse(UnknownEval)
+      case TablePredicate.IsNull(column) =>
+        columns.get(column) match
+          case Some(found) =>
+            new RowEval:
+              def eval(row: Int): Byte =
+                if found.isPresent(row) then False else True
+          case None => UnknownEval
+      case TablePredicate.IsNotNull(column) =>
+        columns.get(column) match
+          case Some(found) =>
+            new RowEval:
+              def eval(row: Int): Byte =
+                if found.isPresent(row) then True else False
+          case None => UnknownEval
+      case TablePredicate.And(left, right) =>
+        val leftEval = compiled(left, columns)
+        val rightEval = compiled(right, columns)
+        new RowEval:
+          def eval(row: Int): Byte =
+            val first = leftEval.eval(row)
+            val second = rightEval.eval(row)
+            if first == False || second == False then False
+            else if first == True && second == True then True
+            else Unknown
+      case TablePredicate.Or(left, right) =>
+        val leftEval = compiled(left, columns)
+        val rightEval = compiled(right, columns)
+        new RowEval:
+          def eval(row: Int): Byte =
+            val first = leftEval.eval(row)
+            val second = rightEval.eval(row)
+            if first == True || second == True then True
+            else if first == False && second == False then False
+            else Unknown
+      case TablePredicate.Not(input) =>
+        val inner = compiled(input, columns)
+        new RowEval:
+          def eval(row: Int): Byte =
+            inner.eval(row) match
+              case False => True
+              case True => False
+              case _ => Unknown
+
+  private def compareEval(
+      column: WideColumn,
+      op: TableCompareOp,
+      literal: Cell,
+  ): RowEval =
+    val kind = column.field.kind
+    val absence = kind != ColumnKind.Bool && op == TableCompareOp.Ne &&
+      literal == Cell.Bool(false)
+    val nullResult: Byte = if absence then True else False
+    def presentResult(present: Array[Boolean], row: Int)(value: => Byte): Byte =
+      if !present(row) then nullResult
+      else if absence then False
+      else value
+    (kind, column, literal) match
+      case (ColumnKind.Int32, found: WideInt32, Cell.Int32(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(orderedByte(op, Integer.compare(values(row), constant)))
+      case (ColumnKind.Int64, found: WideInt64, Cell.Int64(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
+      case (ColumnKind.Float64, found: WideFloat64, Cell.Float64(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row) {
+              val value = values(row)
+              if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(constant) then Unknown
+              else floatByte(op, value, constant)
+            }
+      case (ColumnKind.Float32, found: WideFloat32, Cell.Float32(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row) {
+              val value = values(row)
+              if java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant) then Unknown
+              else floatByte(op, value.toDouble, constant.toDouble)
+            }
+      case (ColumnKind.Bool, found: WideBool, Cell.Bool(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row) {
+              op match
+                case TableCompareOp.Eq => boolByte(values(row) == constant)
+                case TableCompareOp.Ne => boolByte(values(row) != constant)
+                case _ => Unknown
+            }
+      case (ColumnKind.Utf8, found: WideUtf8, Cell.Utf8(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(textByte(op, values(row), constant))
+      case (
+            ColumnKind.Decimal(_, valueScale),
+            found: WideInt64,
+            Cell.Decimal(_, literalScale, constant),
+          ) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(
+              orderedByte(
+                op,
+                DecimalRules.compare(values(row), valueScale, constant, literalScale),
+              ),
+            )
+      case (ColumnKind.Date, found: WideDate, Cell.Date(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(orderedByte(op, Integer.compare(values(row), constant)))
+      case (ColumnKind.Timestamp, found: WideTimestamp, Cell.Timestamp(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
+      case (ColumnKind.Time, found: WideTime, Cell.Time(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row)(
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
+      case (ColumnKind.Binary, found: WideBinary, Cell.Binary(constant)) =>
+        val values = found.values
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row) {
+              op match
+                case TableCompareOp.Eq => boolByte(values(row) == constant)
+                case TableCompareOp.Ne => boolByte(values(row) != constant)
+                case _ => Unknown
+            }
+      case (ColumnKind.Uuid, found: WideUuid, Cell.Uuid(constantMsb, constantLsb)) =>
+        val msbs = found.msbs
+        val lssbs = found.lssbs
+        val present = found.present
+        new RowEval:
+          def eval(row: Int): Byte =
+            presentResult(present, row) {
+              val msb = msbs(row)
+              val lsb = lssbs(row)
+              op match
+                case TableCompareOp.Eq => boolByte(msb == constantMsb && lsb == constantLsb)
+                case TableCompareOp.Ne => boolByte(msb != constantMsb || lsb != constantLsb)
+                case _ => Unknown
+            }
+      case _ => UnknownEval
+
   private def compare(
       column: WideColumn,
       op: TableCompareOp,
@@ -181,42 +396,52 @@ private[parquet] object ParquetPredicateEval:
     if !column.isPresent(row) then Some(absence)
     else if absence then Some(false)
     else
-      (kind, column.cell(row), literal) match
-        case (ColumnKind.Int32, Cell.Int32(value), Cell.Int32(constant)) =>
-          signed(op, java.lang.Integer.compare(value, constant))
-        case (ColumnKind.Int64, Cell.Int64(value), Cell.Int64(constant)) =>
-          signed(op, java.lang.Long.compare(value, constant))
-        case (ColumnKind.Float64, Cell.Float64(value), Cell.Float64(constant)) =>
+      (kind, column, literal) match
+        case (ColumnKind.Int32, found: WideInt32, Cell.Int32(constant)) =>
+          signed(op, java.lang.Integer.compare(found.values(row), constant))
+        case (ColumnKind.Int64, found: WideInt64, Cell.Int64(constant)) =>
+          signed(op, java.lang.Long.compare(found.values(row), constant))
+        case (ColumnKind.Float64, found: WideFloat64, Cell.Float64(constant)) =>
+          val value = found.values(row)
           if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(constant) then None
           else floatCompare(op, value, constant)
-        case (ColumnKind.Float32, Cell.Float32(value), Cell.Float32(constant)) =>
+        case (ColumnKind.Float32, found: WideFloat32, Cell.Float32(constant)) =>
+          val value = found.values(row)
           if java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant) then None
           else floatCompare(op, value.toDouble, constant.toDouble)
-        case (ColumnKind.Bool, Cell.Bool(value), Cell.Bool(constant)) =>
+        case (ColumnKind.Bool, found: WideBool, Cell.Bool(constant)) =>
+          val value = found.values(row)
           op match
             case TableCompareOp.Eq => Some(value == constant)
             case TableCompareOp.Ne => Some(value != constant)
             case _ => None
-        case (ColumnKind.Utf8, Cell.Utf8(value), Cell.Utf8(constant)) =>
-          textCompare(op, value, constant)
+        case (ColumnKind.Utf8, found: WideUtf8, Cell.Utf8(constant)) =>
+          textCompare(op, found.values(row), constant)
         case (
-              ColumnKind.Decimal(_, _),
-              Cell.Decimal(_, valueScale, value),
+              ColumnKind.Decimal(_, valueScale),
+              found: WideInt64,
               Cell.Decimal(_, literalScale, constant),
             ) =>
-          signed(op, DecimalRules.compare(value, valueScale, constant, literalScale))
-        case (ColumnKind.Date, Cell.Date(value), Cell.Date(constant)) =>
-          signed(op, java.lang.Integer.compare(value, constant))
-        case (ColumnKind.Timestamp, Cell.Timestamp(value), Cell.Timestamp(constant)) =>
-          signed(op, java.lang.Long.compare(value, constant))
-        case (ColumnKind.Time, Cell.Time(value), Cell.Time(constant)) =>
-          signed(op, java.lang.Long.compare(value, constant))
-        case (ColumnKind.Binary, Cell.Binary(value), Cell.Binary(constant)) =>
+          signed(op, DecimalRules.compare(found.values(row), valueScale, constant, literalScale))
+        case (ColumnKind.Date, found: WideDate, Cell.Date(constant)) =>
+          signed(op, java.lang.Integer.compare(found.values(row), constant))
+        case (ColumnKind.Timestamp, found: WideTimestamp, Cell.Timestamp(constant)) =>
+          signed(op, java.lang.Long.compare(found.values(row), constant))
+        case (ColumnKind.Time, found: WideTime, Cell.Time(constant)) =>
+          signed(op, java.lang.Long.compare(found.values(row), constant))
+        case (ColumnKind.Binary, found: WideBinary, Cell.Binary(constant)) =>
+          val value = found.values(row)
           op match
             case TableCompareOp.Eq => Some(value == constant)
             case TableCompareOp.Ne => Some(value != constant)
             case _ => None
-        case (ColumnKind.Uuid, Cell.Uuid(msb, lsb), Cell.Uuid(constantMsb, constantLsb)) =>
+        case (
+              ColumnKind.Uuid,
+              found: WideUuid,
+              Cell.Uuid(constantMsb, constantLsb),
+            ) =>
+          val msb = found.msbs(row)
+          val lsb = found.lssbs(row)
           op match
             case TableCompareOp.Eq => Some(msb == constantMsb && lsb == constantLsb)
             case TableCompareOp.Ne => Some(msb != constantMsb || lsb != constantLsb)

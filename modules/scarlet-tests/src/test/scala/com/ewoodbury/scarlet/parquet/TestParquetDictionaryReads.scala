@@ -355,6 +355,73 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
     }
   }
 
+  it should "filter dictionary and plain chunks with nulls and late-materialized columns" in {
+    withTempPath { path =>
+      writeParquet(
+        path,
+        Vector(
+          Vector(
+            int32Chunk("id", Array(1, 2, 3, 4)),
+            dictUtf8Chunk("s", Vector("alpha", "beta"), Array(0, -1, 1, 0)),
+            plainUtf8Chunk("p", Array(Some("x"), Some("y"), None, Some("x"))),
+            int32Chunk("extra", Array(10, 20, 30, 40)),
+          ),
+          Vector(
+            int32Chunk("id", Array(5, 6, 7)),
+            plainUtf8Chunk("s", Array(Some("alpha"), None, Some("gamma"))),
+            dictUtf8Chunk("p", Vector("x", "z"), Array(1, 0, -1)),
+            int32Chunk("extra", Array(50, 60, 70)),
+          ),
+        ),
+      )
+      val schema = Vector(
+        ColumnField("id", ColumnKind.Int32),
+        ColumnField("s", ColumnKind.Utf8),
+        ColumnField("p", ColumnKind.Utf8),
+        ColumnField("extra", ColumnKind.Int32),
+      )
+      def filtered(
+          predicate: TablePredicate,
+          projection: Vector[String],
+      ): Vector[Vector[Cell]] =
+        val batches = ParquetReader.openBatches(path, schema, Some(projection), Some(predicate))
+        try batches.toVector.flatMap(inputs => WideColumns(inputs).rows.map(_.cells))
+        finally batches.close()
+      filtered(
+        TablePredicate.Compare("s", TableCompareOp.Eq, Cell.Utf8("alpha")),
+        Vector("id", "p"),
+      ) shouldBe Vector(
+        Vector(Cell.Int32(1), Cell.Utf8("x")),
+        Vector(Cell.Int32(4), Cell.Utf8("x")),
+        Vector(Cell.Int32(5), Cell.Utf8("z")),
+      )
+      filtered(
+        TablePredicate.Compare("p", TableCompareOp.Eq, Cell.Utf8("x")),
+        Vector("id", "s"),
+      ) shouldBe Vector(
+        Vector(Cell.Int32(1), Cell.Utf8("alpha")),
+        Vector(Cell.Int32(4), Cell.Utf8("alpha")),
+        Vector(Cell.Int32(6), Cell.Null),
+      )
+      filtered(TablePredicate.IsNull("s"), Vector("id", "extra")) shouldBe Vector(
+        Vector(Cell.Int32(2), Cell.Int32(20)),
+        Vector(Cell.Int32(6), Cell.Int32(60)),
+      )
+      filtered(TablePredicate.IsNull("p"), Vector("id", "s")) shouldBe Vector(
+        Vector(Cell.Int32(3), Cell.Utf8("beta")),
+        Vector(Cell.Int32(7), Cell.Utf8("gamma")),
+      )
+      filtered(
+        TablePredicate.Compare("s", TableCompareOp.Like, Cell.Utf8("a%")),
+        Vector("extra", "id"),
+      ) shouldBe Vector(
+        Vector(Cell.Int32(10), Cell.Int32(1)),
+        Vector(Cell.Int32(40), Cell.Int32(4)),
+        Vector(Cell.Int32(50), Cell.Int32(5)),
+      )
+    }
+  }
+
   it should "return the same cells for eager and batched dictionary reads" in {
     withTempPath { path =>
       writeParquet(path, textGroups())
