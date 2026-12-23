@@ -69,25 +69,67 @@ private[scarlet] object LongHashJoin:
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1
-    private val slotKey: Array[Long] = new Array[Long](slotCapacity)
-    private val head: Array[Int] = new Array[Int](slotCapacity)
     private val next: Array[Int] = new Array[Int](rows)
     private val buildKeyValues: Array[Long] = buildKeys.values
     private val keyWords: Array[Long] = buildKeys.validity.words
+    private val buildAllPresent: Boolean = Validity.livePresent(keyWords, rows)
+    private val intKeys: Boolean = keysFitInt()
+    private val packedSlots: Array[Long] =
+      if intKeys then new Array[Long](slotCapacity) else Array.emptyLongArray
+    private val slotKey: Array[Long] =
+      if intKeys then Array.emptyLongArray else new Array[Long](slotCapacity)
+    private val head: Array[Int] =
+      if intKeys then Array.emptyIntArray else new Array[Int](slotCapacity)
+    private var uniqueKeys: Boolean = true
+
+    private def keysFitInt(): Boolean =
+      var row = 0
+      var fits = true
+      while (row < rows && fits) do
+        if buildAllPresent || Validity.isSet(keyWords, row) then
+          val key = buildKeyValues(row)
+          if key != key.toInt.toLong then fits = false
+        row += 1
+      fits
 
     Arrays.fill(head, -1)
     Arrays.fill(next, -1)
 
     def insert(): Unit =
+      if intKeys then insertInt() else insertLong()
+
+    private def insertInt(): Unit =
       var row = 0
-      while (row < rows) {
+      while (row < rows) do
         // A null key stays out of the table. Its payload is 0, and inserting it would match
         // probe key 0.
-        if (Validity.isSet(keyWords, row)) then
-          val key = buildKeyValues(row)
-          var slot = slotOf(key)
+        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+          val key = buildKeyValues(row).toInt
+          var slot = ColumnHash.mix(key) & mask
           var placed = false
-          while (!placed) {
+          while (!placed) do
+            val entry = packedSlots(slot)
+            if (entry == 0L) then
+              packedSlots(slot) = ((row + 1).toLong << 32) | (key.toLong & 0xffffffffL)
+              placed = true
+            else if (entry.toInt == key) then
+              next(row) = (entry >>> 32).toInt - 1
+              packedSlots(slot) = (entry & 0xffffffffL) | ((row + 1).toLong << 32)
+              uniqueKeys = false
+              placed = true
+            else slot = (slot + 1) & mask
+        row += 1
+
+    private def insertLong(): Unit =
+      var row = 0
+      while (row < rows) do
+        // A null key stays out of the table. Its payload is 0, and inserting it would match
+        // probe key 0.
+        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+          val key = buildKeyValues(row)
+          var slot = slotOfLong(key)
+          var placed = false
+          while (!placed) do
             if (head(slot) == -1) then
               head(slot) = row
               slotKey(slot) = key
@@ -95,13 +137,17 @@ private[scarlet] object LongHashJoin:
             else if (slotKey(slot) == key) then
               next(row) = head(slot)
               head(slot) = row
+              uniqueKeys = false
               placed = true
             else slot = (slot + 1) & mask
-          }
         row += 1
-      }
 
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
+      if intKeys then writeIndicesInt(probeKeys) else writeIndicesLong(probeKeys)
+
+    private def writeIndicesInt(
+        probeKeys: Int64Column,
+    ): (Array[Int], Array[Int], Int) =
       var outCapacity = math.max(16, probeKeys.length)
       var filled = 0
       var outBuild = new Array[Int](outCapacity)
@@ -109,17 +155,78 @@ private[scarlet] object LongHashJoin:
       val probeKeyValues = probeKeys.values
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
+      var row = 0
+      var haveLast = false
+      var lastKey = 0
+      var lastSlot = -1
+      while (row < probeRows) do
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
+          val keyLong = probeKeyValues(row)
+          if (keyLong == keyLong.toInt.toLong) then
+            val key = keyLong.toInt
+            val slot =
+              if (haveLast && key == lastKey) then lastSlot
+              else
+                var found = ColumnHash.mix(key) & mask
+                var entry = 0L
+                var resolved = false
+                while (!resolved) do
+                  entry = packedSlots(found)
+                  if (entry == 0L) then resolved = true
+                  else if (entry.toInt == key) then resolved = true
+                  else found = (found + 1) & mask
+                haveLast = true
+                lastKey = key
+                lastSlot = if (entry == 0L) then -1 else found
+                lastSlot
+            if (slot >= 0) then
+              if (uniqueKeys) then
+                if (filled == outCapacity) then
+                  outCapacity = ColumnHash.doubled(outCapacity)
+                  outBuild = Arrays.copyOf(outBuild, outCapacity)
+                  outProbe = Arrays.copyOf(outProbe, outCapacity)
+                outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
+                outProbe(filled) = row
+                filled += 1
+              else
+                var buildRow = (packedSlots(slot) >>> 32).toInt - 1
+                while (buildRow != -1) do
+                  if (filled == outCapacity) then
+                    outCapacity = ColumnHash.doubled(outCapacity)
+                    outBuild = Arrays.copyOf(outBuild, outCapacity)
+                    outProbe = Arrays.copyOf(outProbe, outCapacity)
+                  outBuild(filled) = buildRow
+                  outProbe(filled) = row
+                  filled += 1
+                  buildRow = next(buildRow)
+        row += 1
+      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else if (filled == outCapacity) then (outBuild, outProbe, filled)
+      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+
+    private def writeIndicesLong(
+        probeKeys: Int64Column,
+    ): (Array[Int], Array[Int], Int) =
+      var outCapacity = math.max(16, probeKeys.length)
+      var filled = 0
+      var outBuild = new Array[Int](outCapacity)
+      var outProbe = new Array[Int](outCapacity)
+      val probeKeyValues = probeKeys.values
+      val probeKeyWords = probeKeys.validity.words
+      val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
       var row = 0
       var haveLast = false
       var lastKey = 0L
       var lastSlot = -1
       while (row < probeRows) do
-        if (Validity.isSet(probeKeyWords, row)) then
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val key = probeKeyValues(row)
           val slot =
             if haveLast && key == lastKey then lastSlot
             else
-              var found = slotOf(key)
+              var found = slotOfLong(key)
               var resolved = false
               while (!resolved) do
                 if (head(found) == -1) then resolved = true
@@ -130,21 +237,96 @@ private[scarlet] object LongHashJoin:
               lastSlot = if (head(found) == -1) then -1 else found
               lastSlot
           if (slot >= 0) then
-            var buildRow = head(slot)
-            while (buildRow != -1) do
+            if (uniqueKeys) then
               if (filled == outCapacity) then
                 outCapacity = ColumnHash.doubled(outCapacity)
                 outBuild = Arrays.copyOf(outBuild, outCapacity)
                 outProbe = Arrays.copyOf(outProbe, outCapacity)
-              outBuild(filled) = buildRow
+              outBuild(filled) = head(slot)
               outProbe(filled) = row
               filled += 1
-              buildRow = next(buildRow)
+            else
+              var buildRow = head(slot)
+              while (buildRow != -1) do
+                if (filled == outCapacity) then
+                  outCapacity = ColumnHash.doubled(outCapacity)
+                  outBuild = Arrays.copyOf(outBuild, outCapacity)
+                  outProbe = Arrays.copyOf(outProbe, outCapacity)
+                outBuild(filled) = buildRow
+                outProbe(filled) = row
+                filled += 1
+                buildRow = next(buildRow)
         row += 1
       if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else if (filled == outCapacity) then (outBuild, outProbe, filled)
       else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
 
     def write(
+        buildValues: Int64Column,
+        probeKeys: Int64Column,
+        probeValues: Int64Column,
+    ): ColumnBatch =
+      if intKeys then writeInt(buildValues, probeKeys, probeValues)
+      else writeLong(buildValues, probeKeys, probeValues)
+
+    private def writeInt(
+        buildValues: Int64Column,
+        probeKeys: Int64Column,
+        probeValues: Int64Column,
+    ): ColumnBatch =
+      var outCapacity = math.max(16, probeKeys.length)
+      var filled = 0
+      var outKeys = new Array[Long](outCapacity)
+      var outBuild = new Array[Long](outCapacity)
+      var outProbe = new Array[Long](outCapacity)
+      var buildWords = Validity.allocate(outCapacity)
+      var probeWords = Validity.allocate(outCapacity)
+      val buildValueValues = buildValues.values
+      val buildValueWords = buildValues.validity.words
+      val probeValueValues = probeValues.values
+      val probeValueWords = probeValues.validity.words
+      val probeKeyValues = probeKeys.values
+      val probeKeyWords = probeKeys.validity.words
+      val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
+      var row = 0
+      while (row < probeRows) do
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
+          val keyLong = probeKeyValues(row)
+          if (keyLong == keyLong.toInt.toLong) then
+            val key = keyLong.toInt
+            var slot = ColumnHash.mix(key) & mask
+            var entry = 0L
+            var resolved = false
+            while (!resolved) do
+              entry = packedSlots(slot)
+              if (entry == 0L) then resolved = true
+              else if (entry.toInt == key) then resolved = true
+              else slot = (slot + 1) & mask
+            if (entry != 0L) then
+              var buildRow = (entry >>> 32).toInt - 1
+              while (buildRow != -1) do
+                if (filled == outCapacity) then
+                  outCapacity = ColumnHash.doubled(outCapacity)
+                  outKeys = Arrays.copyOf(outKeys, outCapacity)
+                  outBuild = Arrays.copyOf(outBuild, outCapacity)
+                  outProbe = Arrays.copyOf(outProbe, outCapacity)
+                  buildWords = Validity.growWords(buildWords, outCapacity)
+                  probeWords = Validity.growWords(probeWords, outCapacity)
+                outKeys(filled) = buildKeyValues(buildRow)
+                if (Validity.isSet(buildValueWords, buildRow)) then
+                  outBuild(filled) = buildValueValues(buildRow)
+                  Validity.setBit(buildWords, filled)
+                if (Validity.isSet(probeValueWords, row)) then
+                  outProbe(filled) = probeValueValues(row)
+                  Validity.setBit(probeWords, filled)
+                filled += 1
+                buildRow = next(buildRow)
+        row += 1
+      if (filled == 0) then ColumnBatches.emptyLongJoin
+      else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
+
+    private def writeLong(
         buildValues: Int64Column,
         probeKeys: Int64Column,
         probeValues: Int64Column,
@@ -167,7 +349,7 @@ private[scarlet] object LongHashJoin:
       while (row < probeRows) {
         if (Validity.isSet(probeKeyWords, row)) then
           val key = probeKeyValues(row)
-          var slot = slotOf(key)
+          var slot = slotOfLong(key)
           var resolved = false
           while (!resolved) {
             if (head(slot) == -1) then resolved = true
@@ -199,8 +381,8 @@ private[scarlet] object LongHashJoin:
       if (filled == 0) then ColumnBatches.emptyLongJoin
       else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
 
-    private def slotOf(key: Long): Int =
-      ColumnHash.mix(java.lang.Long.hashCode(key)) & mask
+    private def slotOfLong(key: Long): Int =
+      ColumnHash.mixLong(key) & mask
 
   private def publish(
       keys: Array[Long],

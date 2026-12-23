@@ -485,11 +485,12 @@ private[scarlet] object DecimalColumn:
       capacity: Int,
   ): DecimalColumn =
     val values = new Array[Long](capacity)
+    val sourceValues = column.values
     val whole = Validity.livePresent(column.validity, column.length)
     if whole then
       var slot = 0
       while (slot < count) do
-        values(slot) = column.values(index(slot))
+        values(slot) = sourceValues(index(slot))
         slot += 1
       val validity = Validity.prefixValid(capacity, count)
       Column.check(count, values.length, validity)
@@ -498,12 +499,19 @@ private[scarlet] object DecimalColumn:
       val words = Validity.allocate(capacity)
       val source = column.validity.words
       var slot = 0
+      var word = 0L
+      var wordAt = 0
       while (slot < count) do
         val row = index(slot)
         if Validity.isSet(source, row) then
-          values(slot) = column.values(row)
-          Validity.setBit(words, slot)
+          values(slot) = sourceValues(row)
+          word |= 1L << (slot & 63)
+        if (slot & 63) == 63 then
+          words(wordAt) = word
+          word = 0L
+          wordAt += 1
         slot += 1
+      if (count & 63) != 0 then words(wordAt) = word
       val validity = Validity.fromWords(words, capacity)
       Column.check(count, values.length, validity)
       new DecimalColumn(column.precision, column.scale, values, validity, count)

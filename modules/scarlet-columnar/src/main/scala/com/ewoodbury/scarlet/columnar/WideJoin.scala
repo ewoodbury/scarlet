@@ -480,22 +480,32 @@ private[scarlet] object WideJoin:
         val rows = batch.length
         val of = new Array[Int](rows)
         val counts = new Array[Int](width)
+        val mask = if (width & (width - 1)) == 0 then width - 1 else -1
         kind match
           case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
             val key = longHashKey(batch, keyOrdinal, kind)
-            fillLongBuckets(key.values, key.validity.words, rows, width, of, counts)
+            fillLongBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
           case ColumnKind.Decimal(_, _) =>
             val key = ColumnHash.decimalAt(batch, keyOrdinal)
-            fillDecimalBuckets(key.values, key.scale, key.validity.words, rows, width, of, counts)
+            fillDecimalBuckets(
+              key.values,
+              key.scale,
+              key.validity.words,
+              rows,
+              width,
+              mask,
+              of,
+              counts,
+            )
           case ColumnKind.Binary =>
             val key = binaryAt(batch, keyOrdinal)
-            fillBinaryBuckets(key, rows, width, of, counts)
+            fillBinaryBuckets(key, rows, width, mask, of, counts)
           case ColumnKind.Uuid =>
             val key = uuidAt(batch, keyOrdinal)
-            fillUuidBuckets(key, rows, width, of, counts)
+            fillUuidBuckets(key, rows, width, mask, of, counts)
           case _ =>
             val key = intHashKey(batch, keyOrdinal, kind)
-            fillIntBuckets(key.values, key.validity.words, rows, width, of, counts)
+            fillIntBuckets(key.values, key.validity.words, rows, width, mask, of, counts)
         val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
         val filled = new Array[Int](width)
         var row = 0
@@ -513,18 +523,22 @@ private[scarlet] object WideJoin:
     }
     parts
 
+  private inline def bucketOf(hash: Int, width: Int, mask: Int): Int =
+    if mask >= 0 then hash & mask else Math.floorMod(hash, width)
+
   private def fillIntBuckets(
       values: Array[Int],
       words: Array[Long],
       rows: Int,
       width: Int,
+      mask: Int,
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
     var row = 0
     while (row < rows) do
       if (Validity.isSet(words, row)) then
-        val part = Math.floorMod(values(row), width)
+        val part = bucketOf(values(row), width, mask)
         of(row) = part
         counts(part) += 1
       else of(row) = -1
@@ -535,6 +549,7 @@ private[scarlet] object WideJoin:
       words: Array[Long],
       rows: Int,
       width: Int,
+      mask: Int,
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
@@ -542,7 +557,7 @@ private[scarlet] object WideJoin:
     while (row < rows) do
       if (Validity.isSet(words, row)) then
         val value = values(row)
-        val part = Math.floorMod((value ^ (value >>> 32)).toInt, width)
+        val part = bucketOf((value ^ (value >>> 32)).toInt, width, mask)
         of(row) = part
         counts(part) += 1
       else of(row) = -1
@@ -554,13 +569,14 @@ private[scarlet] object WideJoin:
       words: Array[Long],
       rows: Int,
       width: Int,
+      mask: Int,
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
     var row = 0
     while (row < rows) do
       if (Validity.isSet(words, row)) then
-        val part = Math.floorMod(DecimalRules.hash(values(row), scale), width)
+        val part = bucketOf(DecimalRules.hash(values(row), scale), width, mask)
         of(row) = part
         counts(part) += 1
       else of(row) = -1
@@ -570,6 +586,7 @@ private[scarlet] object WideJoin:
       key: BinaryColumn,
       rows: Int,
       width: Int,
+      mask: Int,
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
@@ -577,9 +594,10 @@ private[scarlet] object WideJoin:
     var row = 0
     while (row < rows) do
       if (Validity.isSet(words, row)) then
-        val part = Math.floorMod(
+        val part = bucketOf(
           BinaryKey.hashBinary(key.bytes, key.offsets(row), key.offsets(row + 1)),
           width,
+          mask,
         )
         of(row) = part
         counts(part) += 1
@@ -590,6 +608,7 @@ private[scarlet] object WideJoin:
       key: UuidColumn,
       rows: Int,
       width: Int,
+      mask: Int,
       of: Array[Int],
       counts: Array[Int],
   ): Unit =
@@ -597,7 +616,7 @@ private[scarlet] object WideJoin:
     var row = 0
     while (row < rows) do
       if (Validity.isSet(words, row)) then
-        val part = Math.floorMod(BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)), width)
+        val part = bucketOf(BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)), width, mask)
         of(row) = part
         counts(part) += 1
       else of(row) = -1

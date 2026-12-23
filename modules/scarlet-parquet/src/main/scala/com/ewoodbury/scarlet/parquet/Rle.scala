@@ -43,13 +43,30 @@ private[parquet] object Rle:
       bitWidth: Int,
       sink: Int => Unit,
   ): Int =
-    val reader = Cursor(bytes, from)
+    var pos = from
+    var bitBuffer = 0L
+    var bitsAvailable = 0
     var produced = 0
+    val widthBytes = (bitWidth + 7) / 8
+    val mask = (1L << bitWidth) - 1L
     while produced < count do
-      val header = reader.varInt()
+      var header = 0L
+      var shift = 0
+      var more = true
+      while more do
+        val b = bytes(pos) & 0xff
+        pos += 1
+        header |= (b & 0x7f).toLong << shift
+        if (b & 0x80) == 0 then more = false
+        else shift += 7
       if (header & 1L) == 0L then
         val runLength = (header >>> 1).toInt
-        val value = reader.fixedValue(bitWidth)
+        var value = 0
+        var b = 0
+        while b < widthBytes do
+          value |= (bytes(pos) & 0xff) << (8 * b)
+          pos += 1
+          b += 1
         var emitted = 0
         while emitted < runLength && produced + emitted < count do
           sink(value)
@@ -60,10 +77,75 @@ private[parquet] object Rle:
         val total = 8 * groups
         var k = 0
         while k < total && produced + k < count do
-          sink(reader.bits(bitWidth))
+          while bitsAvailable < bitWidth do
+            bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
+            pos += 1
+            bitsAvailable += 8
+          val value = (bitBuffer & mask).toInt
+          bitBuffer >>>= bitWidth
+          bitsAvailable -= bitWidth
+          sink(value)
           k += 1
         produced += total
-    reader.position
+    pos
+
+  /**
+   * Decode `count` values from `bytes` starting at `from` into a fresh array, without a per-value
+   * callback.
+   */
+  def decodeInts(
+      bytes: Array[Byte],
+      from: Int,
+      count: Int,
+      bitWidth: Int,
+  ): Array[Int] =
+    val out = new Array[Int](count)
+    var pos = from
+    var bitBuffer = 0L
+    var bitsAvailable = 0
+    var produced = 0
+    val widthBytes = (bitWidth + 7) / 8
+    val mask = (1L << bitWidth) - 1L
+    while produced < count do
+      var header = 0L
+      var shift = 0
+      var more = true
+      while more do
+        val b = bytes(pos) & 0xff
+        pos += 1
+        header |= (b & 0x7f).toLong << shift
+        if (b & 0x80) == 0 then more = false
+        else shift += 7
+      if (header & 1L) == 0L then
+        val runLength = (header >>> 1).toInt
+        var value = 0
+        var b = 0
+        while b < widthBytes do
+          value |= (bytes(pos) & 0xff) << (8 * b)
+          pos += 1
+          b += 1
+        val end = math.min(count, produced + runLength)
+        var at = produced
+        while at < end do
+          out(at) = value
+          at += 1
+        produced += runLength
+      else
+        val groups = (header >>> 1).toInt
+        val total = 8 * groups
+        val end = math.min(count, produced + total)
+        var at = produced
+        while at < end do
+          while bitsAvailable < bitWidth do
+            bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
+            pos += 1
+            bitsAvailable += 8
+          out(at) = (bitBuffer & mask).toInt
+          bitBuffer >>>= bitWidth
+          bitsAvailable -= bitWidth
+          at += 1
+        produced += total
+    out
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
   def widthFor(size: Int): Int =
