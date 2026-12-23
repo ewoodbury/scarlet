@@ -18,7 +18,7 @@ final class PreparedQuery private[javaapi] (
 
   /** Runs this statement over `tables`. */
   def run(tables: java.util.Map[String, Table]): QueryResult =
-    result(prepared.run(Sql.scalaTables(tables)))
+    result(prepared.run(SqlAccess.tables(tables)))
 
   /** Like [[run]] with `params` and per-query `options`. */
   def run(
@@ -28,19 +28,19 @@ final class PreparedQuery private[javaapi] (
   ): QueryResult =
     result(
       prepared.run(
-        Sql.scalaTables(tables),
-        Sql.scalaParams(params),
+        SqlAccess.tables(tables),
+        SqlAccess.params(params),
         QueryOptions.Access.options(options),
       ),
     )
 
   /** The stable description of this statement. Executes nothing. */
   def explain(tables: java.util.Map[String, Table]): String =
-    prepared.explain(Sql.scalaTables(tables))
+    prepared.explain(SqlAccess.tables(tables))
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(tables: java.util.Map[String, Table], params: java.util.List[?]): String =
-    prepared.explain(Sql.scalaTables(tables), Sql.scalaParams(params))
+    prepared.explain(SqlAccess.tables(tables), SqlAccess.params(params))
 
   private def result(value: ScalaResult): QueryResult =
     new QueryResult(value, engine)

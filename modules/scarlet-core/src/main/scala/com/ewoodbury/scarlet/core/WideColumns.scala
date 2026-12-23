@@ -167,7 +167,7 @@ private[scarlet] object WideInput:
           if present.length == batch.length && values.length == batch.length then
             Some(build(values))
           else None
-        batch.raw(ordinal) match
+        BatchAccess.column(batch, ordinal) match
           case source: WideInt32 =>
             val present = source.present
             column(source.values, present)(values => nullableInts(field.name, values, present))
@@ -224,7 +224,6 @@ private[scarlet] object WideInput:
             if source.msbs.length == batch.length && source.lssbs.length == batch.length then
               Some(nullableUuids(field.name, source.msbs, source.lssbs, present))
             else None
-          case _ => None
       case _ => None
 
   /** An all-null column of `field`'s kind with `length` rows. */

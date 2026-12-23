@@ -1,13 +1,8 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{
-  BinaryBytes,
-  QueryOptions as CoreQueryOptions,
-  Row,
-  ScarletFailure,
-}
-import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
+import com.ewoodbury.scarlet.core.{BinaryBytes, Row, ScarletFailure}
+import com.ewoodbury.scarlet.javaapi.{QueryOptions, Table}
 import com.ewoodbury.scarlet.sql.{Sql as ScalaSql, SqlParam}
 
 /**
@@ -25,7 +20,7 @@ object Sql:
 
   /** Runs `sql` over `tables` through the process facade and returns the result. */
   def run(sql: String, tables: java.util.Map[String, Table]): QueryResult =
-    new QueryResult(ScalaSql.run(sql, toScala(tables)), None)
+    new QueryResult(ScalaSql.run(sql, SqlAccess.tables(tables)), None)
 
   /** Like [[run]], with per-query `options` applied to the bind and the returned rows' actions. */
   def run(
@@ -37,89 +32,16 @@ object Sql:
     new QueryResult(
       ScalaSql.run(
         sql,
-        toScala(tables),
-        decodeAll(params),
+        SqlAccess.tables(tables),
+        SqlAccess.params(params),
         QueryOptions.Access.options(options),
       ),
       None,
     )
 
-  /**
-   * Runs `sql` over `tables` under `engine`'s conf and runtime; row actions on the returned
-   * [[QueryResult]] also run under `engine`.
-   */
-  def run(
-      engine: ScarletEngine,
-      sql: String,
-      tables: java.util.Map[String, Table],
-  ): QueryResult =
-    val bound = ScarletEngine.Access.engine(engine)
-    new QueryResult(bound.scoped(ScalaSql.run(sql, toScala(tables))), Some(bound))
-
-  /**
-   * Like [[run]], binding each `?` from `params` in order. A value is data, not SQL text. Null,
-   * boxed numbers, booleans, strings, `byte[]`, [[java.util.UUID]], [[java.time.LocalDate]],
-   * [[java.time.LocalTime]], [[java.time.LocalDateTime]], and [[java.time.Instant]] are accepted.
-   * An integral [[java.math.BigDecimal]] is a long. Any other class is refused.
-   */
-  def run(
-      engine: ScarletEngine,
-      sql: String,
-      tables: java.util.Map[String, Table],
-      params: java.util.List[?],
-  ): QueryResult =
-    val bound = ScarletEngine.Access.engine(engine)
-    new QueryResult(
-      bound.scoped(
-        ScalaSql.run(sql, toScala(tables), decodeAll(params), CoreQueryOptions()),
-      ),
-      Some(bound),
-    )
-
-  /** Like [[run(engine, sql, tables)]], with per-query `options` applied like [[run]]. */
-  def run(
-      engine: ScarletEngine,
-      sql: String,
-      tables: java.util.Map[String, Table],
-      options: QueryOptions,
-  ): QueryResult =
-    val bound = ScarletEngine.Access.engine(engine)
-    new QueryResult(
-      bound.scoped(
-        ScalaSql.run(
-          sql,
-          toScala(tables),
-          Seq.empty,
-          QueryOptions.Access.options(options),
-        ),
-      ),
-      Some(bound),
-    )
-
-  /** Like [[run(engine, sql, tables)]], binding `params` with per-query `options`. */
-  def run(
-      engine: ScarletEngine,
-      sql: String,
-      tables: java.util.Map[String, Table],
-      params: java.util.List[?],
-      options: QueryOptions,
-  ): QueryResult =
-    val bound = ScarletEngine.Access.engine(engine)
-    new QueryResult(
-      bound.scoped(
-        ScalaSql.run(
-          sql,
-          toScala(tables),
-          decodeAll(params),
-          QueryOptions.Access.options(options),
-        ),
-      ),
-      Some(bound),
-    )
-
-  /** Like [[explain]], planned under `engine`'s conf. Executes nothing. */
-  def explain(engine: ScarletEngine, sql: String, tables: java.util.Map[String, Table]): String =
-    ScarletEngine.Access.engine(engine).scoped(ScalaSql.explain(sql, toScala(tables)))
+  /** The stable description of `sql` planned through the process facade. Executes nothing. */
+  def explain(sql: String, tables: java.util.Map[String, Table]): String =
+    ScalaSql.explain(sql, SqlAccess.tables(tables))
 
   /** Like [[explain]], with `params` bound. The description shows the bound values. */
   def explain(
@@ -127,24 +49,25 @@ object Sql:
       tables: java.util.Map[String, Table],
       params: java.util.List[?],
   ): String =
-    ScalaSql.explain(sql, toScala(tables), decodeAll(params))
+    ScalaSql.explain(sql, SqlAccess.tables(tables), SqlAccess.params(params))
 
-  /** Like [[explain]] with `params`, planned under `engine`. */
-  def explain(
-      engine: ScarletEngine,
-      sql: String,
-      tables: java.util.Map[String, Table],
-      params: java.util.List[?],
-  ): String =
-    ScarletEngine.Access
-      .engine(engine)
-      .scoped(
-        ScalaSql.explain(sql, toScala(tables), decodeAll(params)),
-      )
+/** Internal bridges and parameter decoding for Java SQL callers. */
+private[sql] object SqlAccess:
+
+  def tables(tables: java.util.Map[String, Table]): Map[String, Dataset[Row]] =
+    def convert(
+        iterator: java.util.Iterator[java.util.Map.Entry[String, Table]],
+        acc: Map[String, Dataset[Row]],
+    ): Map[String, Dataset[Row]] =
+      if !iterator.hasNext then acc
+      else
+        val entry = iterator.next()
+        convert(iterator, acc + (entry.getKey -> Table.Access.collection(entry.getValue)))
+    convert(tables.entrySet().iterator(), Map.empty)
 
   // The wildcard list is a reference list. Naming that erasure keeps the decoder off `Any`.
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def decodeAll(params: java.util.List[?]): Seq[SqlParam] =
+  def params(params: java.util.List[?]): Seq[SqlParam] =
     if params == null then throw ScarletFailure.user("sql parameters must not be null")
     val iterator = params.asInstanceOf[java.util.List[Object]].iterator()
     def read(acc: Vector[SqlParam]): Vector[SqlParam] =
@@ -191,22 +114,3 @@ object Sql:
     catch
       case _: ArithmeticException =>
         throw ScarletFailure.user("a timestamp parameter does not fit")
-
-  private[sql] def scalaTables(
-      tables: java.util.Map[String, Table],
-  ): Map[String, Dataset[Row]] = toScala(tables)
-
-  private[sql] def scalaParams(params: java.util.List[?]): Seq[SqlParam] = decodeAll(params)
-
-  private def toScala(
-      tables: java.util.Map[String, Table],
-  ): Map[String, Dataset[Row]] =
-    def convert(
-        iterator: java.util.Iterator[java.util.Map.Entry[String, Table]],
-        acc: Map[String, Dataset[Row]],
-    ): Map[String, Dataset[Row]] =
-      if !iterator.hasNext then acc
-      else
-        val entry = iterator.next()
-        convert(iterator, acc + (entry.getKey -> Table.Access.collection(entry.getValue)))
-    convert(tables.entrySet().iterator(), Map.empty)

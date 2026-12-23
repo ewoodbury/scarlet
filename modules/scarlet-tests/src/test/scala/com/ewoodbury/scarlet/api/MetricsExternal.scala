@@ -1,4 +1,4 @@
-package externaluser
+package com.ewoodbury.scarlet.api
 
 import java.nio.file.Files
 import java.util.concurrent.{CancellationException, CopyOnWriteArrayList}
@@ -8,7 +8,7 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Column, Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -129,7 +129,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
   }
 
   test("columnar execution off reports no fallback") {
-    val engine = ScarletEngine(base.copy(columnarExecution = false))
+    val engine = ScarletEngineAccess(base.copy(columnarExecution = false))
     try
       val measured = engine.collectMeasured(sales)
       measured.result.toSeq should have size 3
@@ -186,7 +186,7 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
 
   test("the listener sees a spill") {
     val spillDir = Files.createTempDirectory("scarlet-metrics-spill")
-    val engine = ScarletEngine(
+    val engine = ScarletEngineAccess(
       base.copy(
         columnarBatchSize = 4,
         defaultPartitions = 2,

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.ExecutorService
 
-import com.ewoodbury.scarlet.api.ScarletEngine
+import com.ewoodbury.scarlet.api.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.{EngineConfig, MorselExecutors}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{
@@ -23,7 +23,7 @@ private[execution] object ScarletEngineRuntime:
   def create(
       conf: EngineConfig,
       executor: Option[ExecutorService],
-  ): ScarletEngine.EngineRuntime =
+  ): ScarletEngineAccess.EngineRuntime =
     val scheduler = executor match
       case Some(pool) => LocalTaskScheduler.wrap(pool)
       case None =>
@@ -35,7 +35,7 @@ private[execution] object ScarletEngineRuntime:
       broadcast = new LocalBroadcastService,
       morsels = MorselExecutors.create(conf.threadPoolSize),
     )
-    new ScarletEngine.EngineRuntime:
+    new ScarletEngineAccess.EngineRuntime:
       def scoped[A](body: => A): A =
         ScarletRuntime.withForCurrentThread(components)(body)
 

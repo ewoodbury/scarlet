@@ -6,7 +6,7 @@ import com.example.MemoryTable
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, ScarletEngine}
+import com.ewoodbury.scarlet.api.{Dataset, ScarletEngineAccess}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlBatch
 
@@ -61,7 +61,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   it should "keep an engine-bound statement on that engine" in {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     try
       val before = SqlParse.parserCalls
       val prepared = engine.prepare("select id from items where id = ? and name <> ''")
@@ -76,7 +76,7 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   it should "run the same prepared statement from several threads" in {
-    val engine = ScarletEngine(base)
+    val engine = ScarletEngineAccess(base)
     val pool = Executors.newFixedThreadPool(4)
     try
       val prepared = engine.prepare("select id from items where id = ?")
@@ -85,9 +85,10 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
         val job: Runnable = () =>
           (0 until 3).foreach { round =>
             val id = (worker + round) % 3 + 1
-            val found = prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
-              case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
-              case QueryResult.Value(_, _) => fail("expected rows")
+            val found =
+              prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
+                case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
+                case QueryResult.Value(_, _) => fail("expected rows")
             found shouldBe List(Vector(Cell.Int32(id)))
           }
         pool.submit(job)
@@ -194,7 +195,11 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     val source = new MemoryTable(Vector((1, "a"), (2, "b")))
     val prepared = Sql.prepare("select a from t where a = ?")
     val before = SqlParse.parserCalls
-    val found = prepared.run(Map("t" -> Dataset.fromSource(source)), Seq(SqlParam.Int(2)), QueryOptions.default) match
+    val found = prepared.run(
+      Map("t" -> Dataset.fromSource(source)),
+      Seq(SqlParam.Int(2)),
+      QueryOptions.default,
+    ) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
       case QueryResult.Value(_, _) => fail("expected rows")
     found shouldBe List(Vector(Cell.Int32(2)))
