@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.nio.file.{Files, Path}
 
 import org.scalatest.BeforeAndAfterEach
@@ -8,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*

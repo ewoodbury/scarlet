@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.NarrowPipeline.Step
-import com.ewoodbury.scarlet.columnar.RuntimeFilter
+import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
+import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, StreamedPartitions}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
 import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice

@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /** A count table accumulates one batch, then forgets those keys before the next batch. */
 class TestCountTableReuse extends AnyFlatSpec with Matchers:

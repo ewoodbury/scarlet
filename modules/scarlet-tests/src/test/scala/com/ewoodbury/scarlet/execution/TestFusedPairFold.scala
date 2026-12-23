@@ -10,7 +10,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -535,7 +535,7 @@ class TestFusedPairFold
       Selection.sumInt32(morsel.batch, morsel.start, morsel.length, steps, ordinal)
     }
 
-  private def foldEncoded(batches: Vector[com.ewoodbury.scarlet.columnar.ColumnBatch])(
+  private def foldEncoded(batches: Vector[com.ewoodbury.scarlet.columnar.internal.ColumnBatch])(
       fn: Morsel => Long,
   ): Long =
     if (batches.isEmpty) then 0L

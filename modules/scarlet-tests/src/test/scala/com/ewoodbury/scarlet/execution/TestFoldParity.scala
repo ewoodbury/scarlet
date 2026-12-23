@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
+import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, ColumnBatch, ColumnReduce}
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime

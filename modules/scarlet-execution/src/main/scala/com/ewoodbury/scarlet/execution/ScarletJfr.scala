@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import jdk.jfr.*
 
-import com.ewoodbury.scarlet.columnar.SpillPublish
+import com.ewoodbury.scarlet.columnar.internal.SpillPublish
 
 /**
  * Zero-dependency Java Flight Recorder events for query and stage lifecycle, columnar fallbacks to

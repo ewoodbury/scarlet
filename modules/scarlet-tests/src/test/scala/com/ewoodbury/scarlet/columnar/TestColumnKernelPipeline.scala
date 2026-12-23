@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKernelFixture:
 

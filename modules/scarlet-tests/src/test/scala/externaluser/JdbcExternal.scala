@@ -268,7 +268,10 @@ class JdbcExternal extends AnyFunSuite with Matchers:
         )
       },
     )
-    val result = Sql.run("select name from t limit 3", Map("t" -> Dataset.fromSource(Jdbc.source(source.resultSet()))))
+    val result = Sql.run(
+      "select name from t limit 3",
+      Map("t" -> Dataset.fromSource(Jdbc.source(source.resultSet()))),
+    )
     result match
       case QueryResult.Rows(rows) =>
         rows.collect().toVector.map(_.cells) shouldBe Vector(

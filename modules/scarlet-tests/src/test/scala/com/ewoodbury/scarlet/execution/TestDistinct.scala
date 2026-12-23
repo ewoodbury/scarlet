@@ -4,7 +4,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans
 import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
+import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, DistinctKernel}
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 

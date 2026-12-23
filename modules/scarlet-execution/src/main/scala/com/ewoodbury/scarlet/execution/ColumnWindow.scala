@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideWindow
+import com.ewoodbury.scarlet.columnar.internal.WideWindow
 import com.ewoodbury.scarlet.core.*
 
 /**

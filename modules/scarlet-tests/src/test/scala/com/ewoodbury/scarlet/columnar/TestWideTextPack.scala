@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.{HostText, TextRule}
 
 class TestWideTextPack extends AnyFlatSpec with Matchers:

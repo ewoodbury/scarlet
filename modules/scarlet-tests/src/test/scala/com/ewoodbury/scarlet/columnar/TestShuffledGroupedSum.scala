@@ -1,10 +1,10 @@
 package com.ewoodbury.scarlet.columnar
-
 import scala.util.Random
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 

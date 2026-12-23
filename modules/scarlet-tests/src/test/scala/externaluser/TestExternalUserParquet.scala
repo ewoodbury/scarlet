@@ -92,7 +92,8 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       )
       ParquetWriter.write(collection, path, rowGroupRows = 4)
       val source = ParquetReader.source(path, Vector(ColumnField("id", ColumnKind.Int32)))
-      val explained = Sql.explain("select id from t where id > 8", Map("t" -> Dataset.fromSource(source)))
+      val explained =
+        Sql.explain("select id from t where id > 8", Map("t" -> Dataset.fromSource(source)))
       explained should include("predicates: id > 8")
       Sql.run("select id from t where id > 8", Map("t" -> Dataset.fromSource(source))) match
         case QueryResult.Rows(rows) =>
@@ -102,7 +103,10 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
             List(Cell.Int32(11)),
           )
         case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
-      Sql.run("select id from t where id >= 5 and id <= 8", Map("t" -> Dataset.fromSource(source))) match
+      Sql.run(
+        "select id from t where id >= 5 and id <= 8",
+        Map("t" -> Dataset.fromSource(source)),
+      ) match
         case QueryResult.Rows(rows) =>
           rows.collect().map(_.cells).toList shouldBe List(
             List(Cell.Int32(5)),

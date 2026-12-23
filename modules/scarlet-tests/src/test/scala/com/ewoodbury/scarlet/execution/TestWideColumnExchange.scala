@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -69,7 +69,7 @@ class TestWideColumnExchange
     val columns = part.data match
       case c: WideColumns => c
       case other => fail(s"expected WideColumns, found $other")
-    val encoded = com.ewoodbury.scarlet.columnar.WideBatch.encode(columns)
+    val encoded = com.ewoodbury.scarlet.columnar.internal.WideBatch.encode(columns)
     val slice = WideColumnExchange.ColumnSlice(columns.fields, encoded)
     val id = JobScope.using(44L) {
       ScarletRuntime.get.shuffle.writePartitioned(Map(PartitionId(0) -> Vector(slice)))

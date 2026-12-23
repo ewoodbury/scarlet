@@ -49,7 +49,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a ColumnSlice at a stage boundary" should "keep the same batch without decoding rows" in {
     val fields = Vector(ColumnField("n", ColumnKind.Int32))
     val columns = WideColumns(Vector(WideInput.ints("n", Array(1, 2))))
-    val encoded = com.ewoodbury.scarlet.columnar.WideBatch.encode(columns)
+    val encoded = com.ewoodbury.scarlet.columnar.internal.WideBatch.encode(columns)
     val slice = WideColumnExchange.ColumnSlice(fields, encoded)
     val again = WideColumnExchange.slicesOf(Partition(Seq(slice)))
     again.size shouldBe 1

@@ -1,10 +1,11 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.{FileSystems, Files, Path}
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Spill directories and spill files are private to the owning user on POSIX: a newly created spill

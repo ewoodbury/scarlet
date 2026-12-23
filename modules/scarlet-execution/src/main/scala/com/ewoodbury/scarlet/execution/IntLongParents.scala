@@ -2,7 +2,12 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnBatches, ColumnKernel, IntLongRow}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  ColumnBatches,
+  ColumnKernel,
+  IntLongRow,
+}
 
 import Executor.Columns
 
@@ -19,7 +24,7 @@ import Executor.Columns
  * The key column stays `Int32`. The value column stays `Int64`. A null key follows the int-pair
  * slot rule. A null long follows the long column rule: the predicate or the function is not
  * called, and the bit stays clear. This does not reuse
- * [[com.ewoodbury.scarlet.columnar.IntLongMap.widen]]. That kernel casts `Int => Long`.
+ * [[com.ewoodbury.scarlet.columnar.internal.IntLongMap.widen]]. That kernel casts `Int => Long`.
  */
 @SuppressWarnings(
   Array(

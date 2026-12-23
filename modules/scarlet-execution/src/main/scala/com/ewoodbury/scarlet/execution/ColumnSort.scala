@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.columnar.WideOrder
+import com.ewoodbury.scarlet.columnar.internal.WideOrder
 import com.ewoodbury.scarlet.core.*
 
 /**

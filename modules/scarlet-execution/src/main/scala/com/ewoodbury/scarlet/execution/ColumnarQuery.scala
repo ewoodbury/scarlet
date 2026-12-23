@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Fused element kernels: the kernel table rows a [[PhysicalOp.Pipeline]] dispatches to, and the

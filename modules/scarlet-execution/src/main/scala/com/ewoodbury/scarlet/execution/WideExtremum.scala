@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnExtremum}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnExtremum}
 import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Plan, Row}
 
 /**

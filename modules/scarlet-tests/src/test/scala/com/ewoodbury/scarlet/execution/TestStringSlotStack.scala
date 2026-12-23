@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.columnar.{
+import com.ewoodbury.scarlet.columnar.internal.{
   ColumnBatch,
   HashCount,
   HashReduce,

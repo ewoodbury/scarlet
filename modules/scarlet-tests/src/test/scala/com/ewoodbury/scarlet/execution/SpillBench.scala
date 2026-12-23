@@ -8,7 +8,12 @@ import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.api.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SortMergeRuns, SumSpill}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnMetrics,
+  CountingSink,
+  SortMergeRuns,
+  SumSpill,
+}
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
