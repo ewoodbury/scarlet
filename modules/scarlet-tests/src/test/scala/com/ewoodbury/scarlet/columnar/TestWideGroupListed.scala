@@ -22,6 +22,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       column match
         case c: Int32Column => Some(c.values(row).toLong)
         case c: Int64Column => Some(c.values(row))
+        case c: DecimalColumn => Some(c.values(row))
         case c: DictUtf8Column => Some(c.dictionary(c.codes(row)).hashCode.toLong)
         case other => fail(s"unexpected $other")
 
@@ -216,3 +217,151 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       rows(batch) shouldBe rows(expected)
     }
   }
+
+  it should "sum, bound, and count a decimal like the list fold" in {
+    val measures = Vector(Measure.Sum(1), Measure.Present(1), Measure.Min(1), Measure.Max(1))
+    val (input, f) = decimalKey()
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
+    val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
+    val global = WideGroup.listed(input, f, Vector.empty, measures).get
+    val globalExpected = WideGroupList.aggregate(input, f, Vector.empty, measures)
+    global._1 shouldBe globalExpected._1
+    global._2.schema shouldBe globalExpected._2.schema
+    rows(global._2) shouldBe rows(globalExpected._2)
+    val empty = WideGroup.listed(Seq.empty, f, Vector.empty, measures).get
+    val emptyExpected = WideGroupList.aggregate(Seq.empty, f, Vector.empty, measures)
+    empty._2.schema shouldBe emptyExpected._2.schema
+    rows(empty._2) shouldBe rows(emptyExpected._2)
+    val vacant = WideGroup.listed(Seq.empty, f, Vector(0), measures).get
+    val vacantExpected = WideGroupList.aggregate(Seq.empty, f, Vector(0), measures)
+    vacant._2.schema shouldBe vacantExpected._2.schema
+    vacant._2.length shouldBe 0
+    vacantExpected._2.length shouldBe 0
+  }
+
+  it should "sum a decimal on two keys and leave a decimal key on the list fold" in {
+    val measures = Vector(Measure.Sum(2), Measure.Min(2))
+    val (input, f) = decimalAndName()
+    Seq(Vector(0, 1), Vector(1, 0)).foreach { keys =>
+      val (out, batch) = WideGroup.listed(input, f, keys, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(input, f, keys, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
+    WideGroup.listed(Seq.empty, f, Vector(2), Vector(Measure.Sum(0))).isEmpty shouldBe true
+    WideGroup
+      .listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(2), Measure.Distinct(0)))
+      .isEmpty shouldBe true
+  }
+
+  it should "refuse a decimal sum past 18 digits and still take the min" in {
+    val huge = Array.fill(6)(200000000000000000L)
+    val column = DecimalColumn.of(18, 0, huge, Validity.allValid(huge.length), huge.length)
+    val key = Int32Column.fromNullable((0 until huge.length).map(_ => Some(1)))
+    val columns = Vector[Column](key, column)
+    val input = Seq(new ColumnBatch(columns.map(_.logicalType), columns, huge.length))
+    val f = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("q", ColumnKind.Decimal(18, 0)),
+    )
+    val summed = intercept[IllegalArgumentException] {
+      val _ = WideGroup.listed(input, f, Vector(0), Vector(Measure.Sum(1)))
+    }
+    val folded = intercept[IllegalArgumentException] {
+      val _ = WideGroupList.aggregate(input, f, Vector(0), Vector(Measure.Sum(1)))
+    }
+    summed.getMessage shouldBe folded.getMessage
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), Vector(Measure.Min(1))).get
+    val (expectedFields, expected) =
+      WideGroupList.aggregate(input, f, Vector(0), Vector(Measure.Min(1)))
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
+  }
+
+  it should "sum a decimal after the key table grows past its first window" in {
+    val groups = 40
+    val count = groups * 2
+    val keyValues = (0 until count).map(row => Some(row % groups))
+    val keys = Int32Column.fromNullable(keyValues)
+    val qty = DecimalColumn.of(
+      15,
+      2,
+      Array.tabulate(count)(row => (row % groups).toLong + 1L),
+      Validity.allValid(count),
+      count,
+    )
+    val columns = Vector[Column](keys, qty)
+    val input = sliced(columns, count)
+    val f = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("q", ColumnKind.Decimal(15, 2)),
+    )
+    val measures = Vector(Measure.Sum(1), Measure.Min(1))
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
+    val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
+    val names = DictUtf8Column.fromNullable(keyValues.map(_.map(value => "n" + value.toString)))
+    val paired = sliced(Vector(keys, names, qty), count)
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("name", ColumnKind.Utf8),
+      ColumnField("q", ColumnKind.Decimal(15, 2)),
+    )
+    val both = Vector(Measure.Sum(2), Measure.Min(2))
+    val (pairOut, pairBatch) = WideGroup.listed(paired, fields, Vector(0, 1), both).get
+    val (pairFields, pairExpected) = WideGroupList.aggregate(paired, fields, Vector(0, 1), both)
+    pairOut shouldBe pairFields
+    pairBatch.schema shouldBe pairExpected.schema
+    rows(pairBatch) shouldBe rows(pairExpected)
+  }
+
+  private def decimalKey(): (Seq[ColumnBatch], Vector[ColumnField]) =
+    val count = 7
+    val keys = Int32Column.fromNullable(
+      Seq(Some(1), Some(1), Some(1), None, Some(2), Some(2), Some(3)),
+    )
+    val qty = DecimalColumn.of(
+      15,
+      2,
+      Array(200L, 150L, 0L, 1000L, 10L, 0L, 40L),
+      Validity.pack(count, row => row != 2 && row != 5),
+      count,
+    )
+    val columns = Vector[Column](keys, qty)
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("q", ColumnKind.Decimal(15, 2)),
+    )
+    (sliced(columns, count), fields)
+
+  private def decimalAndName(): (Seq[ColumnBatch], Vector[ColumnField]) =
+    val count = 7
+    val keys = Int32Column.fromNullable(
+      Seq(Some(1), Some(1), Some(1), None, Some(2), Some(2), Some(3)),
+    )
+    val names = DictUtf8Column.fromNullable(
+      Seq(Some("a"), Some("a"), Some("a"), Some("a"), None, Some("b"), Some("b")),
+    )
+    val qty = DecimalColumn.of(
+      15,
+      2,
+      Array(200L, 150L, 0L, 1000L, 10L, 0L, 40L),
+      Validity.pack(count, row => row != 2 && row != 5),
+      count,
+    )
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("name", ColumnKind.Utf8),
+      ColumnField("q", ColumnKind.Decimal(15, 2)),
+    )
+    (sliced(Vector(keys, names, qty), count), fields)
+
+  private def sliced(columns: Vector[Column], count: Int): Seq[ColumnBatch] =
+    ColumnBatches.slice(new ColumnBatch(columns.map(_.logicalType), columns, count), 3)
