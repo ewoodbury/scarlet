@@ -66,9 +66,12 @@ private[columnar] object NarrowKernels:
       val (p, o, n, sel) = (s.pres(r), s.off(r), s.n, s.sel)
       var i = 0
       if present != null then
-        while i < n do
-          present(at + i) = p == null || p(if s.dense then i else sel(i))
-          i += 1
+        if p == null then java.util.Arrays.fill(present, at, at + n, true)
+        else if s.dense then System.arraycopy(p, 0, present, at, n)
+        else
+          while i < n do
+            present(at + i) = p(sel(i))
+            i += 1
       kind match
         case I => copy(s, at, ints, s.ints(r), o, 0)
         case L => copy(s, at, longs, s.longs(r), o, 0L)
@@ -83,20 +86,41 @@ private[columnar] object NarrowKernels:
         while i < n do
           out(at + i) = in(o + sel(i))
           i += 1
+      else if s.dense then
+        while i < n do
+          out(at + i) = if present(at + i) then in(o + i) else zero
+          i += 1
       else
         while i < n do
-          out(at + i) = if present(at + i) then in(o + (if s.dense then i else sel(i))) else zero
+          val source = sel(i)
+          out(at + i) = if present(at + i) then in(o + source) else zero
           i += 1
 
     def column(total: Int): Column =
       val valid =
         if present == null then Validity.allValid(total)
-        else Validity.packed(fit(present, total))
+        else pack(present, total)
       kind match
         case I => Int32Column.of(fit(ints, total), valid, total)
         case L => Int64Column.of(fit(longs, total), valid, total)
         case D => Float64Column.of(fit(doubles, total), valid, total)
         case _ => BoolColumn.of(fit(bytes, total), valid, total)
+
+    // Pack the survivor presence flags into validity words in one pass.
+    private def pack(flags: Array[Boolean], total: Int): Validity =
+      val words = Validity.allocate(total)
+      var row = 0
+      var wordAt = 0
+      while wordAt < words.length do
+        var word = 0L
+        var bit = 0
+        while bit < 64 && row < total do
+          if flags(row) then word |= 1L << bit
+          row += 1
+          bit += 1
+        words(wordAt) = word
+        wordAt += 1
+      Validity.fromWords(words, total)
 
     private inline def fit[A](values: Array[A], total: Int): Array[A] =
       if values.length == total then values else values.slice(0, total)

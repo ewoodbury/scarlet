@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -162,8 +164,36 @@ private[scarlet] object WideBatch:
     }
     BinaryColumn.of(offsets, bytes, bits(column), length)
 
-  private def bits(column: WideColumn): Validity =
-    Validity.pack(column.length, row => column.isPresent(row))
+  // Pack presence flags straight into validity words, without a per-row closure call.
+  private def bits(column: WideColumn): Validity = column match
+    case c: WideInt32 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideInt32 => pack(c.present, c.length)
+    case c: WideInt64 => pack(c.present, c.length)
+    case c: WideFloat64 => pack(c.present, c.length)
+    case c: WideFloat32 => pack(c.present, c.length)
+    case c: WideBool => pack(c.present, c.length)
+    case c: WideUtf8 => pack(c.present, c.length)
+    case c: WideDate => pack(c.present, c.length)
+    case c: WideTimestamp => pack(c.present, c.length)
+    case c: WideTime => pack(c.present, c.length)
+    case c: WideBinary => pack(c.present, c.length)
+    case c: WideUuid => pack(c.present, c.length)
+
+  // Build one validity word per 64 rows from the column's presence flags.
+  private def pack(present: Array[Boolean], length: Int): Validity =
+    val words = Validity.allocate(length)
+    @tailrec
+    def loop(row: Int, bit: Int, word: Long): Unit =
+      if row >= length then
+        if bit != 0 then words(row >>> 6) = word
+      else
+        val next = if present(row) then word | (1L << bit) else word
+        if bit == 63 then
+          words(row >>> 6) = next
+          loop(row + 1, 0, 0L)
+        else loop(row + 1, bit + 1, next)
+    loop(0, 0, 0L)
+    Validity.fromWords(words, length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def boolBytes(column: WideBool): Array[Byte] =

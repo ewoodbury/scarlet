@@ -866,8 +866,14 @@ private[scarlet] object NarrowPipeline:
             if bits != null then
               val words = column.validity.words
               var row = 0
+              var word = words(base >>> 6)
+              var shift = base & 63
               while row < rows do
-                bits(row) = Validity.isSet(words, base + row)
+                bits(row) = ((word >>> shift) & 1L) != 0L
                 row += 1
+                shift += 1
+                if shift == 64 then
+                  shift = 0
+                  if row < rows then word = words((base + row) >>> 6)
           case _ => ()
         r += 1
