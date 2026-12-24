@@ -934,20 +934,59 @@ private[scarlet] object WideGroup:
       val iterator = spans.iterator
       while iterator.hasNext do
         val (column, from, until) = iterator.next()
-        var row = from
-        while row < until do
-          if column.isValid(row) then
-            val value = column match
-              case c: Int32Column => c.values(row).toLong
-              case c: Int64Column => c.values(row)
-              case c: DateColumn => c.values(row).toLong
-              case c: TimestampColumn => c.values(row)
-              case c: TimeColumn => c.values(row)
-              case other => throw new IllegalStateException(s"key ${other.logicalType}")
-            if (value < low) then low = value
-            if (value > high) then high = value
-          row += 1
+        // Resolve the typed values once per span; the row loop stays monomorphic.
+        val words = column.validity.words
+        val all = Validity.livePresent(column.validity, until)
+        val bounds = column match
+          case c: Int32Column => spanInts(c.values, words, all, from, until, low, high)
+          case c: Int64Column => spanLongs(c.values, words, all, from, until, low, high)
+          case c: DateColumn => spanInts(c.values, words, all, from, until, low, high)
+          case c: TimestampColumn => spanLongs(c.values, words, all, from, until, low, high)
+          case c: TimeColumn => spanLongs(c.values, words, all, from, until, low, high)
+          case other => throw new IllegalStateException(s"key ${other.logicalType}")
+        low = bounds._1
+        high = bounds._2
       (low, high)
+
+    private def spanInts(
+        values: Array[Int],
+        words: Array[Long],
+        all: Boolean,
+        from: Int,
+        until: Int,
+        low: Long,
+        high: Long,
+    ): (Long, Long) =
+      var lo = low
+      var hi = high
+      var row = from
+      while row < until do
+        if all || Validity.isSet(words, row) then
+          val value = values(row).toLong
+          if (value < lo) then lo = value
+          if (value > hi) then hi = value
+        row += 1
+      (lo, hi)
+
+    private def spanLongs(
+        values: Array[Long],
+        words: Array[Long],
+        all: Boolean,
+        from: Int,
+        until: Int,
+        low: Long,
+        high: Long,
+    ): (Long, Long) =
+      var lo = low
+      var hi = high
+      var row = from
+      while row < until do
+        if all || Validity.isSet(words, row) then
+          val value = values(row)
+          if (value < lo) then lo = value
+          if (value > hi) then hi = value
+        row += 1
+      (lo, hi)
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
