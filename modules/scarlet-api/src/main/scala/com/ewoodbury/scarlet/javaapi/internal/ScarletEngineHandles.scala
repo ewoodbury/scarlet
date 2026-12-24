@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 import com.ewoodbury.scarlet.javaapi.ScarletEngine
 
 /** Installed from `ScarletEngine`'s companion so the private field stays JVM-private. */
-object ScarletEngineHandles:
+private[javaapi] object ScarletEngineHandles:
   private val lookup = new AtomicReference[Option[MethodHandles.Lookup]](None)
   private val getter = new AtomicReference[Option[MethodHandle]](None)
 
@@ -14,7 +14,7 @@ object ScarletEngineHandles:
     if getter.get().isEmpty then
       val _: Class[?] = Class.forName("com.ewoodbury.scarlet.javaapi.ScarletEngine$")
 
-  def install(value: MethodHandles.Lookup): Unit =
+  private[javaapi] def install(value: MethodHandles.Lookup): Unit =
     val privileged = MethodHandles.privateLookupIn(classOf[ScarletEngine], value)
     lookup.set(Some(privileged))
     getter.set(
@@ -27,7 +27,7 @@ object ScarletEngineHandles:
       ),
     )
 
-  def engine(handle: ScarletEngine): com.ewoodbury.scarlet.api.ScarletEngine =
+  private[javaapi] def engine(handle: ScarletEngine): com.ewoodbury.scarlet.api.ScarletEngine =
     ensureInstalled()
     getter
       .get()

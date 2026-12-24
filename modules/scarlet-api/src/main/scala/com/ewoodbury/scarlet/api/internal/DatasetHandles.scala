@@ -11,13 +11,13 @@ import com.ewoodbury.scarlet.core.internal.Plan
  * lookup here. Callers in package `api` keep using the package-private `DatasetBridge`; this
  * object exists so the holders do not need a public class in the exported `api` package.
  */
-object DatasetHandles:
+private[api] object DatasetHandles:
   private val lookup = new AtomicReference[Option[MethodHandles.Lookup]](None)
   private val make = new AtomicReference[Option[MethodHandle]](None)
   private val read = new AtomicReference[Option[MethodHandle]](None)
 
   /** Called from `Dataset`'s initializer. Not a factory and not part of the public API. */
-  def install(value: MethodHandles.Lookup): Unit = lookup.set(Some(value))
+  private[api] def install(value: MethodHandles.Lookup): Unit = lookup.set(Some(value))
 
   private def bind(): Unit =
     if make.get().isEmpty then
@@ -41,12 +41,12 @@ object DatasetHandles:
             make.set(Some(made))
           catch case thrown: Exception => throw new IllegalStateException(thrown)
 
-  def make[A](plan: Plan[A]): Dataset[A] =
+  private[api] def make[A](plan: Plan[A]): Dataset[A] =
     bind()
     try classOf[Dataset[A]].cast(make.get().get.invoke(plan))
     catch case thrown: Exception => throw new IllegalStateException(thrown)
 
-  def plan[A](dataset: Dataset[A]): Plan[A] =
+  private[api] def plan[A](dataset: Dataset[A]): Plan[A] =
     bind()
     try classOf[Plan[A]].cast(read.get().get.invoke(dataset))
     catch case thrown: Exception => throw new IllegalStateException(thrown)

@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 import com.ewoodbury.scarlet.javaapi.QueryOptions
 
 /** Installed from `QueryOptions`'s companion so the private field stays JVM-private. */
-object QueryOptionsHandles:
+private[javaapi] object QueryOptionsHandles:
   private val lookup = new AtomicReference[Option[MethodHandles.Lookup]](None)
   private val getter = new AtomicReference[Option[MethodHandle]](None)
 
@@ -14,7 +14,7 @@ object QueryOptionsHandles:
     if getter.get().isEmpty then
       val _: Class[?] = Class.forName("com.ewoodbury.scarlet.javaapi.QueryOptions$")
 
-  def install(value: MethodHandles.Lookup): Unit =
+  private[javaapi] def install(value: MethodHandles.Lookup): Unit =
     val privileged = MethodHandles.privateLookupIn(classOf[QueryOptions], value)
     lookup.set(Some(privileged))
     getter.set(
@@ -27,7 +27,7 @@ object QueryOptionsHandles:
       ),
     )
 
-  def options(handle: QueryOptions): com.ewoodbury.scarlet.core.QueryOptions =
+  private[javaapi] def options(handle: QueryOptions): com.ewoodbury.scarlet.core.QueryOptions =
     ensureInstalled()
     getter
       .get()

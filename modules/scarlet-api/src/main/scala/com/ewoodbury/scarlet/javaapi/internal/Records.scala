@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.javaapi.Table
 /** Java record bridge. Reflection stays in this module; [[Table]] and SQL only forward. */
 private[javaapi] object Records:
 
-  def fromRecords[R](recordClass: Class[R], rows: java.lang.Iterable[R]): Table =
+  private[javaapi] def fromRecords[R](recordClass: Class[R], rows: java.lang.Iterable[R]): Table =
     val components = componentsOf(recordClass)
     val names = componentNames(components)
     val codecs = componentCodecs(components)
@@ -18,7 +18,7 @@ private[javaapi] object Records:
       ColumnCodec.dataset(names, codecs, extracted(recordClass, components, rows))
     new Table(dataset, fields)
 
-  def read[R](
+  private[javaapi] def read[R](
       recordClass: Class[R],
       fields: Vector[ColumnField],
       rows: Iterable[com.ewoodbury.scarlet.core.Row],
