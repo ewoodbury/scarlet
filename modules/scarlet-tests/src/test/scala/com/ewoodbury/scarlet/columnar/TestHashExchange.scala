@@ -65,6 +65,22 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     pairs(bucket(parts, 2)) shouldBe Seq((2, 20))
   }
 
+  it should "scatter two buckets with nullable utf8 and long passengers" in {
+    val batch = NullableCodec.nullableIntPairs(
+      Seq(
+        (Some(1), None),
+        (None, Some(10)),
+        (Some(2), Some(20)),
+        (Some(1), Some(30)),
+        (Some(2), None),
+      ),
+    )
+    val parts = HashExchange.partitionInt32(batch, keyOrdinal = 0, numPartitions = 2)
+    parts.length shouldBe 2
+    nullablePairs(bucket(parts, 1)) shouldBe Seq((1, None), (1, Some(30)))
+    nullablePairs(bucket(parts, 2)) shouldBe Seq((2, Some(20)), (2, None))
+  }
+
   it should "drop null keys unless carryNullKeys is set" in {
     // The stored null payload is 1, which would be partition 1 if the bit were present.
     val keys = Int32Column.of(Array(1, 2), Validity.pack(2, row => row == 1), 2)

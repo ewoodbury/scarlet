@@ -592,7 +592,7 @@ private[scarlet] object WideGroup:
         var setKeys = new Array[Long](8)
         var setStamps = new Array[Int](8)
         var setMask = 7
-        var setThreshold = 6
+        var setThreshold = 4
         var setSize = 0
         var setHasZero = false
         var lastDistinct = 0L
@@ -666,7 +666,7 @@ private[scarlet] object WideGroup:
                       setKeys = new Array[Long](width)
                       setStamps = new Array[Int](width)
                       setMask = width - 1
-                      setThreshold = width * 3 / 4
+                      setThreshold = width / 2
                       mask = setMask
                       var old = 0
                       while old < oldKeys.length do

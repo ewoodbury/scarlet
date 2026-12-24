@@ -106,7 +106,7 @@ private[scarlet] object LongHashJoin:
       intKeys = fits
       if (fits && any) then
         val span = hi.toLong - lo.toLong + 1L
-        val limit = math.max(rows.toLong, 1L) * 4L
+        val limit = math.max(rows.toLong, 1L) * 16L
         if (span <= limit && span <= 8388608L) then
           keyMin = lo
           denseSlots = new Array[Int](span.toInt)
