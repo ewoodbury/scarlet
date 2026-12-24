@@ -795,18 +795,25 @@ private[scarlet] object NarrowPipeline:
       val outs = outputs.map(reg => Out(regs(reg).kind, regs(reg).nullable, length))
       val gathered =
         slots.exists(reg => regs(reg).isInstanceOf[Reg.Src] && !copied(reg) && !absentSource(reg))
-      val global = if (filters > 0 || ranged) && gathered then new Array[Int](length) else null
+      val needsGlobal = (filters > 0 || ranged) && gathered
+      var global = if needsGlobal then new Array[Int](math.min(length, 4096)) else null
+      var globalAt = 0
       val s = state()
       val total = sweep(s) { (base, total) =>
         var o = 0
         while o < outputs.length do
           outs(o).append(s, outputs(o), total)
           o += 1
-        if global != null then
+        if needsGlobal then
+          if globalAt + s.n > global.length then
+            var width = math.max(16, global.length * 2)
+            while width < globalAt + s.n do width *= 2
+            global = java.util.Arrays.copyOf(global, width)
           var i = 0
           while i < s.n do
-            global(total + i) = base + (if s.dense then i else s.sel(i))
+            global(globalAt + i) = base + (if s.dense then i else s.sel(i))
             i += 1
+          globalAt += s.n
       }
       val placeholders = new AbsentColumns(total)
       val columns = slots.map { reg =>

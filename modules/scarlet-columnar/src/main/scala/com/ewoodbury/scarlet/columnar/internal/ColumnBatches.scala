@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import scala.annotation.tailrec
-
 /**
  * A row range of a shared batch. `start` is the first absolute row and `length` is the row count.
  * Nothing is copied. An empty range has length zero.
@@ -983,11 +981,22 @@ private[scarlet] object ColumnBatches:
     val src = source.values
     if whole then
       // A present byte is stored as 0 or 1. Any other non-zero byte is still 1.
-      @tailrec def fill(slot: Int): Unit =
-        if slot < count then
-          values(slot) = if src(rows(slot)) != 0 then 1.toByte else 0.toByte
-          fill(slot + 1)
-      fill(0)
+      val bulk = count - (count & 3)
+      var slot = 0
+      while slot < bulk do
+        val a = src(rows(slot)).toInt
+        val b = src(rows(slot + 1)).toInt
+        val c = src(rows(slot + 2)).toInt
+        val d = src(rows(slot + 3)).toInt
+        values(slot) = ((a | -a) >>> 31).toByte
+        values(slot + 1) = ((b | -b) >>> 31).toByte
+        values(slot + 2) = ((c | -c) >>> 31).toByte
+        values(slot + 3) = ((d | -d) >>> 31).toByte
+        slot += 4
+      while slot < count do
+        val v = src(rows(slot)).toInt
+        values(slot) = ((v | -v) >>> 31).toByte
+        slot += 1
       BoolColumn.of(values, Validity.prefixValid(capacity, count), count)
     else
       val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
