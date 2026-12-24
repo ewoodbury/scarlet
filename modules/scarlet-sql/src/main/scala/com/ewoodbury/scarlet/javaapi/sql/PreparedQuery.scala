@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
 import com.ewoodbury.scarlet.api.ScarletEngine
+import com.ewoodbury.scarlet.javaapi.internal.QueryOptionsHandles
 import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, Table}
 import com.ewoodbury.scarlet.sql.{PreparedQuery as ScalaPrepared, QueryResult as ScalaResult}
@@ -31,7 +32,7 @@ final class PreparedQuery private[javaapi] (
       prepared.run(
         SqlAccess.tables(tables),
         SqlAccess.params(params),
-        QueryOptions.Access.options(options),
+        QueryOptionsHandles.options(options),
       ),
     )
 

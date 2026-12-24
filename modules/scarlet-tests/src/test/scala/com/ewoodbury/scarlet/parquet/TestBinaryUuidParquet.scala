@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.UuidRule
+import com.ewoodbury.scarlet.core.internal.{UuidRule, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.*
 

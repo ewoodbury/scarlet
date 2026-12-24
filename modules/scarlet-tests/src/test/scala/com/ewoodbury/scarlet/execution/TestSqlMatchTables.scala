@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * CONTAINS, ILIKE, STARTS_WITH and ENDS_WITH, POSITION, STRPOS, and INSTR. Each expected row and

@@ -10,7 +10,8 @@ import scala.annotation.unused
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure, WideInput}
+import com.ewoodbury.scarlet.javaapi.internal.{ColumnsHandles, Records, TableHandles, TableSources}
 
 /**
  * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
@@ -33,20 +34,7 @@ final class Table private[javaapi] (
 
 /** Builds a [[Table]] from named columns. */
 object Table:
-
-  /**
-   * Internal bridge for javaapi subpackages. A Scala read of `collection` from this companion
-   * would emit a public accessor, so this uses a `MethodHandles` getter.
-   */
-  private[javaapi] object Access:
-    private val collectionGetter =
-      val lookup = MethodHandles.privateLookupIn(classOf[Table], MethodHandles.lookup())
-      lookup.findGetter(classOf[Table], "collection", classOf[Dataset[?]])
-
-    def collection(table: Table): Dataset[Row] =
-      collectionGetter.invoke(table) match
-        case found: Dataset[Row] @unchecked => found
-        case _ => throw new IllegalStateException("a Table is missing its data")
+  TableHandles.install(MethodHandles.lookup())
 
   /** Starts an empty builder. */
   def builder(): Builder =
@@ -56,7 +44,7 @@ object Table:
    * A lazy table over `source`. Rows are read when an action runs. The engine closes each scan.
    */
   def from(source: com.ewoodbury.scarlet.javaapi.TableSource): Table =
-    new Table(TableSources.dataset(source), Columns.Access.fields(source.columns()))
+    new Table(TableSources.dataset(source), ColumnsHandles.fields(source.columns()))
 
   /**
    * A table whose columns are the components of `recordClass`, in declaration order. `rows` is

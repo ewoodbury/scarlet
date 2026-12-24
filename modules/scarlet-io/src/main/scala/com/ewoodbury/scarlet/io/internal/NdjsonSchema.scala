@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.{ColumnField, WideInput}
+import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * The validated NDJSON read plan: one builder per schema column (`None` where the projection drops

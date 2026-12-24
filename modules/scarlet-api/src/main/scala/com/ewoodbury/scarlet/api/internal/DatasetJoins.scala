@@ -1,5 +1,6 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.internal.{JoinPlace, TypedJoin}
 
 /**
@@ -16,10 +17,10 @@ private[scarlet] trait DatasetJoins[A]:
   def join[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (V, W))] =
-    DatasetBridge.make(
+    DatasetHandles.make(
       TypedJoin.plan(
-        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
-        DatasetBridge.plan(other),
+        DatasetErasure.kvPlan(DatasetHandles.plan(this)),
+        DatasetHandles.plan(other),
         JoinPlace.Inner,
         None,
       ),
@@ -37,10 +38,10 @@ private[scarlet] trait DatasetJoins[A]:
   def leftOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (V, Option[W]))] =
-    DatasetBridge.make(
+    DatasetHandles.make(
       TypedJoin.plan(
-        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
-        DatasetBridge.plan(other),
+        DatasetErasure.kvPlan(DatasetHandles.plan(this)),
+        DatasetHandles.plan(other),
         JoinPlace.Left,
         None,
       ),
@@ -58,10 +59,10 @@ private[scarlet] trait DatasetJoins[A]:
   def rightOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (Option[V], W))] =
-    DatasetBridge.make(
+    DatasetHandles.make(
       TypedJoin.plan(
-        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
-        DatasetBridge.plan(other),
+        DatasetErasure.kvPlan(DatasetHandles.plan(this)),
+        DatasetHandles.plan(other),
         JoinPlace.Right,
         None,
       ),
@@ -81,10 +82,10 @@ private[scarlet] trait DatasetJoins[A]:
   def fullOuterJoin[K, V, W](other: Dataset[(K, W)])(using
       ev: A =:= (K, V),
   ): Dataset[(K, (Option[V], Option[W]))] =
-    DatasetBridge.make(
+    DatasetHandles.make(
       TypedJoin.plan(
-        DatasetErasure.kvPlan(DatasetBridge.plan(this)),
-        DatasetBridge.plan(other),
+        DatasetErasure.kvPlan(DatasetHandles.plan(this)),
+        DatasetHandles.plan(other),
         JoinPlace.Full,
         None,
       ),

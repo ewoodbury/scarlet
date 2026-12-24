@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * BETWEEN when the left side is not a plain column, or a bound is a column, is still inclusive on

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * UPPER, LOWER, and TRIM, CONCAT and ||, CONCAT_WS, REPLACE, REVERSE, TRANSLATE. Each expected row

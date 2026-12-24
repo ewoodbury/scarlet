@@ -11,7 +11,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
+import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.{ParquetFormat, ParquetMeta, ThriftReader}
 

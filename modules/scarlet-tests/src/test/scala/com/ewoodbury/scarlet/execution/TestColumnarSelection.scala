@@ -6,9 +6,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DictionaryStringPredicate}
+import com.ewoodbury.scarlet.api.internal.{DatasetPlans, DictionaryStringPredicate}
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime

@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.columnar
+
 import java.util.concurrent.atomic.AtomicLong
 
 import org.scalatest.flatspec.AnyFlatSpec
@@ -7,13 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  WideColumns,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Fused selection-vector filtering across dictionary strings, float32, temporal, decimal, binary,

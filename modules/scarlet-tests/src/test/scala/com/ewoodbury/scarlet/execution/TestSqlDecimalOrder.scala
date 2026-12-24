@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Decimal ORDER BY, including three or more keys, and a correlated decimal min-join lower onto

@@ -5,6 +5,7 @@ import java.lang.invoke.{MethodHandle, MethodHandles, MethodType}
 import scala.annotation.publicInBinary
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
 /** Internal factories and raw column access for the core package. */
 @publicInBinary private[scarlet] object BatchAccess:

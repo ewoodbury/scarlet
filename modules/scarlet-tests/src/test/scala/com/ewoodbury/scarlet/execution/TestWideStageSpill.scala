@@ -16,6 +16,7 @@ import com.ewoodbury.scarlet.core.internal.{
   ExecutionService,
   Measure,
   SpillHotKeyException,
+  WideInput,
 }
 
 /**

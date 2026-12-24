@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind, WideInput}
+import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
  * One growable column of the file being read: a value slot plus a presence flag per row, copied

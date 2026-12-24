@@ -1,11 +1,11 @@
-package com.ewoodbury.scarlet.core
+package com.ewoodbury.scarlet.core.internal
 
 import java.util.Arrays
 
 import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.core.*
 
 /**
  * One named input column. The copying builders copy the arrays; the `owned*` builders take the

@@ -5,7 +5,7 @@ import java.lang.invoke.MethodHandles
 import scala.annotation.static
 import scala.deriving.Mirror
 
-import com.ewoodbury.scarlet.api.internal.DatasetHandles
+import com.ewoodbury.scarlet.api.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 

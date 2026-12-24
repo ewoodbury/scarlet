@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.internal.{WideInput}
+
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager, ResultSet}
 import java.time.{LocalDate, LocalDateTime, ZoneOffset}
@@ -12,15 +14,7 @@ import scala.util.Try
 import org.duckdb.{DuckDBAppender, DuckDBConnection}
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{
-  Cell,
-  ColumnField,
-  ColumnKind,
-  QueryOptions,
-  Row,
-  TableSource,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, QueryOptions, Row, TableSource}
 import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler

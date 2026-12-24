@@ -7,6 +7,11 @@ import com.ewoodbury.scarlet.api.ScarletEngine as Engine
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
 import com.ewoodbury.scarlet.core.Row as CoreRow
 import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.javaapi.internal.{
+  QueryOptionsHandles,
+  ScarletEngineHandles,
+  TableHandles,
+}
 
 /**
  * A Java-friendly handle on one [[com.ewoodbury.scarlet.api.ScarletEngine]]: the same isolated
@@ -26,23 +31,23 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * `IllegalStateException` after [[close]].
    */
   def count(table: Table): Long =
-    engine.count(Table.Access.collection(table))
+    engine.count(TableHandles.collection(table))
 
   /** Like [[count]], with per-query `options` applied to this action only. */
   def count(table: Table, options: QueryOptions): Long =
-    engine.count(Table.Access.collection(table), QueryOptions.Access.options(options))
+    engine.count(TableHandles.collection(table), QueryOptionsHandles.options(options))
 
   /**
    * Action: collects `table`'s rows and returns them as one array of [[Row]], in the engine's
    * deterministic row order. Fails with `IllegalStateException` after [[close]].
    */
   def collect(table: Table): Array[Row] =
-    engine.collect(Table.Access.collection(table)).toArray.map(row => Row.fromCore(row))
+    engine.collect(TableHandles.collection(table)).toArray.map(row => Row.fromCore(row))
 
   /** Like [[collect]], with per-query `options` applied to this action only. */
   def collect(table: Table, options: QueryOptions): Array[Row] =
     engine
-      .collect(Table.Access.collection(table), QueryOptions.Access.options(options))
+      .collect(TableHandles.collection(table), QueryOptionsHandles.options(options))
       .toArray
       .map(row => Row.fromCore(row))
 
@@ -51,24 +56,24 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * views. Close the cursor when done. Fails with `IllegalStateException` after [[close]].
    */
   def openCursor(table: Table): Cursor =
-    new Cursor(engine.openColumns(Table.Access.collection(table)))
+    new Cursor(engine.openColumns(TableHandles.collection(table)))
 
   /** Like [[openCursor]], with per-query `options` applied to this run only. */
   def openCursor(table: Table, options: QueryOptions): Cursor =
     new Cursor(
-      engine.openColumns(Table.Access.collection(table), QueryOptions.Access.options(options)),
+      engine.openColumns(TableHandles.collection(table), QueryOptionsHandles.options(options)),
     )
 
   /**
    * Action: collects `table` and returns the rows together with the metrics of that run.
    */
   def collectMeasured(table: Table): Measured[Array[Row]] =
-    val measured = engine.collectMeasured(Table.Access.collection(table))
+    val measured = engine.collectMeasured(TableHandles.collection(table))
     new Measured(rowsOf(measured.result), new ExecutionMetrics(measured.metrics))
 
   /** Action: the count of `table`'s rows, together with the metrics of that run. */
   def countMeasured(table: Table): Measured[java.lang.Long] =
-    val measured = engine.countMeasured(Table.Access.collection(table))
+    val measured = engine.countMeasured(TableHandles.collection(table))
     new Measured(java.lang.Long.valueOf(measured.result), new ExecutionMetrics(measured.metrics))
 
   private def rowsOf(rows: Iterable[CoreRow]): Array[Row] =
@@ -79,7 +84,7 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
    * `IllegalStateException` after [[close]].
    */
   def explain(table: Table): String =
-    engine.explain(Table.Access.collection(table))
+    engine.explain(TableHandles.collection(table))
 
   /** True once [[close]] has run; every action then fails with `IllegalStateException`. */
   def isClosed(): Boolean =
@@ -93,20 +98,7 @@ final class ScarletEngine private[javaapi] (private val engine: Engine)
     engine.close()
 
 object ScarletEngine:
-
-  /**
-   * Internal bridge for javaapi subpackages. A Scala read of `engine` from this companion would
-   * emit a public accessor, so this uses a `MethodHandles` getter.
-   */
-  private[javaapi] object Access:
-    private val engineGetter =
-      val lookup = MethodHandles.privateLookupIn(classOf[ScarletEngine], MethodHandles.lookup())
-      lookup.findGetter(classOf[ScarletEngine], "engine", classOf[Engine])
-
-    def engine(handle: ScarletEngine): Engine =
-      engineGetter.invoke(handle) match
-        case found: Engine => found
-        case _ => throw new IllegalStateException("a ScarletEngine is missing its engine")
+  ScarletEngineHandles.install(MethodHandles.lookup())
 
   /**
    * Creates an engine over the default conf (four worker threads, 8192-row batches); it owns its

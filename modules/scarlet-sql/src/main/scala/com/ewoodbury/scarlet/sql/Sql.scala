@@ -2,8 +2,9 @@ package com.ewoodbury.scarlet.sql
 
 import scala.deriving.Mirror
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions}
+import com.ewoodbury.scarlet.api.internal.{Products, RetainedQueryOptions}
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{QueryOptions, Row}
 import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams}

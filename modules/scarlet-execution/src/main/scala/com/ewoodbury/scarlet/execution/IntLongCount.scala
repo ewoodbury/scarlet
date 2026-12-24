@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
+import com.ewoodbury.scarlet.api.internal.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 

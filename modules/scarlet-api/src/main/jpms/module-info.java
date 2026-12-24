@@ -7,6 +7,10 @@ module com.ewoodbury.scarlet.api {
 
   exports com.ewoodbury.scarlet.api;
   exports com.ewoodbury.scarlet.javaapi;
+  exports com.ewoodbury.scarlet.javaapi.internal to
+      com.ewoodbury.scarlet.io,
+      com.ewoodbury.scarlet.parquet,
+      com.ewoodbury.scarlet.sql;
   exports com.ewoodbury.scarlet.api.internal to
       com.ewoodbury.scarlet.execution,
       com.ewoodbury.scarlet.io,

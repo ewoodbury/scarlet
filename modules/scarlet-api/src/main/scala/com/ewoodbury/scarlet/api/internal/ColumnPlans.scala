@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.api.internal
 
 import com.ewoodbury.scarlet.api.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /** Column constructors and the input accessor. Not part of [[Column]] or `Column$`. */
 private[scarlet] object ColumnPlans:

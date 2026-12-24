@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
  * Shared state for the chunked batch iterators. A chunk is finalized lazily on the first

@@ -6,6 +6,7 @@ import scala.annotation.static
 
 import com.ewoodbury.scarlet.api.internal.ColumnHandles
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 
 /** One named column of a [[Table]]. Copying factories copy the caller's arrays. */
 final class Column private (private val input: WideInput):

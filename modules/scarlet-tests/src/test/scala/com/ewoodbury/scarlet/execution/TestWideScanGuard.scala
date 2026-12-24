@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Partition, Plan, Rel, Schema, WideColumns}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A wide [[Rel.Scan]] reads a wide source and nothing else.

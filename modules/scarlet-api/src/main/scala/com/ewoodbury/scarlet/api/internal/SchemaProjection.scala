@@ -1,4 +1,4 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
 import com.ewoodbury.scarlet.core.ColumnField
 
