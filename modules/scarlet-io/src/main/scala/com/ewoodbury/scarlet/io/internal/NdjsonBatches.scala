@@ -4,8 +4,6 @@ import java.io.BufferedReader
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.io.NdjsonReader
-
 /**
  * The chunked NDJSON read: an iterator of column chunks, each holding at most `chunkRows` records.
  * The file is read line by line into the shared column builders; `next` finalizes one chunk and
@@ -46,7 +44,7 @@ private[io] final class NdjsonBatches private[io] (
       case NonFatal(error) =>
         close()
         throw error
-    publish(rows)(NdjsonReader.inputsOf(plan))
+    publish(rows)(NdjsonSchema.inputsOf(plan))
 
   private def presentBuilders: Array[ColumnBuilder] =
     plan.order.map { index =>

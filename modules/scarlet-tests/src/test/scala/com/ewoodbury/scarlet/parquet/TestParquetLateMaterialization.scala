@@ -10,7 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
-import com.ewoodbury.scarlet.parquet.internal.ParquetPredicateEval
+import com.ewoodbury.scarlet.parquet.internal.{ParquetPredicateEval, ParquetReaderInternal}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -59,7 +59,7 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
         TablePredicate.Compare("id", TableCompareOp.Lt, Cell.Int32(3)),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         schema,
         Some(Vector("payload")),
@@ -89,7 +89,7 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
       )
       ParquetWriter.write(data, path, rowGroupRows = 4)
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         schema,
         Some(Vector("payload")),
@@ -121,7 +121,7 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
       )
       ParquetWriter.write(data, path, rowGroupRows = 4)
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         schema,
         Some(Vector("id", "payload")),

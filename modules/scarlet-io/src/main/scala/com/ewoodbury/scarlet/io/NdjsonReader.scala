@@ -6,7 +6,7 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, WideInput}
+import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource}
 import com.ewoodbury.scarlet.io.internal.{
   Closeables,
   NdjsonBatches,
@@ -89,7 +89,7 @@ object NdjsonReader:
         .foreach { (next, index) =>
           if next.trim.nonEmpty then parser.parse(next, index + 1)
         }
-      DatasetPlans.ofColumns(inputsOf(plan), numPartitions)
+      DatasetPlans.ofColumns(NdjsonSchema.inputsOf(plan), numPartitions)
     finally reader.close()
 
   def batches(
@@ -111,7 +111,7 @@ object NdjsonReader:
   ): Iterator[Vector[Column]] & AutoCloseable =
     ColumnPlans.batches(openBatches(in, schema, chunkRows, projection))
 
-  private[io] def openBatches(
+  private def openBatches(
       in: InputStream,
       schema: Vector[ColumnField],
       chunkRows: Int,
@@ -133,13 +133,6 @@ object NdjsonReader:
     val first = reader.read()
     if first != -1 && first != '\uFEFF' then reader.reset()
     reader
-
-  private[io] def inputsOf(plan: NdjsonSchema.Plan): Vector[WideInput] =
-    plan.order.map { index =>
-      plan.builders(index) match
-        case Some(builder) => builder.input
-        case None => throw new IllegalStateException("a projected column has no builder")
-    }
 
   /**
    * A lazy [[com.ewoodbury.scarlet.core.TableSource]] over `path`. The file opens on `scan`, one

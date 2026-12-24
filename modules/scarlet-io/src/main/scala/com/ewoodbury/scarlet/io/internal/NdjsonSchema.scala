@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.{ColumnField, WideInput}
 
 /**
  * The validated NDJSON read plan: one builder per schema column (`None` where the projection drops
@@ -12,6 +12,14 @@ private[io] object NdjsonSchema:
       val builders: Array[Option[ColumnBuilder]],
       val order: Vector[Int],
   )
+
+  /** The column inputs for a finished chunk, in the plan's projection order. */
+  def inputsOf(plan: Plan): Vector[WideInput] =
+    plan.order.map { index =>
+      plan.builders(index) match
+        case Some(builder) => builder.input
+        case None => throw new IllegalStateException("a projected column has no builder")
+    }
 
   def plan(
       schema: Vector[ColumnField],

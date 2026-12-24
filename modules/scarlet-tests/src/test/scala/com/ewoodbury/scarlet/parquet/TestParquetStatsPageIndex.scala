@@ -11,13 +11,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
-import com.ewoodbury.scarlet.parquet.internal.{
-  ParquetFormat,
-  ParquetMeta,
-  ParquetPredicateEval,
-  Thrift,
-  ThriftStruct,
-}
+import com.ewoodbury.scarlet.parquet.internal.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -358,7 +352,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       predicate: TablePredicate,
   ): (Vector[Vector[Cell]], Vector[Int]) =
     val seenGroups = new java.util.concurrent.atomic.AtomicReference(Vector.empty[Int])
-    val batches = ParquetReader.openBatches(
+    val batches = ParquetReaderInternal.openBatches(
       path,
       schema,
       None,

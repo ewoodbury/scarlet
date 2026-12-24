@@ -95,7 +95,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
         }
         val _ = limit
         ColumnarCursor.of(Vector(Column.batch(inputs)))
-    val rows = rowsOf(Sql.run("select b from t where a > 1", Map("t" -> Dataset.fromSource(source))))
+    val rows =
+      rowsOf(Sql.run("select b from t where a > 1", Map("t" -> Dataset.fromSource(source))))
     cells(rows) shouldBe Vector(
       Vector(Cell.Utf8("two")),
       Vector(Cell.Utf8("three")),
@@ -107,7 +108,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   test("limit is pushed when no operator drops or reorders rows") {
     val seen = new AtomicReference[Option[Long]](None)
     val source = recording(new AtomicInteger(0), limitSeen = seen)
-    val rows = rowsOf(Sql.run("select a, b from t limit 2", Map("t" -> Dataset.fromSource(source))))
+    val rows =
+      rowsOf(Sql.run("select a, b from t limit 2", Map("t" -> Dataset.fromSource(source))))
     cells(rows) shouldBe pairs.take(2).map { case (a, b) =>
       Vector(Cell.Int32(a), Cell.Utf8(b))
     }
@@ -117,7 +119,9 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   test("limit is not pushed through a sort") {
     val seen = new AtomicReference[Option[Long]](None)
     val source = recording(new AtomicInteger(0), limitSeen = seen)
-    val _ = rowsOf(Sql.run("select a from t order by a desc limit 1", Map("t" -> Dataset.fromSource(source))))
+    val _ = rowsOf(
+      Sql.run("select a from t order by a desc limit 1", Map("t" -> Dataset.fromSource(source))),
+    )
     seen.get() shouldBe Option.empty[Long]
   }
 
@@ -210,7 +214,10 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     val lazyRows = Dataset.fromSource(source)
     lazyRows.count() shouldBe 4L
     lazyRows.countMeasured().result shouldBe 4L
-    Sql.run("select count(*) from t", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source))) match
+    Sql.run(
+      "select count(*) from t",
+      Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
+    ) match
       case QueryResult.Value(value, _) => value shouldBe 4L
       case QueryResult.Rows(_) => fail("expected a scalar")
     lazyRows
@@ -230,7 +237,10 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     val closed = new AtomicInteger(0)
     val source = batched((1 to 20).toVector, 2, pulled, closed, _ => ())
     val rows = rowsOf(
-      Sql.run("select a from t where a >= 5 limit 1", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source))),
+      Sql.run(
+        "select a from t where a >= 5 limit 1",
+        Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
+      ),
     )
     cells(rows) shouldBe Vector(Vector(Cell.Int32(5)))
     pulled.get() should be <= 3
@@ -252,7 +262,12 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
         val _ = seen.set(predicate)
         scan(projection, limit)
     val rows =
-      rowsOf(Sql.run("select a from t where a > 1", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source))))
+      rowsOf(
+        Sql.run(
+          "select a from t where a > 1",
+          Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
+        ),
+      )
     cells(rows) shouldBe Vector(
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
@@ -264,11 +279,17 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
   test("explain reports the pushed projection, predicates, and limit") {
     val source = new MemoryTable(pairs)
     val filtered =
-      Sql.explain("select a from t where a > 1 limit 1", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)))
+      Sql.explain(
+        "select a from t where a > 1 limit 1",
+        Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
+      )
     filtered should include(
       "pushdown:\n  scan 0:\n    projection: a\n    predicates: a > 1\n    limit: none",
     )
-    val limited = Sql.explain("select a from t limit 2", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)))
+    val limited = Sql.explain(
+      "select a from t limit 2",
+      Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
+    )
     limited should include(
       "pushdown:\n  scan 0:\n    projection: a\n    predicates: none\n    limit: 2",
     )
@@ -328,7 +349,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     val left = new MemoryTable(pairs)
     val rightPairs = Vector((2, "two"), (4, "four"), (5, "five"))
     val right = new MemoryTable(rightPairs)
-    val tables: Map[String, Dataset[Row]] = Map("t" -> Dataset.fromSource(left), "u" -> Dataset.fromSource(right))
+    val tables: Map[String, Dataset[Row]] =
+      Map("t" -> Dataset.fromSource(left), "u" -> Dataset.fromSource(right))
     def eager(rows: Vector[(Int, String)]): Dataset[Row] =
       Dataset.fromColumns(
         Vector(
@@ -362,10 +384,20 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
         val _ = (projection, limit)
         ColumnarCursor.of(Vector.empty)
-    rowsOf(Sql.run("select b, count(*) from t group by b", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty))))
+    rowsOf(
+      Sql.run(
+        "select b, count(*) from t group by b",
+        Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty)),
+      ),
+    )
       .collect()
       .isEmpty shouldBe true
-    rowsOf(Sql.run("select a from t order by a", Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty))))
+    rowsOf(
+      Sql.run(
+        "select a from t order by a",
+        Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty)),
+      ),
+    )
       .collect()
       .isEmpty shouldBe true
   }
@@ -382,8 +414,14 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
         Column.utf8("b", pairs.map(_._2).toArray),
       ),
     )
-    val lazyLeft = Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty), "u" -> Dataset.fromSource(source))
-    val lazyRight = Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source), "u" -> Dataset.fromSource(empty))
+    val lazyLeft = Map[String, Dataset[Row]](
+      "t" -> Dataset.fromSource(empty),
+      "u" -> Dataset.fromSource(source),
+    )
+    val lazyRight = Map[String, Dataset[Row]](
+      "t" -> Dataset.fromSource(source),
+      "u" -> Dataset.fromSource(empty),
+    )
     val eagerLeft = Map("t" -> eagerEmpty, "u" -> eagerSource)
     val eagerRight = Map("t" -> eagerSource, "u" -> eagerEmpty)
     Vector("UNION", "UNION ALL").foreach { operator =>
@@ -423,7 +461,15 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
           case Some(Cell.Int32(value)) => value
           case _ => 0,
       ) shouldBe expected
-    check(Sql.run(sql, Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source), "u" -> Dataset.fromSource(empty))))
+    check(
+      Sql.run(
+        sql,
+        Map[String, Dataset[Row]](
+          "t" -> Dataset.fromSource(source),
+          "u" -> Dataset.fromSource(empty),
+        ),
+      ),
+    )
     check(
       Sql.run(
         sql,
@@ -442,7 +488,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       case QueryResult.Rows(rows) =>
         rows.collectColumns().map(batch => (batch.fields.map(_.name), batch.rowCount))
       case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
-    val lazyShape = shape(Sql.run(sql, Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty))))
+    val lazyShape =
+      shape(Sql.run(sql, Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty))))
     val eagerShape = shape(Sql.run(sql, Map("t" -> eagerEmpty)))
     lazyShape shouldBe eagerShape
     lazyShape shouldBe Vector((Vector("b"), 0))

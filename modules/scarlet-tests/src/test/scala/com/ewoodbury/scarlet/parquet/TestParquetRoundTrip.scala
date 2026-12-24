@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal
 
 /**
  * Pins the Parquet writer and reader against each other: every kind round-trips with its nulls,
@@ -196,7 +197,7 @@ class TestParquetRoundTrip extends AnyFlatSpec with Matchers with BeforeAndAfter
   it should "honor numPartitions" in {
     withTempPath { path =>
       ParquetWriter.write(collection(), path)
-      val read = ParquetReader.readPartitioned(path, schema, 3)
+      val read = ParquetReaderInternal.readPartitioned(path, schema, 3)
       read.plan match
         case Plan.Source(partitions, _) => partitions.size shouldBe 3
         case other => throw new AssertionError(s"expected a source plan, got $other")

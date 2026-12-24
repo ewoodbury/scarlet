@@ -13,13 +13,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, StringHashJoin, WideBatch}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
-import com.ewoodbury.scarlet.parquet.internal.{
-  ParquetFormat,
-  PlainCodecs,
-  Rle,
-  Thrift,
-  ThriftStruct,
-}
+import com.ewoodbury.scarlet.parquet.internal.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -57,7 +51,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         ),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id")),
@@ -72,7 +66,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
       rows shouldBe Vector(Vector(Cell.Int32(1)))
       seen.get() shouldBe Vector((0, 1), (0, 0))
       val _ = seen.set(Vector.empty)
-      val prefix = ParquetReader.openBatches(
+      val prefix = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id")),
@@ -87,7 +81,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
       prefixed shouldBe Vector(Vector(Cell.Int32(4)))
       seen.get() shouldBe Vector((1, 1), (1, 0))
       val _ = seen.set(Vector.empty)
-      val none = ParquetReader.openBatches(
+      val none = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id")),
@@ -123,7 +117,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         ),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id", "s")),
@@ -150,7 +144,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         ),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("s")),
@@ -189,7 +183,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         ),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id", "s")),
@@ -218,7 +212,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         ),
       )
       val seen = new AtomicReference[Vector[(Int, Int)]](Vector.empty)
-      val batches = ParquetReader.openBatches(
+      val batches = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id", "s")),
@@ -232,7 +226,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
         finally batches.close()
       rows shouldBe Vector(Vector(Cell.Int32(1), Cell.Utf8("alpha")))
       seen.get() shouldBe Vector((0, 1), (0, 0))
-      val byId = ParquetReader.openBatches(
+      val byId = ParquetReaderInternal.openBatches(
         path,
         pairSchema,
         Some(Vector("id", "s")),
@@ -391,7 +385,8 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
           predicate: TablePredicate,
           projection: Vector[String],
       ): Vector[Vector[Cell]] =
-        val batches = ParquetReader.openBatches(path, schema, Some(projection), Some(predicate))
+        val batches =
+          ParquetReaderInternal.openBatches(path, schema, Some(projection), Some(predicate))
         try batches.toVector.flatMap(inputs => WideColumns(inputs).rows.map(_.cells))
         finally batches.close()
       filtered(
@@ -492,7 +487,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
   private def dictionaryPairBatches(
       path: Path,
   ): Vector[com.ewoodbury.scarlet.columnar.ColumnBatch] =
-    val batches = ParquetReader.openBatches(path, pairSchema, Some(Vector("s", "id")))
+    val batches = ParquetReaderInternal.openBatches(path, pairSchema, Some(Vector("s", "id")))
     try batches.toVector.map(inputs => WideBatch.encode(WideColumns(inputs)))
     finally batches.close()
 

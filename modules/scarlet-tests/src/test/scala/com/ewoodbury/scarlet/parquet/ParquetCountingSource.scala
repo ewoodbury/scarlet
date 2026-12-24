@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet
 import java.nio.file.Path
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal
 
 /** Test-only Parquet table source that reports every decoded (row group, leaf) pair. */
 object ParquetCountingSource:
@@ -24,5 +25,5 @@ object ParquetCountingSource:
           predicate: Option[TablePredicate],
       ): ColumnarCursor =
         val names = projection.map(_.toVector)
-        val batches = ParquetReader.openBatches(path, fields, names, predicate, onDecode)
+        val batches = ParquetReaderInternal.openBatches(path, fields, names, predicate, onDecode)
         BatchCursor.fromInputs(batches, limit)
