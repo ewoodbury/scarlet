@@ -24,7 +24,7 @@ class TestSqlQ13 extends AnyFlatSpec with TpchQuerySuite with SqlQueryCheck:
       sql,
       expected,
       tables,
-    ) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
+    ) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideProject(WideBroadcastLeftJoin(Scan,WideProject(WideFilter2(Scan)))))))))"
   }
 
   protected def sql: String =

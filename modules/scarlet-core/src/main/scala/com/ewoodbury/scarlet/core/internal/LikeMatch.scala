@@ -10,6 +10,71 @@ package com.ewoodbury.scarlet.core.internal
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object LikeMatch:
 
+  /**
+   * A reusable matcher for `pattern`. A pattern without `_` is split once on `%` and matched by
+   * sequential `String.indexOf` calls; a pattern with `_` falls back to [[matches]].
+   */
+  def matcher(pattern: String): String => Boolean =
+    if pattern.indexOf('_') >= 0 then (text: String) => matches(text, pattern)
+    else
+      var segments = 0
+      var start = 0
+      var at = 0
+      while at <= pattern.length do
+        if at == pattern.length || pattern.charAt(at) == '%' then
+          if at > start then segments += 1
+          start = at + 1
+        at += 1
+      val parts = new Array[String](segments)
+      var index = 0
+      start = 0
+      at = 0
+      while at <= pattern.length do
+        if at == pattern.length || pattern.charAt(at) == '%' then
+          if at > start then
+            parts(index) = pattern.substring(start, at)
+            index += 1
+          start = at + 1
+        at += 1
+      val hasPercent = pattern.indexOf('%') >= 0
+      val anchoredStart = pattern.nonEmpty && pattern.charAt(0) != '%'
+      val anchoredEnd = pattern.nonEmpty && pattern.charAt(pattern.length - 1) != '%'
+      (text: String) => simpleMatches(text, parts, hasPercent, anchoredStart, anchoredEnd)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def simpleMatches(
+      text: String,
+      parts: Array[String],
+      hasPercent: Boolean,
+      anchoredStart: Boolean,
+      anchoredEnd: Boolean,
+  ): Boolean =
+    if parts.isEmpty then hasPercent
+    else if !hasPercent then text == parts(0)
+    else
+      var textAt = 0
+      var first = 0
+      var last = parts.length
+      if anchoredStart then
+        if !text.startsWith(parts(0)) then return false
+        textAt = parts(0).length
+        first = 1
+      var limit = text.length
+      if anchoredEnd then
+        val tail = parts(parts.length - 1)
+        if !text.endsWith(tail) then return false
+        limit = text.length - tail.length
+        last = parts.length - 1
+      if textAt > limit then return false
+      var index = first
+      while index < last do
+        val part = parts(index)
+        val found = text.indexOf(part, textAt)
+        if found < 0 || found + part.length > limit then return false
+        textAt = found + part.length
+        index += 1
+      true
+
   def matches(text: String, pattern: String): Boolean =
     val textLength = text.length
     val patternLength = pattern.length
