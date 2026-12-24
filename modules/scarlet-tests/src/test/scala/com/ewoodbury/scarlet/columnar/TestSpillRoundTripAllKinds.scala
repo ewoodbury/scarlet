@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.nio.file.{Files, Path}
 import java.nio.{ByteBuffer, ByteOrder}
 
@@ -7,6 +6,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**

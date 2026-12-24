@@ -9,9 +9,9 @@ package com.ewoodbury.scarlet.execution
  * two or more key or value slots above one string `mapValues` is not that decline. `countByKey` of
  * this one slot does not. `reduceByKey` of this one slot does not either: it inserts the projected
  * pair into the reduce table. A second map still publishes, and
- * [[com.ewoodbury.scarlet.columnar.StringHashCount.byKey]] hashes those batches. A bare project
- * under `reduceByKey` still publishes, and
- * [[com.ewoodbury.scarlet.columnar.StringHashReduce.byKey]] hashes that batch.
+ * [[com.ewoodbury.scarlet.columnar.internal.StringHashCount.byKey]] hashes those batches. A bare
+ * project under `reduceByKey` still publishes, and
+ * [[com.ewoodbury.scarlet.columnar.internal.StringHashReduce.byKey]] hashes that batch.
  */
 private[execution] object StringPairSlot:
 

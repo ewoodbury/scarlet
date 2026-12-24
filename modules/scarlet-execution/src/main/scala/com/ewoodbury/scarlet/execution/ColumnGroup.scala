@@ -1,6 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, HashExchange, WideGroup, WideGroupList}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  HashExchange,
+  WideGroup,
+  WideGroupList,
+}
 import com.ewoodbury.scarlet.core.*
 
 /**

@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet
 
+import com.ewoodbury.scarlet.parquet.internal.ParquetFormat
+
 /**
  * Page compression codec for [[ParquetWriter]]. The default writer entry points use
  * [[ParquetCompression.Uncompressed]]. Snappy and Zstd pages use the pure-Java aircompressor

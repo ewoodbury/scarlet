@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
-import com.ewoodbury.scarlet.columnar.MorselScheduler
+import com.ewoodbury.scarlet.columnar.internal.MorselScheduler
 
 /**
  * Initialization entry point for the execution module. [[initialize]] registers the default

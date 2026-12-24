@@ -1,11 +1,12 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.collection.mutable.ListBuffer
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Int, long, and string pair project cases. Each expected cell, refusal, and call count is the one

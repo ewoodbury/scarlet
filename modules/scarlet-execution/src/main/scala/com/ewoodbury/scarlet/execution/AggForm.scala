@@ -40,8 +40,8 @@ private[scarlet] enum AggForm:
    * not spill. Any other child is a planner bug. There is no partial combine and no sort. Spill
    * off keeps the in-memory groups and writes nothing. Spill on slices one over-budget
    * post-exchange bucket in input order. A morsel whose group table does not fit throws
-   * [[com.ewoodbury.scarlet.columnar.ClosedKernelRefusal]] before that table. The appended groups
-   * are not bounded by the budget.
+   * [[com.ewoodbury.scarlet.columnar.internal.ClosedKernelRefusal]] before that table. The
+   * appended groups are not bounded by the budget.
    */
   case GroupByKey
 
@@ -69,11 +69,11 @@ private[scarlet] enum AggForm:
    * [[PhysicalOp.Kind.StringPairs]]. Any other child is a planner bug. The count is an `Int` and
    * wraps. A long count is `[Int64, Int32]`. The long estimate charges 8-byte keys. The string
    * estimate charges dictionary bytes. With spill off, an input that does not fit the budget
-   * throws [[com.ewoodbury.scarlet.columnar.ClosedKernelRefusal]] before the table is allocated,
-   * and the action fails instead of rerunning on rows. With spill on, an over-budget post-exchange
-   * bucket spills. A count table that still does not fit throws
-   * [[com.ewoodbury.scarlet.columnar.ClosedKernelRefusal]]. The running partial is `O(distinct
-   * keys)`.
+   * throws [[com.ewoodbury.scarlet.columnar.internal.ClosedKernelRefusal]] before the table is
+   * allocated, and the action fails instead of rerunning on rows. With spill on, an over-budget
+   * post-exchange bucket spills. A count table that still does not fit throws
+   * [[com.ewoodbury.scarlet.columnar.internal.ClosedKernelRefusal]]. The running partial is
+   * `O(distinct keys)`.
    */
   case CountByKey
 

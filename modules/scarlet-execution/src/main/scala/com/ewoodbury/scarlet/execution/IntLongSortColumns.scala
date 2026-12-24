@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.IntLongSort
+import com.ewoodbury.scarlet.columnar.internal.IntLongSort
 
 import Executor.Columns
 

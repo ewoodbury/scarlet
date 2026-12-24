@@ -7,6 +7,13 @@ import java.nio.file.{Files, Path}
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource, WideInput}
+import com.ewoodbury.scarlet.io.internal.{
+  Closeables,
+  NdjsonBatches,
+  NdjsonParser,
+  NdjsonSchema,
+  StreamTableSource,
+}
 
 /**
  * Streaming NDJSON reader: one JSON object per line, parsed straight into typed column arrays, no

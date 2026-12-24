@@ -6,6 +6,7 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec}
 
 /**
  * Streaming CSV writer: the collection is collected in partition order and written record by

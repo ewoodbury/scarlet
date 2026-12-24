@@ -1,5 +1,5 @@
-// Public Sql types and the SQL internals share com.ewoodbury.scarlet.sql. Exporting the
-// package is required for the public types. Moving the internals is out of scope here.
+// Public Sql types stay in com.ewoodbury.scarlet.sql. Parser, converter, and expression internals
+// live in com.ewoodbury.scarlet.sql.internal and are not exported.
 module com.ewoodbury.scarlet.sql {
   requires transitive com.ewoodbury.scarlet.api;
   requires com.ewoodbury.scarlet.columnar;

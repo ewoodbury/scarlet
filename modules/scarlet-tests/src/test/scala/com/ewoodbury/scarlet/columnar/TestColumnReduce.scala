@@ -1,12 +1,12 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.columnar.ColumnKernel.{Int64Map, Int64Predicate}
-import com.ewoodbury.scarlet.columnar.Int64Pipeline.Step
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.columnar.internal.ColumnKernel.{Int64Map, Int64Predicate}
+import com.ewoodbury.scarlet.columnar.internal.Int64Pipeline.Step
 import com.ewoodbury.scarlet.execution.BatchColumns.single
 
 class TestColumnReduce extends AnyFlatSpec with Matchers:

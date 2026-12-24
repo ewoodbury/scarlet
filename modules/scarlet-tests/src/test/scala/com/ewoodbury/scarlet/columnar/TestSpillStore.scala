@@ -6,6 +6,7 @@ import java.util.zip.CRC32
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 

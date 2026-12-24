@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideDistinct
+import com.ewoodbury.scarlet.columnar.internal.WideDistinct
 import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
 
 /**

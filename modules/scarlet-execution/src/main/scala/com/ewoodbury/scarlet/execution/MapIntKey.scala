@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.columnar.ColumnKernel
+import com.ewoodbury.scarlet.columnar.internal.ColumnKernel
 
 /**
  * Columnar `mapIntKey`.

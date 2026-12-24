@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.BinaryKey
+import com.ewoodbury.scarlet.columnar.internal.BinaryKey
 import com.ewoodbury.scarlet.core.*
 
 /**

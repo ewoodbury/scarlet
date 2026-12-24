@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.ColumnReduce
+import com.ewoodbury.scarlet.columnar.internal.ColumnReduce
 import com.ewoodbury.scarlet.core.AggKind
 
 import Executor.Columns
@@ -9,12 +9,12 @@ import Executor.Columns
  * Group count of `groupByKey` without value lists.
  *
  * The shape stays `GroupByKey(Exchange(...))`. `collect` still runs
- * [[com.ewoodbury.scarlet.columnar.GroupByKey]] and builds one value array per group. This count
- * is the occupied slots [[RunCount]] already publishes for that child:
- * [[com.ewoodbury.scarlet.columnar.HashCount]] on int pairs, and the long or string count table
- * otherwise. That cardinality is the number of keys
- * [[com.ewoodbury.scarlet.columnar.GroupByKeyKeys]] would emit. A null key is dropped. A null
- * value still leaves its key. [[DistinctKeyCount]] adds a kept null back for `distinct`; this
+ * [[com.ewoodbury.scarlet.columnar.internal.GroupByKey]] and builds one value array per group.
+ * This count is the occupied slots [[RunCount]] already publishes for that child:
+ * [[com.ewoodbury.scarlet.columnar.internal.HashCount]] on int pairs, and the long or string count
+ * table otherwise. That cardinality is the number of keys
+ * [[com.ewoodbury.scarlet.columnar.internal.GroupByKeyKeys]] would emit. A null key is dropped. A
+ * null value still leaves its key. [[DistinctKeyCount]] adds a kept null back for `distinct`; this
  * count does not.
  */
 private[execution] object GroupByKeyCount:

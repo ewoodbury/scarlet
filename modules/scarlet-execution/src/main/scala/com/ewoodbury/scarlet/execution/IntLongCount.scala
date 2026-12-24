@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import Executor.Columns
@@ -11,14 +11,14 @@ import RunColumns.interpretAt
  * `countByKey` of a triple project whose schema is `[Int32, Int64]`.
  *
  * An int inner hash join under that project counts each probe hit under the projected key.
- * [[com.ewoodbury.scarlet.columnar.JoinWrite]] is not called, and [[HashCount.byKey]] is not
- * called. Partials are finished by [[HashCount.exchange]], the same exchange [[HashCount.byKey]]
- * uses after its partial combine. The map may replace the join key, so that second exchange stays.
- * One triple filter between the map and a hinted join is applied on those hits, and the match
- * columns are still not written. One key or value filter above that project applies the slot on
- * the probe and still does not write the match columns. A null projected key is dropped and the
- * key predicate is not called. The function bodies are not inspected. Any other project still
- * interprets the child, projects each morsel with [[TripleToIntLong.project]], then
+ * [[com.ewoodbury.scarlet.columnar.internal.JoinWrite]] is not called, and [[HashCount.byKey]] is
+ * not called. Partials are finished by [[HashCount.exchange]], the same exchange
+ * [[HashCount.byKey]] uses after its partial combine. The map may replace the join key, so that
+ * second exchange stays. One triple filter between the map and a hinted join is applied on those
+ * hits, and the match columns are still not written. One key or value filter above that project
+ * applies the slot on the probe and still does not write the match columns. A null projected key
+ * is dropped and the key predicate is not called. The function bodies are not inspected. Any other
+ * project still interprets the child, projects each morsel with [[TripleToIntLong.project]], then
  * [[HashCount.byKey]] counts ordinal 0. A join on that path still writes its match columns. A key
  * or value slot without that hashed join throws [[ColumnarFallback]] before a count is published.
  * A result that is not `(Int, Long)` throws [[ColumnarFallback]] from the offer or the project,

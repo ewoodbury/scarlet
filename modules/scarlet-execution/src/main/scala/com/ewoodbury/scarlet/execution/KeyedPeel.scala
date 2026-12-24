@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selected, Selection}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnarFallback, Selected, Selection}
 
 /**
  * One keyed aggregate arm's input: the plan and operator, the take selector, the scan demand, and

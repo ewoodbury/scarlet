@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row, WideInput}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{ParquetFormat, ParquetMeta, ThriftReader}
 
 /**
  * Dictionary pages from [[ParquetWriter]]: low-cardinality strings, integers, and decimals round
