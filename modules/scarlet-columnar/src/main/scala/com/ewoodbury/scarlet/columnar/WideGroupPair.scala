@@ -22,7 +22,7 @@ private[scarlet] object WideGroupPair:
       key: Int,
       key2: Int,
       ordinals: Vector[Int],
-      sides: Vector[WideGroup.Measures],
+      sides: Vector[Measures],
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
     val table = new PairKeys(
@@ -35,7 +35,7 @@ private[scarlet] object WideGroupPair:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class PairKeys(
-      sides: Vector[WideGroup.Measures],
+      sides: Vector[Measures],
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
