@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, WideInput}
 import com.ewoodbury.scarlet.support.Check
 
 /**

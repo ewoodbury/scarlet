@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.api
 
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DatasetErasure}
+import com.ewoodbury.scarlet.api.internal.{DatasetErasure, DatasetPlans}
 import com.ewoodbury.scarlet.core.internal.{ExecutionService, Plan}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 

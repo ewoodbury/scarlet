@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.core.internal
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
-import com.ewoodbury.scarlet.core.{ColumnarBatch, ColumnarCursor, WideInput}
+import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{ColumnarBatch, ColumnarCursor}
 
 /**
  * A [[ColumnarCursor]] over owned column chunks.

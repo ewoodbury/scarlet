@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.WideInput
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**

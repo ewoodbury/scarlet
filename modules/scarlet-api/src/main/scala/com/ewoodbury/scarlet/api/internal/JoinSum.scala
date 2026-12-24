@@ -1,4 +1,4 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
 /**
  * Which int column of an inner join `(Int, (Int, Int))` a grouped sum reads.

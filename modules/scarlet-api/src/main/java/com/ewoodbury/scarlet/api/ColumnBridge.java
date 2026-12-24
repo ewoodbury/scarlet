@@ -4,7 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
-import com.ewoodbury.scarlet.core.WideInput;
+import com.ewoodbury.scarlet.core.internal.WideInput;
 
 /**
  * Builds a {@code Column} and reads its input without a public {@code Column(WideInput)} or {@code

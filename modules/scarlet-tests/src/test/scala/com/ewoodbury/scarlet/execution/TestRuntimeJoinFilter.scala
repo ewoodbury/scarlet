@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
 import com.ewoodbury.scarlet.parquet.{ParquetCountingSource, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 

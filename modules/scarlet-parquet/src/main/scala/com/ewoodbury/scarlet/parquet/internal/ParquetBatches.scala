@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
 /**
  * The chunked Parquet read: an iterator of column batches, one per row group, in file order. Each

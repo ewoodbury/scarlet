@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, IntJoinTriplePredicate}
+import com.ewoodbury.scarlet.api.internal.{DictionaryStringPredicate, IntJoinTriplePredicate}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.FunctionWitness

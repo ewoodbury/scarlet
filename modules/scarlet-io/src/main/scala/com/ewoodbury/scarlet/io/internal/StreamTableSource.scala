@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.io.InputStream
 
-import com.ewoodbury.scarlet.api.SchemaProjection
+import com.ewoodbury.scarlet.api.internal.SchemaProjection
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnarCursor, TableSource}
 
 /**

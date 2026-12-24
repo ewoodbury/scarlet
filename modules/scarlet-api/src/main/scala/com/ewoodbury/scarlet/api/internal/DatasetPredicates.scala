@@ -1,4 +1,4 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
 /**
  * String literal predicate. [[literals]] is the membership source: [[apply]] is final and tests an

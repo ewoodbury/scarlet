@@ -7,7 +7,13 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, EngineConfig, Measure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  EngineConfig,
+  Measure,
+  WideInput,
+}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**

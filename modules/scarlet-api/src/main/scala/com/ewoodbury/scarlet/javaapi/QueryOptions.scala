@@ -8,6 +8,7 @@ import scala.annotation.unused
 import scala.concurrent.duration.FiniteDuration
 
 import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
+import com.ewoodbury.scarlet.javaapi.internal.{CancellationHandles, QueryOptionsHandles}
 
 /**
  * Per-query bounds for one action, with Java types at the boundary: a working-set memory limit,
@@ -20,20 +21,7 @@ final class QueryOptions private[javaapi] (@unused private val options: CoreQuer
 
 /** Builds [[QueryOptions]] values. */
 object QueryOptions:
-
-  /**
-   * Internal bridge for javaapi subpackages. A Scala read of `options` from this companion would
-   * emit a public accessor, so this uses a `MethodHandles` getter.
-   */
-  private[javaapi] object Access:
-    private val optionsGetter =
-      val lookup = MethodHandles.privateLookupIn(classOf[QueryOptions], MethodHandles.lookup())
-      lookup.findGetter(classOf[QueryOptions], "options", classOf[CoreQueryOptions])
-
-    def options(query: QueryOptions): CoreQueryOptions =
-      optionsGetter.invoke(query) match
-        case found: CoreQueryOptions => found
-        case _ => throw new IllegalStateException("QueryOptions is missing its options")
+  QueryOptionsHandles.install(MethodHandles.lookup())
 
   /** Starts a builder with every field at its default. */
   def builder(): Builder =
@@ -97,7 +85,7 @@ object QueryOptions:
           maxInputRows = maxInputRows,
           maxResultRows = maxResultRows,
           timeout = timeout,
-          cancellation = cancellation.map(handle => Cancellation.Access.token(handle)),
+          cancellation = cancellation.map(handle => CancellationHandles.token(handle)),
         ),
       )
 

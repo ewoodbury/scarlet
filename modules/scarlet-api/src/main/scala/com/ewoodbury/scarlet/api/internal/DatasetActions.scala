@@ -1,7 +1,8 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
 import scala.compiletime.{erasedValue, summonInline}
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetSum
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{BatchedColumnarCursor, Plan, WideFields}
@@ -19,7 +20,7 @@ private[scarlet] trait DatasetActions[A]:
    * entry points that take explicit options never call this, so those options win.
    */
   private def withRetainedOptions[A](body: => A): A =
-    RetainedQueryOptions.find(DatasetBridge.plan(this)) match
+    RetainedQueryOptions.find(DatasetHandles.plan(this)) match
       case Some(bound) => QueryOptions.using(bound)(body)
       case None => body
 
@@ -30,7 +31,7 @@ private[scarlet] trait DatasetActions[A]:
    * the computation using the registered ExecutionService.
    */
   def collect(): Iterable[A] =
-    withRetainedOptions(DatasetService.get.execute(DatasetBridge.plan(this)))
+    withRetainedOptions(DatasetService.get.execute(DatasetHandles.plan(this)))
 
   /**
    * Action: like [[collect]], but the action runs under per-query `options` — a memory limit,
@@ -38,7 +39,7 @@ private[scarlet] trait DatasetActions[A]:
    * only and never mutate the process conf; workers inherit them.
    */
   def collect(options: QueryOptions): Iterable[A] =
-    QueryOptions.using(options)(DatasetService.get.execute(DatasetBridge.plan(this)))
+    QueryOptions.using(options)(DatasetService.get.execute(DatasetHandles.plan(this)))
 
   /**
    * Action: like [[collect]], but returns one public [[com.ewoodbury.scarlet.core.ColumnarBatch]]
@@ -74,8 +75,8 @@ private[scarlet] trait DatasetActions[A]:
 
   private def columnarBatches(using ev: A =:= Row): Vector[ColumnarBatch] =
     DatasetColumnar.batches(
-      DatasetService.get.executePartitions(DatasetBridge.plan(this)),
-      WideFields.known(DatasetBridge.plan(this)).getOrElse(Vector.empty[ColumnField]),
+      DatasetService.get.executePartitions(DatasetHandles.plan(this)),
+      WideFields.known(DatasetHandles.plan(this)).getOrElse(Vector.empty[ColumnField]),
       ev,
     )
 
@@ -84,11 +85,11 @@ private[scarlet] trait DatasetActions[A]:
    * columnar plan counts column lengths and does not build a `Seq`.
    */
   def count(): Long =
-    withRetainedOptions(DatasetService.get.count(DatasetBridge.plan(this)))
+    withRetainedOptions(DatasetService.get.count(DatasetHandles.plan(this)))
 
   /** Action: like [[count]], but the action runs under per-query `options`. */
   def count(options: QueryOptions): Long =
-    QueryOptions.using(options)(DatasetService.get.count(DatasetBridge.plan(this)))
+    QueryOptions.using(options)(DatasetService.get.count(DatasetHandles.plan(this)))
 
   /**
    * Introspection: Returns the stable, readable description of what this collection will run — the
@@ -97,7 +98,7 @@ private[scarlet] trait DatasetActions[A]:
    * function is called.
    */
   def explain(): String =
-    DatasetService.get.explain(DatasetBridge.plan(this))
+    DatasetService.get.explain(DatasetHandles.plan(this))
 
   /**
    * Action: like [[collect]], but returns the rows together with the metrics of the run that
@@ -105,14 +106,14 @@ private[scarlet] trait DatasetActions[A]:
    * numbers.
    */
   def collectMeasured(): Measured[Iterable[A]] =
-    withRetainedOptions(DatasetService.get.collectMeasured(DatasetBridge.plan(this)))
+    withRetainedOptions(DatasetService.get.collectMeasured(DatasetHandles.plan(this)))
 
   /**
    * Action: like [[count]], but returns the count together with the metrics of the run. The action
    * returns a scalar, so `outputRows` is `None`.
    */
   def countMeasured(): Measured[Long] =
-    withRetainedOptions(DatasetService.get.countMeasured(DatasetBridge.plan(this)))
+    withRetainedOptions(DatasetService.get.countMeasured(DatasetHandles.plan(this)))
 
   /**
    * Sums an `Int` collection as a `Long`. Empty input returns zero. The total does not wrap. A
@@ -135,17 +136,17 @@ private[scarlet] trait DatasetActions[A]:
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def sumOf[R, O](using ev: A =:= R)(using sum: DatasetSum[R, O]): O =
     val _ = ev
-    withRetainedOptions(sum(DatasetBridge.plan(this).asInstanceOf[Plan[R]]))
+    withRetainedOptions(sum(DatasetHandles.plan(this).asInstanceOf[Plan[R]]))
 
   /**
    * Action: Executes the plan and returns the first n elements. This triggers computation.
    */
   def take(n: Int): List[A] =
-    withRetainedOptions(DatasetService.get.take(DatasetBridge.plan(this), n)).toList
+    withRetainedOptions(DatasetService.get.take(DatasetHandles.plan(this), n)).toList
 
   /** Action: like [[take]], but the action runs under per-query `options`. */
   def take(n: Int, options: QueryOptions): List[A] =
-    QueryOptions.using(options)(DatasetService.get.take(DatasetBridge.plan(this), n)).toList
+    QueryOptions.using(options)(DatasetService.get.take(DatasetHandles.plan(this), n)).toList
 
   /**
    * Action: Executes the plan and returns the first element. This triggers computation.

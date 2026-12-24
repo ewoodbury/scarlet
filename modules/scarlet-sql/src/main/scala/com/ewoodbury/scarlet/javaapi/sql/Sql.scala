@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.javaapi.sql
 
+import com.ewoodbury.scarlet.javaapi.internal.QueryOptionsHandles
 import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, Table}
 import com.ewoodbury.scarlet.sql.Sql as ScalaSql
@@ -33,7 +34,7 @@ object Sql:
         sql,
         SqlAccess.tables(tables),
         SqlAccess.params(params),
-        QueryOptions.Access.options(options),
+        QueryOptionsHandles.options(options),
       ),
       None,
     )

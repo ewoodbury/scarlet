@@ -1,5 +1,6 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
@@ -13,4 +14,4 @@ private[scarlet] trait DatasetSorts[A]:
    * operation. Returns a new Dataset representing the sorted data. Does not trigger computation.
    */
   def sortBy[B](keyFunc: A => B)(using ordering: Ordering[B]): Dataset[A] =
-    DatasetBridge.make(Plan.SortByOp(DatasetBridge.plan(this), keyFunc, ordering))
+    DatasetHandles.make(Plan.SortByOp(DatasetHandles.plan(this), keyFunc, ordering))

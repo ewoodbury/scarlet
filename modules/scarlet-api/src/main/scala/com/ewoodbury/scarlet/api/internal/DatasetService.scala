@@ -1,4 +1,4 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
 import java.lang.reflect.InvocationTargetException
 import java.util.ServiceLoader

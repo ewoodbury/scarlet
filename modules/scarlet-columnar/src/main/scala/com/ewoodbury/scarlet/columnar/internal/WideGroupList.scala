@@ -5,7 +5,7 @@ import java.util.Arrays
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{GroupList, GroupShape, Measure, WideColumns}
+import com.ewoodbury.scarlet.core.internal.{GroupList, GroupShape, Measure, WideColumns, WideInput}
 
 /**
  * Groups a key list and a measure list the one-key and two-key kernels do not run.

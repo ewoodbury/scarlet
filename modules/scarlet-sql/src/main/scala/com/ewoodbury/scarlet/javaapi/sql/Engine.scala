@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.javaapi.sql
 import java.util.concurrent.ExecutorService
 
 import com.ewoodbury.scarlet.core.QueryOptions as CoreQueryOptions
+import com.ewoodbury.scarlet.javaapi.internal.{QueryOptionsHandles, ScarletEngineHandles}
 import com.ewoodbury.scarlet.javaapi.sql.internal.SqlAccess
 import com.ewoodbury.scarlet.javaapi.{QueryOptions, ScarletEngine, Table}
 import com.ewoodbury.scarlet.sql.Sql as ScalaSql
@@ -27,14 +28,14 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
    * Row actions on a result use this engine.
    */
   def prepare(sql: String): PreparedQuery =
-    val bound = ScarletEngine.Access.engine(engine)
+    val bound = ScarletEngineHandles.engine(engine)
     new PreparedQuery(
       com.ewoodbury.scarlet.sql.PreparedQuery.prepare(bound, sql),
       Some(bound),
     )
 
   private def bound: com.ewoodbury.scarlet.api.ScarletEngine =
-    ScarletEngine.Access.engine(engine)
+    ScarletEngineHandles.engine(engine)
 
   /** Runs `sql` over `tables` on this engine. Row actions on the result use this engine too. */
   def sql(sql: String, tables: java.util.Map[String, Table]): QueryResult =
@@ -68,7 +69,7 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
           sql,
           SqlAccess.tables(tables),
           Seq.empty,
-          QueryOptions.Access.options(options),
+          QueryOptionsHandles.options(options),
         ),
       ),
       Some(bound),
@@ -87,7 +88,7 @@ final class Engine private (private val engine: ScarletEngine) extends AutoClose
           sql,
           SqlAccess.tables(tables),
           SqlAccess.params(params),
-          QueryOptions.Access.options(options),
+          QueryOptionsHandles.options(options),
         ),
       ),
       Some(bound),

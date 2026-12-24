@@ -3,12 +3,13 @@ package com.ewoodbury.scarlet.io.internal
 import scala.collection.mutable.ArrayBuffer
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, WideInput}
+import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField}
 
 /**
  * One growable output column. The parser appends a value per record while it reads; `input`
- * finalizes the exact-size arrays into the [[com.ewoodbury.scarlet.core.WideInput]] the source
- * builds from. A chunk reader calls `reset` between chunks and reuses the arrays.
+ * finalizes the exact-size arrays into the [[com.ewoodbury.scarlet.core.internal.WideInput]] the
+ * source builds from. A chunk reader calls `reset` between chunks and reuses the arrays.
  *
  * The builders hold one array of values and one of presence bits per column, grown by doubling, so
  * a read holds the file's columns plus one field buffer — never a per-row object.

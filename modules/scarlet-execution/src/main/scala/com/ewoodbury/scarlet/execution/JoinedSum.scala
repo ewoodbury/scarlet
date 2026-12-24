@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.{JoinSumColumn, JoinSumProjection, LongSum}
+import com.ewoodbury.scarlet.api.internal.{JoinSumColumn, JoinSumProjection, LongSum}
 import com.ewoodbury.scarlet.columnar.internal.{
   ColumnBatch,
   ColumnHash,

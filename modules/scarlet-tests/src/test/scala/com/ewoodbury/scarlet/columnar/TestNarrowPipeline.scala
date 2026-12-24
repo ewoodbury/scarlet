@@ -6,13 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{
-  ColumnCompare,
-  ColumnExpr,
-  ColumnLiteral,
-  CompareOp,
-  WideColumns,
-}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The chunked narrow pass against a row-at-a-time reference: nulls, three-valued logic, divide by

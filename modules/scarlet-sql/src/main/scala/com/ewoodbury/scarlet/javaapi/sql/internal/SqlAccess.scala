@@ -4,6 +4,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{BinaryBytes, Row}
 import com.ewoodbury.scarlet.javaapi.Table
+import com.ewoodbury.scarlet.javaapi.internal.TableHandles
 import com.ewoodbury.scarlet.sql.SqlParam
 
 /** Internal bridges and parameter decoding for Java SQL callers. */
@@ -17,7 +18,7 @@ private[scarlet] object SqlAccess:
       if !iterator.hasNext then acc
       else
         val entry = iterator.next()
-        convert(iterator, acc + (entry.getKey -> Table.Access.collection(entry.getValue)))
+        convert(iterator, acc + (entry.getKey -> TableHandles.collection(entry.getValue)))
     convert(tables.entrySet().iterator(), Map.empty)
 
   // The wildcard list is a reference list. Naming that erasure keeps the decoder off `Any`.

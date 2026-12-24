@@ -1,7 +1,8 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
+import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan, WideInput}
 
 /**
  * Source constructors for [[Dataset]]. Partition counts stay here, off the public companion.
@@ -117,5 +118,5 @@ private[api] object DatasetSource:
     val partitions = boundaries.zip(boundaries.drop(1)).map { case (start, end) =>
       Partition(slice(start, end))
     }
-    DatasetBridge.make(Plan.Source(partitions, descriptor))
+    DatasetHandles.make(Plan.Source(partitions, descriptor))
 end DatasetSource

@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, Rel, SortKey, WideRel}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Rel, SortKey, WideInput, WideRel}
 
 /**
  * A wide group, sort, or join above a typed row op still runs on the miss path: the child is
