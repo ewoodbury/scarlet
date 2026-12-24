@@ -255,7 +255,9 @@ private[scarlet] object WideGroup:
           kindAt(at).exists {
             case ColumnKind.Utf8 => !body.contains(Measure.Sum(at))
             case ColumnKind.Decimal(_, _) => true
-            case other => other == ColumnKind.Int32 || other == ColumnKind.Int64
+            case other =>
+              other == ColumnKind.Int32 || other == ColumnKind.Int64 ||
+              other == ColumnKind.Float32 || other == ColumnKind.Float64
           }
         }
       out <- GroupShape.output(fields, keys, measures)
