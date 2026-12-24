@@ -95,7 +95,7 @@ private[scarlet] object DistinctKernel:
 
   private def dedupe(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int32At(batch, 0)
-    val table = new IntSet(batch.length)
+    val table = new IntSet(batch.length * 3 / 2 + 1)
     firsts(batch, keys, row => table.add(keys.values(row)))
 
   /**
@@ -104,17 +104,17 @@ private[scarlet] object DistinctKernel:
    */
   private def dedupeStrings(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new IntSet(batch.length)
+    val table = new IntSet(batch.length * 3 / 2 + 1)
     firsts(batch, keys, row => table.add(keys.codes(row)))
 
   private def dedupeLongs(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(batch.length)
+    val table = new LongSet(batch.length * 3 / 2 + 1)
     firsts(batch, keys, row => table.add(keys.values(row)))
 
   private def dedupeDoubles(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(batch.length)
+    val table = new LongSet(batch.length * 3 / 2 + 1)
     firsts(
       batch,
       keys,
@@ -184,7 +184,7 @@ private[scarlet] object DistinctKernel:
     def count: Long = size.toLong
 
     def add(value: Int): Boolean =
-      if (size * 2 >= keys.length) then grow()
+      if (size * 4 >= keys.length * 3) then grow()
       var slot = ColumnHash.mixHash(value) & (keys.length - 1)
       while (used(slot)) do
         if (keys(slot) == value) then return false
