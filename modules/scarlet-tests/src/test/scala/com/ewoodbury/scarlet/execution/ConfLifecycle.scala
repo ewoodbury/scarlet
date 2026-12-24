@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.{BeforeAndAfterEach, Suite}
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, NoOpSink}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, NoOpSink}
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 

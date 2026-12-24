@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch}
+import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, ColumnBatch}
 
 /**
  * Decoders for a finished columnar batch.

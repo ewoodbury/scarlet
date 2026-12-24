@@ -12,7 +12,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
-import com.ewoodbury.scarlet.columnar.SpillStore
+import com.ewoodbury.scarlet.columnar.internal.SpillStore
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 import com.ewoodbury.scarlet.io.{CsvReader, NdjsonReader}

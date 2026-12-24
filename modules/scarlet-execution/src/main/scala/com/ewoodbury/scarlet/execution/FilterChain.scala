@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 
 import Executor.Columns
 import PredicatePlan.{Atom, Compiled}
@@ -104,10 +104,12 @@ private[execution] object FilterChain:
     // project output instead of those batches, so a count that reaches here uses
     // [[StringHashCount.byKey]]. An int-pair project under a value sort is the same decline:
     // the index would name scan rows under the project. Interpret publishes the projected pairs,
-    // and [[com.ewoodbury.scarlet.columnar.IntTopN]] orders those batches. A null value orders as
+    /* and [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders those batches. A null value
+     * orders as */
     // zero and stays null. One key or value filter immediately above that project is not this
     // decline. The child under the slot is the project, so the index names those projected
-    // rows, and [[com.ewoodbury.scarlet.columnar.IntTopN]] orders them. A second slot is not
+    /* rows, and [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders them. A second slot is
+     * not */
     // that filter.
     // One [[PhysicalOp.MapKey]] on a scan or filter stack, and one key or value filter
     // immediately above that map, decline here. [[MapIntKey.inTree]] is that map. A stack of
@@ -116,10 +118,11 @@ private[execution] object FilterChain:
     // Two or more key or value slots above one string [[PhysicalOp.MapValue]] are the same
     // exception to [[StringPairSlot.filterCoversProject]]. [[selectIndexed]] names those mapped
     // rows. One slot above that map, and a filter over the project with no such stack, stay
-    // declined and use [[com.ewoodbury.scarlet.columnar.StringHashCount.byKey]] or
-    // [[com.ewoodbury.scarlet.columnar.StringHashReduce.byKey]].
-    // [[com.ewoodbury.scarlet.columnar.IntTopN]] orders a value sort.
-    // [[com.ewoodbury.scarlet.columnar.RankSplit]] orders a key sort. A null input key stays null
+    // declined and use [[com.ewoodbury.scarlet.columnar.internal.StringHashCount.byKey]] or
+    // [[com.ewoodbury.scarlet.columnar.internal.StringHashReduce.byKey]].
+    // [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders a value sort.
+    /* [[com.ewoodbury.scarlet.columnar.internal.RankSplit]] orders a key sort. A null input key
+     * stays null */
     // and is not passed to the function. One int
     // `mapValues` on a scan or a filter stack is the same decline: the index would name scan rows
     // under the map. Interpret publishes the mapped pairs. A null value stays null, is not passed
@@ -168,7 +171,7 @@ private[execution] object FilterChain:
   /**
    * Two or more key or value slots above one [[PhysicalOp.MapValue]]. A row slot, a project, and
    * one slot are false. [[selectIndexed]] compiles this stack. The long reduce fold leaves it for
-   * [[com.ewoodbury.scarlet.columnar.LongHashReduce.byKeySelected]].
+   * [[com.ewoodbury.scarlet.columnar.internal.LongHashReduce.byKeySelected]].
    */
   private[execution] def twoOrMoreSlotsAboveMapValue(op: PhysicalOp): Boolean =
     twoSlotsAboveMapValue(op, 0)

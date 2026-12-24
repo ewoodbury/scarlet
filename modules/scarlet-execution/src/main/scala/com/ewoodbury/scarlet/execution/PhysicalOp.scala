@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.LogicalType
+import com.ewoodbury.scarlet.columnar.internal.LogicalType
 import com.ewoodbury.scarlet.core.{TypedJoin as _, *}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
@@ -191,7 +191,7 @@ private[scarlet] enum PhysicalOp:
    */
   case WideProject(
       child: PhysicalOp,
-      steps: Vector[com.ewoodbury.scarlet.columnar.NarrowPipeline.Step],
+      steps: Vector[com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step],
       fields: Vector[ColumnField],
   )
 

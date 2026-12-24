@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -86,7 +86,7 @@ private[execution] object CountByGroup:
    * Runs the group over the pair stack under it. The result is the published count batches: one
    * batch per shuffle bucket, `(Int32 key, Int32 count)` for an int pair and
    * `(Int64 key, Int32 count)` for a long pair. An empty input publishes `width` empty batches,
-   * the shape [[com.ewoodbury.scarlet.columnar.HashCountCore.byKey]] publishes.
+   * the shape [[com.ewoodbury.scarlet.columnar.internal.HashCountCore.byKey]] publishes.
    */
   def columns(
       group: PhysicalOp.WideGroup,

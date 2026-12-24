@@ -1,9 +1,10 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Range scans for float, string, and boolean filters, and for float and string projects. A window

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, Int32Column}
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.support.Check
 
@@ -9,11 +9,11 @@ import com.ewoodbury.scarlet.support.Check
  * Sort-action checksum: the sum of `key * 31 + value` over the sorted pairs.
  *
  * That is the cross-engine and phase-bench recipe. Columnar output is read from the key and value
- * arrays. A present batch does not call [[com.ewoodbury.scarlet.columnar.BatchCodec]], so the
- * checksum does not build a `Seq` of pairs or box the sum. A null component, or a plan that does
- * not run as int-pair columns, uses the collected pairs and the same arithmetic, which is what
- * `collect().map(...).sum` did. The row path does that too. Addition is commutative, including
- * overflow, so partition order does not change the result.
+ * arrays. A present batch does not call [[com.ewoodbury.scarlet.columnar.internal.BatchCodec]], so
+ * the checksum does not build a `Seq` of pairs or box the sum. A null component, or a plan that
+ * does not run as int-pair columns, uses the collected pairs and the same arithmetic, which is
+ * what `collect().map(...).sum` did. The row path does that too. Addition is commutative,
+ * including overflow, so partition order does not change the result.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Equals"))
 private[execution] object SortChecksum:

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{GroupByKey, IntLongMap}
+import com.ewoodbury.scarlet.columnar.internal.{GroupByKey, IntLongMap}
 
 import Executor.Columns
 
@@ -10,9 +10,9 @@ import Executor.Columns
  * The scan under the map is interpreted, then [[IntLongMap.widen]] runs the function once on each
  * present value. Interpreting the map node as well would run it twice. A null input value stays
  * null and the function is not called.
- * [[com.ewoodbury.scarlet.columnar.HashExchange.partitionAll]] then drops a null key and keeps
- * that null value. The int key table builds the lists. This is not `reduceByKey`, and this group
- * does not spill.
+ * [[com.ewoodbury.scarlet.columnar.internal.HashExchange.partitionAll]] then drops a null key and
+ * keeps that null value. The int key table builds the lists. This is not `reduceByKey`, and this
+ * group does not spill.
  */
 private[execution] object IntLongGroup:
 
