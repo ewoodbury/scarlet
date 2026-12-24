@@ -668,17 +668,19 @@ private[sql] object SqlFrom:
   private def sameList(left: List[Expression], right: List[Expression]): Boolean =
     left.corresponds(right)((one, other) => one eq other)
 
-  private def combine(parts: List[Expression]): Option[Expression] = parts match
+  private def combineWith(
+      parts: List[Expression],
+      join: (Expression, Expression) => Expression,
+  ): Option[Expression] = parts match
     case Nil => None
     case one :: Nil => Some(one)
-    case head :: tail =>
-      Some(tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right)))
+    case head :: tail => Some(tail.foldLeft(head: Expression)(join))
 
-  private def combineOr(parts: List[Expression]): Option[Expression] = parts match
-    case Nil => None
-    case one :: Nil => Some(one)
-    case head :: tail =>
-      Some(tail.foldLeft(head: Expression)((left, right) => new OrExpression(left, right)))
+  private def combine(parts: List[Expression]): Option[Expression] =
+    combineWith(parts, (left, right) => new AndExpression(left, right))
+
+  private def combineOr(parts: List[Expression]): Option[Expression] =
+    combineWith(parts, (left, right) => new OrExpression(left, right))
 
   /**
    * One OR, and only one, whose every arm contains the same equality into this table. That

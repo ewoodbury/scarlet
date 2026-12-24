@@ -630,35 +630,33 @@ private[scarlet] object WideWindow:
       case other =>
         throw new IllegalArgumentException(s"${other.logicalType} is not supported")
 
-  private def intDefault(default: Option[ColumnLiteral]): Option[Int] = default match
-    case Some(ColumnLiteral.Int32(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not an int")
+  private def scalarDefault[T](
+      default: Option[ColumnLiteral],
+      kind: String,
+  )(extract: PartialFunction[ColumnLiteral, T]): Option[T] = default match
+    case Some(literal) =>
+      extract.lift(literal) match
+        case Some(value) => Some(value)
+        case None => throw new IllegalArgumentException(s"lag default $literal is not a $kind")
     case None => None
 
-  private def longDefault(default: Option[ColumnLiteral]): Option[Long] = default match
-    case Some(ColumnLiteral.Int64(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a long")
-    case None => None
+  private def intDefault(default: Option[ColumnLiteral]): Option[Int] =
+    scalarDefault(default, "int") { case ColumnLiteral.Int32(value) => value }
 
-  private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] = default match
-    case Some(ColumnLiteral.Float64(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a double")
-    case None => None
+  private def longDefault(default: Option[ColumnLiteral]): Option[Long] =
+    scalarDefault(default, "long") { case ColumnLiteral.Int64(value) => value }
 
-  private def floatDefault(default: Option[ColumnLiteral]): Option[Float] = default match
-    case Some(ColumnLiteral.Float32(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a float")
-    case None => None
+  private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] =
+    scalarDefault(default, "double") { case ColumnLiteral.Float64(value) => value }
 
-  private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] = default match
-    case Some(ColumnLiteral.Bool(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a bool")
-    case None => None
+  private def floatDefault(default: Option[ColumnLiteral]): Option[Float] =
+    scalarDefault(default, "float") { case ColumnLiteral.Float32(value) => value }
 
-  private def utf8Default(default: Option[ColumnLiteral]): Option[String] = default match
-    case Some(ColumnLiteral.Utf8(value)) => Some(value)
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a string")
-    case None => None
+  private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] =
+    scalarDefault(default, "bool") { case ColumnLiteral.Bool(value) => value }
+
+  private def utf8Default(default: Option[ColumnLiteral]): Option[String] =
+    scalarDefault(default, "string") { case ColumnLiteral.Utf8(value) => value }
 
   private def copyBinary(
       source: BinaryColumn,
@@ -726,16 +724,11 @@ private[scarlet] object WideWindow:
       row += 1
     UuidColumn.of(msbs, lssbs, Validity.pack(length, row => present(row)), length)
 
-  private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] = default match
-    case Some(ColumnLiteral.Binary(value)) => Some(value)
-    case None => None
-    case Some(other) =>
-      throw new IllegalArgumentException(s"lag default $other is not a binary")
+  private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] =
+    scalarDefault(default, "binary") { case ColumnLiteral.Binary(value) => value }
 
-  private def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] = default match
-    case Some(ColumnLiteral.Uuid(msb, lsb)) => Some((msb, lsb))
-    case None => None
-    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a uuid")
+  private def uuidDefault(default: Option[ColumnLiteral]): Option[(Long, Long)] =
+    scalarDefault(default, "uuid") { case ColumnLiteral.Uuid(msb, lsb) => (msb, lsb) }
 
   private def decimalDefault(
       default: Option[ColumnLiteral],

@@ -138,6 +138,24 @@ class TestParquetDictionaryWriter extends AnyFlatSpec with Matchers with BeforeA
     }
   }
 
+  "an all-present repetitive string column" should "round-trip dictionary strings" in {
+    val n = 80
+    val words = Array("red", "", "caf\u00e9", "\uD83D\uDE00")
+    val values = Array.tabulate(n)(i => words(i % words.length))
+    val schema = Vector(ColumnField("name", ColumnKind.Utf8))
+    val data = DatasetPlans.ofColumns(Vector(WideInput.strings("name", values)), 1)
+    withTempPath { path =>
+      ParquetWriter.write(data, path, rowGroupRows = 40)
+      rowGroups(path).foreach { chunks =>
+        chunks.foreach(_.dictionaryPageOffset.isDefined shouldBe true)
+      }
+      val cells = cellsOf(ParquetReader.read(path, schema))
+      cells.length shouldBe n
+      val matches = cells.zip(values).forall((row, name) => row == Vector(Cell.Utf8(name)))
+      matches shouldBe true
+    }
+  }
+
   "a repetitive string column" should "be substantially smaller than its PLAIN payload" in {
     val n = 100000
     val words = Array("red", "blue", "green", "gold", "", "caf\u00e9", "north", "south")

@@ -146,3 +146,26 @@ class TestWideInputFromBatch extends AnyFlatSpec with Matchers:
         Vector.fill(3)(Vector(Cell.Null))
     }
   }
+
+  "ownedDecimals" should "validate dense values across unrolled blocks" in {
+    val limit = DecimalRules.pow10(18)
+    val accepted = WideInput.ownedDecimals(
+      "d",
+      18,
+      2,
+      Array(limit - 1L, 0L, -(limit - 1L), 5L, -5L),
+    )
+    WideColumns(Vector(accepted)).rows.map(_.cells) shouldBe Vector(
+      Vector(Cell.Decimal(18, 2, limit - 1L)),
+      Vector(Cell.Decimal(18, 2, 0L)),
+      Vector(Cell.Decimal(18, 2, -(limit - 1L))),
+      Vector(Cell.Decimal(18, 2, 5L)),
+      Vector(Cell.Decimal(18, 2, -5L)),
+    )
+    intercept[IllegalArgumentException] {
+      WideInput.ownedDecimals("d", 18, 2, Array(1L, 2L, 3L, 4L, limit))
+    }.getMessage should include("decimal value does not fit precision 18")
+    intercept[IllegalArgumentException] {
+      WideInput.ownedDecimals("d", 18, 2, Array(1L, 2L, 3L, -limit))
+    }.getMessage should include("decimal value does not fit precision 18")
+  }

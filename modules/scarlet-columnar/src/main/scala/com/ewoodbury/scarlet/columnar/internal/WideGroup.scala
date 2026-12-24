@@ -255,7 +255,9 @@ private[scarlet] object WideGroup:
           kindAt(at).exists {
             case ColumnKind.Utf8 => !body.contains(Measure.Sum(at))
             case ColumnKind.Decimal(_, _) => true
-            case other => other == ColumnKind.Int32 || other == ColumnKind.Int64
+            case other =>
+              other == ColumnKind.Int32 || other == ColumnKind.Int64 ||
+              other == ColumnKind.Float32 || other == ColumnKind.Float64
           }
         }
       out <- GroupShape.output(fields, keys, measures)
@@ -316,6 +318,18 @@ private[scarlet] object WideGroup:
     val out = keys ++ (if picks.isEmpty then built(0).toVector
                        else built(0)(0) +: picks.map((side, at) => built(side)(at)))
     new ColumnBatch(out.map(_.logicalType), out, slots.length)
+
+  /** [[laid]] when live slots are `0` until `rows`, so each column is a prefix copy. */
+  private[columnar] def laidPrefix(
+      keys: Vector[Column],
+      sides: Vector[Measures],
+      rows: Int,
+      picks: Vector[(Int, Int)],
+  ): ColumnBatch =
+    val built = sides.map(_.columnsPrefix(rows).toArray).toArray
+    val out = keys ++ (if picks.isEmpty then built(0).toVector
+                       else built(0)(0) +: picks.map((side, at) => built(side)(at)))
+    new ColumnBatch(out.map(_.logicalType), out, rows)
 
   /** A decimal sum is kept only when this list asks for it. Min and max must not sum. */
   private def sumKept(kind: ColumnKind, index: Int, picks: Vector[(Int, Int)]): Boolean =
@@ -414,6 +428,8 @@ private[scarlet] object WideGroup:
       throw new IllegalArgumentException("Keys requires at least one measure"),
     )
     private var cap = 16
+    private var mask = 15
+    private var limit = 11
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
@@ -424,6 +440,7 @@ private[scarlet] object WideGroup:
     private var hasDistinct = false
     private var distinctSets = new Array[LongSet](0)
     private var distinctCounts = Array.emptyLongArray
+    private var contiguous = false
 
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
@@ -450,14 +467,18 @@ private[scarlet] object WideGroup:
         ordinal: Int,
     ): Unit =
       if intKey then
-        val ints = intColumn(batch, key).values
+        val column = intColumn(batch, key)
+        val ints = column.values
+        val all = Validity.livePresent(column.validity, batch.length)
         side.take(batch, ordinal) { row =>
-          if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+          if (all || Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
         }
       else
-        val longs = longColumn(batch, key).values
+        val column = longColumn(batch, key)
+        val longs = column.values
+        val all = Validity.livePresent(column.validity, batch.length)
         side.take(batch, ordinal) { row =>
-          if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+          if (all || Validity.isSet(words, row)) then slotOf(longs(row)) else -1
         }
 
     /**
@@ -562,17 +583,19 @@ private[scarlet] object WideGroup:
       if runs < 0 then false
       else
         val next = ColumnHash.nextPowerOfTwo(math.max(16, runs))
-        val oldCap = cap
-        sides.foreach(_.reindex(Array.tabulate(oldCap)(i => i), oldCap, next))
+        sides.foreach(_.resizeTo(next))
         cap = next
         keys = new Array[Long](next)
         used = new Array[Boolean](next)
         distinctCounts = new Array[Long](next)
+        contiguous = true
         var setKeys = new Array[Long](8)
         var setStamps = new Array[Int](8)
+        var setMask = 7
         var setThreshold = 6
         var setSize = 0
         var setHasZero = false
+        var lastDistinct = 0L
         var stamp = 0
         var slot = -1
         var activeKey = 0L
@@ -617,6 +640,7 @@ private[scarlet] object WideGroup:
                 else stamp += 1
                 setSize = 0
                 setHasZero = false
+                lastDistinct = 0L
               runCount += 1L
               if measureAll || Validity.isSet(measureWords, row) then
                 val value = measureValues(row)
@@ -630,31 +654,35 @@ private[scarlet] object WideGroup:
                   if !setHasZero then
                     setHasZero = true
                     setSize += 1
-                else
-                  if setSize >= setThreshold then
-                    val oldKeys = setKeys
-                    val oldStamps = setStamps
-                    val width = oldKeys.length * 2
-                    setKeys = new Array[Long](width)
-                    setStamps = new Array[Int](width)
-                    setThreshold = width * 3 / 4
-                    val grownMask = width - 1
-                    var old = 0
-                    while old < oldKeys.length do
-                      if oldStamps(old) == stamp then
-                        val held = oldKeys(old)
-                        var at = ColumnHash.mixLong(held) & grownMask
-                        while setStamps(at) == stamp do at = (at + 1) & grownMask
-                        setStamps(at) = stamp
-                        setKeys(at) = held
-                      old += 1
-                  val mask = setKeys.length - 1
+                else if value != lastDistinct then
+                  var mask = setMask
                   var at = ColumnHash.mixLong(value) & mask
                   while setStamps(at) == stamp && setKeys(at) != value do at = (at + 1) & mask
                   if setStamps(at) != stamp then
+                    if setSize >= setThreshold then
+                      val oldKeys = setKeys
+                      val oldStamps = setStamps
+                      val width = oldKeys.length * 2
+                      setKeys = new Array[Long](width)
+                      setStamps = new Array[Int](width)
+                      setMask = width - 1
+                      setThreshold = width * 3 / 4
+                      mask = setMask
+                      var old = 0
+                      while old < oldKeys.length do
+                        if oldStamps(old) == stamp then
+                          val held = oldKeys(old)
+                          var grown = ColumnHash.mixLong(held) & mask
+                          while setStamps(grown) == stamp do grown = (grown + 1) & mask
+                          setStamps(grown) = stamp
+                          setKeys(grown) = held
+                        old += 1
+                      at = ColumnHash.mixLong(value) & mask
+                      while setStamps(at) == stamp && setKeys(at) != value do at = (at + 1) & mask
                     setStamps(at) = stamp
                     setKeys(at) = value
                     setSize += 1
+                  lastDistinct = value
             row += 1
         }
         if active then
@@ -767,8 +795,8 @@ private[scarlet] object WideGroup:
     def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
       val _ = emits.incrementAndGet()
       val rows = size
-      val slots = liveSlots(used, rows)
-      val wide = picked(slots, keys)
+      val slots = if contiguous then Array.emptyIntArray else liveSlots(used, rows)
+      val wide = if contiguous then java.util.Arrays.copyOf(keys, rows) else picked(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
       while (intKey && at < rows) {
@@ -782,11 +810,22 @@ private[scarlet] object WideGroup:
         case Some(ColumnKind.Time) => TimeColumn.of(wide, presentKeys, rows)
         case _ if intKey => Int32Column.of(narrow, presentKeys, rows)
         case _ => Int64Column.of(wide, presentKeys, rows)
-      val base = laid(Vector(keyColumn), sides, slots, picks)
+      val base =
+        if contiguous then laidPrefix(Vector(keyColumn), sides, rows, picks)
+        else laid(Vector(keyColumn), sides, slots, picks)
       if !hasDistinct then base
       else
         val counts =
           if distinctCounts.nonEmpty then java.util.Arrays.copyOf(distinctCounts, rows)
+          else if contiguous then
+            val out = new Array[Long](rows)
+            var index = 0
+            while (index < rows) {
+              val set = distinctSets(index)
+              out(index) = if set == null then 0L else set.count
+              index += 1
+            }
+            out
           else
             val out = new Array[Long](rows)
             var index = 0
@@ -862,6 +901,8 @@ private[scarlet] object WideGroup:
         lastSlot = -1
         sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
+        mask = cap - 1
+        limit = cap * 7 / 10
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
         base = if denseFit then low - (cap - span) / 2L else 0L
@@ -874,7 +915,7 @@ private[scarlet] object WideGroup:
           if (dense && (key - base < 0L || key - base >= cap)) then
             dense = false
             grow()
-            if ((size + 1) * 10 > cap * 7) then grow()
+            if (size >= limit) then grow()
             place(key)
           else if (dense) then
             val at = (key - base).toInt
@@ -884,14 +925,13 @@ private[scarlet] object WideGroup:
               size += 1
             at
           else
-            if ((size + 1) * 10 > cap * 7) then grow()
+            if (size >= limit) then grow()
             place(key)
         lastKey = key
         lastSlot = found
         found
 
     private def place(key: Long): Int =
-      val mask = cap - 1
       var index = ColumnHash.mixLong(key) & mask
       // Two probes per iteration. The first empty or equal slot is still the one returned.
       while (used(index) && keys(index) != key) {
@@ -914,6 +954,8 @@ private[scarlet] object WideGroup:
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
+      mask = cap - 1
+      limit = cap * 7 / 10
       keys = new Array[Long](cap)
       used = new Array[Boolean](cap)
       if hasDistinct then distinctSets = new Array[LongSet](cap)

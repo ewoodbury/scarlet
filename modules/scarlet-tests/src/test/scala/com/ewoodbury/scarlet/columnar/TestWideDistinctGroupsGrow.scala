@@ -163,3 +163,15 @@ final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:
     set.add(Long.MinValue) shouldBe false
     set.count shouldBe values.distinct.size.toLong
   }
+
+  it should "ignore duplicates when a grow is due" in {
+    val set = new DistinctKernel.LongSet(4)
+    set.add(11L) shouldBe true
+    set.add(22L) shouldBe true
+    set.add(33L) shouldBe true
+    set.add(22L) shouldBe false
+    set.add(22L) shouldBe false
+    set.add(44L) shouldBe true
+    set.add(44L) shouldBe false
+    set.count shouldBe 4L
+  }

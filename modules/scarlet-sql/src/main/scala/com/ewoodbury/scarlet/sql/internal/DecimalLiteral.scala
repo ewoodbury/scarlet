@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnLiteral, DecimalRules, ScarletFailure}
 
@@ -32,6 +34,22 @@ private[sql] object DecimalLiteral:
     DecimalRules.check(precision, scale)
     if !DecimalRules.fits(unscaled, precision) then overflow(precision)
     ColumnLiteral.Decimal(precision, scale, unscaled)
+
+  /**
+   * Drops trailing fractional zeros from a decimal literal used as a multiply factor. The value is
+   * unchanged; only the declared scale shrinks so an exact product can fit precision 18.
+   */
+  def trimTrailingZeros(literal: ColumnLiteral): ColumnLiteral = literal match
+    case ColumnLiteral.Decimal(_, scale, value) if scale > 0 && value != 0L =>
+      @tailrec
+      def loop(v: Long, s: Int): (Long, Int) =
+        if s > 0 && v % 10L == 0L then loop(v / 10L, s - 1) else (v, s)
+      val (keptValue, keptScale) = loop(value, scale)
+      if keptScale == scale then literal
+      else
+        val digits = java.lang.Long.toString(keptValue).length - (if keptValue < 0L then 1 else 0)
+        ColumnLiteral.Decimal(math.max(1, math.max(keptScale, digits)), keptScale, keptValue)
+    case _ => literal
 
   def negate(literal: ColumnLiteral): ColumnLiteral = literal match
     case ColumnLiteral.Decimal(precision, scale, value) =>

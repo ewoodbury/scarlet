@@ -25,6 +25,52 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideBroadcastJoin(WideProject(WideBroadcastJoin(Scan,Scan)),WideProject(WideFilter1(Scan))))))))"
   }
 
+  "query 11 with a trailing-zero fraction" should "keep the exact scaled product" in {
+    val query =
+      """select ps_partkey, sum(ps_supplycost * ps_availqty) as value
+        |from partsupp, supplier, nation
+        |where ps_suppkey = s_suppkey
+        |and s_nationkey = n_nationkey
+        |and n_name = 'GERMANY'
+        |group by ps_partkey
+        |having sum(ps_supplycost * ps_availqty) > (
+        |  select sum(ps_supplycost * ps_availqty) * 0.0001000000
+        |  from partsupp, supplier, nation
+        |  where ps_suppkey = s_suppkey
+        |  and s_nationkey = n_nationkey
+        |  and n_name = 'GERMANY')
+        |order by value desc""".stripMargin
+    val big = Map(
+      "partsupp" -> columns(
+        WideInput.ints("ps_partkey", Array(1, 2)),
+        WideInput.ints("ps_suppkey", Array(1, 1)),
+        WideInput.decimals(
+          "ps_supplycost",
+          15,
+          2,
+          Array(600_000_000_000L, 500_000_000_000L),
+        ),
+        WideInput.ints("ps_availqty", Array(10, 10)),
+      ),
+      "supplier" -> columns(
+        WideInput.ints("s_suppkey", Array(1)),
+        WideInput.ints("s_nationkey", Array(1)),
+      ),
+      "nation" -> columns(
+        WideInput.ints("n_nationkey", Array(1)),
+        WideInput.strings("n_name", Array("GERMANY")),
+      ),
+    )
+    val (columnar, plain, shape) = both(query, big)
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 6_000_000_000_000L)),
+      Vector(Cell.Int32(2), Cell.Decimal(18, 2, 5_000_000_000_000L)),
+    )
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe expected
+    shape should not be "none"
+  }
+
   protected def sql: String =
     """select ps_partkey, sum(ps_supplycost * ps_availqty) as value
       |from partsupp, supplier, nation

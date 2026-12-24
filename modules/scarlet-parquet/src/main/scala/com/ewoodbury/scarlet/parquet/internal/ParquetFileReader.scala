@@ -690,25 +690,35 @@ private[parquet] final class ParquetFileReader(
   ): Unit =
     (leaf.physical, dict, buffer) match
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: Int32Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index).toInt),
-        )
+        if allPresent then typed.addIndexedInts(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index).toInt),
+          )
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DecimalBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DateBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index).toInt),
-        )
+        if allPresent then typed.addIndexedInts(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index).toInt),
+          )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: Int64Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: DecimalBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: TimestampBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
@@ -726,9 +736,11 @@ private[parquet] final class ParquetFileReader(
           typed.add(values(index)),
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.addFromDictionary(values, index),
-        )
+        if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.addFromDictionary(values, index),
+          )
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: BinaryBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(BinaryBytes(values(index))),
@@ -738,13 +750,17 @@ private[parquet] final class ParquetFileReader(
           typed.add(new String(values(index), StandardCharsets.UTF_8)),
         )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: Int64Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: DecimalBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: TimestampBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(values(index)),
@@ -805,20 +821,32 @@ private[parquet] final class ParquetFileReader(
       case ParquetFormat.TypeInt32 =>
         buffer match
           case typed: Int32Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4).toInt))
+            if allPresent then typed.addPlainInts(page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(cursor.littleEndian(4).toInt),
+              )
           case typed: DecimalBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
-              typed.add(cursor.littleEndian(4).toInt.toLong),
-            )
+            if allPresent then typed.addPlainInt32s(page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(cursor.littleEndian(4).toInt.toLong),
+              )
           case typed: DateBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(4).toInt))
+            if allPresent then typed.addPlainInts(page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(cursor.littleEndian(4).toInt),
+              )
           case _ => addInt(where, buffer, 0)
       case ParquetFormat.TypeInt64 =>
         buffer match
           case typed: Int64Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
+            else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: DecimalBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
+            else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: TimestampBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case _ => addLong(where, buffer, 0L)
