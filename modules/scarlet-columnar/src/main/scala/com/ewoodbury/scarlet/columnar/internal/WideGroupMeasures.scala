@@ -1,4 +1,4 @@
-package com.ewoodbury.scarlet.columnar
+package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
