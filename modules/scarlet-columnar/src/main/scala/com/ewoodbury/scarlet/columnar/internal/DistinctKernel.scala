@@ -225,14 +225,19 @@ private[scarlet] object DistinctKernel:
           size += 1
           true
       else
-        if size >= threshold then grow()
         val mask = keys.length - 1
         var slot = ColumnHash.mixLong(value) & mask
         while true do
           val current = keys(slot)
           if current == value then return false
           if current == 0L then
-            keys(slot) = value
+            if size >= threshold then
+              grow()
+              val grownMask = keys.length - 1
+              var grown = ColumnHash.mixLong(value) & grownMask
+              while keys(grown) != 0L do grown = (grown + 1) & grownMask
+              keys(grown) = value
+            else keys(slot) = value
             size += 1
             return true
           slot = (slot + 1) & mask

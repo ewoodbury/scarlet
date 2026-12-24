@@ -680,6 +680,39 @@ private[scarlet] object Selection:
   ): Int =
     Int32Select.restrict(int32At(batch, ordinal), predicate, index, count)
 
+  private inline def seedRows(
+      start: Int,
+      length: Int,
+      index: Array[Int],
+      inline keep: Int => Boolean,
+  ): Int =
+    val end = start + length
+    var row = start
+    var written = 0
+    while (row < end) {
+      if (keep(row)) then
+        index(written) = row
+        written += 1
+      row += 1
+    }
+    written
+
+  private inline def restrictRows(
+      index: Array[Int],
+      count: Int,
+      inline keep: Int => Boolean,
+  ): Int =
+    var read = 0
+    var written = 0
+    while (read < count) {
+      val row = index(read)
+      if (keep(row)) then
+        index(written) = row
+        written += 1
+      read += 1
+    }
+    written
+
   private def seedInt64(
       batch: ColumnBatch,
       ordinal: Int,
@@ -690,18 +723,12 @@ private[scarlet] object Selection:
   ): Int =
     val column = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
     Ranges.check(start, length, column.length)
-    val values = column.values
-    val words = column.validity.words
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row) && predicate(values(row))) then
-        index(written) = row
-        written += 1
-      row += 1
-    }
-    written
+    seedRows(
+      start,
+      length,
+      index,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+    )
 
   private def restrictInt64(
       batch: ColumnBatch,
@@ -711,18 +738,11 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    val values = column.values
-    val words = column.validity.words
-    var read = 0
-    var written = 0
-    while (read < count) {
-      val row = index(read)
-      if (Validity.isSet(words, row) && predicate(values(row))) then
-        index(written) = row
-        written += 1
-      read += 1
-    }
-    written
+    restrictRows(
+      index,
+      count,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+    )
 
   private def seedFloat64(
       batch: ColumnBatch,
@@ -734,18 +754,12 @@ private[scarlet] object Selection:
   ): Int =
     val column = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
     Ranges.check(start, length, column.length)
-    val values = column.values
-    val words = column.validity.words
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row) && predicate(values(row))) then
-        index(written) = row
-        written += 1
-      row += 1
-    }
-    written
+    seedRows(
+      start,
+      length,
+      index,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+    )
 
   private def restrictFloat64(
       batch: ColumnBatch,
@@ -755,18 +769,11 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    val values = column.values
-    val words = column.validity.words
-    var read = 0
-    var written = 0
-    while (read < count) {
-      val row = index(read)
-      if (Validity.isSet(words, row) && predicate(values(row))) then
-        index(written) = row
-        written += 1
-      read += 1
-    }
-    written
+    restrictRows(
+      index,
+      count,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row)),
+    )
 
   private def seedBool(
       batch: ColumnBatch,
@@ -778,18 +785,12 @@ private[scarlet] object Selection:
   ): Int =
     val column = boolAt(batch, ordinal)
     Ranges.check(start, length, column.length)
-    val values = column.values
-    val words = column.validity.words
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (Validity.isSet(words, row) && predicate(values(row) != 0)) then
-        index(written) = row
-        written += 1
-      row += 1
-    }
-    written
+    seedRows(
+      start,
+      length,
+      index,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row) != 0),
+    )
 
   private def restrictBool(
       batch: ColumnBatch,
@@ -799,18 +800,11 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = boolAt(batch, ordinal)
-    val values = column.values
-    val words = column.validity.words
-    var read = 0
-    var written = 0
-    while (read < count) {
-      val row = index(read)
-      if (Validity.isSet(words, row) && predicate(values(row) != 0)) then
-        index(written) = row
-        written += 1
-      read += 1
-    }
-    written
+    restrictRows(
+      index,
+      count,
+      row => Validity.isSet(column.validity.words, row) && predicate(column.values(row) != 0),
+    )
 
   private def seedUtf8(
       batch: ColumnBatch,
@@ -822,16 +816,7 @@ private[scarlet] object Selection:
   ): Int =
     val column = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
     Ranges.check(start, length, column.length)
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (predicate(ColumnKernel.utf8String(column, row))) then
-        index(written) = row
-        written += 1
-      row += 1
-    }
-    written
+    seedRows(start, length, index, row => predicate(ColumnKernel.utf8String(column, row)))
 
   private def restrictUtf8(
       batch: ColumnBatch,
@@ -841,16 +826,7 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val column = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
-    var read = 0
-    var written = 0
-    while (read < count) {
-      val row = index(read)
-      if (predicate(ColumnKernel.utf8String(column, row))) then
-        index(written) = row
-        written += 1
-      read += 1
-    }
-    written
+    restrictRows(index, count, row => predicate(ColumnKernel.utf8String(column, row)))
 
   private def seedPair(
       batch: ColumnBatch,
@@ -861,21 +837,14 @@ private[scarlet] object Selection:
   ): Int =
     val (keys, values) = pairColumns(batch)
     Ranges.check(start, length, keys.length)
-    val keyValues = keys.values
-    val valueValues = values.values
-    val keyWords = keys.validity.words
-    val valueWords = values.validity.words
-    val end = start + length
-    var row = start
-    var written = 0
-    while (row < end) {
-      if (bothPresent(keyWords, valueWords, row) && predicate(keyValues(row), valueValues(row)))
-      then
-        index(written) = row
-        written += 1
-      row += 1
-    }
-    written
+    seedRows(
+      start,
+      length,
+      index,
+      row =>
+        bothPresent(keys.validity.words, values.validity.words, row) &&
+          predicate(keys.values(row), values.values(row)),
+    )
 
   private def restrictPair(
       batch: ColumnBatch,
@@ -884,21 +853,13 @@ private[scarlet] object Selection:
       count: Int,
   ): Int =
     val (keys, values) = pairColumns(batch)
-    val keyValues = keys.values
-    val valueValues = values.values
-    val keyWords = keys.validity.words
-    val valueWords = values.validity.words
-    var read = 0
-    var written = 0
-    while (read < count) {
-      val row = index(read)
-      if (bothPresent(keyWords, valueWords, row) && predicate(keyValues(row), valueValues(row)))
-      then
-        index(written) = row
-        written += 1
-      read += 1
-    }
-    written
+    restrictRows(
+      index,
+      count,
+      row =>
+        bothPresent(keys.validity.words, values.validity.words, row) &&
+          predicate(keys.values(row), values.values(row)),
+    )
 
   private def seedTriple(
       batch: ColumnBatch,

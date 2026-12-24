@@ -42,6 +42,17 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
 
   protected inline def markPresent(slot: Int): Unit = presentRef(0)(slot) = true
 
+  /** Reserves `count` consecutive slots, growing once when needed; returns the first slot. */
+  protected def reserveMany(count: Int): Int =
+    val slot = sizeRef(0)
+    val needed = slot + count
+    if needed > capacity then
+      val next = math.max(16, Integer.highestOneBit(math.max(1, needed - 1)) << 1)
+      growValues(next)
+      presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+    sizeRef(0) = needed
+    slot
+
   protected final def presentArray: Array[Boolean] = presentRef(0)
 
   protected final def presentSnapshot: Array[Boolean] =
@@ -82,12 +93,50 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     valuesRef(0)(slot) = value
     markPresent(slot)
 
+  /** Appends `count` raw little-endian 32-bit values from `page` at `start`, all present. */
+  def addPlainInts(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          values(at) = (page(p) & 0xff) |
+            ((page(p + 1) & 0xff) << 8) |
+            ((page(p + 2) & 0xff) << 16) |
+            ((page(p + 3) & 0xff) << 24)
+          loop(at + 1, p + 4)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
+  /** Appends dictionary-selected int values, all present, validating each index. */
+  def addIndexedInts(
+      dictionary: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          values(slot + index) = dictionary(found).toInt
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -136,12 +185,70 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     valuesRef(0)(slot) = value
     markPresent(slot)
 
+  /** Appends `count` raw little-endian 64-bit values from `page` at `start`, all present. */
+  def addPlainLongs(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          values(at) = (page(p) & 0xffL) |
+            ((page(p + 1) & 0xffL) << 8) |
+            ((page(p + 2) & 0xffL) << 16) |
+            ((page(p + 3) & 0xffL) << 24) |
+            ((page(p + 4) & 0xffL) << 32) |
+            ((page(p + 5) & 0xffL) << 40) |
+            ((page(p + 6) & 0xffL) << 48) |
+            ((page(p + 7) & 0xffL) << 56)
+          loop(at + 1, p + 8)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
+  /** Appends `count` sign-extended little-endian 32-bit values, all present. */
+  def addPlainInt32s(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          values(at) = ((page(p) & 0xff) |
+            ((page(p + 1) & 0xff) << 8) |
+            ((page(p + 2) & 0xff) << 16) |
+            ((page(p + 3) & 0xff) << 24)).toLong
+          loop(at + 1, p + 4)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
+  /** Appends dictionary-selected long values, all present, validating each index. */
+  def addIndexedLongs(
+      dictionary: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          values(slot + index) = dictionary(found)
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -213,10 +320,9 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -262,10 +368,9 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -311,10 +416,9 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -409,10 +513,9 @@ private[parquet] final class Utf8Buffer(
 
   def input: WideInput =
     val n = rows
-    build(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-    )
+    val values = java.util.Arrays.copyOf(valuesRef(0), n)
+    if !anyAbsent then buildDense(values)
+    else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
