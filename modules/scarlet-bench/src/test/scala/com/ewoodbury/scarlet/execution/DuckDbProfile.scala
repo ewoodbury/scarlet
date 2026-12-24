@@ -25,7 +25,7 @@ import com.ewoodbury.scarlet.parquet.ParquetReader
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{PreparedQuery, QueryResult, Sql, SqlParam}
-import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /** One Java record used by the embedded ingest comparison. */

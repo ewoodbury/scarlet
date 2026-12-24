@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.execution.schema.*
 

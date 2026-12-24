@@ -6,8 +6,9 @@ import java.util.Locale
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.{
   ColumnMetrics,
   CountingSink,

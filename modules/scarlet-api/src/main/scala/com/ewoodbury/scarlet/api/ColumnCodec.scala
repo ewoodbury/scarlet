@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.api
 
+import com.ewoodbury.scarlet.api.internal.ColumnPlans
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
 
 /**

@@ -6,8 +6,9 @@ import net.sf.jsqlparser.expression.LongValue
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /**

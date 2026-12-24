@@ -4,6 +4,7 @@ import scala.compiletime.{constValueTuple, erasedValue, summonFrom}
 import scala.deriving.Mirror
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.{Row, ScarletFailure, WideFields}
 
 /** Case-class bridge. Column codecs stay here; the public entry points are inline. */

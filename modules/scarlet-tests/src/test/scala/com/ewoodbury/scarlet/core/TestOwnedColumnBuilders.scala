@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 
 /**
  * Owned column builders stay inside `com.ewoodbury.scarlet`. The assertions moved here from

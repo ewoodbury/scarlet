@@ -1,5 +1,6 @@
-package com.ewoodbury.scarlet.api
+package com.ewoodbury.scarlet.api.internal
 
+import com.ewoodbury.scarlet.api.*
 import com.ewoodbury.scarlet.core.*
 
 /**
