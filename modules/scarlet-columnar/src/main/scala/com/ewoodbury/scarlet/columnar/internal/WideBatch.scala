@@ -399,4 +399,12 @@ private[scarlet] object WideBatch:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def textPredicate(op: CompareOp, constant: String): ColumnKernel.Utf8Predicate =
-    (value: String) => if value eq null then false else CompareOp.text(op, value, constant)
+    op match
+      case CompareOp.Like =>
+        val matcher = LikeMatch.matcher(constant)
+        (value: String) => value != null && matcher(value)
+      case CompareOp.Unlike =>
+        val matcher = LikeMatch.matcher(constant)
+        (value: String) => value != null && !matcher(value)
+      case _ =>
+        (value: String) => if value eq null then false else CompareOp.text(op, value, constant)

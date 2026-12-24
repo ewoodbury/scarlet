@@ -399,13 +399,15 @@ private[scarlet] object Optimize:
       case _ => None
 
   /**
-   * A group over an inner join, or over a project of one, reads only its keys and measure columns,
-   * so a project of those columns goes under it and can prune the join. Names and order are kept.
+   * A group over a wide join, or over a project of one, reads only its keys and measure columns,
+   * so a project of those columns goes under it and can prune unread join payloads. Pruning a left
+   * join's unread right columns keeps the join key and every unmatched left row. Names and order
+   * are kept.
    */
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
     val used = (keys ++ measures.map(_.source)).distinct.sorted
     WideFields.knownRel(input) match
-      case Some(fields) if innerJoin(input) && used.size < fields.size =>
+      case Some(fields) if prunableJoin(input) && used.size < fields.size =>
         val chosen = used.flatMap(o => fields.lift(o).map(o -> _.name))
         if chosen.size == used.size && unique(chosen.map(_._2)) then
           val at = used.zipWithIndex.toMap
@@ -414,9 +416,9 @@ private[scarlet] object Optimize:
         else None
       case _ => None
 
-  private def innerJoin(rel: Rel): Boolean = rel match
-    case join: Rel.Join => join.place == JoinPlace.Wide && !join.outer
-    case Rel.Project(input, _, None) => innerJoin(input)
+  private def prunableJoin(rel: Rel): Boolean = rel match
+    case join: Rel.Join => join.place == JoinPlace.Wide
+    case Rel.Project(input, _, None) => prunableJoin(input)
     case _ => false
 
   private def unique(names: Vector[String]): Boolean = names.distinct.size == names.size

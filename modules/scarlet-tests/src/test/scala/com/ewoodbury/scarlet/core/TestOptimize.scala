@@ -159,6 +159,30 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case other => fail(s"expected the filter above the join, got $other")
   }
 
+  "a group over a left join" should "prune an unread right payload column" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = true,
+    )
+    val grouped = Rel.Aggregate(join, Vector(0), Vector(Measure.Sum(1)))
+    val out = Optimize.simplify(grouped)
+    out match
+      case Rel.Aggregate(Rel.Join(_, rightSide, _, _, _, true, _, _), _, _, _) =>
+        WideFields.knownRel(rightSide).map(_.size) shouldBe Some(1)
+      case Rel.Aggregate(
+            Rel.Project(Rel.Join(_, rightSide, _, _, _, true, _, _), _, _),
+            _,
+            _,
+            _,
+          ) =>
+        WideFields.knownRel(rightSide).map(_.size) shouldBe Some(1)
+      case other => fail(s"expected a pruned left-join group, got $other")
+  }
+
   "a filter of a join" should "filter the left source column" in {
     val join = Rel.Join(
       scan,
