@@ -6,7 +6,7 @@ import net.sf.jsqlparser.expression.Alias
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect, SetOperationList}
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /**

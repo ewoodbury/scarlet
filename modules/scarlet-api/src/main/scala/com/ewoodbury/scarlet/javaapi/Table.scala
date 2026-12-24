@@ -7,7 +7,8 @@ import java.util.UUID
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 
 /**

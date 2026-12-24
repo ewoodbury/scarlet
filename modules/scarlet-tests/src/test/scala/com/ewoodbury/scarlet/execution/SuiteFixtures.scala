@@ -4,8 +4,9 @@ import java.nio.file.{Files, Path}
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig

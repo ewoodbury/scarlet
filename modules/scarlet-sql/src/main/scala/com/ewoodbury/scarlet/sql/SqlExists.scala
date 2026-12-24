@@ -5,7 +5,7 @@ import net.sf.jsqlparser.expression.operators.relational.NotEqualsTo
 import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 
 /**

@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, SchemaProjection}
+import com.ewoodbury.scarlet.api.internal.ColumnPlans
+import com.ewoodbury.scarlet.api.{Column, Dataset, SchemaProjection}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 
 /**

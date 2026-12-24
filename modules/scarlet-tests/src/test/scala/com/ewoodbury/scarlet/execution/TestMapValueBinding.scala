@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.api.DatasetPlans
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{ColumnPick, Expr, Plan, Rel, TypedKeyValue}
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*

@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DatasetPlans
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.{ColumnPick, Plan, TypedKeyValue}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
