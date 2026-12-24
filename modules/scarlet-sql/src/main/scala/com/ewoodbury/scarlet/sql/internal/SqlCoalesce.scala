@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.{Expression, Function}
 
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp}
 
 /**
  * `COALESCE` of two or more arguments and `NULLIF` of two arguments, lowered onto

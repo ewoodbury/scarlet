@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.{DateRule, EpochMinute}
+import com.ewoodbury.scarlet.core.internal.{DateRule, EpochMinute}
 
 /**
  * Minute of the hour, and the epoch truncated to a minute.
@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{DateRule, EpochMinute}
  * Minute reads an int64 epoch in seconds, a timestamp's whole seconds, a time of day, or a date. A
  * date is midnight, so its minute is 0. Truncation reads an int64 epoch in seconds, or a timestamp
  * in microseconds floored to its minute. A null cell stays null. Clock results use
- * [[com.ewoodbury.scarlet.core.EpochMinute]].
+ * [[com.ewoodbury.scarlet.core.internal.EpochMinute]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideEpoch:

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.io
 import java.sql.ResultSet
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.io.internal.{Closeables, JdbcPlan, JdbcResultSetSource}
 
 /**
@@ -27,7 +28,8 @@ import com.ewoodbury.scarlet.io.internal.{Closeables, JdbcPlan, JdbcResultSetSou
  * `OffsetDateTime`/`Instant` and otherwise uses `Timestamp.toInstant` (UTC instant), so no value
  * shifts by the JVM default timezone. SQL NULL is an absent cell. Unmapped SQL types, including
  * decimals outside precision 1..18, are refused with
- * [[com.ewoodbury.scarlet.core.ScarletFailure.unsupported]] naming the column and SQL type.
+ * [[com.ewoodbury.scarlet.core.internal.ScarletFailure.unsupported]] naming the column and SQL
+ * type.
  */
 object Jdbc:
 

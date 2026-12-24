@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.{WideBatch, WideWindow}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The row window [[PhysicalPlanner]] runs when a window does not lower.

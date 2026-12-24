@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, decimal, dictionary string, binary, or uuid key.
@@ -819,7 +819,7 @@ private[scarlet] object HashExchange:
       counts: Array[Int],
   ): Vector[Column] =
     scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
-      DecimalColumn.of(c.precision, c.scale, _, _, _),
+      DecimalColumn.trusted(c.precision, c.scale, _, _, _),
     )
 
   /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */

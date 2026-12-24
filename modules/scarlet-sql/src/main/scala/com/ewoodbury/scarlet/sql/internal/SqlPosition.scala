@@ -6,6 +6,7 @@ import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.expression.{Expression, Function}
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * `POSITION`, `STRPOS`, and `INSTR` of two UTF-8 strings.

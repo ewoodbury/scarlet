@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.DateRule
 
 /**
  * EXTRACT of a typed date, timestamp, or time, and averages that DuckDB returns as doubles.

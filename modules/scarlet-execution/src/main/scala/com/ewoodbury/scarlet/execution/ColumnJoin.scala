@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.WideJoin
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both

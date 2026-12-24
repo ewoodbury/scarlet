@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.SortKey
+import com.ewoodbury.scarlet.core.internal.SortKey
 
 /**
  * Top-N and full sort of int pairs by effective value descending, then effective key ascending.

@@ -3,8 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Partition, Plan, StageId, TypedSet}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, Plan, StageId, TypedSet}
 
 // Stage fixtures build existential WideOp values the production types erase.
 @SuppressWarnings(Array("org.wartremover.warts.Any"))

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Test oracle for a wide group. Kernel shapes use this independent row fold; decimal and other

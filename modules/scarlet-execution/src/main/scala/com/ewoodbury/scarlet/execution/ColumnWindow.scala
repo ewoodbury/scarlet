@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.WideWindow
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Partition, SortKey, WindowCall, WindowFn, WindowFrame}
 
 /**
  * Ranking window of already-encoded column batches, then one partition.

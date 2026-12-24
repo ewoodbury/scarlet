@@ -7,6 +7,7 @@ import scala.deriving.Mirror
 
 import com.ewoodbury.scarlet.api.internal.DatasetHandles
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A lazy, immutable collection. Operations build up a Plan, execution is deferred until an action

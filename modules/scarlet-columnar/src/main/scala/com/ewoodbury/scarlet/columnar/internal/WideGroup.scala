@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, WideAggregate}
 
 import DistinctKernel.LongSet
 
@@ -316,22 +317,6 @@ private[scarlet] object WideGroup:
                        else built(0)(0) +: picks.map((side, at) => built(side)(at)))
     new ColumnBatch(out.map(_.logicalType), out, slots.length)
 
-  private enum Family:
-    case Ints, Longs, Doubles, Floats, Strings
-
-  /**
-   * Date reuses the int accumulators. Timestamp, Time, and a decimal reuse the long accumulators.
-   * Timestamp and Time are not summed. A decimal sum refuses a 19th digit.
-   */
-  private def family(kind: ColumnKind): Family = kind match
-    case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
-    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Decimal(_, _) =>
-      Family.Longs
-    case ColumnKind.Float64 => Family.Doubles
-    case ColumnKind.Float32 => Family.Floats
-    case ColumnKind.Utf8 => Family.Strings
-    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
-
   /** A decimal sum is kept only when this list asks for it. Min and max must not sum. */
   private def sumKept(kind: ColumnKind, index: Int, picks: Vector[(Int, Int)]): Boolean =
     kind match
@@ -342,353 +327,6 @@ private[scarlet] object WideGroup:
   private def temporalKey(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => Some(kind)
     case _ => None
-
-  /**
-   * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
-   * The other families stay empty, so a grow copies only the arrays that family notes.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Measures(
-      kind: ColumnKind,
-      keepPresent: Boolean = false,
-      minOnly: Boolean = false,
-  ):
-    private val familyKind = family(kind)
-    private val (decimal, decimalPrecision, decimalScale) = kind match
-      case ColumnKind.Decimal(precision, scale) => (true, precision, scale)
-      case _ => (false, 0, 0)
-    private var sumWanted = true
-    private val keepInt = familyKind == Family.Ints
-    private val keepLong = familyKind == Family.Longs
-    private val keepDouble = familyKind == Family.Doubles
-    private val keepFloat = familyKind == Family.Floats
-    private val keepText = familyKind == Family.Strings
-    private val longSum = keepInt || keepLong
-    private val doubleSum = keepDouble || keepFloat
-    private var cap = 16
-    private var counts = new Array[Long](cap)
-    private var seen = new Array[Boolean](cap)
-    private var presents = empty[Long](keepPresent, cap)
-    private var longSums = empty[Long](longSum, cap)
-    private var doubleSums = empty[Double](doubleSum, cap)
-    private var intMin = empty[Int](keepInt, cap)
-    private var intMax = empty[Int](keepInt, cap)
-    private var longMin = empty[Long](keepLong, cap)
-    private var longMax = empty[Long](keepLong, cap)
-    private var doubleMin = empty[Double](keepDouble, cap)
-    private var doubleMax = empty[Double](keepDouble, cap)
-    private var floatMin = empty[Float](keepFloat, cap)
-    private var floatMax = empty[Float](keepFloat, cap)
-    private var textMin = empty[String](keepText, cap)
-    private var textMax = empty[String](keepText, cap)
-
-    private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
-      if (keep) then new Array[A](width) else Array.empty[A]
-
-    /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
-    private[WideGroup] def skipSum(): Unit = sumWanted = false
-
-    /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
-    inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
-      if (decimal) then
-        DecimalGroup.rows(
-          batch,
-          ordinal,
-          counts,
-          seen,
-          longMin,
-          longMax,
-          longSums,
-          presents,
-          keepPresent,
-          sumWanted,
-        )(slotAt)
-      else rows(batch, ordinal)(slotAt)
-
-    /**
-     * Counts each row of `batch` whose `slotAt(row)` is a slot and notes its measure from column
-     * `ordinal`; a null measure counts only. One loop per family keeps the row loop monomorphic.
-     */
-    inline def rows(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
-      familyKind match
-        case Family.Ints =>
-          val column = intColumn(batch, ordinal)
-          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
-            noteInt(s, v),
-          )
-        case Family.Longs =>
-          val column = longColumn(batch, ordinal)
-          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
-            noteLong(s, v),
-          )
-        case Family.Doubles =>
-          val column = doubleColumn(batch, ordinal)
-          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
-            noteDouble(s, v),
-          )
-        case Family.Floats =>
-          val column = floatColumn(batch, ordinal)
-          eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
-            noteFloat(s, v),
-          )
-        case Family.Strings =>
-          noteTexts(batch, ordinal)(slotAt)
-
-    private inline def eachRow[A](values: Array[A], words: Array[Long], length: Int)(
-        inline slotAt: Int => Int,
-    )(inline note: (Int, A) => Unit): Unit =
-      var row = 0
-      while row < length do
-        val slot = slotAt(row)
-        if slot >= 0 then
-          counts(slot) += 1L
-          if Validity.isSet(words, row) then
-            note(slot, values(row))
-            if keepPresent then presents(slot) += 1L
-        row += 1
-
-    /**
-     * Ranks the measure dictionary once; the first pass inserts every key so a later grow cannot
-     * move a slot whose winning code was already stored. Each touched group is noted once.
-     */
-    private inline def noteTexts(batch: ColumnBatch, ordinal: Int)(
-        inline slotAt: Int => Int,
-    ): Unit =
-      val column = WideGroupText.textColumn(batch, ordinal)
-      val words = column.validity.words
-      val codes = column.codes
-      val dictionary = column.dictionary
-      val rank = DictCode.rank(dictionary)
-      val rows = batch.length
-      var row = 0
-      while (row < rows) {
-        val _ = slotAt(row)
-        row += 1
-      }
-      val width = math.max(16, Integer.highestOneBit(math.max(rows, 1) * 2) << 1)
-      val mask = width - 1
-      val seenSlot = new Array[Int](width)
-      val minCode = new Array[Int](width)
-      val maxCode = new Array[Int](width)
-      row = 0
-      while (row < rows) {
-        val slot = slotAt(row)
-        if (slot >= 0) then
-          counts(slot) += 1L
-          if (Validity.isSet(words, row)) then
-            val code = codes(row)
-            var at = (slot * 0x9e3779b1L).toInt & mask
-            var guard = 0
-            while (guard < width && seenSlot(at) != 0 && seenSlot(at) != slot + 1) {
-              at = (at + 1) & mask
-              guard += 1
-            }
-            if (guard == width) then
-              throw new IllegalStateException("string aggregate table is full")
-            if (seenSlot(at) == 0) then
-              seenSlot(at) = slot + 1
-              minCode(at) = code
-              maxCode(at) = code
-            else
-              if (rank(code) < rank(minCode(at))) then minCode(at) = code
-              if (rank(code) > rank(maxCode(at))) then maxCode(at) = code
-            if (keepPresent) then presents(slot) += 1L
-        row += 1
-      }
-      var at = 0
-      while (at < width) {
-        if (seenSlot(at) != 0) then
-          val slot = seenSlot(at) - 1
-          noteText(slot, dictionary(minCode(at)))
-          if (maxCode(at) != minCode(at)) then noteText(slot, dictionary(maxCode(at)))
-        at += 1
-      }
-
-    def count(slot: Int): Unit = counts(slot) += 1L
-
-    /** An int or long value as a long. */
-    def noteBits(slot: Int, value: Long): Unit =
-      if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
-
-    /**
-     * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted
-     * and the sum is corrected by the wrapping difference.
-     */
-    def merge(other: Measures, from: Int, into: Int): Unit =
-      require(!decimal && longSum, "only int and long measures merge")
-      counts(into) += other.counts(from)
-      if (keepPresent) then presents(into) += other.presents(from)
-      if (other.seen(from)) then
-        val (low, high) =
-          if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
-          else (other.longMin(from), other.longMax(from))
-        noteBits(into, low)
-        noteBits(into, high)
-        longSums(into) += other.longSums(from) - low - high
-
-    def noteInt(slot: Int, value: Int): Unit =
-      if (!seen(slot)) then
-        seen(slot) = true
-        intMin(slot) = value
-        if (!minOnly) then
-          intMax(slot) = value
-          longSums(slot) = value.toLong
-      else if (minOnly) then
-        if (value < intMin(slot)) then intMin(slot) = value
-      else
-        if (value < intMin(slot)) then intMin(slot) = value
-        if (value > intMax(slot)) then intMax(slot) = value
-        longSums(slot) += value.toLong
-
-    def noteLong(slot: Int, value: Long): Unit =
-      if (!seen(slot)) then
-        seen(slot) = true
-        longMin(slot) = value
-        if (!minOnly) then
-          longMax(slot) = value
-          longSums(slot) = value
-      else if (minOnly) then longMin(slot) = math.min(longMin(slot), value)
-      else
-        longMin(slot) = math.min(longMin(slot), value)
-        longMax(slot) = math.max(longMax(slot), value)
-        longSums(slot) += value
-
-    /** One present key's long measure: count always, note only when the value is present. */
-    private[WideGroup] inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
-      counts(slot) += 1L
-      if present then
-        noteLong(slot, value)
-        if keepPresent then presents(slot) += 1L
-
-    def noteText(slot: Int, value: String): Unit =
-      if (!seen(slot)) then
-        seen(slot) = true
-        textMin(slot) = value
-        textMax(slot) = value
-      else
-        if (TextRule.compare(value, textMin(slot)) < 0) then textMin(slot) = value
-        if (TextRule.compare(value, textMax(slot)) > 0) then textMax(slot) = value
-
-    def noteDouble(slot: Int, value: Double): Unit =
-      if (!seen(slot)) then
-        seen(slot) = true
-        doubleMin(slot) = value
-        doubleMax(slot) = value
-        doubleSums(slot) = value
-      else
-        if (value < doubleMin(slot)) then doubleMin(slot) = value
-        if (value > doubleMax(slot)) then doubleMax(slot) = value
-        doubleSums(slot) += value
-
-    def noteFloat(slot: Int, value: Float): Unit =
-      if (!seen(slot)) then
-        seen(slot) = true
-        floatMin(slot) = value
-        floatMax(slot) = value
-        doubleSums(slot) = value.toDouble
-      else
-        if (value < floatMin(slot)) then floatMin(slot) = value
-        if (value > floatMax(slot)) then floatMax(slot) = value
-        doubleSums(slot) += value.toDouble
-
-    /**
-     * Moves live accumulators into the grown key table; `mapping(old)` is the new slot or `-1`.
-     */
-    def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
-      counts = remap(counts, mapping, oldCap, next)
-      seen = remap(seen, mapping, oldCap, next)
-      presents = remap(presents, mapping, oldCap, next)
-      longSums = remap(longSums, mapping, oldCap, next)
-      doubleSums = remap(doubleSums, mapping, oldCap, next)
-      intMin = remap(intMin, mapping, oldCap, next)
-      intMax = remap(intMax, mapping, oldCap, next)
-      longMin = remap(longMin, mapping, oldCap, next)
-      longMax = remap(longMax, mapping, oldCap, next)
-      doubleMin = remap(doubleMin, mapping, oldCap, next)
-      doubleMax = remap(doubleMax, mapping, oldCap, next)
-      floatMin = remap(floatMin, mapping, oldCap, next)
-      floatMax = remap(floatMax, mapping, oldCap, next)
-      textMin = remap(textMin, mapping, oldCap, next)
-      textMax = remap(textMax, mapping, oldCap, next)
-      cap = next
-
-    private def remap[A: ClassTag](
-        source: Array[A],
-        mapping: Array[Int],
-        oldCap: Int,
-        next: Int,
-    ): Array[A] =
-      if source.isEmpty then source
-      else
-        val out = new Array[A](next)
-        var row = 0
-        while row < oldCap do
-          val at = mapping(row)
-          if at >= 0 then out(at) = source(row)
-          row += 1
-        out
-
-    def columns(slots: Array[Int]): IndexedSeq[Column] =
-      val rows = slots.length
-      val outCounts = picked(slots, counts)
-      val present = picked(slots, seen)
-      val validity = Validity.pack(rows, at => present(at))
-      val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
-      Vector(
-        countColumn,
-        sumColumn(slots, validity),
-        dense(slots, validity, minimum = true),
-        dense(slots, validity, minimum = false),
-      ) ++ (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
-
-    private def presentColumn(slots: Array[Int]): Column =
-      Int64Column.of(picked(slots, presents), Validity.allValid(slots.length), slots.length)
-
-    private def sumColumn(slots: Array[Int], validity: Validity): Column =
-      val rows = slots.length
-      if (decimal) then
-        DecimalColumn.of(
-          DecimalRules.MaxPrecision,
-          decimalScale,
-          picked(slots, longSums),
-          validity,
-          rows,
-        )
-      else
-        familyKind match
-          case Family.Ints | Family.Longs =>
-            val values = picked(slots, longSums)
-            Int64Column.of(values, validity, rows)
-          case Family.Doubles | Family.Floats =>
-            val values = picked(slots, doubleSums)
-            Float64Column.of(values, validity, rows)
-          case Family.Strings => dense(slots, validity, minimum = true)
-
-    private def dense(slots: Array[Int], validity: Validity, minimum: Boolean): Column =
-      val rows = slots.length
-      familyKind match
-        case Family.Ints =>
-          val values = picked(slots, if (minimum) then intMin else intMax)
-          if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
-          else Int32Column.of(values, validity, rows)
-        case Family.Longs =>
-          val values = picked(slots, if (minimum) then longMin else longMax)
-          if (decimal) then
-            DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
-          else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
-          else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
-          else Int64Column.of(values, validity, rows)
-        case Family.Doubles =>
-          val values = picked(slots, if (minimum) then doubleMin else doubleMax)
-          Float64Column.of(values, validity, rows)
-        case Family.Floats =>
-          val values = picked(slots, if (minimum) then floatMin else floatMax)
-          Float32Column.of(values, validity, rows)
-        case Family.Strings =>
-          val source = if (minimum) then textMin else textMax
-          DictUtf8Column.fromNullable(
-            Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
-          )
 
   /** The live slots of a key table whose `used` flags cover its capacity, in slot order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -785,6 +423,7 @@ private[scarlet] object WideGroup:
     private var lastSlot = -1
     private var hasDistinct = false
     private var distinctSets = new Array[LongSet](0)
+    private var distinctCounts = Array.emptyLongArray
 
     /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
@@ -832,47 +471,196 @@ private[scarlet] object WideGroup:
         distinct: Int,
         distinctKind: ColumnKind,
     ): Unit =
-      window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       hasDistinct = true
-      distinctSets = new Array[LongSet](cap)
       val distinctInt = distinctKind == ColumnKind.Int32 || distinctKind == ColumnKind.Date
       val ordinal = ordinals.headOption.getOrElse(
         throw new IllegalArgumentException("a distinct table needs one measure"),
       )
-      batches.foreach { batch =>
-        val keyWords = columnAt(batch, key).validity.words
-        val distinctColumn = columnAt(batch, distinct)
-        val distinctWords = distinctColumn.validity.words
-        if intKey then
-          val keyValues = intColumn(batch, key).values
-          if distinctInt then
-            val values = distinctInts(distinctColumn, distinct)
-            pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(r =>
-              values(r).toLong,
-            )
-          else
-            val values = distinctLongs(distinctColumn, distinct)
-            pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(
-              values(_),
-            )
-        else
-          val keyValues = longColumn(batch, key).values
-          if distinctInt then
-            val values = distinctInts(distinctColumn, distinct)
-            pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(r => values(r).toLong)
-          else
-            val values = distinctLongs(distinctColumn, distinct)
-            if longMeasure(columnAt(batch, ordinal)) then
-              absorbLongDistinct(
-                batch,
-                ordinal,
-                keyValues,
-                keyWords,
-                values,
-                distinctWords,
+      val sorted =
+        minOnly && !intKey && !distinctInt &&
+          batches.headOption.exists(batch => longMeasure(columnAt(batch, ordinal))) &&
+          absorbSortedLongMin(batches, key, ordinal, distinct)
+      if !sorted then
+        window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
+        distinctSets = new Array[LongSet](cap)
+        batches.foreach { batch =>
+          val keyWords = columnAt(batch, key).validity.words
+          val distinctColumn = columnAt(batch, distinct)
+          val distinctWords = distinctColumn.validity.words
+          if intKey then
+            val keyValues = intColumn(batch, key).values
+            if distinctInt then
+              val values = distinctInts(distinctColumn, distinct)
+              pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(r =>
+                values(r).toLong,
               )
-            else pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(values(_))
-      }
+            else
+              val values = distinctLongs(distinctColumn, distinct)
+              pass(batch, ordinal, keyWords, distinctWords)(r => keyValues(r).toLong)(
+                values(_),
+              )
+          else
+            val keyValues = longColumn(batch, key).values
+            if distinctInt then
+              val values = distinctInts(distinctColumn, distinct)
+              pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(r => values(r).toLong)
+            else
+              val values = distinctLongs(distinctColumn, distinct)
+              if longMeasure(columnAt(batch, ordinal)) then
+                absorbLongDistinct(
+                  batch,
+                  ordinal,
+                  keyValues,
+                  keyWords,
+                  values,
+                  distinctWords,
+                )
+              else pass(batch, ordinal, keyWords, distinctWords)(keyValues(_))(values(_))
+        }
+
+    /** Number of non-null key runs when keys never decrease, or -1 when they do. */
+    private def sortedRuns(batches: Seq[ColumnBatch], key: Int): Int =
+      var last = 0L
+      var have = false
+      var runs = 0
+      var sorted = true
+      val iterator = batches.iterator
+      while iterator.hasNext && sorted do
+        val batch = iterator.next()
+        val column = longColumn(batch, key)
+        val values = column.values
+        val words = column.validity.words
+        val rows = batch.length
+        val all = Validity.livePresent(column.validity, rows)
+        var row = 0
+        while row < rows && sorted do
+          if all || Validity.isSet(words, row) then
+            val value = values(row)
+            if !have then
+              have = true
+              last = value
+              runs += 1
+            else if value < last then sorted = false
+            else if value != last then
+              last = value
+              runs += 1
+          row += 1
+      if sorted then runs else -1
+
+    /**
+     * Min-only long key, measure, and distinct count when keys never decrease: each group is one
+     * run, so slots append in order and a generation-stamped small set counts each run's distinct
+     * values.
+     */
+    private def absorbSortedLongMin(
+        batches: Seq[ColumnBatch],
+        key: Int,
+        ordinal: Int,
+        distinct: Int,
+    ): Boolean =
+      val runs = sortedRuns(batches, key)
+      if runs < 0 then false
+      else
+        val next = ColumnHash.nextPowerOfTwo(math.max(16, runs))
+        val oldCap = cap
+        sides.foreach(_.reindex(Array.tabulate(oldCap)(i => i), oldCap, next))
+        cap = next
+        keys = new Array[Long](next)
+        used = new Array[Boolean](next)
+        distinctCounts = new Array[Long](next)
+        var setKeys = new Array[Long](8)
+        var setStamps = new Array[Int](8)
+        var setThreshold = 6
+        var setSize = 0
+        var setHasZero = false
+        var stamp = 0
+        var slot = -1
+        var activeKey = 0L
+        var active = false
+        var runCount = 0L
+        var runSeen = false
+        var runMin = 0L
+        batches.foreach { batch =>
+          val keyColumn = longColumn(batch, key)
+          val keyValues = keyColumn.values
+          val keyWords = keyColumn.validity.words
+          val distinctColumn = columnAt(batch, distinct)
+          val distinctValues = distinctLongs(distinctColumn, distinct)
+          val distinctWords = distinctColumn.validity.words
+          val measured = longColumn(batch, ordinal)
+          val measureValues = measured.values
+          val measureWords = measured.validity.words
+          val rows = batch.length
+          val keyAll = Validity.livePresent(keyColumn.validity, rows)
+          val distinctAll = Validity.livePresent(distinctColumn.validity, rows)
+          val measureAll = Validity.livePresent(measured.validity, rows)
+          var row = 0
+          while row < rows do
+            if keyAll || Validity.isSet(keyWords, row) then
+              val key = keyValues(row)
+              if !active || key != activeKey then
+                if active then
+                  measures.addMin(slot, runCount, runMin, runSeen)
+                  distinctCounts(slot) = setSize.toLong
+                active = true
+                activeKey = key
+                slot += 1
+                keys(slot) = key
+                used(slot) = true
+                size += 1
+                runCount = 0L
+                runSeen = false
+                runMin = 0L
+                if stamp == Int.MaxValue then
+                  java.util.Arrays.fill(setStamps, 0)
+                  stamp = 1
+                else stamp += 1
+                setSize = 0
+                setHasZero = false
+              runCount += 1L
+              if measureAll || Validity.isSet(measureWords, row) then
+                val value = measureValues(row)
+                if !runSeen then
+                  runSeen = true
+                  runMin = value
+                else if value < runMin then runMin = value
+              if distinctAll || Validity.isSet(distinctWords, row) then
+                val value = distinctValues(row)
+                if value == 0L then
+                  if !setHasZero then
+                    setHasZero = true
+                    setSize += 1
+                else
+                  if setSize >= setThreshold then
+                    val oldKeys = setKeys
+                    val oldStamps = setStamps
+                    val width = oldKeys.length * 2
+                    setKeys = new Array[Long](width)
+                    setStamps = new Array[Int](width)
+                    setThreshold = width * 3 / 4
+                    val grownMask = width - 1
+                    var old = 0
+                    while old < oldKeys.length do
+                      if oldStamps(old) == stamp then
+                        val held = oldKeys(old)
+                        var at = ColumnHash.mixLong(held) & grownMask
+                        while setStamps(at) == stamp do at = (at + 1) & grownMask
+                        setStamps(at) = stamp
+                        setKeys(at) = held
+                      old += 1
+                  val mask = setKeys.length - 1
+                  var at = ColumnHash.mixLong(value) & mask
+                  while setStamps(at) == stamp && setKeys(at) != value do at = (at + 1) & mask
+                  if setStamps(at) != stamp then
+                    setStamps(at) = stamp
+                    setKeys(at) = value
+                    setSize += 1
+            row += 1
+        }
+        if active then
+          measures.addMin(slot, runCount, runMin, runSeen)
+          distinctCounts(slot) = setSize.toLong
+        true
 
     /**
      * Long key, long measure, long distinct. Same notes as [[pass]], without the batch closure.
@@ -889,13 +677,48 @@ private[scarlet] object WideGroup:
       val measureValues = measured.values
       val measureWords = measured.validity.words
       val rows = batch.length
-      var row = 0
-      while row < rows do
-        if Validity.isSet(keyWords, row) then
-          val slot = slotOf(keyValues(row))
-          if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
-          measures.countLong(slot, measureValues(row), Validity.isSet(measureWords, row))
-        row += 1
+      if minOnly then
+        var row = 0
+        var activeKey = 0L
+        var activeSlot = -1
+        var runCount = 0L
+        var runSeen = false
+        var runMin = 0L
+        var runSet = distinctSets(0)
+        while row < rows do
+          if Validity.isSet(keyWords, row) then
+            val key = keyValues(row)
+            if activeSlot < 0 || key != activeKey then
+              if activeSlot >= 0 then measures.addMin(activeSlot, runCount, runMin, runSeen)
+              activeKey = key
+              activeSlot = slotOf(key)
+              runCount = 0L
+              runSeen = false
+              runMin = 0L
+              runSet = distinctSets(activeSlot)
+            runCount += 1L
+            if Validity.isSet(measureWords, row) then
+              val value = measureValues(row)
+              if !runSeen then
+                runSeen = true
+                runMin = value
+              else if value < runMin then runMin = value
+            if Validity.isSet(distinctWords, row) then
+              if runSet == null then
+                addDistinct(activeSlot, distinctValues(row))
+                runSet = distinctSets(activeSlot)
+              else
+                val _ = runSet.add(distinctValues(row))
+          row += 1
+        if activeSlot >= 0 then measures.addMin(activeSlot, runCount, runMin, runSeen)
+      else
+        var row = 0
+        while row < rows do
+          if Validity.isSet(keyWords, row) then
+            val slot = slotOf(keyValues(row))
+            if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
+            measures.countLong(slot, measureValues(row), Validity.isSet(measureWords, row))
+          row += 1
 
     private def longMeasure(column: Column): Boolean = column match
       case _: Int64Column | _: TimestampColumn | _: TimeColumn => true
@@ -962,13 +785,17 @@ private[scarlet] object WideGroup:
       val base = laid(Vector(keyColumn), sides, slots, picks)
       if !hasDistinct then base
       else
-        val counts = new Array[Long](rows)
-        var index = 0
-        while (index < rows) {
-          val set = distinctSets(slots(index))
-          counts(index) = if set == null then 0L else set.count
-          index += 1
-        }
+        val counts =
+          if distinctCounts.nonEmpty then java.util.Arrays.copyOf(distinctCounts, rows)
+          else
+            val out = new Array[Long](rows)
+            var index = 0
+            while (index < rows) {
+              val set = distinctSets(slots(index))
+              out(index) = if set == null then 0L else set.count
+              index += 1
+            }
+            out
         val distinctColumn = Int64Column.of(counts, Validity.allValid(rows), rows)
         new ColumnBatch(
           base.schema :+ distinctColumn.logicalType,

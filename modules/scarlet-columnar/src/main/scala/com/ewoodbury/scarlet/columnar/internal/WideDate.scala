@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.DateRule
+import com.ewoodbury.scarlet.core.internal.DateRule
 
 /**
  * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear.

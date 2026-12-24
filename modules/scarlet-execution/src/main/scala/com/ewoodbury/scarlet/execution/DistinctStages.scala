@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, StageId}
+import com.ewoodbury.scarlet.core.internal.{Plan, StageId}
 
 /**
  * Stage graph for a typed Rel.Distinct. The row path hash-shuffles by the element, then keeps one

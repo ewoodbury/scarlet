@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Measure, Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**

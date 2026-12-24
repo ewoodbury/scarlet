@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.core.JobScope
+import com.ewoodbury.scarlet.core.internal.JobScope
 
 /**
  * Receives one note per published batch, morsel visit, decoded row group, or primitive encode.
@@ -132,8 +132,9 @@ private[scarlet] object ColumnMetrics:
 
   /**
    * The sink notes currently go to. A job-bound sink from [[withJobSink]] wins while that job is
-   * on [[com.ewoodbury.scarlet.core.JobScope]]. Otherwise this is the process-wide installed sink.
-   * A later [[install]] is visible to readers that are not inside a job-bound sink.
+   * on [[com.ewoodbury.scarlet.core.internal.JobScope]]. Otherwise this is the process-wide
+   * installed sink. A later [[install]] is visible to readers that are not inside a job-bound
+   * sink.
    */
   def sink: MetricsSink = active
 
@@ -161,9 +162,10 @@ private[scarlet] object ColumnMetrics:
     finally restore(previous)
 
   /**
-   * Bind `sink` to `jobId` for `body`. Notes taken while [[com.ewoodbury.scarlet.core.JobScope]]
-   * is that id, including on workers that inherit the id, go to `sink` instead of the process-wide
-   * slot. Nested binds of the same id restore the previous sink. Jobs do not share a map entry.
+   * Bind `sink` to `jobId` for `body`. Notes taken while
+   * [[com.ewoodbury.scarlet.core.internal.JobScope]] is that id, including on workers that inherit
+   * the id, go to `sink` instead of the process-wide slot. Nested binds of the same id restore the
+   * previous sink. Jobs do not share a map entry.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   def withJobSink[A](jobId: Long, sink: MetricsSink)(body: => A): A =

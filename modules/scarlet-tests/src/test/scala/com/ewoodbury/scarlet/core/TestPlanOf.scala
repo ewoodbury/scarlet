@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, CompareOp, Plan, RelOf}
 
 /** A wide plan is the Rel it stores. */
 class TestPlanOf extends AnyFlatSpec with Matchers:

@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestLocalKeyValueActions extends AnyFlatSpec with Matchers {

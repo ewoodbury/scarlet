@@ -1,10 +1,11 @@
 package com.ewoodbury.scarlet.execution
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

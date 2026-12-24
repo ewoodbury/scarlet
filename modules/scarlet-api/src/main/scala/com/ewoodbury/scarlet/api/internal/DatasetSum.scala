@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.api.internal
 
 import com.ewoodbury.scarlet.api.*
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * Sum of an `Int` or `Long` column as a `Long`, a `Double` as a `Double`, or a `Float` as a

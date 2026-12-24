@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable.ArraySeq
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.core.internal.Partition
 
 import Executor.Columns
 

@@ -3,7 +3,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, GroupList, Measure}
+import com.ewoodbury.scarlet.core.internal.{GroupList, Measure}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
 /**
  * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs

@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter.JoinFilter
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideDistinct}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.BatchAccess
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Binds each [[Plan.TableScan]] once, then the rest of the engine sees wide column partitions.

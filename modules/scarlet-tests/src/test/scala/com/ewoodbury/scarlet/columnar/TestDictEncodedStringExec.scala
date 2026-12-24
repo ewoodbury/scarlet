@@ -3,7 +3,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
+import com.ewoodbury.scarlet.core.internal.Measure
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.BatchColumns.batch
 
 /**

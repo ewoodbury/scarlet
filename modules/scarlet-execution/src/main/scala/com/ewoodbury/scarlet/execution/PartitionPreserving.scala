@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.StreamedPartitions
+import com.ewoodbury.scarlet.core.internal.StreamedPartitions
 
 /**
  * How many partitions a narrow plan keeps from its scan.

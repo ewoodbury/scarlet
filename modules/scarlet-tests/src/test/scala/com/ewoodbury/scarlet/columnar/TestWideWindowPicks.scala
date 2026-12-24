@@ -4,6 +4,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnLiteral,
+  SortKey,
+  WindowCall,
+  WindowFn,
+  WindowFrame,
+}
 
 /**
  * [[WideWindow.copyPicked]] materializes one LAG/LEAD result column from the picked row indexes.

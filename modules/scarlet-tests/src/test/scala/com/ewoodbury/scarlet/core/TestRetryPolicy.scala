@@ -11,6 +11,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.{ClosedKernelRefusal, ColumnarFallback}
+import com.ewoodbury.scarlet.core.internal.{MorselPoolClosed, RetryPolicy}
 
 class TestRetryPolicy extends AnyFlatSpec with Matchers {
 

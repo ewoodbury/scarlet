@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.ColumnReduce
-import com.ewoodbury.scarlet.core.AggKind
+import com.ewoodbury.scarlet.core.internal.AggKind
 
 import Executor.Columns
 

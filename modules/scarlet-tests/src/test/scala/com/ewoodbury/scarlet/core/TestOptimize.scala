@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.BatchFold
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Filter moves under a project, a join side, an aggregate key, or a compute when the predicate is

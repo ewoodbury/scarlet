@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.{ColumnPick, Plan, Rel}
 
 /**
  * One compiled filter stack.

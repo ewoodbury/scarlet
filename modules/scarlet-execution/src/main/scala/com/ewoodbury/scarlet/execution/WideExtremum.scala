@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnExtremum}
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Plan, Row}
+import com.ewoodbury.scarlet.core.internal.Plan
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, Row}
 
 /**
  * Minimum or maximum of one numeric column of a wide row.

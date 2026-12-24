@@ -5,7 +5,8 @@ import scala.deriving.Mirror
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.{Row, ScarletFailure, WideFields}
+import com.ewoodbury.scarlet.core.Row
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
 
 /** Case-class bridge. Column codecs stay here; the public entry points are inline. */
 private[scarlet] object Products:

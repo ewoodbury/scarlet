@@ -1,9 +1,11 @@
 package com.ewoodbury.scarlet.columnar
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, WideColumns}
 import com.ewoodbury.scarlet.support.Check
 
 /** Batch evaluation of one wide expression against expected cells. */

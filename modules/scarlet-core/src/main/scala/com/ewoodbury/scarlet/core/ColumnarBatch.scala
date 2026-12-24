@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.core
-import com.ewoodbury.scarlet.core.internal.BatchAccess
+
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A read-only columnar view of one result partition of wide rows.

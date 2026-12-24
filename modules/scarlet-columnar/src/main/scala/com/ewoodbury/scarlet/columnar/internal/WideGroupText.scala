@@ -27,7 +27,7 @@ private[scarlet] object WideGroupText:
       fields: Vector[ColumnField],
       keys: Vector[Int],
       ordinals: Vector[Int],
-      sides: Vector[WideGroup.Measures],
+      sides: Vector[Measures],
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
     val table = new ManyKeys(sides, keys.map(WideGroup.fieldKind(fields, _)))
@@ -36,7 +36,7 @@ private[scarlet] object WideGroupText:
 
   private final class TextSide(val column: DictUtf8Column, val ids: Array[Int])
 
-  private final class ManyKeys(sides: Vector[WideGroup.Measures], kinds: Vector[ColumnKind]):
+  private final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val intern = new DictIntern
     private val width = kinds.size

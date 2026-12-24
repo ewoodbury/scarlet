@@ -1,9 +1,11 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, LiteralFold}
 
 /**
- * Constant-folds one [[com.ewoodbury.scarlet.core.ColumnExpr]] by evaluating a one-row batch.
+ * Constant-folds one [[com.ewoodbury.scarlet.core.internal.ColumnExpr]] by evaluating a one-row
+ * batch.
  *
  * [[WideExpr]] is the only arithmetic. A column that is not a scalar literal is not read: `AND` of
  * false and `OR` of true still fold, and anything else stays unfolded. Divide by zero and a list
@@ -12,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
 private[scarlet] object BatchFold:
 
   /**
-   * Installs this fold for [[com.ewoodbury.scarlet.core.LiteralFold]]. Repeated calls keep the
-   * same function.
+   * Installs this fold for [[com.ewoodbury.scarlet.core.internal.LiteralFold]]. Repeated calls
+   * keep the same function.
    */
   def bind(): Unit = LiteralFold.register(expr)
 

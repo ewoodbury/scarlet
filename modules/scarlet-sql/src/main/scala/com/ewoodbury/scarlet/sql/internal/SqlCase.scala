@@ -12,6 +12,7 @@ import net.sf.jsqlparser.expression.{
 }
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule}
 
 /**
  * A searched or simple case: one or more WHEN arms, each with a THEN, and an ELSE.

@@ -9,6 +9,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   LogicalType,
 }
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The typed join-then-sum, stored as columns.

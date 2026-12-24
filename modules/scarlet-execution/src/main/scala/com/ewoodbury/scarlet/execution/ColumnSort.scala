@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.columnar.internal.WideOrder
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Partition, SortKey}
 
 /**
  * Sorts already-encoded column batches with the existing [[WideOrder]] kernel and [[ColumnSpill]],

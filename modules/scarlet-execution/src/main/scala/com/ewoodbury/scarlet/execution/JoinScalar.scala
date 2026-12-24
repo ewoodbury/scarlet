@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.core.{ColumnExpr, ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.internal.ColumnExpr
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * A scalar count or long sum over an int-key inner join, from per-key side totals. No joined row

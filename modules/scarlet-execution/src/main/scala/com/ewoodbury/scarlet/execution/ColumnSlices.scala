@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * Reads staged column slices for sort, distinct, window, set-op, and join.

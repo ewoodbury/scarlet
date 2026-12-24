@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.DateRule
+
 class TestDateRule extends AnyFlatSpec with Matchers {
 
   "parseDay" should "count days since 1970-01-01" in {

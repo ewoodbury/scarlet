@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.api
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Partition, WideColumns}
 
 /**
  * Converts executed wide-row partitions to public columnar batches. A partition that already holds

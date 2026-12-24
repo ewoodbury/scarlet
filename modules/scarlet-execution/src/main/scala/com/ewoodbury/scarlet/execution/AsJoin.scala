@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel, TypedJoin}
+import com.ewoodbury.scarlet.core.internal.{JoinPlace, Plan, Rel, TypedJoin}
 
 /** A typed [[Rel.Join]]. A wide join does not match. */
 private[execution] object AsJoin:

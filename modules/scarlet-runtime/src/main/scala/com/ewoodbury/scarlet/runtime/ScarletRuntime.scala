@@ -1,7 +1,11 @@
 package com.ewoodbury.scarlet.runtime
 
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
-import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors}
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  MorselExecutor,
+  MorselExecutors,
+  WorkerLocals,
+}
 import com.ewoodbury.scarlet.runtime.api.*
 import com.ewoodbury.scarlet.runtime.local.*
 
@@ -9,11 +13,11 @@ import com.ewoodbury.scarlet.runtime.local.*
  * Global wiring holder for the active Scarlet runtime (scheduler, shuffle, morsel executor, etc.).
  *
  * The runtime owns both the row [[com.ewoodbury.scarlet.runtime.api.TaskScheduler]] pool and the
- * [[com.ewoodbury.scarlet.core.MorselExecutor]] pool. They stay two pools: a row task may wait on
- * morsel work, and putting that wait on the same fixed pool can deadlock when every row worker is
- * blocked. [[RuntimeComponents.close]] shuts down only pools this component owns. The process-wide
- * default row scheduler and compatibility morsel executor are left running, including when a
- * [[RuntimeComponents.copy]] still shares them.
+ * [[com.ewoodbury.scarlet.core.internal.MorselExecutor]] pool. They stay two pools: a row task may
+ * wait on morsel work, and putting that wait on the same fixed pool can deadlock when every row
+ * worker is blocked. [[RuntimeComponents.close]] shuts down only pools this component owns. The
+ * process-wide default row scheduler and compatibility morsel executor are left running, including
+ * when a [[RuntimeComponents.copy]] still shares them.
  */
 @SuppressWarnings(
   Array(

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet
 import java.nio.file.Path
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.BatchCursor
 
 /** Test-only Parquet table source that reports every decoded (row group, leaf) pair. */
 object ParquetCountingSource:

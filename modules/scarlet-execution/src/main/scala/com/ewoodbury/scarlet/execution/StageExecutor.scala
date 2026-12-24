@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**

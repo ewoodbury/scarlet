@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.{Cell, UuidRule}
+import com.ewoodbury.scarlet.core.Cell
+import com.ewoodbury.scarlet.core.internal.UuidRule
 
 /** How one text writer renders a cell's text and error context. */
 private[io] final case class CellStyle(

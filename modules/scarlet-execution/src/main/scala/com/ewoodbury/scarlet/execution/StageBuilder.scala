@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Builds stage execution graphs from plans, handling both narrow transformations and shuffle

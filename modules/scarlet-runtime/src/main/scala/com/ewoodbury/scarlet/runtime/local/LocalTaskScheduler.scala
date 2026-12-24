@@ -5,8 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters.*
 
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, RetryPolicy, WorkerLocals}
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
 

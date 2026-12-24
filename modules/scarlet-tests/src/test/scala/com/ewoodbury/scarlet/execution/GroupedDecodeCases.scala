@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
+import com.ewoodbury.scarlet.core.internal.{Plan, TypedAggregate}
 
 /**
  * Contract fixtures for one map directly above int, string, and long `groupByKey`.

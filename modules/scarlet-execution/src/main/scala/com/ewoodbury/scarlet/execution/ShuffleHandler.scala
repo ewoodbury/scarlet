@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Partition, ShuffleId, StageId}
+import com.ewoodbury.scarlet.core.internal.{Partition, ShuffleId, StageId}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
