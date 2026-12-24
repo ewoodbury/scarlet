@@ -270,9 +270,17 @@ private[scarlet] object WideGroup:
       key.headOption match
         case None =>
           val sides = sidesFor(kinds, present, chosen)
-          batches.foreach(b =>
-            sides.lazyZip(columns).foreach((side, col) => side.take(b, col)(_ => 0)),
-          )
+          // A global sum list has one slot. Skip the slot function and the unused min and max.
+          val sumsOnly =
+            !present && !decimalBody && chosen.nonEmpty && chosen.forall((_, at) => at == 1)
+          if sumsOnly then
+            batches.foreach(b =>
+              sides.lazyZip(columns).foreach((side, col) => side.sumIntoZero(b, col)),
+            )
+          else
+            batches.foreach(b =>
+              sides.lazyZip(columns).foreach((side, col) => side.take(b, col)(_ => 0)),
+            )
           (out, laid(Vector.empty, sides, Array(0), chosen))
         case Some(at) =>
           val second = key.lift(1)

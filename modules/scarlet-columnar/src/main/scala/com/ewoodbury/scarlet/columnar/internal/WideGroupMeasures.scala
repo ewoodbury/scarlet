@@ -111,6 +111,82 @@ private[columnar] final class Measures(
       case Family.Strings =>
         noteTexts(batch, ordinal)(slotAt)
 
+  /**
+   * Adds column `ordinal` into slot 0. The caller is a global sum, so this does not track min or
+   * max and does not call a slot function. Nulls still count. A column that never presents stays
+   * an unseen sum. Decimal sums stay on [[take]] so a 19th digit still refuses.
+   */
+  def sumIntoZero(batch: ColumnBatch, ordinal: Int): Unit =
+    if decimal || !sumWanted then take(batch, ordinal)(_ => 0)
+    else
+      val length = batch.length
+      familyKind match
+        case Family.Ints =>
+          val column = WideGroup.intColumn(batch, ordinal)
+          longSums(0) =
+            foldLong(column.validity.words, length, longSums(0))(row => column.values(row).toLong)
+        case Family.Longs =>
+          val column = WideGroup.longColumn(batch, ordinal)
+          longSums(0) =
+            foldLong(column.validity.words, length, longSums(0))(row => column.values(row))
+        case Family.Floats =>
+          val column = WideGroup.floatColumn(batch, ordinal)
+          doubleSums(0) = foldDouble(column.validity.words, length, doubleSums(0))(row =>
+            column.values(row).toDouble,
+          )
+        case Family.Doubles =>
+          val column = WideGroup.doubleColumn(batch, ordinal)
+          doubleSums(0) =
+            foldDouble(column.validity.words, length, doubleSums(0))(row => column.values(row))
+        case Family.Strings =>
+          take(batch, ordinal)(_ => 0)
+
+  /** Present rows add into a long sum. An all-present prefix skips the bitmap test. */
+  private inline def foldLong(words: Array[Long], length: Int, current: Long)(
+      inline at: Int => Long,
+  ): Long =
+    var sum = current
+    if length > 0 && Validity.livePresent(words, length) then
+      var row = 0
+      while row < length do
+        sum += at(row)
+        row += 1
+      seen(0) = true
+    else
+      var row = 0
+      var any = seen(0)
+      while row < length do
+        if Validity.isSet(words, row) then
+          sum += at(row)
+          any = true
+        row += 1
+      seen(0) = any
+    counts(0) += length.toLong
+    sum
+
+  /** Present rows add into a double sum. An all-present prefix skips the bitmap test. */
+  private inline def foldDouble(words: Array[Long], length: Int, current: Double)(
+      inline at: Int => Double,
+  ): Double =
+    var sum = current
+    if length > 0 && Validity.livePresent(words, length) then
+      var row = 0
+      while row < length do
+        sum += at(row)
+        row += 1
+      seen(0) = true
+    else
+      var row = 0
+      var any = seen(0)
+      while row < length do
+        if Validity.isSet(words, row) then
+          sum += at(row)
+          any = true
+        row += 1
+      seen(0) = any
+    counts(0) += length.toLong
+    sum
+
   private inline def eachRow[A](values: Array[A], words: Array[Long], length: Int)(
       inline slotAt: Int => Int,
   )(inline note: (Int, A) => Unit): Unit =

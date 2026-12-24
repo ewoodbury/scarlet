@@ -81,7 +81,8 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
   it should "leave a distinct, a float, and three keys with a distinct to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
-    val (floatOut, floatBatch) = WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).get
+    val (floatOut, floatBatch) =
+      WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).get
     val (floatExpectedFields, floatExpected) =
       WideGroupList.aggregate(Seq.empty, f, Vector(0), Vector(Measure.Sum(4)))
     floatOut shouldBe floatExpectedFields
@@ -200,6 +201,54 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     WideGroup.listed(Seq.empty, f, Vector.empty, Vector(Measure.Distinct(1))).isEmpty shouldBe true
   }
 
+  it should "fold a global sum-only list like the list fold" in {
+    val count = n
+    val ints = Int32Column.fromNullable(
+      (0 until count).map(i => if i % 7 == 0 then None else Some((i * 7919) % 2001 - 1000)),
+    )
+    val big = Int64Column.fromNullable(
+      (0 until count).map(i => if i % 5 == 0 then None else Some(Long.MaxValue - i.toLong)),
+    )
+    val none = Int32Column.fromNullable((0 until count).map(_ => None))
+    val dense =
+      Int32Column.of(Array.tabulate(count)(i => i - 2500), Validity.allValid(count), count)
+    val floats = Float32Column.fromNullable(
+      (0 until count).map(i => if i % 13 == 0 then None else Some((i % 50).toFloat - 25)),
+    )
+    val doubles = Float64Column.fromNullable(
+      (0 until count).map(i => if i % 11 == 0 then None else Some((i % 40).toDouble - 20)),
+    )
+    val columns = Vector[Column](ints, big, none, dense, floats, doubles)
+    val input = ColumnBatches.slice(
+      new ColumnBatch(columns.map(_.logicalType), columns, count),
+      2000,
+    )
+    val f = Vector(
+      ColumnField("v", ColumnKind.Int32),
+      ColumnField("big", ColumnKind.Int64),
+      ColumnField("none", ColumnKind.Int32),
+      ColumnField("dense", ColumnKind.Int32),
+      ColumnField("f", ColumnKind.Float32),
+      ColumnField("d", ColumnKind.Float64),
+    )
+    val measures = Vector(
+      Measure.Sum(0),
+      Measure.Sum(1),
+      Measure.Sum(2),
+      Measure.Sum(3),
+      Measure.Sum(4),
+      Measure.Sum(5),
+    )
+    Seq(input, input.take(1), Seq.empty[ColumnBatch]).foreach { batches =>
+      val (out, batch) = WideGroup.listed(batches, f, Vector.empty, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(batches, f, Vector.empty, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      batch.length shouldBe 1
+      rows(batch) shouldBe rows(expected)
+    }
+  }
+
   it should "group a list on one string key like the list fold, a null key dropped" in {
     val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
     val text = DictUtf8Column.fromNullable(
@@ -313,6 +362,10 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     global._1 shouldBe globalExpected._1
     global._2.schema shouldBe globalExpected._2.schema
     rows(global._2) shouldBe rows(globalExpected._2)
+    val sums = Vector(Measure.Sum(1))
+    val summed = WideGroup.listed(input, f, Vector.empty, sums).get
+    val summedExpected = WideGroupList.aggregate(input, f, Vector.empty, sums)
+    rows(summed._2) shouldBe rows(summedExpected._2)
     val empty = WideGroup.listed(Seq.empty, f, Vector.empty, measures).get
     val emptyExpected = WideGroupList.aggregate(Seq.empty, f, Vector.empty, measures)
     empty._2.schema shouldBe emptyExpected._2.schema
