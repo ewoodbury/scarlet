@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, TextRule}
 
 /**
  * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
