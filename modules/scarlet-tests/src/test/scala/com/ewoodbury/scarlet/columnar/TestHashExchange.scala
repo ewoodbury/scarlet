@@ -147,6 +147,22 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     found(4) shouldBe (4L, 4.5, false, Math.floorMod(4, width))
   }
 
+  it should "partition int64 keys with floorMod semantics for power-of-two widths" in {
+    val keys = Seq(Long.MinValue, -1L, -3L, 1L, 1L << 40, Long.MaxValue)
+    val batch = longPairs(keys.zipWithIndex.map((key, index) => (key, index.toLong)))
+    val parts = HashExchange.partitionInt64(batch, keyOrdinal = 0, numPartitions = 4)
+    val found = parts.zipWithIndex.flatMap { (part, bucket) =>
+      val keyColumn = int64(part, 0)
+      val valueColumn = int64(part, 1)
+      (0 until part.length).map { row =>
+        keyColumn.values(row) -> (valueColumn.values(row), bucket)
+      }
+    }.toMap
+    keys.zipWithIndex.foreach { (key, index) =>
+      found(key) shouldBe (index.toLong, Math.floorMod(java.lang.Long.hashCode(key), 4))
+    }
+  }
+
   it should "carry a string column with its dictionary, and drop a null key" in {
     val keys = Int32Column.fromNullable(Seq(Some(1), None, Some(2)))
     val texts = DictUtf8Column.fromNullable(Seq(Some("a"), Some("y"), None))

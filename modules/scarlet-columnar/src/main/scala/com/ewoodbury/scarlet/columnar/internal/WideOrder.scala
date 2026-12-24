@@ -94,17 +94,24 @@ private[scarlet] object WideOrder:
         .map(indexed.zip(starts).toVector, parallelism) { (_, entry) =>
           val (batch, startOffset) = entry
           val local = IndexedSeq(batch)
-          def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
-          val lead = keyOf(leadKey)
-          // Later keys only break a tie on the lead, so they are read on the first tie.
-          lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
-          def before(left: Int, right: Int): Boolean =
-            val cmp = compareKeys(extracted, left, right)
-            if cmp != 0 then cmp < 0 else left < right
-          // An int or long lead ranks rows in the shared heap; text and others keep main's heap.
-          val rows = lead match
-            case number: SortKey.Number => rankedTop(batch.length, count, number, before)
-            case _ => heapTop(batch.length, count, before)
+          val rows =
+            if keys.length == 1 &&
+              columnAt(batch, leadKey.ordinal).logicalType == LogicalType.Utf8Dict
+            then textTop(batch, leadKey.ordinal, leadKey.descending, count)
+            else
+              def keyOf(key: OrderBy) =
+                sortKey(local, key.ordinal, key.descending, batch.length)
+              val lead = keyOf(leadKey)
+              // Later keys only break a tie on the lead, so they are read on the first tie.
+              lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
+              def before(left: Int, right: Int): Boolean =
+                val cmp = compareKeys(extracted, left, right)
+                if cmp != 0 then cmp < 0 else left < right
+              /* An int or long lead ranks rows in the shared heap; text and others keep main's
+               * heap. */
+              lead match
+                case number: SortKey.Number => rankedTop(batch.length, count, number, before)
+                case _ => heapTop(batch.length, count, before)
           rows.map(_ + startOffset)
         }
         .flatten
@@ -147,6 +154,43 @@ private[scarlet] object WideOrder:
         else lead.values(row)
       if rank <= bar then
         heap.offer(row, rank)
+        if heap.full then bar = heap.worst
+      row += 1
+    heap.kept
+
+  /**
+   * Text-lead top-k: rank the dictionary once, then each row's unique rank is its dictionary rank
+   * plus its row index, so the heap compares longs and ties keep input order. Nulls rank last.
+   */
+  private def textTop(
+      batch: ColumnBatch,
+      ordinal: Int,
+      descending: Boolean,
+      count: Int,
+  ): Array[Int] =
+    val column = columnAt(batch, ordinal) match
+      case texts: DictUtf8Column => texts
+      case other =>
+        throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+    val dictionary = column.dictionary
+    val order = DictCode.rank(dictionary)
+    val codes = column.codes
+    val words = column.validity.words
+    val rows = batch.length
+    val size = dictionary.length
+    val heap = new RowHeap(count, (left, right) => left < right)
+    var bar = Long.MaxValue
+    var row = 0
+    while row < rows do
+      val rank =
+        if Validity.isSet(words, row) then
+          val code = codes(row)
+          val ascending = order(code)
+          (if descending then size - 1 - ascending else ascending).toLong
+        else size.toLong
+      val unique = (rank << 32) | row.toLong
+      if unique <= bar then
+        heap.offer(row, unique)
         if heap.full then bar = heap.worst
       row += 1
     heap.kept
