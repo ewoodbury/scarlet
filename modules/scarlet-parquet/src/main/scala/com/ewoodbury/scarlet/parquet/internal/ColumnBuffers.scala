@@ -474,6 +474,39 @@ private[parquet] final class Utf8Buffer(
     valuesRef(0)(slot) = value
     markPresent(slot)
 
+  /**
+   * Appends `count` dictionary-selected strings, all present, validating each index. One
+   * reservation and one presence fill replace the per-row growth check.
+   */
+  def addIndexedStrings(
+      dictionary: Array[String],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      if codedStore(0) then
+        if !hasDictionary(0) then
+          dictionaryStore(0) = dictionary
+          hasDictionary(0) = true
+        else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
+      val keepCodes = codedStore(0)
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          if keepCodes then appendCode(found)
+          values(slot + index) = dictionary(found)
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
   /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
   def addFromDictionary(dictionary: Array[String], index: Int): Unit =
     if codedStore(0) then
