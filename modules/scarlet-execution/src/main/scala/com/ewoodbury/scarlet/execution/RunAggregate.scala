@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.AggKind
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
@@ -136,7 +136,7 @@ private[execution] object RunAggregate:
    * filter and a key or value filter both still reach the dense exchange. A null value on a
    * present key stays in the group. Spill still refuses that null before a file is opened. The
    * `None` path is the only one that interprets a child that did not publish a
-   * [[com.ewoodbury.scarlet.columnar.Selected]].
+   * [[com.ewoodbury.scarlet.columnar.internal.Selected]].
    */
 
   def groupColumns(
@@ -201,7 +201,8 @@ private[execution] object RunAggregate:
    *
    * A key, value, or row filter scatters survivor ids, including a stack of one, and only the key
    * column is kept. The dense path reads the key column of the child. Neither path calls
-   * [[com.ewoodbury.scarlet.columnar.GroupByKey]] or [[RunCount]], so no value list is built.
+   * [[com.ewoodbury.scarlet.columnar.internal.GroupByKey]] or [[RunCount]], so no value list is
+   * built.
    */
 
   def groupKeyColumns(

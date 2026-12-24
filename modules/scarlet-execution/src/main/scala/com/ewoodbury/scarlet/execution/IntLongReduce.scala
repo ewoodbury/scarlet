@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.columnar.{
+import com.ewoodbury.scarlet.columnar.internal.{
   ColumnBatch,
   ColumnarFallback,
   IntLongMap,
@@ -17,13 +17,13 @@ import RunColumns.interpretAt
  * `reduceByKey` of a triple project whose schema is `[Int32, Int64]`.
  *
  * An int inner hash join under that project sums each probe hit under the projected key.
- * [[com.ewoodbury.scarlet.columnar.JoinWrite]] is not called. Partials are finished by
- * [[com.ewoodbury.scarlet.columnar.TripleIntLongSum.exchange]], the same exchange
- * [[com.ewoodbury.scarlet.columnar.TripleIntLongSum.reduce]] uses, which calls
- * [[com.ewoodbury.scarlet.columnar.HashAggregate.sumInt64]]. The map may replace the join key, so
- * that second exchange stays. Any other project still interprets the child, and a join there still
- * writes its match columns. Each of those morsels is summed with `sumInt64` and folded with
- * [[com.ewoodbury.scarlet.columnar.HashAggregate.mergeSumPartials]].
+ * [[com.ewoodbury.scarlet.columnar.internal.JoinWrite]] is not called. Partials are finished by
+ * [[com.ewoodbury.scarlet.columnar.internal.TripleIntLongSum.exchange]], the same exchange
+ * [[com.ewoodbury.scarlet.columnar.internal.TripleIntLongSum.reduce]] uses, which calls
+ * [[com.ewoodbury.scarlet.columnar.internal.HashAggregate.sumInt64]]. The map may replace the join
+ * key, so that second exchange stays. Any other project still interprets the child, and a join
+ * there still writes its match columns. Each of those morsels is summed with `sumInt64` and folded
+ * with [[com.ewoodbury.scarlet.columnar.internal.HashAggregate.mergeSumPartials]].
  *
  * The reducer has to be addition. Any other `(Long, Long) => Long` declines before a sum is
  * published, after the map has run. A map result that is not `(Int, Long)` declines first, with

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.LogicalType
+import com.ewoodbury.scarlet.columnar.internal.LogicalType
 import com.ewoodbury.scarlet.core.internal.AggKind
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.{

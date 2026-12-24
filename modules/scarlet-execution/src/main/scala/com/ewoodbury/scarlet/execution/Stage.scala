@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.GroupByKey
+import com.ewoodbury.scarlet.columnar.internal.GroupByKey
 import com.ewoodbury.scarlet.core.internal.Partition
 
 /**

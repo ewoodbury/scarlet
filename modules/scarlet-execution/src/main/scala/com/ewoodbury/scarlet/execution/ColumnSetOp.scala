@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideUnique
+import com.ewoodbury.scarlet.columnar.internal.WideUnique
 import com.ewoodbury.scarlet.core.internal.Partition
 
 /**

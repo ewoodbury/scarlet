@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * The sparse walks of [[TripleProbeSum]] run when any live build value, probe key, or probe value

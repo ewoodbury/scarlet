@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -765,15 +765,15 @@ private[scarlet] object PhysicalPlanner:
    * or one key or value filter immediately above that map, lowers under
    * [[com.ewoodbury.scarlet.core.internal.SortKind.IntKey]]. The function is not read. A null
    * input key stays null, is not passed to the key function or a key predicate, and orders as
-   * zero. [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair
-   * project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.LongKey]]. One string-pair
-   * project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.StringKey]]. One key or
-   * value filter immediately above that int, long, or string project lowers too. Neither function
-   * is read. A second slot or a whole-row filter above the key map, `mapValues`, a second map, a
-   * second slot or a whole-row filter above the long project, a second slot, a whole-row filter
-   * above the string project, and every other map, aggregate, or join under a sort stay on the row
-   * path. One [[PhysicalOp.MapKey]] on a scan or an int-pair filter stack, or one key or value
-   * filter immediately above that map, lowers under
+   * zero. [[com.ewoodbury.scarlet.columnar.internal.RankSplit]] sorts the published pairs. One
+   * long-pair project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.LongKey]]. One
+   * string-pair project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.StringKey]].
+   * One key or value filter immediately above that int, long, or string project lowers too.
+   * Neither function is read. A second slot or a whole-row filter above the key map, `mapValues`,
+   * a second map, a second slot or a whole-row filter above the long project, a second slot, a
+   * whole-row filter above the string project, and every other map, aggregate, or join under a
+   * sort stay on the row path. One [[PhysicalOp.MapKey]] on a scan or an int-pair filter stack, or
+   * one key or value filter immediately above that map, lowers under
    * [[com.ewoodbury.scarlet.core.internal.SortKind.IntValueDesc]]. A second slot and a whole-row
    * filter stay on the row path. One filter above an int, long, or string key sort lowers to
    * [[PhysicalOp.Filter]] on [[PhysicalOp.Slot.Row]] around that sort, and only for a fully

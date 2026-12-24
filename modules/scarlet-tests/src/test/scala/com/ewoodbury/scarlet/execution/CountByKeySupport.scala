@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, Plan}
 
 /** Checks shared by [[TestCountByKey]]. */
@@ -362,7 +362,10 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   protected def nullValue(key: Int): (Int, String) = key -> (null: String)
 
-  /** Low 14 bits of [[com.ewoodbury.scarlet.columnar.ColumnHash.mix]] for a 16384-slot table. */
+  /**
+   * Low 14 bits of [[com.ewoodbury.scarlet.columnar.internal.ColumnHash.mix]] for a 16384-slot
+   * table.
+   */
   protected def mixSlot(key: Int): Int =
     val first = (key ^ (key >>> 16)) * 0x7feb352d
     val second = (first ^ (first >>> 15)) * 0x846ca68b

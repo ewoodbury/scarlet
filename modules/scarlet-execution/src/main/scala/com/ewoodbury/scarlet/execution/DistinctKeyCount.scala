@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.{
+import com.ewoodbury.scarlet.columnar.internal.{
   ClosedKernelRefusal,
   ColumnBatch,
   ColumnHash,
@@ -14,15 +14,16 @@ import com.ewoodbury.scarlet.columnar.{
  * Distinct count of int keys taken from an int-pair filter stack.
  *
  * The physical shape stays `Dedupe(Exchange(Key(...)))`. `collect` of `distinct` still runs
- * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count runs the compiled pair stack
- * through [[RunColumns.foldPairGroup]], the same fused group fold the typed count-by-key uses: one
- * emitted group of [[WideGroup.Keys]] per distinct key. When the compiled route declines — an
- * uncovered stack, few rows, a spill estimate, or a partition it does not wrap — the count uses
- * the groups [[RunCount]] publishes for that stack instead: one occupied slot of
- * [[com.ewoodbury.scarlet.columnar.HashCount]] per present key. A null key is one more value when
- * a value filter keeps it, the same rule as [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. A
- * key or row step drops a null before the distinct. A string key and a bare scan stay on the
- * published path. An over-budget table returns `None`, and that published path runs.
+ * [[com.ewoodbury.scarlet.columnar.internal.DistinctKernel]]. This count runs the compiled pair
+ * stack through [[RunColumns.foldPairGroup]], the same fused group fold the typed count-by-key
+ * uses: one emitted group of [[WideGroup.Keys]] per distinct key. When the compiled route declines
+ * — an uncovered stack, few rows, a spill estimate, or a partition it does not wrap — the count
+ * uses the groups [[RunCount]] publishes for that stack instead: one occupied slot of
+ * [[com.ewoodbury.scarlet.columnar.internal.HashCount]] per present key. A null key is one more
+ * value when a value filter keeps it, the same rule as
+ * [[com.ewoodbury.scarlet.columnar.internal.DistinctKernel]]. A key or row step drops a null
+ * before the distinct. A string key and a bare scan stay on the published path. An over-budget
+ * table returns `None`, and that published path runs.
  */
 private[execution] object DistinctKeyCount:
 

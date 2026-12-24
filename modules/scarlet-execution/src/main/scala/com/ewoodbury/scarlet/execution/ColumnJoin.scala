@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideJoin
+import com.ewoodbury.scarlet.columnar.internal.WideJoin
 import com.ewoodbury.scarlet.core.internal.Partition
 
 /**

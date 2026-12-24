@@ -53,7 +53,7 @@ private[scarlet] object ColumnLower:
           .fold(emitJoin(left, right, leftKey, rightKey, None, false)) { joined =>
             PhysicalOp.WideProject(
               swapped,
-              Vector(com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Project(spec)),
+              Vector(com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step.Project(spec)),
               spec.map((ordinal, name) =>
                 joined
                   .lift(ordinal)
@@ -158,7 +158,9 @@ private[scarlet] object ColumnLower:
                 }.toVector
                 PhysicalOp.WideProject(
                   PhysicalOp.WideGroupList(child, keys, reordered),
-                  Vector(com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Project(spec)),
+                  Vector(
+                    com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step.Project(spec),
+                  ),
                   out,
                 )
               }

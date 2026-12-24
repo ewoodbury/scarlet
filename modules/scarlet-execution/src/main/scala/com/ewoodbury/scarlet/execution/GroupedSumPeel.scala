@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.PairStep
+import com.ewoodbury.scarlet.columnar.internal.PairStep
 import com.ewoodbury.scarlet.core.internal.Plan
 
 /**

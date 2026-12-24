@@ -1,9 +1,10 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Range scans for pair and triple filters. A window can start past row 0, and a tail can be

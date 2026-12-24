@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.ExecutionService
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}

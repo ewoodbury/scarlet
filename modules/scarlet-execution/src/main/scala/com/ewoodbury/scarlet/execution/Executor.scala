@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.internal.*
  * Narrow steps between limits run on each partition's batch. A limit is the next stage:
  * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, without a
  * [[com.ewoodbury.scarlet.runtime.api.ShuffleService]] write. The next narrow step sees that
- * partition. A group uses the [[com.ewoodbury.scarlet.columnar.HashExchange]] bucket rule, in
- * memory. A keyed group emits one partition per shuffle bucket. A global group stays one
+ * partition. A group uses the [[com.ewoodbury.scarlet.columnar.internal.HashExchange]] bucket
+ * rule, in memory. A keyed group emits one partition per shuffle bucket. A global group stays one
  * partition. Neither group writes through the shuffle. A hash join uses the [[WideJoin]] kernels
  * and the same bucket rule, in memory, and emits one partition per shuffle bucket. A broadcast
  * join probes the already-local build and gathers to one partition. Neither join writes through

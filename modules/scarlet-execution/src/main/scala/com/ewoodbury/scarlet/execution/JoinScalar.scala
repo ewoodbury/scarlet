@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.columnar.NarrowPipeline.Step
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.internal.ColumnExpr
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 

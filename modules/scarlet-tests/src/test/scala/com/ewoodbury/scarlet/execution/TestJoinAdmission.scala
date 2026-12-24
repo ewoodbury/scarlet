@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
+import com.ewoodbury.scarlet.columnar.internal.{LogicalType, Selection}
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{
   Bound,

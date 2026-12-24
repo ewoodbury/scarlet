@@ -1,0 +1,90 @@
+package com.ewoodbury.scarlet.columnar.internal
+
+/**
+ * Minimum and maximum of one column across finished batches.
+ *
+ * Null slots are skipped. An empty column, or a column of only nulls, is zero of that column's
+ * type. The scan of each column is its own loop. A present value of zero is a real result.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private[scarlet] object ColumnExtremum:
+
+  def minInt32(batches: Vector[ColumnBatch], ordinal: Int): Int =
+    acrossInt(batches, ordinal, least = true)
+
+  def maxInt32(batches: Vector[ColumnBatch], ordinal: Int): Int =
+    acrossInt(batches, ordinal, least = false)
+
+  def minInt64(batches: Vector[ColumnBatch], ordinal: Int): Long =
+    acrossLong(batches, ordinal, least = true)
+
+  def maxInt64(batches: Vector[ColumnBatch], ordinal: Int): Long =
+    acrossLong(batches, ordinal, least = false)
+
+  // One method per kind; across and extremum expand into each, so each scan is its own loop over
+  // its own primitive array, and less is that kind's primitive compare.
+  private def acrossInt(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Int =
+    across(batches, least, 0)(_ < _) { batch =>
+      val column = int32(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0)(_ < _)
+    }
+
+  private def acrossLong(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Long =
+    across(batches, least, 0L)(_ < _) { batch =>
+      val column = int64(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0L)(_ < _)
+    }
+
+  /** The best of each batch's `found` value; `zero` when no batch has one. */
+  private inline def across[A](batches: Vector[ColumnBatch], least: Boolean, zero: A)(
+      inline less: (A, A) => Boolean,
+  )(inline found: ColumnBatch => Option[A]): A =
+    var best = zero
+    var seen = false
+    batches.foreach { batch =>
+      found(batch).foreach { value =>
+        if (!seen || (least && less(value, best)) || (!least && less(best, value))) then
+          best = value
+        seen = true
+      }
+    }
+    best
+
+  /** A fully present column skips the validity test; otherwise each slot checks its bit. */
+  private inline def extremum[A](
+      values: Array[A],
+      validity: Validity,
+      live: Int,
+      least: Boolean,
+      zero: A,
+  )(inline less: (A, A) => Boolean): Option[A] =
+    if (live == 0) then None
+    else if (Validity.livePresent(validity, live)) then
+      var best = values(0)
+      var row = 1
+      while (row < live) {
+        val value = values(row)
+        if ((least && less(value, best)) || (!least && less(best, value))) then best = value
+        row += 1
+      }
+      Some(best)
+    else
+      val words = validity.words
+      var best = zero
+      var seen = false
+      var row = 0
+      while (row < live) {
+        if (Validity.isSet(words, row)) then
+          val value = values(row)
+          if (!seen || (least && less(value, best)) || (!least && less(best, value))) then
+            best = value
+          seen = true
+        row += 1
+      }
+      if (seen) then Some(best) else None
+
+  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
+    ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)
+
+  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)

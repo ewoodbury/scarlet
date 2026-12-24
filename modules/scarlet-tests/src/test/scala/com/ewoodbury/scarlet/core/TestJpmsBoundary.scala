@@ -89,7 +89,7 @@ class TestJpmsBoundary extends AnyFlatSpec with Matchers:
       Set("com.ewoodbury.scarlet.execution")
     targets(
       module("com.ewoodbury.scarlet.columnar"),
-      "com.ewoodbury.scarlet.columnar",
+      "com.ewoodbury.scarlet.columnar.internal",
     ) shouldBe Set(
       "com.ewoodbury.scarlet.execution",
       "com.ewoodbury.scarlet.sql",

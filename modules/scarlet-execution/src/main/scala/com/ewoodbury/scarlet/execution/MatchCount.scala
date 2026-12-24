@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.ColumnReduce
+import com.ewoodbury.scarlet.columnar.internal.ColumnReduce
 import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 

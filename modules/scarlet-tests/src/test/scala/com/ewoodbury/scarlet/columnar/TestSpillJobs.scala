@@ -1,10 +1,11 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /** One failed close must not skip the remaining stores. */
 class TestSpillJobs extends AnyFlatSpec with Matchers:

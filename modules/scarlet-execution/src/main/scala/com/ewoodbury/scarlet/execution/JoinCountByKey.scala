@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 
 import Executor.Columns
 
@@ -10,8 +10,8 @@ import Executor.Columns
  * Owned int-pair sides publish `build.stored(k) * probe.stored(k)` from the tables
  * [[IntPairFilterEncode.tryTables]] already fills. Those products are not summed. Any other pair
  * of sides offers the join key through [[RunJoin.projectCount]].
- * [[com.ewoodbury.scarlet.columnar.JoinWrite]] is not called. A filter above the join is a
- * different plan.
+ * [[com.ewoodbury.scarlet.columnar.internal.JoinWrite]] is not called. A filter above the join is
+ * a different plan.
  */
 private[execution] object JoinCountByKey:
 

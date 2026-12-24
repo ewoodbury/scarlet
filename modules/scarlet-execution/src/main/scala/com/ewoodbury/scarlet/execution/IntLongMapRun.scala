@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, IntLongMap}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, IntLongMap}
 import com.ewoodbury.scarlet.core.internal.Partition
 
 import Executor.Columns
