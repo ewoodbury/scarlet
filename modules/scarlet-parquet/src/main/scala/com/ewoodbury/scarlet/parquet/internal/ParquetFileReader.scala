@@ -736,9 +736,11 @@ private[parquet] final class ParquetFileReader(
           typed.add(values(index)),
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.addFromDictionary(values, index),
-        )
+        if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.addFromDictionary(values, index),
+          )
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: BinaryBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(BinaryBytes(values(index))),
