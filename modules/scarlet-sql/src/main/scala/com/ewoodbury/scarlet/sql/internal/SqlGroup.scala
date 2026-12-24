@@ -596,7 +596,8 @@ private[sql] object SqlGroup:
       source,
       throw ScarletFailure.user("a group did not emit sum"),
     )
-    val (withLit, litAt) = SqlExpr.side(literal, frame)
+    val (withLit, litAt) =
+      if divide then SqlExpr.side(literal, frame) else SqlExpr.factorSide(literal, frame)
     if divide then floatDiv(withLit, sumAt, litAt)
     else withLit.bind(ColumnExpr.Mul(sumAt, litAt))
 
@@ -616,7 +617,7 @@ private[sql] object SqlGroup:
       denom,
       throw ScarletFailure.user("a group did not emit sum"),
     )
-    val (withLit, litAt) = SqlExpr.side(factor, frame)
+    val (withLit, litAt) = SqlExpr.factorSide(factor, frame)
     val (product, prodAt) = withLit.bind(ColumnExpr.Mul(left, litAt))
     floatDiv(product, prodAt, right)
 

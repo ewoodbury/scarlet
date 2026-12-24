@@ -90,6 +90,75 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a computed or filter over an inner join" should "push a necessary filter to the right side" in {
+    val left = Rel.Scan(
+      Schema(
+        Vector(
+          ColumnField("k", ColumnKind.Int32),
+          ColumnField("qty", ColumnKind.Decimal(15, 2)),
+          ColumnField("ship", ColumnKind.Utf8),
+        ),
+      ),
+    )
+    val rightSide = Rel.Scan(
+      Schema(
+        Vector(
+          ColumnField("k", ColumnKind.Int32),
+          ColumnField("brand", ColumnKind.Utf8),
+        ),
+      ),
+    )
+    val join = Rel.Join(
+      left,
+      rightSide,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val brandLit12 = Expr.lit(ColumnLiteral.Utf8("Brand#12"))
+    val brandLit23 = Expr.lit(ColumnLiteral.Utf8("Brand#23"))
+    val arm12 = Expr.Call(
+      ColumnExpr.And(0, 1),
+      Vector(
+        Expr.Call(ColumnExpr.Compare(CompareOp.Eq, 0, 1), Vector(Expr.Col(3), brandLit12)),
+        Expr.Call(
+          ColumnExpr.Compare(CompareOp.Gt, 0, 1),
+          Vector(Expr.Col(1), Expr.lit(ColumnLiteral.Int32(0))),
+        ),
+      ),
+    )
+    val arm23 = Expr.Call(
+      ColumnExpr.And(0, 1),
+      Vector(
+        Expr.Call(ColumnExpr.Compare(CompareOp.Eq, 0, 1), Vector(Expr.Col(3), brandLit23)),
+        Expr.Call(
+          ColumnExpr.Compare(CompareOp.Gt, 0, 1),
+          Vector(Expr.Col(1), Expr.lit(ColumnLiteral.Int32(0))),
+        ),
+      ),
+    )
+    val cond = Expr.Call(ColumnExpr.Or(0, 1), Vector(arm12, arm23))
+    val computed = Optimize
+      .appended(join, Vector(cond -> "flag"))
+      .getOrElse(fail("unknown fields"))
+    val filtered = Rel.Filter(
+      computed,
+      column = 4,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+    val out = Optimize.simplify(filtered)
+    def rightFiltered(rel: Rel): Boolean = rel match
+      case Rel.Filter(_, _, _) => true
+      case Rel.Project(input, _, _) => rightFiltered(input)
+      case Rel.Join(_, rightRel, _, _, _, _, _, _) => rightFiltered(rightRel)
+      case _ => false
+    out match
+      case Rel.Filter(Rel.Project(Rel.Join(_, rightRel, _, _, _, _, _, _), _, _), _, _) =>
+        rightFiltered(rightRel) shouldBe true
+      case other => fail(s"expected the filter above the join, got $other")
+  }
+
   "a filter of a join" should "filter the left source column" in {
     val join = Rel.Join(
       scan,

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Small rewrites on [[Rel]]. A project over a project is one project: the outer expressions read
@@ -86,7 +86,11 @@ private[scarlet] object Optimize:
                   val filtered =
                     found.foldLeft(inner)((acc, one) => Rel.Filter(acc, one._1, one._2))
                   simplify(Rel.Project(filtered, spec))
-                case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
+                case None =>
+                  pushedNecessary(inner, expr, known, compare) match
+                    case Some(updated) =>
+                      Rel.Filter(Rel.Project(simplify(updated), spec), column, compare)
+                    case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
             case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
         case join: Rel.Join =>
           pushedJoin(join, column, compare)
@@ -233,6 +237,109 @@ private[scarlet] object Optimize:
             simplify(join.copy(right = Rel.Filter(join.right, source, compare)))
           case None => Rel.Filter(join, column, compare)
       case _ => Rel.Filter(join, column, compare)
+
+  /** A positive true test on a computed bool column. */
+  private def keepsTrue(compare: ColumnCompare): Boolean = compare match
+    case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) |
+        ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) =>
+      true
+    case _ => false
+
+  /** True when `expr` cannot raise; decimal compares are allowed only at equal scale. */
+  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean = expr match
+    case Expr.Col(_) => true
+    case _: Expr.Opaque => false
+    case Expr.Call(op, args) =>
+      def kindAt(index: Int): Option[ColumnKind] = args.lift(index).flatMap(Expr.kind(_, fields))
+      val safeCompare = op match
+        case ColumnExpr.Compare(cmp, left, right) =>
+          cmp != CompareOp.Like && cmp != CompareOp.Unlike &&
+          ((kindAt(left), kindAt(right)) match
+            case (Some(ColumnKind.Decimal(_, ls)), Some(ColumnKind.Decimal(_, rs))) => ls == rs
+            case (Some(ColumnKind.Decimal(_, ds)), Some(ColumnKind.Int32)) => ds <= 9
+            case (Some(ColumnKind.Int32), Some(ColumnKind.Decimal(_, ds))) => ds <= 9
+            case (Some(ColumnKind.Decimal(_, _)), _) | (_, Some(ColumnKind.Decimal(_, _))) =>
+              false
+            case _ => true)
+        case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
+            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
+          true
+        case _ => false
+      val argFields = args.indices.toVector.flatMap(index =>
+        kindAt(index).map(kind => ColumnField(s"a$index", kind)),
+      )
+      safeCompare && args.forall(quiet(_, fields)) &&
+      ColumnExpr.resultKind(op, argFields).isDefined
+
+  /**
+   * A necessary condition on the right side of an inner wide join for a quiet filter expression.
+   * Pushing it can only drop right rows that no left row could keep true; the original filter
+   * still runs above the join. Used for OR filters that mix both sides, such as TPC-H Q19.
+   */
+  private def pushedNecessary(
+      inner: Rel,
+      expr: Expr,
+      known: Vector[ColumnField],
+      compare: ColumnCompare,
+  ): Option[Rel] =
+    inner match
+      case join: Rel.Join
+          if keepsTrue(compare) && join.place == JoinPlace.Wide && !join.outer &&
+            known.nonEmpty && quiet(expr, known) =>
+        val Rel.Join(left, right, _, rightKey, _, _, _, _) = join
+        (WideFields.knownRel(left), WideFields.knownRel(right)) match
+          case (Some(lf), Some(rf)) if rightKey.ordinal >= 0 && rightKey.ordinal < rf.size =>
+            val lw = lf.size
+            val rw = rf.size
+            def rightOnly(e: Expr): Option[Expr] =
+              Expr.moved(
+                e,
+                o =>
+                  if o >= lw then rightOrdinal(o - lw, rightKey.ordinal, rw)
+                  else None,
+              )
+            def and(a: Expr, b: Expr): Expr =
+              Expr.Call(ColumnExpr.And(0, 1), Vector(a, b))
+            def or(a: Expr, b: Expr): Expr =
+              Expr.Call(ColumnExpr.Or(0, 1), Vector(a, b))
+            def need(e: Expr): Option[Expr] =
+              rightOnly(e) match
+                case Some(mapped)
+                    if Expr.columns(mapped).nonEmpty &&
+                      Pushable.safe(mapped, rf, None) =>
+                  Some(mapped)
+                case _ =>
+                  e match
+                    case Expr.Call(ColumnExpr.And(l, r), args) =>
+                      (args.lift(l).flatMap(need), args.lift(r).flatMap(need)) match
+                        case (Some(a), Some(b)) => Some(and(a, b))
+                        case (Some(a), None) => Some(a)
+                        case (None, Some(b)) => Some(b)
+                        case _ => None
+                    case Expr.Call(ColumnExpr.Or(l, r), args) =>
+                      for
+                        a <- args.lift(l).flatMap(need)
+                        b <- args.lift(r).flatMap(need)
+                      yield or(a, b)
+                    case _ => None
+            need(expr).flatMap { condition =>
+              val base = rf.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
+              val name = Iterator
+                .from(0)
+                .map(n => "$q_filter" + "$" * n)
+                .find(candidate => !rf.exists(_.name == candidate))
+                .getOrElse("$q_filter")
+              val withCond = Rel.Project(right, base :+ (condition -> name))
+              val filtered = Rel.Filter(
+                withCond,
+                rw,
+                ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+              )
+              val restored = Rel.Project(filtered, base)
+              Some(join.copy(right = simplify(restored)))
+            }
+          case _ => None
+      case _ => None
 
   /**
    * Computed project columns that read only one join side and cannot throw move into that side as
