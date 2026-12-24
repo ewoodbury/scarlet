@@ -859,36 +859,80 @@ private[scarlet] object HashExchange:
       slots: Int,
       inline rowOf: Int => Int,
   )(inline build: (Array[A], Validity, Int) => Column): Vector[Column] =
-    val outputs = counts.map(count => new Array[A](count))
     val allPresent = Validity.livePresent(validity, values.length)
-    val words =
-      if allPresent then Array.empty[Array[Long]]
-      else counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    var slot = 0
-    if allPresent then
-      // Present rows need no validity copy; every bucket is all-valid.
-      while (slot < slots) do
-        val part = dest(slot)
-        if (part >= 0) then
-          val at = cursor(part)
-          outputs(part)(at) = values(rowOf(slot))
-          cursor(part) = at + 1
-        slot += 1
+    if counts.length == 2 then
+      val out0 = new Array[A](counts(0))
+      val out1 = new Array[A](counts(1))
+      var slot = 0
+      if allPresent then
+        var at0 = 0
+        var at1 = 0
+        while (slot < slots) do
+          val part = dest(slot)
+          if (part == 0) then
+            out0(at0) = values(rowOf(slot))
+            at0 += 1
+          else if (part == 1) then
+            out1(at1) = values(rowOf(slot))
+            at1 += 1
+          slot += 1
+        Vector(
+          build(out0, Validity.allValid(counts(0)), counts(0)),
+          build(out1, Validity.allValid(counts(1)), counts(1)),
+        )
+      else
+        val bits = validity.words
+        val w0 = Validity.allocate(counts(0))
+        val w1 = Validity.allocate(counts(1))
+        var at0 = 0
+        var at1 = 0
+        while (slot < slots) do
+          val part = dest(slot)
+          if (part == 0) then
+            val row = rowOf(slot)
+            out0(at0) = values(row)
+            if (Validity.isSet(bits, row)) then Validity.setBit(w0, at0)
+            at0 += 1
+          else if (part == 1) then
+            val row = rowOf(slot)
+            out1(at1) = values(row)
+            if (Validity.isSet(bits, row)) then Validity.setBit(w1, at1)
+            at1 += 1
+          slot += 1
+        Vector(
+          build(out0, Validity.fromWords(w0, counts(0)), counts(0)),
+          build(out1, Validity.fromWords(w1, counts(1)), counts(1)),
+        )
     else
-      val bits = validity.words
-      while (slot < slots) do
-        val part = dest(slot)
-        if (part >= 0) then
-          val at = cursor(part)
-          val row = rowOf(slot)
-          outputs(part)(at) = values(row)
-          if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
-          cursor(part) = at + 1
-        slot += 1
-    outputs.indices.map { part =>
-      val bucketValidity =
-        if allPresent then Validity.allValid(counts(part))
-        else Validity.fromWords(words(part), counts(part))
-      build(outputs(part), bucketValidity, counts(part))
-    }.toVector
+      val outputs = counts.map(count => new Array[A](count))
+      val words =
+        if allPresent then Array.empty[Array[Long]]
+        else counts.map(count => Validity.allocate(count))
+      val cursor = new Array[Int](counts.length)
+      var slot = 0
+      if allPresent then
+        // Present rows need no validity copy; every bucket is all-valid.
+        while (slot < slots) do
+          val part = dest(slot)
+          if (part >= 0) then
+            val at = cursor(part)
+            outputs(part)(at) = values(rowOf(slot))
+            cursor(part) = at + 1
+          slot += 1
+      else
+        val bits = validity.words
+        while (slot < slots) do
+          val part = dest(slot)
+          if (part >= 0) then
+            val at = cursor(part)
+            val row = rowOf(slot)
+            outputs(part)(at) = values(row)
+            if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
+            cursor(part) = at + 1
+          slot += 1
+      outputs.indices.map { part =>
+        val bucketValidity =
+          if allPresent then Validity.allValid(counts(part))
+          else Validity.fromWords(words(part), counts(part))
+        build(outputs(part), bucketValidity, counts(part))
+      }.toVector

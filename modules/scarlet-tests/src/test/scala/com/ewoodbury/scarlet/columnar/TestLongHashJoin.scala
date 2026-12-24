@@ -76,6 +76,25 @@ class TestLongHashJoin
     )
   }
 
+  it should "match a sparse int-range build key table" in {
+    val buildRows = (0 until 200).map { i =>
+      (Some(1000L + i.toLong * 10L), Some(i.toLong))
+    }
+    val probeRows = Seq(
+      (Some(1000L), Some(1L)),
+      (Some(1005L), Some(2L)),
+      (Some(1990L), Some(3L)),
+      (Some(2990L), Some(4L)),
+    )
+    val joined = join(pairs(buildRows), pairs(probeRows))
+    sorted(joined) shouldBe Seq(
+      (1000L, Some(0L), Some(1L)),
+      (1990L, Some(99L), Some(3L)),
+      (2990L, Some(199L), Some(4L)),
+    ).sorted
+    joined.length shouldBe 3
+  }
+
   it should "match int-range build keys and skip out-of-range probe keys" in {
     val buildRows = Seq(
       (Some(1L), Some(10L)),
