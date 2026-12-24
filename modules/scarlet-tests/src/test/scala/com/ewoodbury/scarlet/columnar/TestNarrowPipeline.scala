@@ -454,3 +454,16 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
       Vector(Cell.Bool(false), Cell.Float64(0.75)),
     )
   }
+
+  it should "gather every survivor across chunk growth" in {
+    val steps = Vector(
+      Step.Filter(0, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(-1000))),
+      Step.Project(Vector((0, "k"), (1, "v"))),
+    )
+    val kept = run(steps)
+    val expected = source
+      .filter(row => int(row.cells(0)).exists(_ >= -1000))
+      .map(row => Vector(row.cells(0), row.cells(1)))
+    kept.map(_.cells) shouldBe expected
+    kept.length should be > 8192
+  }

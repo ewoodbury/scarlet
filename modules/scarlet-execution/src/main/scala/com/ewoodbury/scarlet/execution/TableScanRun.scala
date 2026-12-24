@@ -556,14 +556,14 @@ private[execution] object TableScanRun:
    * fill, clone, and validation that `WideInput.allNull` performs for each batch.
    */
   private final class NullArrays(length: Int):
-    val present = new Array[Boolean](length)
-    val ints = new Array[Int](length)
-    val longs = new Array[Long](length)
-    val doubles = new Array[Double](length)
-    val floats = new Array[Float](length)
-    val bools = new Array[Boolean](length)
-    val strings: Array[String] = Array.fill(length)("")
-    val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
+    lazy val present = new Array[Boolean](length)
+    lazy val ints = new Array[Int](length)
+    lazy val longs = new Array[Long](length)
+    lazy val doubles = new Array[Double](length)
+    lazy val floats = new Array[Float](length)
+    lazy val bools = new Array[Boolean](length)
+    lazy val strings: Array[String] = Array.fill(length)("")
+    lazy val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
     private val inputs = new java.util.HashMap[ColumnField, WideInput]()
 
     def input(field: ColumnField): WideInput =

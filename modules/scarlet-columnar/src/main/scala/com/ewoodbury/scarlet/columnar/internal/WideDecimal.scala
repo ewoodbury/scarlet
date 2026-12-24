@@ -227,15 +227,15 @@ private[scarlet] object WideDecimal:
         val bulk = length - (length & 3)
         @tailrec def bulkLoop(row: Int): Unit =
           if row < bulk then
-            if pred(values(row), constant) then out(row) = 1.toByte
-            if pred(values(row + 1), constant) then out(row + 1) = 1.toByte
-            if pred(values(row + 2), constant) then out(row + 2) = 1.toByte
-            if pred(values(row + 3), constant) then out(row + 3) = 1.toByte
+            out(row) = (if pred(values(row), constant) then 1 else 0).toByte
+            out(row + 1) = (if pred(values(row + 1), constant) then 1 else 0).toByte
+            out(row + 2) = (if pred(values(row + 2), constant) then 1 else 0).toByte
+            out(row + 3) = (if pred(values(row + 3), constant) then 1 else 0).toByte
             bulkLoop(row + 4)
           else tailLoop(row)
         @tailrec def tailLoop(row: Int): Unit =
           if row < length then
-            if pred(values(row), constant) then out(row) = 1.toByte
+            out(row) = (if pred(values(row), constant) then 1 else 0).toByte
             tailLoop(row + 1)
         bulkLoop(0)
       else

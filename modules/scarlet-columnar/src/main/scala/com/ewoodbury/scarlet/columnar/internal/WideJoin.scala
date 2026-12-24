@@ -454,7 +454,10 @@ private[scarlet] object WideJoin:
           absent,
           _.values,
           _.validity,
-          value => if value != 0 then 1.toByte else 0.toByte,
+          value =>
+            val v = value.toInt
+            ((v | -v) >>> 31).toByte
+          ,
           a => a.bytes,
         )((values, validity, length) => BoolColumn.of(values, validity, length))
       case _: DictUtf8Column =>
@@ -593,15 +596,12 @@ private[scarlet] object WideJoin:
           else
             val dictionary = source.dictionary
             val remap = new Array[Int](dictionary.length)
+            var code = 0
+            while code < dictionary.length do
+              remap(code) = builder.intern(dictionary(code)) + 1
+              code += 1
             at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-              (output, row) =>
-                val oldCode = codes(row)
-                var mapped = remap(oldCode)
-                if mapped == 0 then
-                  mapped = builder.intern(dictionary(oldCode)) + 1
-                  remap(oldCode) = mapped
-                out(output) = mapped - 1
-              ,
+              (output, row) => out(output) = remap(codes(row)) - 1,
               output => Validity.setBit(words, output),
             )
         batchIndex += 1
