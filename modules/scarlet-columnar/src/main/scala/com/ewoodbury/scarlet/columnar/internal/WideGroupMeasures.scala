@@ -1,0 +1,385 @@
+package com.ewoodbury.scarlet.columnar.internal
+
+import scala.reflect.ClassTag
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Count, sum, min, and max for one numeric family, addressed by the same slot as the key table.
+ * The other families stay empty, so a grow copies only the arrays that family notes.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
+private[columnar] final class Measures(
+    kind: ColumnKind,
+    keepPresent: Boolean = false,
+    minOnly: Boolean = false,
+):
+  private enum Family:
+    case Ints, Longs, Doubles, Floats, Strings
+
+  /**
+   * Date reuses the int accumulators. Timestamp, Time, and a decimal reuse the long accumulators.
+   * Timestamp and Time are not summed. A decimal sum refuses a 19th digit.
+   */
+  private val familyKind = kind match
+    case ColumnKind.Int32 | ColumnKind.Date => Family.Ints
+    case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Decimal(_, _) =>
+      Family.Longs
+    case ColumnKind.Float64 => Family.Doubles
+    case ColumnKind.Float32 => Family.Floats
+    case ColumnKind.Utf8 => Family.Strings
+    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+  private val (decimal, decimalPrecision, decimalScale) = kind match
+    case ColumnKind.Decimal(precision, scale) => (true, precision, scale)
+    case _ => (false, 0, 0)
+  private var sumWanted = true
+  private val keepInt = familyKind == Family.Ints
+  private val keepLong = familyKind == Family.Longs
+  private val keepDouble = familyKind == Family.Doubles
+  private val keepFloat = familyKind == Family.Floats
+  private val keepText = familyKind == Family.Strings
+  private val slim = minOnly && !decimal && !keepText
+  private val longSum = keepInt || keepLong
+  private val doubleSum = keepDouble || keepFloat
+  private var cap = 16
+  private var counts = new Array[Long](cap)
+  private var seen = new Array[Boolean](cap)
+  private var presents = empty[Long](keepPresent, cap)
+  private var longSums = empty[Long](longSum && !slim, cap)
+  private var doubleSums = empty[Double](doubleSum && !slim, cap)
+  private var intMin = empty[Int](keepInt, cap)
+  private var intMax = empty[Int](keepInt && !slim, cap)
+  private var longMin = empty[Long](keepLong, cap)
+  private var longMax = empty[Long](keepLong && !slim, cap)
+  private var doubleMin = empty[Double](keepDouble, cap)
+  private var doubleMax = empty[Double](keepDouble && !slim, cap)
+  private var floatMin = empty[Float](keepFloat, cap)
+  private var floatMax = empty[Float](keepFloat && !slim, cap)
+  private var textMin = empty[String](keepText, cap)
+  private var textMax = empty[String](keepText && !slim, cap)
+
+  private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
+    if (keep) then new Array[A](width) else Array.empty[A]
+
+  /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
+  def skipSum(): Unit = sumWanted = false
+
+  /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
+  inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
+    if (decimal) then
+      DecimalGroup.rows(
+        batch,
+        ordinal,
+        counts,
+        seen,
+        longMin,
+        longMax,
+        longSums,
+        presents,
+        keepPresent,
+        sumWanted,
+      )(slotAt)
+    else rows(batch, ordinal)(slotAt)
+
+  /**
+   * Counts each row of `batch` whose `slotAt(row)` is a slot and notes its measure from column
+   * `ordinal`; a null measure counts only. One loop per family keeps the row loop monomorphic.
+   */
+  inline def rows(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
+    familyKind match
+      case Family.Ints =>
+        val column = WideGroup.intColumn(batch, ordinal)
+        eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+          noteInt(s, v),
+        )
+      case Family.Longs =>
+        val column = WideGroup.longColumn(batch, ordinal)
+        eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+          noteLong(s, v),
+        )
+      case Family.Doubles =>
+        val column = WideGroup.doubleColumn(batch, ordinal)
+        eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+          noteDouble(s, v),
+        )
+      case Family.Floats =>
+        val column = WideGroup.floatColumn(batch, ordinal)
+        eachRow(column.values, column.validity.words, batch.length)(slotAt)((s, v) =>
+          noteFloat(s, v),
+        )
+      case Family.Strings =>
+        noteTexts(batch, ordinal)(slotAt)
+
+  private inline def eachRow[A](values: Array[A], words: Array[Long], length: Int)(
+      inline slotAt: Int => Int,
+  )(inline note: (Int, A) => Unit): Unit =
+    var row = 0
+    while row < length do
+      val slot = slotAt(row)
+      if slot >= 0 then
+        counts(slot) += 1L
+        if Validity.isSet(words, row) then
+          note(slot, values(row))
+          if keepPresent then presents(slot) += 1L
+      row += 1
+
+  /**
+   * Ranks the measure dictionary once; the first pass inserts every key so a later grow cannot
+   * move a slot whose winning code was already stored. Each touched group is noted once.
+   */
+  private inline def noteTexts(batch: ColumnBatch, ordinal: Int)(
+      inline slotAt: Int => Int,
+  ): Unit =
+    val column = WideGroupText.textColumn(batch, ordinal)
+    val words = column.validity.words
+    val codes = column.codes
+    val dictionary = column.dictionary
+    val rank = DictCode.rank(dictionary)
+    val rows = batch.length
+    var row = 0
+    while (row < rows) {
+      val _ = slotAt(row)
+      row += 1
+    }
+    val width = math.max(16, Integer.highestOneBit(math.max(rows, 1) * 2) << 1)
+    val mask = width - 1
+    val seenSlot = new Array[Int](width)
+    val minCode = new Array[Int](width)
+    val maxCode = new Array[Int](width)
+    row = 0
+    while (row < rows) {
+      val slot = slotAt(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        if (Validity.isSet(words, row)) then
+          val code = codes(row)
+          var at = (slot * 0x9e3779b1L).toInt & mask
+          var guard = 0
+          while (guard < width && seenSlot(at) != 0 && seenSlot(at) != slot + 1) {
+            at = (at + 1) & mask
+            guard += 1
+          }
+          if (guard == width) then
+            throw new IllegalStateException("string aggregate table is full")
+          if (seenSlot(at) == 0) then
+            seenSlot(at) = slot + 1
+            minCode(at) = code
+            maxCode(at) = code
+          else
+            if (rank(code) < rank(minCode(at))) then minCode(at) = code
+            if (rank(code) > rank(maxCode(at))) then maxCode(at) = code
+          if (keepPresent) then presents(slot) += 1L
+      row += 1
+    }
+    var at = 0
+    while (at < width) {
+      if (seenSlot(at) != 0) then
+        val slot = seenSlot(at) - 1
+        noteText(slot, dictionary(minCode(at)))
+        if (maxCode(at) != minCode(at)) then noteText(slot, dictionary(maxCode(at)))
+      at += 1
+    }
+
+  def count(slot: Int): Unit = counts(slot) += 1L
+
+  /** An int or long value as a long. */
+  def noteBits(slot: Int, value: Long): Unit =
+    if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
+
+  /**
+   * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted and
+   * the sum is corrected by the wrapping difference.
+   */
+  def merge(other: Measures, from: Int, into: Int): Unit =
+    require(!decimal && !minOnly && longSum, "only int and long measures merge")
+    counts(into) += other.counts(from)
+    if (keepPresent) then presents(into) += other.presents(from)
+    if (other.seen(from)) then
+      val (low, high) =
+        if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
+        else (other.longMin(from), other.longMax(from))
+      noteBits(into, low)
+      noteBits(into, high)
+      longSums(into) += other.longSums(from) - low - high
+
+  def noteInt(slot: Int, value: Int): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      intMin(slot) = value
+      if (!minOnly) then
+        intMax(slot) = value
+        longSums(slot) = value.toLong
+    else if (minOnly) then
+      if (value < intMin(slot)) then intMin(slot) = value
+    else
+      if (value < intMin(slot)) then intMin(slot) = value
+      if (value > intMax(slot)) then intMax(slot) = value
+      longSums(slot) += value.toLong
+
+  def noteLong(slot: Int, value: Long): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      longMin(slot) = value
+      if (!minOnly) then
+        longMax(slot) = value
+        longSums(slot) = value
+    else if (minOnly) then longMin(slot) = math.min(longMin(slot), value)
+    else
+      longMin(slot) = math.min(longMin(slot), value)
+      longMax(slot) = math.max(longMax(slot), value)
+      longSums(slot) += value
+
+  /** One present key's long measure: count always, note only when the value is present. */
+  inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
+    counts(slot) += 1L
+    if present then
+      noteLong(slot, value)
+      if keepPresent then presents(slot) += 1L
+
+  /** Adds a run's long count and min to `slot`, for the min-only path. */
+  inline def addMin(slot: Int, n: Long, value: Long, present: Boolean): Unit =
+    counts(slot) += n
+    if present then
+      if !seen(slot) then
+        seen(slot) = true
+        longMin(slot) = value
+      else if value < longMin(slot) then longMin(slot) = value
+
+  def noteText(slot: Int, value: String): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      textMin(slot) = value
+      textMax(slot) = value
+    else
+      if (TextRule.compare(value, textMin(slot)) < 0) then textMin(slot) = value
+      if (TextRule.compare(value, textMax(slot)) > 0) then textMax(slot) = value
+
+  def noteDouble(slot: Int, value: Double): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      doubleMin(slot) = value
+      if (!minOnly) then { doubleMax(slot) = value; doubleSums(slot) = value }
+    else
+      if (value < doubleMin(slot)) then doubleMin(slot) = value
+      if (!minOnly) then
+        if (value > doubleMax(slot)) then doubleMax(slot) = value
+        doubleSums(slot) += value
+
+  def noteFloat(slot: Int, value: Float): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      floatMin(slot) = value
+      if (!minOnly) then { floatMax(slot) = value; doubleSums(slot) = value.toDouble }
+    else
+      if (value < floatMin(slot)) then floatMin(slot) = value
+      if (!minOnly) then
+        if (value > floatMax(slot)) then floatMax(slot) = value
+        doubleSums(slot) += value.toDouble
+
+  /**
+   * Moves live accumulators into the grown key table; `mapping(old)` is the new slot or `-1`.
+   */
+  def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
+    counts = remap(counts, mapping, oldCap, next)
+    seen = remap(seen, mapping, oldCap, next)
+    presents = remap(presents, mapping, oldCap, next)
+    longSums = remap(longSums, mapping, oldCap, next)
+    doubleSums = remap(doubleSums, mapping, oldCap, next)
+    intMin = remap(intMin, mapping, oldCap, next)
+    intMax = remap(intMax, mapping, oldCap, next)
+    longMin = remap(longMin, mapping, oldCap, next)
+    longMax = remap(longMax, mapping, oldCap, next)
+    doubleMin = remap(doubleMin, mapping, oldCap, next)
+    doubleMax = remap(doubleMax, mapping, oldCap, next)
+    floatMin = remap(floatMin, mapping, oldCap, next)
+    floatMax = remap(floatMax, mapping, oldCap, next)
+    textMin = remap(textMin, mapping, oldCap, next)
+    textMax = remap(textMax, mapping, oldCap, next)
+    cap = next
+
+  private def remap[A: ClassTag](
+      source: Array[A],
+      mapping: Array[Int],
+      oldCap: Int,
+      next: Int,
+  ): Array[A] =
+    if source.isEmpty then source
+    else
+      val out = new Array[A](next)
+      var row = 0
+      while row < oldCap do
+        val at = mapping(row)
+        if at >= 0 then out(at) = source(row)
+        row += 1
+      out
+
+  def columns(slots: Array[Int]): IndexedSeq[Column] =
+    val rows = slots.length
+    val outCounts = WideGroup.picked(slots, counts)
+    val present = WideGroup.picked(slots, seen)
+    val validity = Validity.packed(present)
+    val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
+    val minColumn = dense(slots, validity, minimum = true)
+    if slim then
+      // Only accumulator 2 is picked; keep the picks' positional indexes.
+      Vector(countColumn, countColumn, minColumn, countColumn)
+    else
+      Vector(
+        countColumn,
+        sumColumn(slots, validity),
+        minColumn,
+        dense(slots, validity, false),
+      ) ++
+        (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
+
+  private def presentColumn(slots: Array[Int]): Column =
+    Int64Column.of(
+      WideGroup.picked(slots, presents),
+      Validity.allValid(slots.length),
+      slots.length,
+    )
+
+  private def sumColumn(slots: Array[Int], validity: Validity): Column =
+    val rows = slots.length
+    if (decimal) then
+      DecimalColumn.of(
+        DecimalRules.MaxPrecision,
+        decimalScale,
+        WideGroup.picked(slots, longSums),
+        validity,
+        rows,
+      )
+    else
+      familyKind match
+        case Family.Ints | Family.Longs =>
+          val values = WideGroup.picked(slots, longSums)
+          Int64Column.of(values, validity, rows)
+        case Family.Doubles | Family.Floats =>
+          val values = WideGroup.picked(slots, doubleSums)
+          Float64Column.of(values, validity, rows)
+        case Family.Strings => dense(slots, validity, minimum = true)
+
+  private def dense(slots: Array[Int], validity: Validity, minimum: Boolean): Column =
+    val rows = slots.length
+    familyKind match
+      case Family.Ints =>
+        val values = WideGroup.picked(slots, if (minimum) then intMin else intMax)
+        if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
+        else Int32Column.of(values, validity, rows)
+      case Family.Longs =>
+        val values = WideGroup.picked(slots, if (minimum) then longMin else longMax)
+        if (decimal) then DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
+        else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
+        else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
+        else Int64Column.of(values, validity, rows)
+      case Family.Doubles =>
+        val values = WideGroup.picked(slots, if (minimum) then doubleMin else doubleMax)
+        Float64Column.of(values, validity, rows)
+      case Family.Floats =>
+        val values = WideGroup.picked(slots, if (minimum) then floatMin else floatMax)
+        Float32Column.of(values, validity, rows)
+      case Family.Strings =>
+        val source = if (minimum) then textMin else textMax
+        DictUtf8Column.fromNullable(
+          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
+        )

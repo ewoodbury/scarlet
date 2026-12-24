@@ -819,7 +819,7 @@ private[scarlet] object HashExchange:
       counts: Array[Int],
   ): Vector[Column] =
     scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
-      DecimalColumn.of(c.precision, c.scale, _, _, _),
+      DecimalColumn.trusted(c.precision, c.scale, _, _, _),
     )
 
   /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */

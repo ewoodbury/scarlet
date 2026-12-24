@@ -192,7 +192,7 @@ private[scarlet] object WideGroupList:
         case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
       }
     }
-    val sides = kinds.zip(present).map((kind, keep) => new WideGroup.Measures(kind, keep)).toArray
+    val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
     val ordinals = sources.toArray
     val rows = batches.map(_.length).sum
     // Measures starts at 16 slots. A key hash is an index into that array, so grow it to the
@@ -229,7 +229,7 @@ private[scarlet] object WideGroupList:
       key: Int,
       intKey: Boolean,
       table: LongKeys,
-      sides: Array[WideGroup.Measures],
+      sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
     batches.foreach { batch =>
@@ -259,7 +259,7 @@ private[scarlet] object WideGroupList:
       batches: Seq[ColumnBatch],
       key: Int,
       table: TextKeys,
-      sides: Array[WideGroup.Measures],
+      sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
     batches.foreach { batch =>
@@ -292,7 +292,7 @@ private[scarlet] object WideGroupList:
   /** No key is one group. An empty input still emits it. */
   private def absorbGlobal(
       batches: Seq[ColumnBatch],
-      sides: Array[WideGroup.Measures],
+      sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
     batches.foreach { batch =>
@@ -300,7 +300,7 @@ private[scarlet] object WideGroupList:
     }
 
   private def feed(
-      sides: Array[WideGroup.Measures],
+      sides: Array[Measures],
       sources: Array[Int],
       batch: ColumnBatch,
       slots: Array[Int],
@@ -315,7 +315,7 @@ private[scarlet] object WideGroupList:
   private def emit(
       out: Vector[ColumnField],
       keys: Vector[Column],
-      sides: Array[WideGroup.Measures],
+      sides: Array[Measures],
       slots: Array[Int],
       measures: Vector[Measure],
       sources: Vector[Int],
