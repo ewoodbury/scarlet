@@ -9,6 +9,7 @@ import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
  * The Parquet writer: it collects the rows in partition order and writes a file with every column

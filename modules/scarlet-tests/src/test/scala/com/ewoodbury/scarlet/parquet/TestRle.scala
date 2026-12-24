@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.parquet
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.parquet.internal.Rle
+
 class TestRle extends AnyFlatSpec with Matchers:
 
   "Rle.decodeInts" should "decode bit-packed runs across byte boundaries and truncation" in {

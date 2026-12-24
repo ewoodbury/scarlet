@@ -12,6 +12,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.PredicatePrune
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -46,8 +47,8 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
       val predicate = TablePredicate.Compare("id", TableCompareOp.Eq, Cell.Int32(1))
       val low = ColumnStatistics("id", 10L, Some(0L), Some(1L), Some(10L))
       val high = ColumnStatistics("id", 10L, Some(0L), Some(100L), Some(109L))
-      ParquetReader.PredicatePrune.mayMatch(predicate, schema, Vector(low)) shouldBe true
-      ParquetReader.PredicatePrune.mayMatch(predicate, schema, Vector(high)) shouldBe false
+      PredicatePrune.mayMatch(predicate, schema, Vector(low)) shouldBe true
+      PredicatePrune.mayMatch(predicate, schema, Vector(high)) shouldBe false
       val found = cells(optimized)
       EngineConfig.set(original.copy(optimize = false, spillEnabled = false))
       val plain = DatasetPlans.ofColumns(Vector(WideInput.ints("id", ids)), 1)

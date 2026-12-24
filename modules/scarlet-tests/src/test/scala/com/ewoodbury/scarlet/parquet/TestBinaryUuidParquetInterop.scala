@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.UuidRule
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.ParquetMeta
 
 /**
  * DuckDB Parquet interoperability for BINARY and UUID in both directions and all three codecs:

@@ -6,6 +6,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions}
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
 import com.ewoodbury.scarlet.core.{QueryOptions, Row}
+import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams}
 
 /** A converted statement. A scalar carries the rows the aggregate read. */
 enum QueryResult:
