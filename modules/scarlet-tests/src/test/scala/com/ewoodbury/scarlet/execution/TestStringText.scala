@@ -360,6 +360,41 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     }
   }
 
+  "like without underscores" should "match literal segments exactly" in {
+    val cases = Vector(
+      ("https://www.google.com/", "%google%", true),
+      ("https://example.com/", "%google%", false),
+      ("abc", "abc", true),
+      ("abcd", "abc", false),
+      ("", "", true),
+      ("abc", "", false),
+      ("anything", "%", true),
+      ("", "%", true),
+      ("abc", "%%", true),
+      ("abc", "a%c", true),
+      ("ac", "a%c", true),
+      ("abxc", "a%c", true),
+      ("abcabc", "abc%abc", true),
+      ("abc", "abc%abc", false),
+      ("aXbYc", "a%b%c", true),
+      ("aXc", "a%b%c", false),
+      ("ab", "ab%", true),
+      ("xab", "ab%", false),
+      ("xab", "%ab", true),
+      ("abx", "%ab", false),
+      ("XaYbZ", "%a%b%", true),
+      ("aX", "%a%b%", false),
+      ("é", "%é%", true),
+      ("e\u0301", "%é%", false),
+      ("", "%a%", false),
+    )
+    cases.foreach { (text, pattern, expected) =>
+      withClue(s"$pattern vs $text") {
+        LikeMatch.matches(text, pattern) shouldBe expected
+      }
+    }
+  }
+
   "not like" should "drop a null and a match" in {
     idsOf(
       texts.filterColumn(1, ColumnCompare(CompareOp.Unlike, ColumnLiteral.Utf8("%google%"))),

@@ -973,7 +973,6 @@ private[scarlet] object WideJoin:
         parts(part) = Seq(new ColumnBatch(schema, selected, totals(part)))
       part += 1
     parts
-
   private inline def bucketOf(hash: Int, width: Int, mask: Int): Int =
     if mask >= 0 then hash & mask else Math.floorMod(hash, width)
 
@@ -988,7 +987,16 @@ private[scarlet] object WideJoin:
   )(inline hashAt: Int => Int): Boolean =
     if dense && Validity.livePresent(words, rows) then
       var row = 0
-      if mask >= 0 then
+      if width == 2 then
+        var ones = 0
+        while row < rows do
+          val part = hashAt(row) & 1
+          of(row) = part
+          ones += part
+          row += 1
+        counts(0) = rows - ones
+        counts(1) = ones
+      else if mask >= 0 then
         while row < rows do
           val part = hashAt(row) & mask
           of(row) = part
