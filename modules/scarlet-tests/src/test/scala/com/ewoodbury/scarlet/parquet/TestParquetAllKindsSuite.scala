@@ -14,7 +14,12 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
-import com.ewoodbury.scarlet.parquet.internal.{ColumnBuffer, LeafSchema, ParquetFormat}
+import com.ewoodbury.scarlet.parquet.internal.{
+  ColumnBuffer,
+  LeafSchema,
+  ParquetFormat,
+  ParquetReaderInternal,
+}
 
 /**
  * Cross-kind Parquet round-trip, projection, row-group, and refusal coverage: boundary values,
@@ -333,7 +338,7 @@ class TestParquetAllKindsSuite extends AnyFlatSpec with Matchers with BeforeAndA
         )
       finally batchIterator.close()
 
-      val partitioned = ParquetReader.readPartitioned(boundaryPath, parquetSchema, 3)
+      val partitioned = ParquetReaderInternal.readPartitioned(boundaryPath, parquetSchema, 3)
       partitioned.plan match
         case Plan.Source(partitions, _) => partitions.size shouldBe 3
         case other => throw new AssertionError(s"expected a source plan, got $other")

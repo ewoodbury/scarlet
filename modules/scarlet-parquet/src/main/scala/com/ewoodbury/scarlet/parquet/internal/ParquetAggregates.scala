@@ -3,12 +3,11 @@ package com.ewoodbury.scarlet.parquet.internal
 import java.nio.charset.StandardCharsets
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.*
-import com.ewoodbury.scarlet.parquet.ParquetReader
+import com.ewoodbury.scarlet.core.internal.TextRule
 
 /**
- * Exact footer aggregates for a [[ParquetReader.ParquetTable]]. `None` means the scan must run. A
- * decided SQL null is [[Cell.Null]], not `None`.
+ * Exact footer aggregates for a [[ParquetReaderInternal.ParquetTable]]. `None` means the scan must
+ * run. A decided SQL null is [[Cell.Null]], not `None`.
  */
 private[scarlet] object ParquetAggregates:
 
@@ -40,7 +39,7 @@ private[scarlet] object ParquetAggregates:
       case _ => None
 
   private def meta(source: TableSource): Option[ParquetMeta.FileMeta] = source match
-    case table: ParquetReader.ParquetTable => Some(table.footer)
+    case table: ParquetReaderInternal.ParquetTable => Some(table.footer)
     case _ => None
 
   private def countOf(meta: ParquetMeta.FileMeta): Option[Long] =

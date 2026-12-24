@@ -147,7 +147,7 @@ object CsvReader:
       ),
     )
 
-  private[io] def batchesWithBuffer(
+  private def batchesWithBuffer(
       in: InputStream,
       schema: Vector[ColumnField],
       chunkRows: Int,

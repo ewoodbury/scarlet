@@ -1,12 +1,10 @@
 package com.ewoodbury.scarlet.parquet
 
-import java.io.RandomAccessFile
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
+import com.ewoodbury.scarlet.api.internal.ColumnPlans
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.BatchCursor
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
@@ -33,47 +31,7 @@ object ParquetReader:
       projection: Option[Vector[String]] = None,
       filter: Option[RowGroupFilter] = None,
   ): Dataset[Row] =
-    readPartitioned(path, schema, 1, projection, filter)
-
-  /** Internal multi-partition read; public reads always produce one partition. */
-  private[parquet] def readPartitioned(
-      path: Path,
-      schema: Vector[ColumnField],
-      numPartitions: Int,
-      projection: Option[Vector[String]] = None,
-      filter: Option[RowGroupFilter] = None,
-  ): Dataset[Row] =
-    require(numPartitions >= 1, s"numPartitions $numPartitions must be positive")
-    val file = open(path)
-    try
-      val meta = ParquetMeta.readFooter(file)
-      validate(meta.leaves, schema)
-      filter.foreach(RowGroupFilter.requireKnown(_, schema))
-      val indices = projected(schema, projection)
-      val schemaArray = schema.toArray
-      val leaves = meta.leaves.toArray
-      val totalRows = math.min(meta.numRows, Int.MaxValue.toLong).toInt
-      val buffers = indices.map(index =>
-        ColumnBuffer.of(schemaArray(index), leaves(index), expectedRows = totalRows),
-      )
-      val reader = new ParquetFileReader(path, file, meta)
-      (0 until reader.groupCount).foreach { group =>
-        if groupKept(filter, reader, group) then reader.readRowGroup(group, indices, buffers)
-      }
-      DatasetPlans.ofColumns(buffers.map(_.input), numPartitions)
-    finally file.close()
-
-  /** A row group is read unless the filter's statistics prove it holds no matching rows. */
-  private def groupKept(
-      filter: Option[RowGroupFilter],
-      reader: ParquetFileReader,
-      group: Int,
-  ): Boolean = filter match
-    case None => true
-    case Some(predicate) =>
-      reader.statisticsOf(group).find(_.name == predicate.columnName) match
-        case Some(stats) => predicate.mayMatch(stats)
-        case None => true
+    ParquetReaderInternal.readPartitioned(path, schema, 1, projection, filter)
 
   /**
    * A lazy [[com.ewoodbury.scarlet.core.TableSource]] over `path`. Each scan opens the file, reads
@@ -81,29 +39,7 @@ object ParquetReader:
    * file needs no dependency beyond the ones `batches` already uses.
    */
   def source(path: Path, fields: Vector[ColumnField]): TableSource =
-    new ParquetTable(path, fields)
-
-  private def openCursor(
-      path: Path,
-      fields: Vector[ColumnField],
-      projection: Option[Seq[String]],
-      limit: Option[Long],
-      predicate: Option[TablePredicate],
-  ): ColumnarCursor =
-    val names = projection.map { columns =>
-      val listed = columns.toVector
-      require(listed.nonEmpty, "projection must name a column")
-      require(listed.distinct.size == listed.size, "projection names must be unique")
-      listed.foreach { name =>
-        if !fields.exists(_.name == name) then
-          throw new IllegalArgumentException(s"column $name is not in the table")
-      }
-      listed
-    }
-    limit.foreach { rows =>
-      require(rows >= 0L, s"limit $rows must not be negative")
-    }
-    BatchCursor.fromInputs(openBatches(path, fields, names, predicate), limit)
+    new ParquetReaderInternal.ParquetTable(path, fields)
 
   /** Opens `path` for chunked reads; one column batch per row group, in file order. */
   def batches(
@@ -111,99 +47,6 @@ object ParquetReader:
       schema: Vector[ColumnField],
       projection: Option[Vector[String]] = None,
   ): Iterator[Vector[Column]] & AutoCloseable =
-    ColumnPlans.batches(openBatches(path, schema, projection))
-
-  private[parquet] def openBatches(
-      path: Path,
-      schema: Vector[ColumnField],
-      projection: Option[Vector[String]],
-      predicate: Option[TablePredicate] = None,
-      onDecode: (Int, Int) => Unit = (_, _) => (),
-  ): ParquetBatches =
-    val file = open(path)
-    try
-      val meta = ParquetMeta.readFooter(file)
-      validate(meta.leaves, schema)
-      val indices = projected(schema, projection)
-      val noted = (group: Int, column: Int) =>
-        ParquetPages.note()
-        onDecode(group, column)
-      new ParquetBatches(
-        new ParquetFileReader(path, file, meta, noted),
-        schema,
-        indices,
-        predicate,
-      )
-    catch
-      case error: RuntimeException =>
-        file.close()
-        throw error
-
-  private def open(path: Path): RandomAccessFile =
-    val file = new RandomAccessFile(path.toFile, "r")
-    file
-
-  /** The file's leaves must match the declared schema positionally, name and kind alike. */
-  private def validate(leaves: Vector[LeafSchema], schema: Vector[ColumnField]): Unit =
-    if leaves.length != schema.length then
-      throw new IllegalArgumentException(
-        s"the file has ${leaves.length} columns, the schema declares ${schema.length}",
-      )
-    leaves.zip(schema).zipWithIndex.foreach { case ((leaf, field), index) =>
-      if leaf.name != field.name then
-        throw new IllegalArgumentException(
-          s"column $index is '${leaf.name}' in the file, the schema expects '${field.name}'",
-        )
-      val fileKind = leaf.kind
-      if fileKind != field.kind then
-        throw new IllegalArgumentException(
-          s"column '${field.name}' is ${fileKind.label} in the file, the schema expects " +
-            s"${field.kind.label}",
-        )
-    }
-
-  /** The leaf indices to read, in projection order; names must exist and not repeat. */
-  private def projected(
-      schema: Vector[ColumnField],
-      projection: Option[Vector[String]],
-  ): Vector[Int] =
-    projection match
-      case None => schema.indices.toVector
-      case Some(names) =>
-        names.foreach { name =>
-          if !schema.exists(_.name == name) then
-            throw new IllegalArgumentException(s"projection column '$name' is not in the schema")
-        }
-        if names.distinct.length != names.length then
-          throw new IllegalArgumentException(s"projection names repeat: ${names.mkString(", ")}")
-        names.map(name => schema.indexWhere(_.name == name))
-
-  /**
-   * A parquet [[TableSource]] that can answer an exact footer aggregate without opening a column
-   * batch. `footer` reads only the file metadata. Scans still go through [[openBatches]].
-   */
-  private[parquet] final class ParquetTable(val path: Path, fields: Vector[ColumnField])
-      extends TableSource:
-
-    def schema: Vector[ColumnField] = fields
-
-    /** Footer metadata, validated against [[schema]]. No data page is decoded. */
-    lazy val footer: ParquetMeta.FileMeta =
-      val file = open(path)
-      try
-        val meta = ParquetMeta.readFooter(file)
-        validate(meta.leaves, fields)
-        meta
-      finally file.close()
-
-    def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
-      openCursor(path, fields, projection, limit, None)
-
-    override def scan(
-        projection: Option[Seq[String]],
-        limit: Option[Long],
-        predicate: Option[TablePredicate],
-    ): ColumnarCursor =
-      openCursor(path, fields, projection, limit, predicate)
+    ColumnPlans.batches(ParquetReaderInternal.openBatches(path, schema, projection))
 
 end ParquetReader
