@@ -148,24 +148,41 @@ private[scarlet] object LongHashJoin:
       val span = denseSlots.length
       val offsets = new Array[Int](span + 1)
       val base = keyMin
+      val values = buildKeyValues
+      val slots = denseSlots
+      val chain = next
+      val words = keyWords
+      val allPresent = buildAllPresent
       var row = 0
-      while (row < rows) do
-        if (buildAllPresent || Validity.isSet(keyWords, row)) then
-          offsets(buildKeyValues(row).toInt - base + 1) += 1
-        row += 1
+      if allPresent then
+        while (row < rows) do
+          offsets(values(row).toInt - base + 1) += 1
+          row += 1
+      else
+        while (row < rows) do
+          if Validity.isSet(words, row) then offsets(values(row).toInt - base + 1) += 1
+          row += 1
       var key = 0
       while (key < span) do
         offsets(key + 1) += offsets(key)
-        denseSlots(key) = offsets(key)
+        slots(key) = offsets(key)
         key += 1
       row = rows - 1
-      while (row >= 0) do
-        if (buildAllPresent || Validity.isSet(keyWords, row)) then
-          val index = buildKeyValues(row).toInt - base
-          val at = denseSlots(index)
-          next(at) = row
-          denseSlots(index) = at + 1
-        row -= 1
+      if allPresent then
+        while (row >= 0) do
+          val index = values(row).toInt - base
+          val at = slots(index)
+          chain(at) = row
+          slots(index) = at + 1
+          row -= 1
+      else
+        while (row >= 0) do
+          if Validity.isSet(words, row) then
+            val index = values(row).toInt - base
+            val at = slots(index)
+            chain(at) = row
+            slots(index) = at + 1
+          row -= 1
       denseOffsets = offsets
 
     private def insertInt(): Unit =

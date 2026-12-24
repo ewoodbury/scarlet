@@ -76,6 +76,61 @@ private[scarlet] object LikeMatch:
       true
 
   def matches(text: String, pattern: String): Boolean =
+    if pattern.indexOf('_') < 0 then simpleNoUnderscore(text, pattern)
+    else genericMatches(text, pattern)
+
+  /**
+   * A pattern with no `_` matches by literal segments between `%` wildcards: anchored prefix and
+   * suffix use `regionMatches`, and each middle segment is searched with `regionMatches` from the
+   * previous match. No per-call segment array is allocated.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def simpleNoUnderscore(text: String, pattern: String): Boolean =
+    val patternLength = pattern.length
+    if patternLength == 0 then return text.isEmpty
+    val firstPercent = pattern.indexOf('%')
+    if firstPercent < 0 then return text == pattern
+    val anchoredStart = firstPercent != 0
+    val anchoredEnd = pattern.charAt(patternLength - 1) != '%'
+    var textAt = 0
+    var patternAt = 0
+    if anchoredStart then
+      if firstPercent > text.length then return false
+      if !text.regionMatches(0, pattern, 0, firstPercent) then return false
+      textAt = firstPercent
+      patternAt = firstPercent + 1
+    var limit = text.length
+    val middleEnd =
+      if anchoredEnd then
+        val lastPercent = pattern.lastIndexOf('%')
+        val tailStart = lastPercent + 1
+        val tailLength = patternLength - tailStart
+        if tailLength > text.length then return false
+        if !text.regionMatches(text.length - tailLength, pattern, tailStart, tailLength) then
+          return false
+        limit = text.length - tailLength
+        lastPercent
+      else patternLength
+    if textAt > limit then return false
+    var at = patternAt
+    while at < middleEnd do
+      val nextPercent = pattern.indexOf('%', at)
+      val end = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent
+      val length = end - at
+      if length > 0 then
+        var from = textAt
+        val last = limit - length
+        var found = -1
+        while found < 0 && from <= last do
+          if text.regionMatches(from, pattern, at, length) then found = from
+          else from += 1
+        if found < 0 then return false
+        textAt = found + length
+      at = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent + 1
+    true
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def genericMatches(text: String, pattern: String): Boolean =
     val textLength = text.length
     val patternLength = pattern.length
     var textAt = 0
