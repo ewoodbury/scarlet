@@ -538,7 +538,11 @@ private[scarlet] object WideInput:
       scale: Int,
       values: Array[Long],
   ): WideInput =
-    ownedNullableDecimals(name, precision, scale, values, allPresent(values.length))
+    requireLength(name, values.length, values.length)
+    DecimalRules.check(precision, scale)
+    if !decimalsFitDense(values, precision) then
+      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+    new DecimalInput(name, precision, scale, values, allPresent(values.length))
 
   /**
    * Owned nullable `Decimal` column; `values` are unscaled longs at `scale`. Takes `values` and
@@ -585,14 +589,45 @@ private[scarlet] object WideInput:
       precision: Int,
   ): Boolean =
     val limit = DecimalRules.pow10(precision)
+    val low = -limit
     @tailrec
     def loop(index: Int): Boolean =
-      if (index >= values.length) then true
-      else if (!present(index)) then loop(index + 1)
+      if index + 4 <= values.length then
+        val v0 = values(index)
+        val v1 = values(index + 1)
+        val v2 = values(index + 2)
+        val v3 = values(index + 3)
+        val ok0 = !present(index) || (if v0 >= 0L then v0 < limit else v0 > low)
+        val ok1 = !present(index + 1) || (if v1 >= 0L then v1 < limit else v1 > low)
+        val ok2 = !present(index + 2) || (if v2 >= 0L then v2 < limit else v2 > low)
+        val ok3 = !present(index + 3) || (if v3 >= 0L then v3 < limit else v3 > low)
+        if ok0 && ok1 && ok2 && ok3 then loop(index + 4) else false
+      else if index >= values.length then true
+      else if !present(index) then loop(index + 1)
       else
         val value = values(index)
-        val fits = if (value >= 0L) then value < limit else value > -limit
-        if (fits) then loop(index + 1) else false
+        (if value >= 0L then value < limit else value > low) && loop(index + 1)
+    loop(0)
+
+  private def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
+    val limit = DecimalRules.pow10(precision)
+    val low = -limit
+    @tailrec
+    def loop(index: Int): Boolean =
+      if index + 4 <= values.length then
+        val v0 = values(index)
+        val v1 = values(index + 1)
+        val v2 = values(index + 2)
+        val v3 = values(index + 3)
+        val ok0 = if v0 >= 0L then v0 < limit else v0 > low
+        val ok1 = if v1 >= 0L then v1 < limit else v1 > low
+        val ok2 = if v2 >= 0L then v2 < limit else v2 > low
+        val ok3 = if v3 >= 0L then v3 < limit else v3 > low
+        if ok0 && ok1 && ok2 && ok3 then loop(index + 4) else false
+      else if index >= values.length then true
+      else
+        val value = values(index)
+        (if value >= 0L then value < limit else value > low) && loop(index + 1)
     loop(0)
 
   private def requireDecimalsFit(
