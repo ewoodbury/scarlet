@@ -30,6 +30,27 @@ import com.ewoodbury.scarlet.sql.SqlParam
  */
 private[sql] object SqlExpr:
 
+  /**
+   * Like [[side]], but trims trailing fractional zeros when the expression is a decimal literal.
+   */
+  private[sql] def factorSide(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: DoubleValue =>
+        frame.bind(
+          ColumnExpr.Lit(DecimalLiteral.trimTrailingZeros(fractional(value, negative = false))),
+        )
+      case value: SignedExpression =>
+        val sign = value.getSign
+        value.getExpression match
+          case inner: DoubleValue if sign == '-' || sign == '+' =>
+            frame.bind(
+              ColumnExpr.Lit(
+                DecimalLiteral.trimTrailingZeros(fractional(inner, sign == '-')),
+              ),
+            )
+          case _ => side(expr, frame)
+      case _ => side(expr, frame)
+
   private[sql] def side(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
