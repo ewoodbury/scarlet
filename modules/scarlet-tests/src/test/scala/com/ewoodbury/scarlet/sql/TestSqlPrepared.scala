@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlBatch
+import com.ewoodbury.scarlet.sql.internal.SqlParse
 
 /**
  * Prepared SQL parses once. Later runs bind parameters without calling the parser, including from

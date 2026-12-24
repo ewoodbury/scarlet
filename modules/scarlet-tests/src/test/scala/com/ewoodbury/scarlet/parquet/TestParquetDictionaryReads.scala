@@ -13,6 +13,13 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, StringHashJoin, WideBatch}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{
+  ParquetFormat,
+  PlainCodecs,
+  Rle,
+  Thrift,
+  ThriftStruct,
+}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**

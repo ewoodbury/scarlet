@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams, SqlSubstring}
 
 /**
  * One SQL statement, parsed once.

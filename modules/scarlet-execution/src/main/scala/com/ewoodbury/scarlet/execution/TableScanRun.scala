@@ -1087,7 +1087,7 @@ private[execution] object TableScanRun:
 
     private def lookup(name: String, shape: MethodType): Option[MethodHandle] =
       try
-        val cls = Class.forName("com.ewoodbury.scarlet.parquet.ParquetAggregates")
+        val cls = Class.forName("com.ewoodbury.scarlet.parquet.internal.ParquetAggregates")
         Some(MethodHandles.publicLookup.findStatic(cls, name, shape))
       catch case _: ReflectiveOperationException => None
 

@@ -15,6 +15,7 @@ import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
+import com.ewoodbury.scarlet.parquet.internal.{ColumnBuffer, LeafSchema, ParquetFormat}
 import com.ewoodbury.scarlet.support.Check
 
 /**

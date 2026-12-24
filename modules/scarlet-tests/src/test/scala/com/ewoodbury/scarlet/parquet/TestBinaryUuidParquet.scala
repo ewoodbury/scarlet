@@ -10,6 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.*
 
 /**
  * BINARY and UUID through Parquet: bare BYTE_ARRAY is Binary, FIXED_LEN_BYTE_ARRAY(16) without an
