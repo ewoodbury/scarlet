@@ -354,8 +354,9 @@ private[scarlet] object DictUtf8Column:
   /**
    * First-seen strings, interned by open addressing: `slots` holds code+1 per occupied slot (0 is
    * empty), `strings` and the cached `hashes` are append-only per code, probing is linear over a
-   * power-of-two `mask`, and slots double when the load passes 0.5. Confined to construction;
-   * [[toArray]] is the published dictionary, in first-seen order.
+   * power-of-two `mask`, and slots double when the load passes 0.5. A long string is hashed on a
+   * stride; equal text still compares, so a stride collision does not merge two values. Confined
+   * to construction; [[toArray]] is the published dictionary, in first-seen order.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] final class Words(initialSlots: Int, initialStrings: Int):
@@ -366,12 +367,13 @@ private[scarlet] object DictUtf8Column:
     private var hashes = new Array[Int](initialStrings)
 
     def intern(text: String): Int =
-      val raw = text.hashCode()
-      val mixed = raw * 0x9e3779b1
-      val hash = mixed ^ (mixed >>> 16)
+      val hash = mix(text)
       var slot = hash & mask
       var code = slots(slot) - 1
-      while (code >= 0 && (hashes(code) != hash || strings(code) != text))
+      while (
+        code >= 0 &&
+        (hashes(code) != hash || ((strings(code) ne text) && strings(code) != text))
+      )
         slot = (slot + 1) & mask
         code = slots(slot) - 1
       if (code >= 0) then code
@@ -385,6 +387,27 @@ private[scarlet] object DictUtf8Column:
         slots(slot) = size
         if (size * 2 > slots.length) then growSlots()
         size - 1
+
+    /**
+     * Short strings keep [[String.hashCode]]. A longer string uses FNV-1a on a stride; equal text
+     * still compares, so a stride collision does not merge two values.
+     */
+    private def mix(text: String): Int =
+      val n = text.length
+      if n <= 16 then
+        val raw = text.hashCode()
+        val mixed = raw * 0x9e3779b1
+        mixed ^ (mixed >>> 16)
+      else
+        var h = 0x811c9dc5 ^ n
+        var i = 0
+        while i < n do
+          h ^= text.charAt(i).toInt
+          h *= 0x01000193
+          i += 4
+        h ^= text.charAt(n - 1).toInt
+        h *= 0x01000193
+        h ^ (h >>> 16)
 
     private def growSlots(): Unit =
       val grown = new Array[Int](slots.length * 2)
