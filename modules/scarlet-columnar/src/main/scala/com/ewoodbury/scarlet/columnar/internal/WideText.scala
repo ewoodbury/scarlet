@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, HostText, TextRule, TextTrim}
 
 /**
  * UTF-16 length, a 1-based slice, and the case and trim maps of a string column.
@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
  * `endsWith`, `position`, `replace`, `translate`, `ascii`, `chr`, `splitPart`, `repeat`,
- * `reverse`, `lpad`, `rpad`, and `concatWs` use [[com.ewoodbury.scarlet.core.TextRule]].
+ * `reverse`, `lpad`, `rpad`, and `concatWs` use [[com.ewoodbury.scarlet.core.internal.TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
 private[scarlet] object WideText:

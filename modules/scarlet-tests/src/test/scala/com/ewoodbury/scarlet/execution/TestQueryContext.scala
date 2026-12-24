@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.api.TestDatasetSupport
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, WideInput}
+import com.ewoodbury.scarlet.core.WideInput
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, PartitionId, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService

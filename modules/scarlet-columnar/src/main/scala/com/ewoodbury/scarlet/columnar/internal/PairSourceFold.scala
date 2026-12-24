@@ -7,9 +7,9 @@ import scala.annotation.tailrec
  *
  * The row rules match [[Selection.sumInt32]] on a dense range. Steps run in order and a failure
  * stops the row. A sum widens each kept `Int` before the add. The caller promises every row in the
- * range is present, which is true of an [[com.ewoodbury.scarlet.core.IntPairArrays]] partition. An
- * empty range returns zero and does not call a predicate. Nothing here is allocated and nothing is
- * written.
+ * range is present, which is true of an [[com.ewoodbury.scarlet.core.internal.IntPairArrays]]
+ * partition. An empty range returns zero and does not call a predicate. Nothing here is allocated
+ * and nothing is written.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object PairSourceFold:

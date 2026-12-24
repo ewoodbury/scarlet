@@ -4,6 +4,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnExpr, ColumnLiteral, CompareOp}
 
 /** Shared small tables for [[TestPlanParity]]. */
 private[execution] object PlanParityFixtures:

@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec

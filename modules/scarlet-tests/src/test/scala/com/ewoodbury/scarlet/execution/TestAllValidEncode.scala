@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.{BoolArrays, Partition, StringArrays}
+import com.ewoodbury.scarlet.core.internal.{BoolArrays, Partition, StringArrays}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /** Owned string and boolean encode against the iterable encoders. */

@@ -8,6 +8,7 @@ import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Group keys, then the measures the select asked for. A key may follow a measure. A ratio of two

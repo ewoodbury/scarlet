@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.runtime.local
 
-import com.ewoodbury.scarlet.core.BroadcastId
+import com.ewoodbury.scarlet.core.internal.BroadcastId
 import com.ewoodbury.scarlet.runtime.api.BroadcastService
 
 /**

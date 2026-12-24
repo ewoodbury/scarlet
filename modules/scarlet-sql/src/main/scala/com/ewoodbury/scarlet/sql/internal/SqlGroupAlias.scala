@@ -4,7 +4,7 @@ import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{PlainSelect, SelectItem}
 
-import com.ewoodbury.scarlet.core.ScarletFailure
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /**
  * A GROUP BY name that is not a column of the frame.

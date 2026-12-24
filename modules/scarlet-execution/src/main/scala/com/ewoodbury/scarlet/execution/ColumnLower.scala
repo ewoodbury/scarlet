@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Schema}
+import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.{GroupShape, JoinKey, Measure, Schema}
 
 /**
  * Builds the wide join and group nodes for already-lowered children. [[lowerJoin]] rebuilds the
@@ -9,8 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Sc
  * original output; inner-join keys are equal, so the surviving key stands in for the dropped left
  * key. The swap stays off when those keys differ in kind, including decimal scale. A left join is
  * not reordered. [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or [[PhysicalOp.WideGroupList]]
- * from the same [[com.ewoodbury.scarlet.core.GroupShape]] rules. Nothing here replaces the default
- * planner.
+ * from the same [[com.ewoodbury.scarlet.core.internal.GroupShape]] rules. Nothing here replaces
+ * the default planner.
  */
 private[scarlet] object ColumnLower:
 

@@ -4,6 +4,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.Concat as Pipe
 import net.sf.jsqlparser.expression.{Expression, Function, NullValue, StringValue, TrimFunction}
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, ScarletFailure, TextTrim}
 
 /**
  * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, and `REVERSE` of a UTF-8 column.

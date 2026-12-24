@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * Names every current source descriptor and physical kind. An inline match is checked where it is

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.core.internal.Partition
 
 import Executor.Columns
 

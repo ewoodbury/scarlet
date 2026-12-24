@@ -22,7 +22,13 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, QueryOptionsAccess, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  Partition,
+  QueryOptionsAccess,
+  RetryPolicy,
+  WorkerLocals,
+}
 import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}

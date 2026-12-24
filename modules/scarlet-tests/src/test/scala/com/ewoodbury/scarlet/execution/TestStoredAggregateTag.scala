@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.AggKind
+import com.ewoodbury.scarlet.core.internal.AggKind
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**

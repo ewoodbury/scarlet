@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey as OrderBy, TextRule}
 
 /**
  * Global sort and limit of wide batches.
@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
  * a present int uses the stable radix. A null, or a long that does not fit in an int, stays on the
  * comparison sort. The last key keeps the input index, and a descending key does not reverse that
  * index. The result is one batch. String dictionaries are rebuilt, because codes belong to one
- * batch. String order is [[com.ewoodbury.scarlet.core.TextRule.compare]], not dictionary code
- * order. An ascending sort of int pairs on column 0 with every key present is the typed
+ * batch. String order is [[com.ewoodbury.scarlet.core.internal.TextRule.compare]], not dictionary
+ * code order. An ascending sort of int pairs on column 0 with every key present is the typed
  * sortByIntKey kernel instead (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))

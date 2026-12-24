@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 
 /**
  * The source plans the binding suites repeated, and the plan-and-expected-shape runner the shared

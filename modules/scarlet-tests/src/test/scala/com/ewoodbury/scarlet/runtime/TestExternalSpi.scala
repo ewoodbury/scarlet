@@ -5,7 +5,13 @@ import java.util.concurrent.atomic.AtomicReference
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{BroadcastId, JobScope, Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.internal.{
+  BroadcastId,
+  JobScope,
+  Partition,
+  PartitionId,
+  ShuffleId,
+}
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}
 

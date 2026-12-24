@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
+import com.ewoodbury.scarlet.core.internal.{Plan, TypedJoin}
 
 /**
  * Join inputs for [[JoinBench]]. Each case is a [[Dataset]] join. `expectedPairs` is the pair

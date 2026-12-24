@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
-import com.ewoodbury.scarlet.core.{ColumnField, UuidRule}
+import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.UuidRule
 
 /**
  * One NDJSON line's worth of parsing. A line must be exactly one JSON object; each key is looked

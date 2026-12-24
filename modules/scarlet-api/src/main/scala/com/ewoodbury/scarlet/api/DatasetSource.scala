@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.api
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 
 /**
  * Source constructors for [[Dataset]]. Partition counts stay here, off the public companion.
@@ -16,7 +17,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofInts]]. */
   def ofInts(values: Array[Int], numPartitions: Int): Dataset[Int] =
-    import com.ewoodbury.scarlet.core.IntArrays
+    import com.ewoodbury.scarlet.core.internal.IntArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Ints) { (start, end) =>
       IntArrays.fromOwned(values.slice(start, end))
@@ -24,7 +25,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofLongs]]. */
   def ofLongs(values: Array[Long], numPartitions: Int): Dataset[Long] =
-    import com.ewoodbury.scarlet.core.LongArrays
+    import com.ewoodbury.scarlet.core.internal.LongArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Longs) { (start, end) =>
       LongArrays.fromOwned(values.slice(start, end))
@@ -32,7 +33,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofBools]]. */
   def ofBools(values: Array[Boolean], numPartitions: Int): Dataset[Boolean] =
-    import com.ewoodbury.scarlet.core.BoolArrays
+    import com.ewoodbury.scarlet.core.internal.BoolArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Bools) { (start, end) =>
       BoolArrays.fromOwned(values.slice(start, end))
@@ -40,7 +41,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofStrings]]. */
   def ofStrings(values: Array[String], numPartitions: Int): Dataset[String] =
-    import com.ewoodbury.scarlet.core.StringArrays
+    import com.ewoodbury.scarlet.core.internal.StringArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Strings) { (start, end) =>
       StringArrays.fromOwned(values.slice(start, end))
@@ -48,7 +49,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofDoubles]]. */
   def ofDoubles(values: Array[Double], numPartitions: Int): Dataset[Double] =
-    import com.ewoodbury.scarlet.core.DoubleArrays
+    import com.ewoodbury.scarlet.core.internal.DoubleArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Doubles) { (start, end) =>
       DoubleArrays.fromOwned(values.slice(start, end))
@@ -56,7 +57,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofFloats]]. */
   def ofFloats(values: Array[Float], numPartitions: Int): Dataset[Float] =
-    import com.ewoodbury.scarlet.core.FloatArrays
+    import com.ewoodbury.scarlet.core.internal.FloatArrays
 
     splitSource(values.length, numPartitions, Plan.SourceDescriptor.Float32s) { (start, end) =>
       FloatArrays.fromOwned(values.slice(start, end))
@@ -68,7 +69,7 @@ private[api] object DatasetSource:
       values: Array[Int],
       numPartitions: Int,
   ): Dataset[(Int, Int)] =
-    import com.ewoodbury.scarlet.core.IntPairArrays
+    import com.ewoodbury.scarlet.core.internal.IntPairArrays
 
     IntPairArrays.requireSameLength(keys, values)
     splitSource(keys.length, numPartitions, Plan.SourceDescriptor.Pairs) { (start, end) =>
@@ -77,7 +78,7 @@ private[api] object DatasetSource:
 
   /** Implements [[Dataset.ofColumns]]. */
   def ofColumns(inputs: Vector[WideInput], numPartitions: Int): Dataset[Row] =
-    import com.ewoodbury.scarlet.core.WideColumns
+    import com.ewoodbury.scarlet.core.internal.WideColumns
 
     val table = WideColumns(inputs)
     splitSource(table.length, numPartitions, Plan.SourceDescriptor.Columns) { (start, end) =>
@@ -90,7 +91,7 @@ private[api] object DatasetSource:
       values: Array[Long],
       numPartitions: Int,
   ): Dataset[(Long, Long)] =
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    import com.ewoodbury.scarlet.core.internal.LongPairArrays
 
     LongPairArrays.requireSameLength(keys, values)
     splitSource(keys.length, numPartitions, Plan.SourceDescriptor.LongPairs) { (start, end) =>

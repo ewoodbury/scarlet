@@ -4,7 +4,8 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredicate, TextRule}
+import com.ewoodbury.scarlet.core.internal.TextRule
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredicate}
 
 /**
  * Compact runtime filter for the build side of an inner hash join. It carries an inclusive min/max

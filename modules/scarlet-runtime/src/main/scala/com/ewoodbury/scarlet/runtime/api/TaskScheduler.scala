@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.runtime.api
 
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
+import com.ewoodbury.scarlet.core.internal.{Partition, RetryPolicy}
 
 /**
  * Schedules tasks for execution and collects their results.

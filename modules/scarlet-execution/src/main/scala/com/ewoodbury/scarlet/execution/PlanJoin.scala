@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{AggKind, JoinPlace, Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.{AggKind, JoinPlace, Plan, Rel}
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
 

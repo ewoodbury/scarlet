@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.{Arrays, HashMap}
 
-import com.ewoodbury.scarlet.core.TextRule
+import com.ewoodbury.scarlet.core.internal.TextRule
 
 /**
  * Resolves a [[DictUtf8Column]] dictionary once. Callers intern or look up; the row loop then

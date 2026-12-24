@@ -5,6 +5,7 @@ import java.sql.{Connection, DriverManager, ResultSet}
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, WideFields}
 
 /**
  * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in

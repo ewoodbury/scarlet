@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.{AggKind, Partition, Plan, Rel}
 
 /**
  * Decode boundary for one map directly above `groupByKey`.

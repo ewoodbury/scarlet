@@ -6,6 +6,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.BatchCursor
 import com.ewoodbury.scarlet.parquet.internal.*
 
 /**

@@ -16,8 +16,13 @@ import com.ewoodbury.scarlet.columnar.internal.{
   SpillStore,
   Validity,
 }
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{BroadcastId, Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.internal.{
+  BroadcastId,
+  EngineConfig,
+  Partition,
+  PartitionId,
+  ShuffleId,
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}

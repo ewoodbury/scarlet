@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, IntJoinTriplePredicate}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.FunctionWitness
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
@@ -117,7 +118,7 @@ private[execution] object PlanNarrow:
       rows.forall(matches)
 
   private def ownedClass(descriptor: Plan.SourceDescriptor): Option[Class[?]] =
-    import com.ewoodbury.scarlet.core.{
+    import com.ewoodbury.scarlet.core.internal.{
       BoolArrays,
       DoubleArrays,
       FloatArrays,
@@ -226,7 +227,7 @@ private[execution] object PlanNarrow:
 
   /**
    * One [[PhysicalOp.Pipeline]] per element chain, for a caller that carries the steps in a
-   * [[com.ewoodbury.scarlet.core.Rel]] instead of a plan.
+   * [[com.ewoodbury.scarlet.core.internal.Rel]] instead of a plan.
    *
    * A rel chain states one node per step, so appending cannot nest: a step over an existing
    * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op. A

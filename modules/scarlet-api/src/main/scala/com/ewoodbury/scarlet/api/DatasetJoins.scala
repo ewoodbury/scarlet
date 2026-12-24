@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.api
 
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{JoinPlace, TypedJoin}
 
 /**
  * Join transformations for [[Dataset]]. Mixed into [[Dataset]]; not a public type.

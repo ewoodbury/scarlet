@@ -4,7 +4,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
+import com.ewoodbury.scarlet.core.internal.{Plan, Rel, SortKind}
 
 /** Columnar union: concatenation of two same-kind inputs, duplicates kept. */
 class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, SortKey, SortKind, WindowCall, WindowFrame}
+import com.ewoodbury.scarlet.core.internal.{Plan, SortKey, SortKind, WindowCall, WindowFrame}
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -100,7 +100,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  * A wide column tree with a known schema lowers to [[PhysicalOp.WideSetOp]]. Any other kind stays
  * on the row path.
  * ===Window===
- * Lowering for [[com.ewoodbury.scarlet.core.Rel.Window]].
+ * Lowering for [[com.ewoodbury.scarlet.core.internal.Rel.Window]].
  *
  * A wide column tree with a known schema lowers to [[PhysicalOp.WideWindow]]. Any other kind stays
  * on the row path. The trace name stays `WindowOp`.
@@ -544,7 +544,7 @@ private[execution] object PlanSort:
       case (PhysicalOp.Kind.Columns, PhysicalOp.Kind.Columns) =>
         (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
           case (Some(leftFields), Some(rightFields)) =>
-            com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields)
+            com.ewoodbury.scarlet.core.internal.Schema.same(leftFields, rightFields)
           case _ => false
       case _ => false
 

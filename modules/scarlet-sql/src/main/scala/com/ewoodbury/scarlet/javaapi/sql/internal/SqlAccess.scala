@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.javaapi.sql.internal
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.core.{BinaryBytes, Row, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.{BinaryBytes, Row}
 import com.ewoodbury.scarlet.javaapi.Table
 import com.ewoodbury.scarlet.sql.SqlParam
 

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.StageId
+import com.ewoodbury.scarlet.core.internal.StageId
 
 @SuppressWarnings(Array("org.wartremover.warts.SeqApply"))
 class TestTopologicalSort extends AnyFlatSpec with Matchers {

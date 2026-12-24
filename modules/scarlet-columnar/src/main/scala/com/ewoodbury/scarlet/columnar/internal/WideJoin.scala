@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Inner join of wide batches on one int, long, decimal, date, timestamp, time, binary, or uuid

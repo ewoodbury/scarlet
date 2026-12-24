@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.runtime.local
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.core.JobScope
+import com.ewoodbury.scarlet.core.internal.JobScope
 
 /**
  * Thread-safe storage keyed by an opaque Int id. Each entry records the active job, when there is

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Inner hash join of decimal keys and `Int64` row indices.

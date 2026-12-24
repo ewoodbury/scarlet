@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
 import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, Int32Column, LogicalType, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ExecutionService, JobScope}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**

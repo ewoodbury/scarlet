@@ -7,6 +7,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Rel, RelOf, WideFields}
 
 /** A wide join and group rebuild the physical nodes the planner already emits. */
 class TestColumnLower extends AnyFlatSpec with Matchers:

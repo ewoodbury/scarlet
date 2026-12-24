@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, Expr}
+
 /** Edges of project trees: empty names, and temporaries that meet a column named like one. */
 class TestExprProject extends AnyFlatSpec with Matchers:
 

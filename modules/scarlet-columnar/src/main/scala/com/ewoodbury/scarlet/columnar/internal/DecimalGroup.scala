@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Decimal measure notes for [[WideGroup]].

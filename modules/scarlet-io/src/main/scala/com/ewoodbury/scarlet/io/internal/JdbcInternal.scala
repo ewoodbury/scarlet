@@ -5,6 +5,7 @@ import java.time.*
 import java.util.UUID
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 private[io] final case class JdbcColumn(
     field: ColumnField,

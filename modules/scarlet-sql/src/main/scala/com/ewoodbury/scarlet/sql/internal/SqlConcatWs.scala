@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * `CONCAT_WS` of a UTF-8 separator and one or more UTF-8 values.

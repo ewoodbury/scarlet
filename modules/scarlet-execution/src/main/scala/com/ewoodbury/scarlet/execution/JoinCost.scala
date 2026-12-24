@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.StreamedPartitions
+import com.ewoodbury.scarlet.core.internal.StreamedPartitions
 
 /**
  * Picks broadcast for an unhinted inner join when the build side's row count is already known.

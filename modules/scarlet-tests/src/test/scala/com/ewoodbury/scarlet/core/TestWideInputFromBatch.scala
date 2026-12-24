@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, WideColumns}
+
 /** Parity of the unboxed `WideInput.fromBatch` path against the cell path for every kind. */
 class TestWideInputFromBatch extends AnyFlatSpec with Matchers:
 
