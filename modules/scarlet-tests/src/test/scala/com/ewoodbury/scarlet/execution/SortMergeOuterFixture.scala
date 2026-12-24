@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{Partition, Plan}

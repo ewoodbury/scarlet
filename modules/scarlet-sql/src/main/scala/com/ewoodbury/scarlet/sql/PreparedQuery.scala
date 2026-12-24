@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 import net.sf.jsqlparser.statement.Statement
 
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig

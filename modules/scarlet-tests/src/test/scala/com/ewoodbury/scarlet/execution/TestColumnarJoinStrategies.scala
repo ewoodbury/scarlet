@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
-import com.ewoodbury.scarlet.api.DatasetPlans
-import com.ewoodbury.scarlet.api.DatasetPlans.*
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Sort-merge, broadcast, and hash inner joins on the same pairs. */

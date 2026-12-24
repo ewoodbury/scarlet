@@ -97,7 +97,12 @@ class TestJpmsBoundary extends AnyFlatSpec with Matchers:
     targets(
       module("com.ewoodbury.scarlet.api"),
       "com.ewoodbury.scarlet.api.internal",
-    ) shouldBe Set("com.ewoodbury.scarlet.execution")
+    ) shouldBe Set(
+      "com.ewoodbury.scarlet.execution",
+      "com.ewoodbury.scarlet.io",
+      "com.ewoodbury.scarlet.parquet",
+      "com.ewoodbury.scarlet.sql",
+    )
   }
 
   "module services" should "bind execution through the api service without an export" in {

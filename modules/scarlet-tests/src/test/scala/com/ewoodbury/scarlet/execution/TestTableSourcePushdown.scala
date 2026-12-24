@@ -45,7 +45,10 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
     val right = new AtomicReference[Option[Seq[String]]](None)
     val explained = Sql.explain(
       "select x.b, y.c from t as x join u as y on x.a = y.a",
-      Map("t" -> Dataset.fromSource(wideSource(left)), "u" -> Dataset.fromSource(wideSource(right))),
+      Map(
+        "t" -> Dataset.fromSource(wideSource(left)),
+        "u" -> Dataset.fromSource(wideSource(right)),
+      ),
     )
     explained should include("projection: a, b")
     explained should include("projection: a, c")
@@ -61,7 +64,10 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
 
     val filteredSeen = new AtomicReference[Option[Seq[String]]](None)
     val filteredSource = wideSource(filteredSeen)
-    Sql.run("select count(*) from t where c > 10", Map("t" -> Dataset.fromSource(filteredSource))) match
+    Sql.run(
+      "select count(*) from t where c > 10",
+      Map("t" -> Dataset.fromSource(filteredSource)),
+    ) match
       case QueryResult.Value(value, _) => value shouldBe 2L
       case QueryResult.Rows(_) => fail("expected a scalar count")
     filteredSeen.get() shouldBe Some(Seq("c"))

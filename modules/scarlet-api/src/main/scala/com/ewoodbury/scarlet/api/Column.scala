@@ -4,6 +4,7 @@ import java.lang.invoke.MethodHandles
 
 import scala.annotation.static
 
+import com.ewoodbury.scarlet.api.internal.ColumnHandles
 import com.ewoodbury.scarlet.core.*
 
 /** One named column of a [[Table]]. Copying factories copy the caller's arrays. */
@@ -22,7 +23,9 @@ object Column:
   @static private def read(column: Column): WideInput = column.input
 
   @static private val ready: Boolean =
-    ColumnHook.install(MethodHandles.lookup())
+    val lookup = MethodHandles.lookup()
+    ColumnHook.install(lookup)
+    ColumnHandles.install(lookup)
     true
 
   def int32(name: String, values: Array[Int]): Column =

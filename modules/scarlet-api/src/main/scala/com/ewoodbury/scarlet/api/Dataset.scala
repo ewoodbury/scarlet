@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandles
 import scala.annotation.static
 import scala.deriving.Mirror
 
+import com.ewoodbury.scarlet.api.internal.DatasetHandles
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -209,7 +210,9 @@ object Dataset:
   @static private def read[A](dataset: Dataset[A]): Plan[A] = dataset.plan
 
   @static private val ready: Boolean =
-    DatasetHook.install(MethodHandles.lookup())
+    val lookup = MethodHandles.lookup()
+    DatasetHook.install(lookup)
+    DatasetHandles.install(lookup)
     true
 
   /**

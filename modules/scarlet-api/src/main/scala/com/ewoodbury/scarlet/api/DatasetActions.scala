@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.api
 
 import scala.compiletime.{erasedValue, summonInline}
 
+import com.ewoodbury.scarlet.api.internal.DatasetSum
 import com.ewoodbury.scarlet.core.*
 
 /**

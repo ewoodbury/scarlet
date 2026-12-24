@@ -217,6 +217,12 @@ private[columnar] object NarrowKernels:
     s.dense = s.dense && kept == n
     s.n = kept
 
+  /** Narrows the selection to rows of register `a` where `pass` holds and `a` is present. */
+  private inline def narrowRows(s: State, a: Int, inline pass: Int => Boolean): Unit =
+    val pa = s.pres(a)
+    if pa == null then narrow(s, pass)
+    else narrow(s, r => pa(r) && pass(r))
+
   /** Writes a test's 0/1 into `z`, or with `d < 0` keeps the passing rows in the selection. */
   private inline def test2(
       s: State,
@@ -361,54 +367,21 @@ private[columnar] object NarrowKernels:
     val (pa, pb, pd) = (s.pres(a), s.pres(b), s.pres(d))
     val decides: Byte = if and then 0 else 1
     if pa == null && pb == null then
-      val n = s.n
-      var i = 0
-      if s.dense then
-        if and then
-          while i < n do
-            z(i) = (x(xo + i) & y(yo + i)).toByte
-            i += 1
-        else
-          while i < n do
-            z(i) = (x(xo + i) | y(yo + i)).toByte
-            i += 1
-      else
-        val sel = s.sel
-        if and then
-          while i < n do
-            val r = sel(i)
-            z(r) = (x(xo + r) & y(yo + r)).toByte
-            i += 1
-        else
-          while i < n do
-            val r = sel(i)
-            z(r) = (x(xo + r) | y(yo + r)).toByte
-            i += 1
+      if and then rows(s, r => z(r) = (x(xo + r) & y(yo + r)).toByte)
+      else rows(s, r => z(r) = (x(xo + r) | y(yo + r)).toByte)
     else
-      val n = s.n
-      var i = 0
-      if s.dense then
-        while i < n do
-          val on = pa == null || pa(i)
-          val other = pb == null || pb(i)
-          pd(i) = (on && x(xo + i) == decides) || (other && y(yo + i) == decides) || (on && other)
-          z(i) =
-            if (on && x(xo + i) == decides) || (other && y(yo + i) == decides) then decides
-            else if on && other then (1 - decides).toByte
-            else 0
-          i += 1
-      else
-        val sel = s.sel
-        while i < n do
-          val r = sel(i)
+      rows(
+        s,
+        r =>
           val on = pa == null || pa(r)
           val other = pb == null || pb(r)
-          pd(r) = (on && x(xo + r) == decides) || (other && y(yo + r) == decides) || (on && other)
+          val decided = (on && x(xo + r) == decides) || (other && y(yo + r) == decides)
+          pd(r) = decided || (on && other)
           z(r) =
-            if (on && x(xo + r) == decides) || (other && y(yo + r) == decides) then decides
+            if decided then decides
             else if on && other then (1 - decides).toByte
-            else 0
-          i += 1
+            else 0,
+      )
 
   private[columnar] def negate(a: Int, d: Int): Kernel = s =>
     val (x, xo, z, pa) = (s.bytes(a), s.off(a), s.bytes(d), s.pres(a))
@@ -422,9 +395,8 @@ private[columnar] object NarrowKernels:
 
   /** Keeps selected rows of int register `a` that pass `f`. A null row drops, `f` not run. */
   private[columnar] inline def keptOn(a: Int, f: Int => Boolean): Kernel = s =>
-    val (x, xo, pa) = (s.ints(a), s.off(a), s.pres(a))
-    if pa == null then narrow(s, r => f(x(xo + r)))
-    else narrow(s, r => pa(r) && f(x(xo + r)))
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrowRows(s, a, r => f(x(xo + r)))
 
   /** Writes `f` over the selected present rows of int register `a` into `d`. Nulls stay null. */
   private[columnar] inline def mapped(a: Int, d: Int, f: Int => Int): Kernel = s =>
@@ -441,9 +413,8 @@ private[columnar] object NarrowKernels:
 
   /** Keeps selected rows of long register `a` that pass `f`. A null row drops, `f` not run. */
   private[columnar] inline def keptOnLong(a: Int, f: Long => Boolean): Kernel = s =>
-    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
-    if pa == null then narrow(s, r => f(x(xo + r)))
-    else narrow(s, r => pa(r) && f(x(xo + r)))
+    val (x, xo) = (s.longs(a), s.off(a))
+    narrowRows(s, a, r => f(x(xo + r)))
 
   /** Writes `f` over the selected present rows of long register `a` into `d`. Nulls stay null. */
   private[columnar] inline def mappedLong(a: Int, d: Int, f: Long => Long): Kernel = s =>
@@ -558,8 +529,7 @@ private[columnar] object NarrowKernels:
   /** Writes `IsNull`: true when `a` is absent, false when present. Never null. */
   private[columnar] def isNull(a: Int, d: Int): Kernel = s =>
     val (pa, z) = (s.pres(a), s.bytes(d))
-    if pa == null then rows(s, r => z(r) = 0.toByte)
-    else rows(s, r => z(r) = if pa(r) then 0.toByte else 1.toByte)
+    rows(s, r => z(r) = if pa == null || pa(r) then 0.toByte else 1.toByte)
 
   /** Writes `IsTrue`: true only when `a` is a present true. Never null. */
   private[columnar] def isTrue(a: Int, d: Int): Kernel = s =>
@@ -580,47 +550,57 @@ private[columnar] object NarrowKernels:
         case CompareOp.Like | CompareOp.Unlike =>
           throw new IllegalArgumentException("a pattern is not ordered")
 
+  private def float32ListPass(values: Vector[Float], value: Float): Boolean =
+    !java.lang.Float.isNaN(value) && values.contains(value)
+
+  private def decimalListPass(
+      value: Long,
+      columnScale: Int,
+      constants: Vector[Long],
+      literalScale: Int,
+  ): Boolean =
+    constants.exists(c => DecimalRules.compare(value, columnScale, c, literalScale) == 0)
+
+  private def dictHit(mask: Array[Boolean], code: Int): Boolean =
+    code >= 0 && code < mask.length && mask(code)
+
+  private inline def anyMatch(count: Int, inline matches: Int => Boolean): Boolean =
+    var i = 0
+    var found = false
+    while i < count && !found do
+      if matches(i) then found = true
+      i += 1
+    found
+
   /** Keeps selected present rows of Float32 register `a` passing `op` against `constant`. */
   private[columnar] def filterFloat32(a: Int, op: CompareOp, constant: Float): Kernel = s =>
-    val (x, xo, pa) = (s.floats(a), s.off(a), s.pres(a))
-    if pa == null then narrow(s, r => float32Pass(op, constant, x(xo + r)))
-    else narrow(s, r => pa(r) && float32Pass(op, constant, x(xo + r)))
+    val (x, xo) = (s.floats(a), s.off(a))
+    narrowRows(s, a, r => float32Pass(op, constant, x(xo + r)))
 
   /** Keeps selected present rows of Float32 register `a` whose value is in `values`. */
   private[columnar] def filterFloat32List(a: Int, values: Vector[Float]): Kernel = s =>
-    val (x, xo, pa) = (s.floats(a), s.off(a), s.pres(a))
-    def pass(value: Float): Boolean = !java.lang.Float.isNaN(value) && values.contains(value)
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.floats(a), s.off(a))
+    narrowRows(s, a, r => float32ListPass(values, x(xo + r)))
 
   /** Keeps selected present rows of int-like register `a` passing `op` against `constant`. */
   private[columnar] def filterIntLiteral(a: Int, op: CompareOp, constant: Int): Kernel = s =>
-    val (x, xo, pa) = (s.ints(a), s.off(a), s.pres(a))
-    def pass(value: Int): Boolean =
-      CompareOp.signed(op, java.lang.Integer.compare(value, constant))
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrowRows(s, a, r => CompareOp.signed(op, java.lang.Integer.compare(x(xo + r), constant)))
 
   /** Keeps selected present rows of int-like register `a` whose value is in `values`. */
   private[columnar] def filterIntList(a: Int, values: Vector[Int]): Kernel = s =>
-    val (x, xo, pa) = (s.ints(a), s.off(a), s.pres(a))
-    def pass(value: Int): Boolean = values.contains(value)
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrowRows(s, a, r => values.contains(x(xo + r)))
 
   /** Keeps selected present rows of long-like register `a` passing `op` against `constant`. */
   private[columnar] def filterLongLiteral(a: Int, op: CompareOp, constant: Long): Kernel = s =>
-    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
-    def pass(value: Long): Boolean = CompareOp.signed(op, java.lang.Long.compare(value, constant))
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.longs(a), s.off(a))
+    narrowRows(s, a, r => CompareOp.signed(op, java.lang.Long.compare(x(xo + r), constant)))
 
   /** Keeps selected present rows of long-like register `a` whose value is in `values`. */
   private[columnar] def filterLongList(a: Int, values: Vector[Long]): Kernel = s =>
-    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
-    def pass(value: Long): Boolean = values.contains(value)
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.longs(a), s.off(a))
+    narrowRows(s, a, r => values.contains(x(xo + r)))
 
   /** Keeps selected present rows of decimal register `a` passing `op` against a literal. */
   private[columnar] def filterDecimal(
@@ -630,11 +610,16 @@ private[columnar] object NarrowKernels:
       constant: Long,
       literalScale: Int,
   ): Kernel = s =>
-    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
-    def pass(value: Long): Boolean =
-      CompareOp.signed(op, DecimalRules.compare(value, columnScale, constant, literalScale))
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.longs(a), s.off(a))
+    narrowRows(
+      s,
+      a,
+      r =>
+        CompareOp.signed(
+          op,
+          DecimalRules.compare(x(xo + r), columnScale, constant, literalScale),
+        ),
+    )
 
   /** Keeps selected present rows of decimal register `a` equal to one literal in `constants`. */
   private[columnar] def filterDecimalList(
@@ -643,20 +628,13 @@ private[columnar] object NarrowKernels:
       constants: Vector[Long],
       literalScale: Int,
   ): Kernel = s =>
-    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
-    def pass(value: Long): Boolean =
-      constants.exists(c => DecimalRules.compare(value, columnScale, c, literalScale) == 0)
-    if pa == null then narrow(s, r => pass(x(xo + r)))
-    else narrow(s, r => pa(r) && pass(x(xo + r)))
+    val (x, xo) = (s.longs(a), s.off(a))
+    narrowRows(s, a, r => decimalListPass(x(xo + r), columnScale, constants, literalScale))
 
   /** Keeps selected present rows of dictionary register `a` selected (or not) by `mask`. */
   private[columnar] def filterDict(a: Int, mask: Array[Boolean], equal: Boolean): Kernel = s =>
-    val (x, xo, pa) = (s.ints(a), s.off(a), s.pres(a))
-    def hit(code: Int): Boolean = code >= 0 && code < mask.length && mask(code)
-    if pa == null then
-      if equal then narrow(s, r => hit(x(xo + r))) else narrow(s, r => !hit(x(xo + r)))
-    else if equal then narrow(s, r => pa(r) && hit(x(xo + r)))
-    else narrow(s, r => pa(r) && !hit(x(xo + r)))
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrowRows(s, a, r => dictHit(mask, x(xo + r)) == equal)
 
   private def sameBytes(column: BinaryColumn, row: Int, constant: Array[Byte]): Boolean =
     val start = column.offsets(row)
@@ -671,17 +649,12 @@ private[columnar] object NarrowKernels:
       constants: Array[Array[Byte]],
       equal: Boolean,
   ): Kernel = s =>
-    val (pa, xo) = (s.pres(a), s.off(a))
-    def hit(row: Int): Boolean =
-      var i = 0
-      var found = false
-      while i < constants.length && !found do
-        if sameBytes(column, row, constants(i)) then found = true
-        i += 1
-      found
-    if pa == null then if equal then narrow(s, r => hit(xo + r)) else narrow(s, r => !hit(xo + r))
-    else if equal then narrow(s, r => pa(r) && hit(xo + r))
-    else narrow(s, r => pa(r) && !hit(xo + r))
+    val xo = s.off(a)
+    narrowRows(
+      s,
+      a,
+      r => anyMatch(constants.length, i => sameBytes(column, xo + r, constants(i))) == equal,
+    )
 
   /** Keeps selected present rows of uuid register `a` matching (or not) the pairs. */
   private[columnar] def filterUuid(
@@ -691,17 +664,16 @@ private[columnar] object NarrowKernels:
       lssbs: Vector[Long],
       equal: Boolean,
   ): Kernel = s =>
-    val (pa, xo) = (s.pres(a), s.off(a))
-    def hit(row: Int): Boolean =
-      var i = 0
-      var found = false
-      while i < msbs.length && !found do
-        if column.msbs(row) == msbs(i) && column.lssbs(row) == lssbs(i) then found = true
-        i += 1
-      found
-    if pa == null then if equal then narrow(s, r => hit(xo + r)) else narrow(s, r => !hit(xo + r))
-    else if equal then narrow(s, r => pa(r) && hit(xo + r))
-    else narrow(s, r => pa(r) && !hit(xo + r))
+    val xo = s.off(a)
+    narrowRows(
+      s,
+      a,
+      r =>
+        anyMatch(
+          msbs.length,
+          i => column.msbs(xo + r) == msbs(i) && column.lssbs(xo + r) == lssbs(i),
+        ) == equal,
+    )
 
   private[columnar] def fnCompare(op: CompareOp, a: Leafed, b: Leafed, d: Int): Kernel =
     val ((x, _), (y, _)) = op match

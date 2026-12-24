@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.parquet
 import java.io.RandomAccessFile
 import java.nio.file.Path
 
-import com.ewoodbury.scarlet.api.{Column, ColumnPlans, Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
+import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.parquet.internal.*
 

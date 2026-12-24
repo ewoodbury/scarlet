@@ -6,8 +6,8 @@ import com.example.MemoryTable
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.internal.ScarletEngineAccess
-import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlBatch
 import com.ewoodbury.scarlet.sql.internal.SqlParse
