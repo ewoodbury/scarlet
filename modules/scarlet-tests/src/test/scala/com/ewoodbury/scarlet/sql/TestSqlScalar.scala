@@ -6,6 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.HostText
+import com.ewoodbury.scarlet.sql.internal.SqlConvert
 
 /**
  * Listed scalar functions share one registration for dispatch and for [[SqlConvert.aggregate]]

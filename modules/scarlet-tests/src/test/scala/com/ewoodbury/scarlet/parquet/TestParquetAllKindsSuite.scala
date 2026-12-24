@@ -12,6 +12,7 @@ import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
+import com.ewoodbury.scarlet.parquet.internal.{ColumnBuffer, LeafSchema, ParquetFormat}
 
 /**
  * Cross-kind Parquet round-trip, projection, row-group, and refusal coverage: boundary values,

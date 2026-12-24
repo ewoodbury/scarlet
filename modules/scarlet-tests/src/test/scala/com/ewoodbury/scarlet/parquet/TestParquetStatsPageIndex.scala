@@ -10,6 +10,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{
+  ParquetFormat,
+  ParquetMeta,
+  ParquetPredicateEval,
+  Thrift,
+  ThriftStruct,
+}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**

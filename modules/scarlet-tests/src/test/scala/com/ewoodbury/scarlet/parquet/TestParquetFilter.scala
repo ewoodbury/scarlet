@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{Dataset, DatasetPlans}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{ParquetPredicateEval, PredicatePrune}
 
 /**
  * Pins the row-group filter: the statistics predicates unit by unit (a group is skipped only when
@@ -159,66 +160,66 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val stats = Vector(ColumnStatistics("id", 100, Some(0L), Some(1L), Some(10L)))
     def cmp(op: TableCompareOp, value: Int): TablePredicate =
       TablePredicate.Compare("id", op, Cell.Int32(value))
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Gt, 9), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Gt, 10), schema, stats) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Ge, 10), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Ge, 11), schema, stats) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Lt, 2), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Lt, 1), schema, stats) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Le, 1), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Le, 0), schema, stats) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Eq, 5), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Eq, 11), schema, stats) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Ne, 5), schema, stats) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(cmp(TableCompareOp.Like, 5), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Gt, 9), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Gt, 10), schema, stats) shouldBe false
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Ge, 10), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Ge, 11), schema, stats) shouldBe false
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Lt, 2), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Lt, 1), schema, stats) shouldBe false
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Le, 1), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Le, 0), schema, stats) shouldBe false
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Eq, 5), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Eq, 11), schema, stats) shouldBe false
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Ne, 5), schema, stats) shouldBe true
+    PredicatePrune.mayMatch(cmp(TableCompareOp.Like, 5), schema, stats) shouldBe true
     val allNull = Vector(ColumnStatistics("id", 100, Some(100L), None, None))
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       cmp(TableCompareOp.Eq, 5),
       schema,
       allNull,
     ) shouldBe false
     val unknown = Vector(ColumnStatistics("id", 100, None, None, None))
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       cmp(TableCompareOp.Gt, 100),
       schema,
       unknown,
     ) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.And(cmp(TableCompareOp.Gt, 1), cmp(TableCompareOp.Lt, 11)),
       schema,
       stats,
     ) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.And(cmp(TableCompareOp.Gt, 10), cmp(TableCompareOp.Lt, 2)),
       schema,
       stats,
     ) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.Or(cmp(TableCompareOp.Gt, 100), cmp(TableCompareOp.Lt, 2)),
       schema,
       stats,
     ) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.IsNull("id"),
       schema,
       stats,
     ) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.IsNull("id"),
       schema,
       allNull,
     ) shouldBe true
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.IsNull("id"),
       schema,
       Vector(ColumnStatistics("id", 100, Some(0L), None, None)),
     ) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.IsNotNull("id"),
       schema,
       allNull,
     ) shouldBe false
-    ParquetReader.PredicatePrune.mayMatch(
+    PredicatePrune.mayMatch(
       TablePredicate.Not(cmp(TableCompareOp.Gt, 100)),
       schema,
       stats,

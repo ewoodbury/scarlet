@@ -1,4 +1,5 @@
-// Public readers and internal builders share com.ewoodbury.scarlet.io.
+// Public readers stay in com.ewoodbury.scarlet.io. Internal builders and codecs live in
+// com.ewoodbury.scarlet.io.internal and javaapi.io.internal, which are not exported.
 module com.ewoodbury.scarlet.io {
   requires transitive com.ewoodbury.scarlet.api;
   requires com.ewoodbury.scarlet.core;
