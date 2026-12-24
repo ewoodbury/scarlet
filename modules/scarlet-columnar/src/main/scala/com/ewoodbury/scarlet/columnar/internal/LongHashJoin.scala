@@ -273,6 +273,7 @@ private[scarlet] object LongHashJoin:
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
       val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
+      val slots = packedSlots
       var row = 0
       var haveLast = false
       var lastKey = 0
@@ -289,7 +290,7 @@ private[scarlet] object LongHashJoin:
                 var entry = 0L
                 var resolved = false
                 while (!resolved) do
-                  entry = packedSlots(found)
+                  entry = slots(found)
                   if (entry == 0L) then resolved = true
                   else if (entry.toInt == key) then resolved = true
                   else found = (found + 1) & mask
@@ -298,7 +299,7 @@ private[scarlet] object LongHashJoin:
                 lastSlot = if (entry == 0L) then -1 else found
                 lastSlot
             if (slot >= 0) then
-              outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
+              outBuild(filled) = (slots(slot) >>> 32).toInt - 1
               outProbe(filled) = row
               filled += 1
         row += 1

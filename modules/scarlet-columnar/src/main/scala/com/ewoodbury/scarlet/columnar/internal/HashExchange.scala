@@ -867,14 +867,21 @@ private[scarlet] object HashExchange:
     val cursor = new Array[Int](counts.length)
     var slot = 0
     if allPresent then
-      // Present rows need no validity copy; every bucket is all-valid.
+      // Present rows need no validity copy; every bucket is all-valid. Consecutive source
+      // rows that share a part are one block copy.
       while (slot < slots) do
         val part = dest(slot)
         if (part >= 0) then
+          val row = rowOf(slot)
+          var end = slot + 1
+          while (end < slots && dest(end) == part && rowOf(end) == row + (end - slot)) do end += 1
+          val run = end - slot
           val at = cursor(part)
-          outputs(part)(at) = values(rowOf(slot))
-          cursor(part) = at + 1
-        slot += 1
+          if (run == 1) then outputs(part)(at) = values(row)
+          else System.arraycopy(values, row, outputs(part), at, run)
+          cursor(part) = at + run
+          slot = end
+        else slot += 1
     else
       val bits = validity.words
       while (slot < slots) do

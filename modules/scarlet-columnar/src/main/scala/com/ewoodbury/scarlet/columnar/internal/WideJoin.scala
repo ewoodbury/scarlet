@@ -315,6 +315,7 @@ private[scarlet] object WideJoin:
       inline validityOf: C => Validity,
       inline mapValue: A => A,
       inline absentValues: AbsentColumns => Array[A],
+      inline identity: Boolean = true,
   )(
       inline build: (Array[A], Validity, Int) => Column,
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
@@ -325,7 +326,7 @@ private[scarlet] object WideJoin:
         val total = totals(part)
         build(values, validity, total)
       }
-    else scatterPresent(sources, owned, totals, valuesOf, validityOf, mapValue)(build)
+    else scatterPresent(sources, owned, totals, valuesOf, validityOf, mapValue, identity)(build)
 
   private inline def scatterPresent[C <: Column, A](
       sources: Vector[C],
@@ -334,6 +335,7 @@ private[scarlet] object WideJoin:
       inline valuesOf: C => Array[A],
       inline validityOf: C => Validity,
       inline mapValue: A => A,
+      inline identity: Boolean,
   )(
       inline build: (Array[A], Validity, Int) => Column,
   )(using ClassTag[C], ClassTag[A]): Vector[Column] =
@@ -362,11 +364,14 @@ private[scarlet] object WideJoin:
         if count > 0 then
           val source = sourceArray(batchIndex)
           val values = valuesOf(source)
-          val sourceWords = validityOf(source).words
-          at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-            (output, row) => out(output) = mapValue(values(row)),
-            output => Validity.setBit(words, output),
-          )
+          // Fully present identity columns copy contiguous source rows in one block.
+          if whole && identity then at = JoinRuns.copy(rows, count, at, values, out)
+          else
+            val sourceWords = validityOf(source).words
+            at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
+              (output, row) => out(output) = mapValue(values(row)),
+              output => Validity.setBit(words, output),
+            )
         batchIndex += 1
       part += 1
     Vector.tabulate(width) { part =>
@@ -459,6 +464,7 @@ private[scarlet] object WideJoin:
             ((v | -v) >>> 31).toByte
           ,
           a => a.bytes,
+          false,
         )((values, validity, length) => BoolColumn.of(values, validity, length))
       case _: DictUtf8Column =>
         val sources = sourcesOf[DictUtf8Column](batches, ordinal, "Utf8") {
@@ -588,7 +594,8 @@ private[scarlet] object WideJoin:
           val source = sourceArray(batchIndex)
           val codes = source.codes
           val sourceWords = source.validity.words
-          if same then
+          if same && whole then at = JoinRuns.copy(rows, count, at, codes, out)
+          else if same then
             at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
               (output, row) => out(output) = codes(row),
               output => Validity.setBit(words, output),
@@ -973,9 +980,6 @@ private[scarlet] object WideJoin:
         parts(part) = Seq(new ColumnBatch(schema, selected, totals(part)))
       part += 1
     parts
-
-  private inline def bucketOf(hash: Int, width: Int, mask: Int): Int =
-    if mask >= 0 then hash & mask else Math.floorMod(hash, width)
 
   private inline def fillBuckets(
       rows: Int,

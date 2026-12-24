@@ -63,6 +63,34 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     cells(both(broadcast)) shouldBe cellsOf(expected)
   }
 
+  it should "scatter a contiguous key run and a later gap" in {
+    val leftKeys = Array(4, 4, 4, 4, 4, 9, 9)
+    val leftPayload = Array(1, 2, 3, 4, 5, 8, 9)
+    val rightKeys = Array(4, 9, 4)
+    val rightPayload = Array(10, 20, 30)
+    val left = side(WideInput.ints("k", leftKeys), WideInput.ints("q", leftPayload))
+    val right = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("k", rightKeys), WideInput.ints("p", rightPayload)),
+      2,
+    )
+    val expected = leftKeys.indices.toList.flatMap { leftRow =>
+      rightKeys.indices.toList.flatMap { rightRow =>
+        if leftKeys(leftRow) == rightKeys(rightRow) then
+          List(
+            Vector(
+              Cell.Int32(leftKeys(leftRow)),
+              Cell.Int32(leftPayload(leftRow)),
+              Cell.Int32(rightPayload(rightRow)),
+            ),
+          )
+        else Nil
+      }
+    }
+    val joined = left.hashJoinColumns(right, 0, 0)
+    joined.count() shouldBe expected.size.toLong
+    cells(both(joined)) shouldBe cellsOf(expected)
+  }
+
   it should "count a left divide that is zero only on an unmatched row" in {
     val left = side(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(5, 0)))
     val right = DatasetPlans.ofColumns(Vector(WideInput.ints("k", Array(1, 1))), 2)
