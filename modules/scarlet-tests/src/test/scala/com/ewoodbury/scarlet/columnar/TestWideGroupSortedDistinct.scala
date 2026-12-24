@@ -87,3 +87,22 @@ final class TestWideGroupSortedDistinct extends AnyFlatSpec with Matchers:
     val batch = agrees(input((0 until count).map(_ => None)))
     batch.length shouldBe 0
   }
+
+  it should "count adjacent duplicate distinct values, zero, and nulls in one run" in {
+    val distinctValues = (0 until count).map { i =>
+      if i % 29 == 0 then None
+      else if i % 23 == 0 then Some(0L)
+      else if i % 31 == 0 then Some(Long.MinValue)
+      else Some(7L + (i / 3) % 19)
+    }
+    val keys = (0 until count).map(i => if i % 97 == 0 then None else Some(42L))
+    val columns = Vector[Column](
+      Int64Column.fromNullable(keys),
+      Int64Column.fromNullable((0 until count).map(i => Some((i % 13).toLong))),
+      Int64Column.fromNullable(distinctValues),
+    )
+    val batches =
+      ColumnBatches.slice(new ColumnBatch(columns.map(_.logicalType), columns, count), 1500)
+    val batch = agrees(batches)
+    batch.length shouldBe 1
+  }
