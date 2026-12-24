@@ -126,6 +126,16 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
     check(low, values, longKey = true)
   }
 
+  it should "stay correct when a stride-skipped extreme sits between sampled blocks" in {
+    val n = 5000
+    val keys = Seq.tabulate(n)(row => Some(if (row == 100) then 1000000L else (row % 5).toLong))
+    val values = Seq.tabulate(n)(row => if (row % 7 == 0) then None else Some(row.toLong))
+    check(keys, values, longKey = false)
+    check(keys, values, longKey = true)
+    val low = Seq.tabulate(n)(row => Some(if (row == 100) then -1000000L else (row % 5).toLong))
+    check(low, values, longKey = true)
+  }
+
   it should "match the reference when sparse sampled keys pre-size and then grow past that size" in {
     val n = 3000
     val keys = Seq.tabulate(n) { row =>

@@ -888,8 +888,19 @@ private[scarlet] object WideGroup:
             row += 1
           block += 4096
         rows += until - from
-      val span = high - low
-      val denseFit = low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 21)
+      // A sampled span can miss an extreme the stride skipped, and one out-of-window key then
+      // flips the whole table to probing. When the sample looks dense, rescan exactly once:
+      // a sequential min/max pass is far cheaper than probing every later row.
+      val (exactLow, exactHigh) =
+        if (
+            low <= high && high - low >= 0L &&
+            high - low < math.min(rows.toLong + 64L, 1L << 21)
+          )
+        then exactSpan(spans)
+        else (low, high)
+      val span = exactHigh - exactLow
+      val denseFit = exactLow <= exactHigh && span >= 0L &&
+        span < math.min(rows.toLong + 64L, 1L << 21)
       val next =
         if denseFit then math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
         else if sampled > 0 && rows > 0 then
@@ -905,8 +916,30 @@ private[scarlet] object WideGroup:
         limit = cap * 7 / 10
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
-        base = if denseFit then low - (cap - span) / 2L else 0L
+        base = if denseFit then exactLow - (cap - span) / 2L else 0L
         dense = denseFit
+
+    /** Exact min/max over every valid key in `spans`; only called when the sample looks dense. */
+    private def exactSpan(spans: Seq[(Column, Int, Int)]): (Long, Long) =
+      var low = Long.MaxValue
+      var high = Long.MinValue
+      val iterator = spans.iterator
+      while iterator.hasNext do
+        val (column, from, until) = iterator.next()
+        var row = from
+        while row < until do
+          if column.isValid(row) then
+            val value = column match
+              case c: Int32Column => c.values(row).toLong
+              case c: Int64Column => c.values(row)
+              case c: DateColumn => c.values(row).toLong
+              case c: TimestampColumn => c.values(row)
+              case c: TimeColumn => c.values(row)
+              case other => throw new IllegalStateException(s"key ${other.logicalType}")
+            if (value < low) then low = value
+            if (value > high) then high = value
+          row += 1
+      (low, high)
 
     private def slotOf(key: Long): Int =
       if (lastSlot >= 0 && key == lastKey) then lastSlot
