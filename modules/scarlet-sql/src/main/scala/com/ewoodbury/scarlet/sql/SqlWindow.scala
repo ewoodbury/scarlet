@@ -10,6 +10,7 @@ import net.sf.jsqlparser.statement.select.{AllColumns, OrderByElement}
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Ranking and running-aggregate windows in a select list.

@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import java.nio.file.{Files, Path}
 
 import org.scalatest.BeforeAndAfterEach
@@ -9,8 +10,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Fixture for the int selection-sort specs. */

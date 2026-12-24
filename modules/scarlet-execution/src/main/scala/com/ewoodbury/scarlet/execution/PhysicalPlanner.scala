@@ -4,14 +4,14 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.*
 
 import PlanNarrow.ElementStep
 
 /**
  * The one planner: lowers typed plans to [[PhysicalOp]] through the family planners
  * ([[PlanNarrow]], [[PlanAggregate]], [[PlanJoin]], [[PlanSort]]), and lowers one
- * [[com.ewoodbury.scarlet.core.Rel]] and its scans straight into [[Executor]].
+ * [[com.ewoodbury.scarlet.core.internal.Rel]] and its scans straight into [[Executor]].
  *
  * Selection, fusion, which joins lower, and the fallback contract are documented in
  * `docs/ARCHITECTURE.md`.
@@ -763,36 +763,37 @@ private[scarlet] object PhysicalPlanner:
    * `None`. [[PlanSort]] accepts an int, long, or string key sort of a scan, or of filters over
    * that scan. One int-pair project, or one [[PhysicalOp.MapKey]], on that scan or filter stack,
    * or one key or value filter immediately above that map, lowers under
-   * [[com.ewoodbury.scarlet.core.SortKind.IntKey]]. The function is not read. A null input key
-   * stays null, is not passed to the key function or a key predicate, and orders as zero.
-   * [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair project
-   * lowers under [[com.ewoodbury.scarlet.core.SortKind.LongKey]]. One string-pair project lowers
-   * under [[com.ewoodbury.scarlet.core.SortKind.StringKey]]. One key or value filter immediately
-   * above that int, long, or string project lowers too. Neither function is read. A second slot or
-   * a whole-row filter above the key map, `mapValues`, a second map, a second slot or a whole-row
-   * filter above the long project, a second slot, a whole-row filter above the string project, and
-   * every other map, aggregate, or join under a sort stay on the row path. One
-   * [[PhysicalOp.MapKey]] on a scan or an int-pair filter stack, or one key or value filter
-   * immediately above that map, lowers under [[com.ewoodbury.scarlet.core.SortKind.IntValueDesc]].
-   * A second slot and a whole-row filter stay on the row path. One filter above an int, long, or
-   * string key sort lowers to [[PhysicalOp.Filter]] on [[PhysicalOp.Slot.Row]] around that sort,
-   * and only for a fully present key column. The pair-row filter drops a null key while the row
-   * path keeps it. The sort is [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or
-   * [[PlanSort.lowerString]], not [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a
-   * null key, a second filter, a key or value filter above the sort, and every other parent stay
-   * on the row path. A slot filter sorts the survivor index. Over the budget, with spill on, that
-   * index is spilled. A long-pair row filter and a whole-row string filter sort that index too. A
-   * long sort spills when `spillEnabled` is on and the retained estimate exceeds
-   * `spillBudgetBytes`. The physical op stays `SortByLongKey`. A string sort spills on that same
-   * budget. The physical op stays `SortByStringKey`. At or under the budget, and whenever spill is
-   * off, the split stays in memory and writes nothing. One map directly above an int, string, or
-   * long `groupByKey` lowers to [[PhysicalOp.Agg]] with the `GroupedDecode` form. The group runs
-   * once. [[RunNarrow.decodeFor]] yields `(K, Iterable[V])` and the logical function runs on those
-   * rows. The function is not inspected. `values`, `take`, a second map, and a filter above that
-   * map stay on the row path. Int, long, and string `keys` stay a distinct-key scan.
-   * [[partitioning]] and `tryRun` follow a refusal. They also drop a lowered tree whose layout is
-   * invalid. `EngineConfig.traceLowering` prints one line when this returns `None`. The flag is
-   * off by default, and the line is not built then.
+   * [[com.ewoodbury.scarlet.core.internal.SortKind.IntKey]]. The function is not read. A null
+   * input key stays null, is not passed to the key function or a key predicate, and orders as
+   * zero. [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair
+   * project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.LongKey]]. One string-pair
+   * project lowers under [[com.ewoodbury.scarlet.core.internal.SortKind.StringKey]]. One key or
+   * value filter immediately above that int, long, or string project lowers too. Neither function
+   * is read. A second slot or a whole-row filter above the key map, `mapValues`, a second map, a
+   * second slot or a whole-row filter above the long project, a second slot, a whole-row filter
+   * above the string project, and every other map, aggregate, or join under a sort stay on the row
+   * path. One [[PhysicalOp.MapKey]] on a scan or an int-pair filter stack, or one key or value
+   * filter immediately above that map, lowers under
+   * [[com.ewoodbury.scarlet.core.internal.SortKind.IntValueDesc]]. A second slot and a whole-row
+   * filter stay on the row path. One filter above an int, long, or string key sort lowers to
+   * [[PhysicalOp.Filter]] on [[PhysicalOp.Slot.Row]] around that sort, and only for a fully
+   * present key column. The pair-row filter drops a null key while the row path keeps it. The sort
+   * is [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or [[PlanSort.lowerString]], not
+   * [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a null key, a second filter, a key
+   * or value filter above the sort, and every other parent stay on the row path. A slot filter
+   * sorts the survivor index. Over the budget, with spill on, that index is spilled. A long-pair
+   * row filter and a whole-row string filter sort that index too. A long sort spills when
+   * `spillEnabled` is on and the retained estimate exceeds `spillBudgetBytes`. The physical op
+   * stays `SortByLongKey`. A string sort spills on that same budget. The physical op stays
+   * `SortByStringKey`. At or under the budget, and whenever spill is off, the split stays in
+   * memory and writes nothing. One map directly above an int, string, or long `groupByKey` lowers
+   * to [[PhysicalOp.Agg]] with the `GroupedDecode` form. The group runs once.
+   * [[RunNarrow.decodeFor]] yields `(K, Iterable[V])` and the logical function runs on those rows.
+   * The function is not inspected. `values`, `take`, a second map, and a filter above that map
+   * stay on the row path. Int, long, and string `keys` stay a distinct-key scan. [[partitioning]]
+   * and `tryRun` follow a refusal. They also drop a lowered tree whose layout is invalid.
+   * `EngineConfig.traceLowering` prints one line when this returns `None`. The flag is off by
+   * default, and the line is not built then.
    */
   def lower(plan: Plan[?]): Option[PhysicalOp] =
     lower(plan, QueryContext.compatibility)
@@ -829,11 +830,12 @@ private[scarlet] object PhysicalPlanner:
 
   /**
    * Structural peel label of the pair steps above a grouped int-pair source. Not an action shape,
-   * not a [[com.ewoodbury.scarlet.core.Plan]] node, and not a [[PhysicalOp]]. `None` means the
-   * plan is not that peel: columnar execution is off, or the base is not a grouped pair source. An
-   * int-pair source is `GroupedSum(Scan)`. Pair filters and a pair map wrap it, in source order,
-   * as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. The peel runs a map that stays
-   * `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns `None`.
+   * not a [[com.ewoodbury.scarlet.core.internal.Plan]] node, and not a [[PhysicalOp]]. `None`
+   * means the plan is not that peel: columnar execution is off, or the base is not a grouped pair
+   * source. An int-pair source is `GroupedSum(Scan)`. Pair filters and a pair map wrap it, in
+   * source order, as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. The peel runs a map
+   * that stays `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns
+   * `None`.
    */
   def groupedSumPeel(plan: Plan[?]): Option[String] =
     groupedSumPeel(plan, QueryContext.compatibility)

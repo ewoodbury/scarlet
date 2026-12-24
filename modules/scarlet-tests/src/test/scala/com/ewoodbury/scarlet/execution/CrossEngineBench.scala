@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import java.lang.management.ManagementFactory
 
 import com.sun.management.ThreadMXBean
@@ -7,8 +8,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler

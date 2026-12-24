@@ -7,8 +7,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{LongPairArrays, Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, LongPairArrays, Partition, Plan}
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair, published}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime

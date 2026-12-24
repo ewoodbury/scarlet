@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure, Partition, SortKey}
 
 /**
  * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[Executor]].

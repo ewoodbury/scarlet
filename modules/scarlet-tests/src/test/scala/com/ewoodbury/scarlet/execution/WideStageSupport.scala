@@ -10,6 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ExecutionService, Partition}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 

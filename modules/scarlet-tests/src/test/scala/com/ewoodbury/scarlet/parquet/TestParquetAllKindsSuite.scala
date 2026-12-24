@@ -11,6 +11,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.io.{CsvReader, CsvWriter, NdjsonReader, NdjsonWriter}
 

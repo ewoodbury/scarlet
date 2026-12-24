@@ -13,8 +13,8 @@ import scala.annotation.nowarn
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, QueryOptionsAccess}
-import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions}
+import com.ewoodbury.scarlet.core.QueryOptions
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, EngineConfig, QueryOptionsAccess}
 
 /**
  * Writes column batches to a file and reads them back.
@@ -54,8 +54,8 @@ import com.ewoodbury.scarlet.core.{DecimalRules, QueryOptions}
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
  * success, on failure, and when the body is cancelled.
  * [[com.ewoodbury.scarlet.columnar.SpillStore.releaseJob]] closes leftover stores opened while
- * [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that skips `withSpill`
- * still drops its files.
+ * [[com.ewoodbury.scarlet.core.internal.JobScope]] was bound to that job, so a job that skips
+ * `withSpill` still drops its files.
  *
  * [[SpillFile.read]] returns every batch after the footer CRC and each batch CRC have been
  * checked. [[SpillFile.batches]] checks the footer CRC before the first batch and checks each

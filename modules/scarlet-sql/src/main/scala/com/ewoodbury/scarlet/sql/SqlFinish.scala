@@ -12,6 +12,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Rel, ScarletFailure, SortKey, WideFields, WideRel}
 
 /**
  * Order, then project, then limit. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a

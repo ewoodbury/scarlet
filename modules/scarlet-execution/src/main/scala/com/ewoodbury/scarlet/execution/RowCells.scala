@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * Row cells for comparing a columnar decode with the row executor's rows. Every [[RowBoundary]]

@@ -11,8 +11,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -138,7 +137,7 @@ class TestOwnedCountByKey
       case Plan.Source(partitions, _) =>
         partitions.foreach { partition =>
           partition.data match
-            case _: com.ewoodbury.scarlet.core.IntPairArrays =>
+            case _: com.ewoodbury.scarlet.core.internal.IntPairArrays =>
               fail("boxed pairs were stored as owned arrays")
             case _ => ()
         }

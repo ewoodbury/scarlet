@@ -13,6 +13,7 @@ import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One expression lowered to an ordinal.

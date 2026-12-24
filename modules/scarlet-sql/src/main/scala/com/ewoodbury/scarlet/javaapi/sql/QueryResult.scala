@@ -6,7 +6,7 @@ import java.util.function.Consumer
 
 import com.ewoodbury.scarlet.api.ScarletEngine
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{ScarletFailure, WideFields}
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
 import com.ewoodbury.scarlet.javaapi.{Batch, Cursor, Records, Row}
 import com.ewoodbury.scarlet.sql.QueryResult as ScalaResult
 

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.reflect.ClassTag
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, decimal, dictionary string, binary, or uuid key.

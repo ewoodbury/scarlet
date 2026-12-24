@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.flatspec.AnyFlatSpec
@@ -7,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.TypedAggregate
+import com.ewoodbury.scarlet.core.internal.TypedAggregate
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, CompareOp}
 
 /**
  * Equality against a list of literals, and one literal against a Float32, date, timestamp, time,

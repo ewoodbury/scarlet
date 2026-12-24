@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{ColumnKind, CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
 
 /**
  * Exact decimal arithmetic on a wide batch.

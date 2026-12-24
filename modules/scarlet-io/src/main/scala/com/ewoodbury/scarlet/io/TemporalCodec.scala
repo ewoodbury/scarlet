@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.io
 
-import com.ewoodbury.scarlet.core.DateRule
+import com.ewoodbury.scarlet.core.internal.DateRule
 
 /**
  * The text forms of DATE, TIMESTAMP, and TIME for the text readers and writers, on the same

@@ -8,6 +8,7 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
 
 /**
  * `WITH` clauses. Each item is a named row select. Later items may use earlier ones. One recursive

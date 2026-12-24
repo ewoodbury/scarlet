@@ -6,6 +6,7 @@ import net.sf.jsqlparser.expression.{CastExpression, StringValue}
 import net.sf.jsqlparser.statement.create.table.ColDataType
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, DecimalRules}
 
 /**
  * `CAST` of a column or expression onto the existing [[ColumnExpr.Cast]] compute.

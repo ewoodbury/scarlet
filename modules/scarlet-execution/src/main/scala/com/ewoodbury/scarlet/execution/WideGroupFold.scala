@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{WideBatch, WideGroup}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{GroupList, GroupShape, Measure}
 
 /**
  * In-memory numbered-row group fold used by [[WideGroupSpill]].

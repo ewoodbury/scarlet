@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.api
 
-import com.ewoodbury.scarlet.core.{Cell, ColumnKind, DecimalRules, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure}
+import com.ewoodbury.scarlet.core.{Cell, ColumnKind}
 
 /** Shared conversions for record and case-class bridges. Messages name the field. */
 private[scarlet] object RecordValues:

@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Test oracle for a wide sort or limit. Sort is a stable `sortWith` over cells: nulls last in both

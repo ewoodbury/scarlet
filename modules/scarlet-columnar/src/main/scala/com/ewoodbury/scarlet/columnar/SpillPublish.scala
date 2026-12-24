@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 import scala.annotation.unused
 
-import com.ewoodbury.scarlet.core.JobScope
+import com.ewoodbury.scarlet.core.internal.JobScope
 
 /**
  * One listener for a published spill file. [[note]] returns before it reads the kind or the job id

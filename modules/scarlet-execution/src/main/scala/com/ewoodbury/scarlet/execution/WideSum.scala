@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnReduce
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
+import com.ewoodbury.scarlet.core.internal.Plan
+import com.ewoodbury.scarlet.core.{ColumnKind, Row}
 
 /**
  * Sum of one long column of a wide row.

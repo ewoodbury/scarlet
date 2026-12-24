@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.io
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, UuidRule}
+import com.ewoodbury.scarlet.core.internal.UuidRule
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Turns one CSV field's bytes into a builder call. An empty field is a null for every kind, except

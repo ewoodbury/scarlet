@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{CompareOp, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
 
 /**
  * Decimal compare follows [[DecimalRules]] for equal scales, a constant side, and two varying

@@ -7,6 +7,7 @@ import net.sf.jsqlparser.schema.Column
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Exists with one equi-join key and one outer inequality.

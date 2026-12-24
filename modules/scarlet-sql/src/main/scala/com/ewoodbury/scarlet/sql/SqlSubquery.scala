@@ -12,6 +12,7 @@ import net.sf.jsqlparser.statement.select.{GroupByElement, ParenthesedSelect, Pl
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * IN and NOT IN of one key, and the unmatched side of NOT EXISTS.

@@ -5,6 +5,7 @@ import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.util.deparser.{ExpressionDeParser, SelectDeParser, StatementDeParser}
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One bound value for a `?` placeholder.

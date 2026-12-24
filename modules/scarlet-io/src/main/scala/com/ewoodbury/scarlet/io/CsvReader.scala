@@ -6,7 +6,8 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, ColumnKind, Row, TableSource}
+import com.ewoodbury.scarlet.core.internal.BatchCursor
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Row, TableSource}
 
 /**
  * Streaming CSV reader: chunked reads straight into typed column arrays, RFC 4180 quoting, no

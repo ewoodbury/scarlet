@@ -10,6 +10,7 @@ import scala.annotation.unused
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure}
 
 /**
  * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one

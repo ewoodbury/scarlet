@@ -16,6 +16,7 @@ import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A correlated sum, min, max, or average joined back and compared.

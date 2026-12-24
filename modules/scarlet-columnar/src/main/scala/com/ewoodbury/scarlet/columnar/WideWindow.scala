@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Ranking and running-aggregate window over already-encoded wide batches, then one batch.

@@ -3,7 +3,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{ColumnPick, Plan, TypedKeyValue}
+import com.ewoodbury.scarlet.core.internal.{ColumnPick, Plan, TypedKeyValue}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Grouped-sum fusion and bounded take, outside the fixture lists. */

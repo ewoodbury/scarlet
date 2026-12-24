@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.Schema
+
 /**
  * Wide-row schema agreement. Decimal precision and scale are part of the kind. A rename is a
  * different schema. An empty list agrees only with another empty list.

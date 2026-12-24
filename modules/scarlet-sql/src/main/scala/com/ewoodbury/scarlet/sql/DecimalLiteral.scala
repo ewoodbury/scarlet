@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnLiteral, DecimalRules, ScarletFailure}
 
 /**
  * A fractional SQL token as a scaled long.

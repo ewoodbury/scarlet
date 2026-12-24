@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
@@ -156,7 +156,7 @@ class TestLongCountSumKindlessParity
   it should "cross an empty owned partition" in {
     // Sized past the fused threshold so the fold runs in place across the empty partition.
     val reps = 11000
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    import com.ewoodbury.scarlet.core.internal.LongPairArrays
     val parts = Seq(
       Partition(
         LongPairArrays.fromOwned(

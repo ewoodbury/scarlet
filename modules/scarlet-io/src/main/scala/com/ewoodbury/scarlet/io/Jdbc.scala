@@ -5,6 +5,7 @@ import java.time.*
 import java.util.UUID
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, DecimalRules, ScarletFailure, UuidRule}
 
 /**
  * JDBC `ResultSet` adapter: a lazy [[com.ewoodbury.scarlet.core.TableSource]] over an open result
@@ -28,7 +29,8 @@ import com.ewoodbury.scarlet.core.*
  * `OffsetDateTime`/`Instant` and otherwise uses `Timestamp.toInstant` (UTC instant), so no value
  * shifts by the JVM default timezone. SQL NULL is an absent cell. Unmapped SQL types, including
  * decimals outside precision 1..18, are refused with
- * [[com.ewoodbury.scarlet.core.ScarletFailure.unsupported]] naming the column and SQL type.
+ * [[com.ewoodbury.scarlet.core.internal.ScarletFailure.unsupported]] naming the column and SQL
+ * type.
  */
 object Jdbc:
 

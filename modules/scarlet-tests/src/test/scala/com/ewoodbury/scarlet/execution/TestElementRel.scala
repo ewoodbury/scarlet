@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Expr, Partition, Plan, Rel, Schema}
 
 /**
  * An element chain in [[Rel]] lowers as the chain it names, and agrees with the plan it replaces.

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicLong
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * The one row/column boundary: a row operator over a columnar child.

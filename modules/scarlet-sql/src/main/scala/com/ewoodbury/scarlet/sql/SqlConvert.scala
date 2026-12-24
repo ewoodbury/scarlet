@@ -18,6 +18,7 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One SELECT: registered tables, a left-deep chain of int or long equi-joins in the written order.

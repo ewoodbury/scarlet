@@ -7,6 +7,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnCompare,
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  WideColumns,
+}
 
 /**
  * Fused selection-vector filtering across dictionary strings, float32, temporal, decimal, binary,

@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 
 class TestLocalTransformations extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>

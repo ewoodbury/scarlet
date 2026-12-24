@@ -5,12 +5,12 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.internal.WorkerLocals
-import com.ewoodbury.scarlet.core.{
-  CancellationToken,
+import com.ewoodbury.scarlet.core.CancellationToken
+import com.ewoodbury.scarlet.core.internal.{
   MorselExecutor,
   MorselExecutors,
   MorselPoolClosed,
+  WorkerLocals,
 }
 
 /**
@@ -126,8 +126,8 @@ private[scarlet] final class MorselScheduler(
 
   /**
    * Stops the pool and waits up to `timeout`. After that, live dispatches are failed with
-   * [[com.ewoodbury.scarlet.core.MorselPoolClosed]] and their latches are counted down so a
-   * blocked [[map]] returns instead of hanging. A call from a worker of this pool shuts the pool
+   * [[com.ewoodbury.scarlet.core.internal.MorselPoolClosed]] and their latches are counted down so
+   * a blocked [[map]] returns instead of hanging. A call from a worker of this pool shuts the pool
    * down and returns without waiting for itself.
    */
   private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit =

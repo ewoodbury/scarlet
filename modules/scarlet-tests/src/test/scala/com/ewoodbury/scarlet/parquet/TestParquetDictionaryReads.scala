@@ -12,6 +12,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.columnar.{BatchCodec, StringHashJoin, WideBatch}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{WideColumns, WideUtf8}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 

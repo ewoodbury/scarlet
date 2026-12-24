@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnarBatch, ColumnarCursor, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnarBatch, ColumnarCursor}
 
 /**
  * A closeable cursor over a result's columnar batches. [[hasNext]] and [[next]] behave like an

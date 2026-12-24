@@ -7,6 +7,7 @@ import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.statement.Statement
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * `substring` and `substr` of a UTF-8 column.

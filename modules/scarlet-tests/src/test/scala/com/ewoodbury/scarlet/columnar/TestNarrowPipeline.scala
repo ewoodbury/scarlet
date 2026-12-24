@@ -1,9 +1,17 @@
 package com.ewoodbury.scarlet.columnar
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.NarrowPipeline.Step
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnCompare,
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  WideColumns,
+}
 
 /**
  * The chunked narrow pass against a row-at-a-time reference: nulls, three-valued logic, divide by

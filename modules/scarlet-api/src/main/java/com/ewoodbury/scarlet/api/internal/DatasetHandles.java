@@ -5,7 +5,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
 import com.ewoodbury.scarlet.api.Dataset;
-import com.ewoodbury.scarlet.core.Plan;
+import com.ewoodbury.scarlet.core.internal.Plan;
 
 /**
  * Package-private bridge from {@code api.internal} to {@code Dataset}'s JVM-private {@code make}

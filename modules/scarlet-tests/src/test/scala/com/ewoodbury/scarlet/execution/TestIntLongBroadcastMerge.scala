@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
+import com.ewoodbury.scarlet.core.internal.{Plan, TypedJoin}
 
 /**
  * Broadcast and sort-merge joins of `mapValues` from `(Int, Int)` to `(Int, Long)`.

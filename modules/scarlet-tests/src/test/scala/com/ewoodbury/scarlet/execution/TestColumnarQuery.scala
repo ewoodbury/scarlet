@@ -8,8 +8,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Plan, Rel}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, Rel}
 
 /**
  * Count, sum, and take go through [[ColumnarQuery]]. A hand-built int filter tree counts the

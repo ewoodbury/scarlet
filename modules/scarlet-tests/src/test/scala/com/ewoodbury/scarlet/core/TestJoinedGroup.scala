@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.*
+
 /** Which groups over an inner join [[Optimize]] splits into one group per side. */
 class TestJoinedGroup extends AnyFlatSpec with Matchers:
 

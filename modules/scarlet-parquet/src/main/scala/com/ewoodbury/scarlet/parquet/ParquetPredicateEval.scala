@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Evaluates a pushed [[TablePredicate]] over decoded predicate columns. A result of `None` means

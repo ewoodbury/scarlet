@@ -4,7 +4,13 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  JobScope,
+  MorselExecutor,
+  QueryWatchdog,
+  RetryPolicy,
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -68,9 +74,9 @@ private[scarlet] object JobId:
  * During `lower` / `try*`, kernel sites that still call
  * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
  * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
- * [[com.ewoodbury.scarlet.core.JobScope]] to [[jobId]] and then releases that job's shuffle,
- * broadcast, and leftover spill, including when the action fails with an [[Exception]] or an
- * [[Error]]. Writes on row or morsel workers inherit the same job id through
+ * [[com.ewoodbury.scarlet.core.internal.JobScope]] to [[jobId]] and then releases that job's
+ * shuffle, broadcast, and leftover spill, including when the action fails with an [[Exception]] or
+ * an [[Error]]. Writes on row or morsel workers inherit the same job id through
  * [[com.ewoodbury.scarlet.core.internal.WorkerLocals]]. An untagged write (no active job) still
  * lives until an explicit `clear()`. Row-scheduler submissions made through this context use
  * [[retryPolicy]], which retries only transient failures. Permanent failures (cancellation, a
@@ -302,7 +308,7 @@ private[scarlet] object QueryContext:
     )
 
   /**
-   * Binds [[com.ewoodbury.scarlet.core.JobScope]] to `query.jobId` for `body`, then
+   * Binds [[com.ewoodbury.scarlet.core.internal.JobScope]] to `query.jobId` for `body`, then
    * [[QueryContext.release]]s that job. Release runs on success, on failure (including a thrown
    * [[Error]]), and when the body is cancelled. A release error is added as a suppressed throwable
    * when `body` already failed, and is rethrown only when `body` succeeded.
@@ -377,9 +383,9 @@ private[scarlet] object QueryContext:
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job
-   * id through [[com.ewoodbury.scarlet.core.JobScope]], so notes on morsel or row threads go to
-   * the same sink. A compatibility context has no dedicated sink and leaves the process-wide slot
-   * in place.
+   * id through [[com.ewoodbury.scarlet.core.internal.JobScope]], so notes on morsel or row threads
+   * go to the same sink. A compatibility context has no dedicated sink and leaves the process-wide
+   * slot in place.
    */
   private[execution] def withMetrics[A](query: QueryContext)(body: => A): A =
     query.dedicatedMetrics match

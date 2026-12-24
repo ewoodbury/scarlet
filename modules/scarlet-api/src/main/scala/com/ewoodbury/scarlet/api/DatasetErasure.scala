@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.api
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * Package-private erasure points for [[Dataset]] plan refinement. Kept out of the public class and

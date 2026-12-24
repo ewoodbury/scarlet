@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.io
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.DecimalRules
+import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
  * Strict numeric codecs shared by the CSV and NDJSON readers and writers. Parsing refuses what a
@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.DecimalRules
  * the exception; the reader wraps it with the line and the column name.
  */
 // The scanners below are index loops over a span; the positions are the loop state (the same
-// shape [[com.ewoodbury.scarlet.core.DecimalRules]] uses).
+// shape [[com.ewoodbury.scarlet.core.internal.DecimalRules]] uses).
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[io] object NumberCodecs:
 

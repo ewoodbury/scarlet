@@ -12,6 +12,7 @@ import net.sf.jsqlparser.expression.operators.relational.{
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A column, or one expression, compared with literals of one kind.

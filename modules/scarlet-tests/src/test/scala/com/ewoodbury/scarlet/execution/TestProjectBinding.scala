@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty

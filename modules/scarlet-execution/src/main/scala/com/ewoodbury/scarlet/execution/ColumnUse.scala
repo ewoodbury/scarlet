@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.AggKind
+import com.ewoodbury.scarlet.core.internal.AggKind
 
 /**
  * Ordinals a pair or triple scan has to encode.

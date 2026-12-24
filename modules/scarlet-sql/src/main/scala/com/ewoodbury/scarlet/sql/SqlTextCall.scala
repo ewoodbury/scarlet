@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql
 import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
  * Fixed-arity text functions, bound from one table.

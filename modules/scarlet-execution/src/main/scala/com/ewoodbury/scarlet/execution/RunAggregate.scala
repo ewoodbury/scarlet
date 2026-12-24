@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.AggKind
+import com.ewoodbury.scarlet.core.internal.AggKind
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import Executor.Columns

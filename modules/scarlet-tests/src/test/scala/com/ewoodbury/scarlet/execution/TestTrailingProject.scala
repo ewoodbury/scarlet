@@ -10,8 +10,7 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.Partition
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import ColumnFixture.{batchSize, elementRows, expectPlus, generate, sourcePartitions}

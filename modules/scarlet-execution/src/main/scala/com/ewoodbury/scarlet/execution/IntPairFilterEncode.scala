@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{IntPairArrays, Partition}
+import com.ewoodbury.scarlet.core.internal.{IntPairArrays, Partition}
 
 /**
  * Copies an owned int-pair scan and applies its slot filters in that copy.

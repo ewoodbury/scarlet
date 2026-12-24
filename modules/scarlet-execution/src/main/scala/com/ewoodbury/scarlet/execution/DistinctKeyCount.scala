@@ -98,7 +98,7 @@ private[execution] object DistinctKeyCount:
     case _ => false
 
   private def ownedScan(child: PhysicalOp): Boolean =
-    import com.ewoodbury.scarlet.core.IntPairArrays
+    import com.ewoodbury.scarlet.core.internal.IntPairArrays
 
     PredicatePlan.childOf(child) match
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) =>

@@ -5,7 +5,7 @@ import scala.util.Using
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Publish, row-path, and allowlist helpers for the long and string slot stacks. */

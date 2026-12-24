@@ -9,7 +9,7 @@ import net.sf.jsqlparser.statement.Statement
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, RetainedQueryOptions, ScarletEngine}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan, ScarletFailure}
 
 /**
  * One SQL statement, parsed once.

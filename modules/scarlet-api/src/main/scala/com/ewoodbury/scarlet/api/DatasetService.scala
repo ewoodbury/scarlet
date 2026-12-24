@@ -4,7 +4,7 @@ import java.lang.reflect.InvocationTargetException
 import java.util.ServiceLoader
 
 import com.ewoodbury.scarlet.api.internal.ExecutionModuleSpi
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.ExecutionService
 
 /**
  * Package-private reflective loader and accessor for the registered [[ExecutionService]]. Kept out

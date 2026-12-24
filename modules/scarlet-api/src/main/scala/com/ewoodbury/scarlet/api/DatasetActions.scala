@@ -4,6 +4,7 @@ import scala.compiletime.{erasedValue, summonInline}
 
 import com.ewoodbury.scarlet.api.internal.DatasetSum
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{BatchedColumnarCursor, Plan, WideFields}
 
 /**
  * Actions and introspection for [[Dataset]]. Mixed into [[Dataset]]; not a public type. Actions on
@@ -19,7 +20,7 @@ private[scarlet] trait DatasetActions[A]:
    */
   private def withRetainedOptions[A](body: => A): A =
     RetainedQueryOptions.find(DatasetBridge.plan(this)) match
-      case Some(options) => QueryOptions.using(options)(body)
+      case Some(bound) => QueryOptions.using(bound)(body)
       case None => body
 
   // --- Actions ---

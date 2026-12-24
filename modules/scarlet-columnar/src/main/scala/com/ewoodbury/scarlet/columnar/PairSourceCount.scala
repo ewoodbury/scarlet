@@ -11,8 +11,8 @@ package com.ewoodbury.scarlet.columnar
  * rows it keeps are tallied by a [[NarrowPipeline.RowSink]] over the same pass. The row rules
  * match [[Selection.count]] on a dense range: steps run in order and a failure stops the row. The
  * caller promises every row in the range is present, which is true of an
- * [[com.ewoodbury.scarlet.core.IntPairArrays]] partition. An empty range returns zero, wraps
- * nothing, and does not call a predicate.
+ * [[com.ewoodbury.scarlet.core.internal.IntPairArrays]] partition. An empty range returns zero,
+ * wraps nothing, and does not call a predicate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object PairSourceCount:

@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.internal.WideColumns
 
 /**
  * Owned column builders stay inside `com.ewoodbury.scarlet`. The assertions moved here from

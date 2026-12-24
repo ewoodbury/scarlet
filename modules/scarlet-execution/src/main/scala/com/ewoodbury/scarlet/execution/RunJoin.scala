@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan}
+import com.ewoodbury.scarlet.core.ColumnKind
+import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import Executor.Columns

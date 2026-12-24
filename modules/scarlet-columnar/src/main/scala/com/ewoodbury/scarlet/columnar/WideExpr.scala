@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Appends one computed column to a wide batch.
@@ -13,10 +14,10 @@ import com.ewoodbury.scarlet.core.*
  * beside a float becomes a double. A decimal divide stores 18 digits at a scale from 4 through 8
  * and rounds half away from zero. `length` of a string is that string's UTF-16 length. `substring`
  * uses those same units, and a start past the end is empty. A string compare uses
- * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A date compare orders days, a
- * timestamp compare orders microseconds, and a null on either side leaves the result null. A
- * binary or uuid compare is equality or inequality only and refuses an ordered operator by name. A
- * cast to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a
+ * [[com.ewoodbury.scarlet.core.internal.CompareOp.text]], including `LIKE`. A date compare orders
+ * days, a timestamp compare orders microseconds, and a null on either side leaves the result null.
+ * A binary or uuid compare is equality or inequality only and refuses an ordered operator by name.
+ * A cast to DATE or TIMESTAMP parses the I/O text forms, midnight-izes a date, and truncates a
  * timestamp toward its day, flooring before the epoch. A searched case reads the chosen arm: a
  * null condition yields null, and the unchosen arm is not read. Casts are the same Java
  * conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a bool

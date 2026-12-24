@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, PartitionId}
+import com.ewoodbury.scarlet.core.internal.{Partition, PartitionId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestShuffleService extends AnyFlatSpec with Matchers {

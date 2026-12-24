@@ -4,7 +4,8 @@ import scala.deriving.Mirror
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, Products, RetainedQueryOptions}
-import com.ewoodbury.scarlet.core.{QueryOptions, Row, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
+import com.ewoodbury.scarlet.core.{QueryOptions, Row}
 
 /** A converted statement. A scalar carries the rows the aggregate read. */
 enum QueryResult:

@@ -7,6 +7,7 @@ import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Equality correlation for one outer column.

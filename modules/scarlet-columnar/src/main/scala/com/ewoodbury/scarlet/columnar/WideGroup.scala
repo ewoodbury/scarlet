@@ -6,6 +6,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{
+  DecimalRules,
+  GroupShape,
+  Measure,
+  TextRule,
+  WideAggregate,
+}
 
 import DistinctKernel.LongSet
 

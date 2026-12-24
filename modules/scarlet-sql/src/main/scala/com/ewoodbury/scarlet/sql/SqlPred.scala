@@ -5,6 +5,7 @@ import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpr
 import net.sf.jsqlparser.expression.operators.relational.*
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * A WHERE clause. Comparisons, `BETWEEN`, `LIKE`, and `ILIKE` combine with AND, OR, and NOT.

@@ -187,7 +187,8 @@ class TestNdjsonReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val text = rows.mkString("\n") + "\n"
     val collection = read(text, schema, numPartitions = 3)
     collection.plan match
-      case com.ewoodbury.scarlet.core.Plan.Source(partitions, _) => partitions.size shouldBe 3
+      case com.ewoodbury.scarlet.core.internal.Plan.Source(partitions, _) =>
+        partitions.size shouldBe 3
       case other => throw new AssertionError(s"expected a source plan, got $other")
     cellsOf(collection).map(row => row.headOption) shouldBe
       (1 to 10).map(i => Option(Cell.Int32(i))).toVector

@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, CompareOp, WideColumns}
 
 /**
  * Wide-row batch filter and project against a row-at-a-time read.

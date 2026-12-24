@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * In-memory inner join of wide rows. This is the row oracle for [[WideJoin]].

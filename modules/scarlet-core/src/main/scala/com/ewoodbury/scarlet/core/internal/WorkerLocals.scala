@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.core.internal
 
-import com.ewoodbury.scarlet.core.{JobScope, QueryOptions}
+import com.ewoodbury.scarlet.core.QueryOptions
 
 /** Opaque bag for a snapshot of caller-scoped worker state. */
 private[scarlet] final class WorkerSnapshot private[core] (

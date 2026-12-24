@@ -7,6 +7,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, TextRule}
 
 /**
  * The Parquet file reader. `read` materializes the whole file into a `Dataset[Row]`; `batches`

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
 
 /**
  * Chunk working state, output accumulators, and chunked kernels split out of [[NarrowPipeline]] to

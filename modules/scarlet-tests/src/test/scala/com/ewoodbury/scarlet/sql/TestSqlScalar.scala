@@ -5,7 +5,7 @@ import net.sf.jsqlparser.statement.select.Select
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.HostText
+import com.ewoodbury.scarlet.core.internal.HostText
 
 /**
  * Listed scalar functions share one registration for dispatch and for [[SqlConvert.aggregate]]

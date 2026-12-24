@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{DateRule, DecimalRules}
+import com.ewoodbury.scarlet.core.internal.{DateRule, DecimalRules}
 
 /**
  * One primitive column. The value array and the validity bitmap share one capacity. `length` is

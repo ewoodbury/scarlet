@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.SortKey
+import com.ewoodbury.scarlet.core.internal.SortKey
 
 /**
  * [[WideOrder.top]] gives the same rows, in the same order, as [[WideOrder.sort]] cut by
