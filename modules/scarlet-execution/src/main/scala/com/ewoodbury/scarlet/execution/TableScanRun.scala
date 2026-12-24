@@ -557,13 +557,15 @@ private[execution] object TableScanRun:
    */
   private final class NullArrays(length: Int):
     val present = new Array[Boolean](length)
-    val ints = new Array[Int](length)
-    val longs = new Array[Long](length)
-    val doubles = new Array[Double](length)
-    val floats = new Array[Float](length)
-    val bools = new Array[Boolean](length)
-    val strings: Array[String] = Array.fill(length)("")
-    val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
+    // Lazily allocated: a scan only needs the kinds its missing columns use, and filtered
+    // batches arrive in many lengths, so eager allocation paid for every kind on every miss.
+    lazy val ints: Array[Int] = new Array[Int](length)
+    lazy val longs: Array[Long] = new Array[Long](length)
+    lazy val doubles: Array[Double] = new Array[Double](length)
+    lazy val floats: Array[Float] = new Array[Float](length)
+    lazy val bools: Array[Boolean] = new Array[Boolean](length)
+    lazy val strings: Array[String] = Array.fill(length)("")
+    lazy val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
     private val inputs = new java.util.HashMap[ColumnField, WideInput]()
 
     def input(field: ColumnField): WideInput =
