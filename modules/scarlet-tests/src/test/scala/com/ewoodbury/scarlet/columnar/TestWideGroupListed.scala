@@ -81,7 +81,11 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
   it should "leave a distinct, a float, and three keys with a distinct to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
+    val (floatOut, floatBatch) = WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).get
+    val (floatExpectedFields, floatExpected) =
+      WideGroupList.aggregate(Seq.empty, f, Vector(0), Vector(Measure.Sum(4)))
+    floatOut shouldBe floatExpectedFields
+    floatBatch.schema shouldBe floatExpected.schema
     WideGroup
       .listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1)))
       .isEmpty shouldBe true
@@ -125,8 +129,14 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     sameFold(input, f, Vector.empty, averaged)
     sameFold(Seq.empty, f, Vector.empty, averaged)
     sameFold(Seq.empty, f, Vector(0), averaged)
-    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(1))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0), averaged).isEmpty shouldBe true
+    Seq((Vector(0), averaged), (Vector(2), withHost), (Vector(0, 3), paired)).foreach {
+      (keys, measures) =>
+        val (out, batch) = WideGroup.listed(input, f, keys, measures).get
+        val (expectedFields, expected) = WideGroupList.aggregate(input, f, keys, measures)
+        out shouldBe expectedFields
+        batch.schema shouldBe expected.schema
+        rows(batch) shouldBe rows(expected)
+    }
   }
 
   it should "list a count-only group on one int or long key like the list fold" in {
