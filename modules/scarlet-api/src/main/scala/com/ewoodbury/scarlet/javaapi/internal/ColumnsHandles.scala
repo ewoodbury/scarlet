@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.javaapi.Columns
 
 /** Installed from `Columns`'s companion so the private field stays JVM-private. */
-object ColumnsHandles:
+private[javaapi] object ColumnsHandles:
   private val lookup = new AtomicReference[Option[MethodHandles.Lookup]](None)
   private val getter = new AtomicReference[Option[MethodHandle]](None)
 
@@ -15,7 +15,7 @@ object ColumnsHandles:
     if getter.get().isEmpty then
       val _: Class[?] = Class.forName("com.ewoodbury.scarlet.javaapi.Columns$")
 
-  def install(value: MethodHandles.Lookup): Unit =
+  private[javaapi] def install(value: MethodHandles.Lookup): Unit =
     val privileged = MethodHandles.privateLookupIn(classOf[Columns], value)
     lookup.set(Some(privileged))
     getter.set(
@@ -28,7 +28,7 @@ object ColumnsHandles:
       ),
     )
 
-  def fields(handle: Columns): Vector[ColumnField] =
+  private[javaapi] def fields(handle: Columns): Vector[ColumnField] =
     ensureInstalled()
     getter
       .get()

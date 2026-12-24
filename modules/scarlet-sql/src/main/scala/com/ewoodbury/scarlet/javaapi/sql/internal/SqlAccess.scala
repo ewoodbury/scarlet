@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.javaapi.internal.TableHandles
 import com.ewoodbury.scarlet.sql.SqlParam
 
 /** Internal bridges and parameter decoding for Java SQL callers. */
-private[scarlet] object SqlAccess:
+private[javaapi] object SqlAccess:
 
-  def tables(tables: java.util.Map[String, Table]): Map[String, Dataset[Row]] =
+  private[javaapi] def tables(tables: java.util.Map[String, Table]): Map[String, Dataset[Row]] =
     def convert(
         iterator: java.util.Iterator[java.util.Map.Entry[String, Table]],
         acc: Map[String, Dataset[Row]],
@@ -23,7 +23,7 @@ private[scarlet] object SqlAccess:
 
   // The wildcard list is a reference list. Naming that erasure keeps the decoder off `Any`.
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  def params(params: java.util.List[?]): Seq[SqlParam] =
+  private[javaapi] def params(params: java.util.List[?]): Seq[SqlParam] =
     if params == null then throw ScarletFailure.user("sql parameters must not be null")
     val iterator = params.asInstanceOf[java.util.List[Object]].iterator()
     def read(acc: Vector[SqlParam]): Vector[SqlParam] =

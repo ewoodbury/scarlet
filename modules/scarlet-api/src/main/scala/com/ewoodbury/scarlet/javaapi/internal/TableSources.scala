@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.{TableSource as CoreSource, *}
 import com.ewoodbury.scarlet.javaapi.TableSource
 
-object TableSources:
+private[javaapi] object TableSources:
 
-  def dataset(source: TableSource): Dataset[com.ewoodbury.scarlet.core.Row] =
+  private[javaapi] def dataset(source: TableSource): Dataset[com.ewoodbury.scarlet.core.Row] =
     Dataset.fromSource(new Adapter(source))
 
   private final class Adapter(source: TableSource) extends CoreSource:
