@@ -9,9 +9,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey, IntPairProject}
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{IntPairArrays, Partition, Plan}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnMetrics,
+  CountingSink,
+  GroupByKey,
+  IntPairProject,
+}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, IntPairArrays, Partition, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**

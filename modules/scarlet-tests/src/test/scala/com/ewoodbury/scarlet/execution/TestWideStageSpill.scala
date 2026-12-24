@@ -9,9 +9,14 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  ExecutionService,
+  Measure,
+  SpillHotKeyException,
+}
 
 /**
  * Wide group and wide sort spill on the [[Executor]] path. The miss path (columnar execution off)

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideUnique
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.columnar.internal.WideUnique
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * INTERSECT or EXCEPT of already-encoded column batches, then one partition.

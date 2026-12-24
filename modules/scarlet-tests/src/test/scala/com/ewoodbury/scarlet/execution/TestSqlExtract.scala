@@ -5,6 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.DateRule
 
 /**
  * EXTRACT month, day, hour, second, dow, doy, quarter, and ISO week of an int32 day count or an

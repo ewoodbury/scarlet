@@ -19,9 +19,9 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ExecutionService}
 
 /**
  * The three INFO events of the execution service, captured with a JUL `Handler` on the service

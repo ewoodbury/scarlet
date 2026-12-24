@@ -4,8 +4,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 import PhysicalPlanner.*
 

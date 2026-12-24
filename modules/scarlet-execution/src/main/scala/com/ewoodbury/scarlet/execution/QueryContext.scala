@@ -2,9 +2,20 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnMetrics,
+  CountingSink,
+  MetricsSink,
+  SpillStore,
+}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{
+  EngineConfig,
+  JobScope,
+  MorselExecutor,
+  QueryWatchdog,
+  RetryPolicy,
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -66,11 +77,11 @@ private[scarlet] object JobId:
  * [[morsels]] pool. They stay two pools: a row task may wait on morsel work, and one shared fixed
  * pool can deadlock. [[mapMorsels]] dispatches on [[morsels]], not a hidden process-wide pool.
  * During `lower` / `try*`, kernel sites that still call
- * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
+ * [[com.ewoodbury.scarlet.columnar.internal.MorselScheduler]] object methods are bound to the same
  * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
- * [[com.ewoodbury.scarlet.core.JobScope]] to [[jobId]] and then releases that job's shuffle,
- * broadcast, and leftover spill, including when the action fails with an [[Exception]] or an
- * [[Error]]. Writes on row or morsel workers inherit the same job id through
+ * [[com.ewoodbury.scarlet.core.internal.JobScope]] to [[jobId]] and then releases that job's
+ * shuffle, broadcast, and leftover spill, including when the action fails with an [[Exception]] or
+ * an [[Error]]. Writes on row or morsel workers inherit the same job id through
  * [[com.ewoodbury.scarlet.core.internal.WorkerLocals]]. An untagged write (no active job) still
  * lives until an explicit `clear()`. Row-scheduler submissions made through this context use
  * [[retryPolicy]], which retries only transient failures. Permanent failures (cancellation, a
@@ -146,10 +157,10 @@ private[scarlet] final class QueryContext private (
 
   /**
    * Metrics for this query. An explicit [[QueryContext.of]] context holds its own
-   * [[com.ewoodbury.scarlet.columnar.CountingSink]], isolated from every other job. A
+   * [[com.ewoodbury.scarlet.columnar.internal.CountingSink]], isolated from every other job. A
    * [[QueryContext.compatibility]] context reads the process-wide installed sink live: a later
-   * [[com.ewoodbury.scarlet.columnar.ColumnMetrics.install]] is visible, and two concurrent
-   * compatibility jobs that do not bind a dedicated sink still share that slot.
+   * [[com.ewoodbury.scarlet.columnar.internal.ColumnMetrics.install]] is visible, and two
+   * concurrent compatibility jobs that do not bind a dedicated sink still share that slot.
    */
   def metrics: MetricsSink = dedicated.getOrElse(ColumnMetrics.sink)
 
@@ -179,8 +190,8 @@ private[scarlet] final class QueryContext private (
 
   /**
    * Dispatches on this context's [[morsels]] pool, not the row [[scheduler]]. Kernel call sites
-   * that still name [[com.ewoodbury.scarlet.columnar.MorselScheduler]] are routed here during
-   * `lower` / `try*`.
+   * that still name [[com.ewoodbury.scarlet.columnar.internal.MorselScheduler]] are routed here
+   * during `lower` / `try*`.
    */
   def mapMorsels[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
     runtime.morsels.map(morsels, parallelism)(worker)
@@ -245,8 +256,8 @@ private[scarlet] object QueryContext:
 
   /**
    * An explicit context that holds `conf`, `runtime`, and per-query `options`. Allocates a job id
-   * and its own [[com.ewoodbury.scarlet.columnar.CountingSink]]. Options set here never mutate the
-   * process `EngineConfig` for other queries.
+   * and its own [[com.ewoodbury.scarlet.columnar.internal.CountingSink]]. Options set here never
+   * mutate the process `EngineConfig` for other queries.
    */
   def of(
       conf: EngineConfig,
@@ -302,7 +313,7 @@ private[scarlet] object QueryContext:
     )
 
   /**
-   * Binds [[com.ewoodbury.scarlet.core.JobScope]] to `query.jobId` for `body`, then
+   * Binds [[com.ewoodbury.scarlet.core.internal.JobScope]] to `query.jobId` for `body`, then
    * [[QueryContext.release]]s that job. Release runs on success, on failure (including a thrown
    * [[Error]]), and when the body is cancelled. A release error is added as a suppressed throwable
    * when `body` already failed, and is rethrown only when `body` succeeded.
@@ -377,9 +388,9 @@ private[scarlet] object QueryContext:
 
   /**
    * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job
-   * id through [[com.ewoodbury.scarlet.core.JobScope]], so notes on morsel or row threads go to
-   * the same sink. A compatibility context has no dedicated sink and leaves the process-wide slot
-   * in place.
+   * id through [[com.ewoodbury.scarlet.core.internal.JobScope]], so notes on morsel or row threads
+   * go to the same sink. A compatibility context has no dedicated sink and leaves the process-wide
+   * slot in place.
    */
   private[execution] def withMetrics[A](query: QueryContext)(body: => A): A =
     query.dedicatedMetrics match

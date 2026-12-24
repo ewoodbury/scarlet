@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan, StageId}
 import com.ewoodbury.scarlet.runtime.ScarletLogger
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService, TaskScheduler}
 

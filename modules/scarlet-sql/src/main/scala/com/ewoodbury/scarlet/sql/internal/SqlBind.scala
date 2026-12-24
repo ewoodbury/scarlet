@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.sql.internal
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.BatchFold
+import com.ewoodbury.scarlet.columnar.internal.BatchFold
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Optimize, Plan, WideRel}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**

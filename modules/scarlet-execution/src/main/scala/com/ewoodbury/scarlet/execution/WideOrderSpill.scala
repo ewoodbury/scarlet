@@ -2,9 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, WideColumns}
 
 /**
  * Spills a gathered wide sort whose input does not fit in the query budget.

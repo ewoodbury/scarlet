@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.runtime
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{BroadcastId, Partition, PartitionId, RetryPolicy, ShuffleId}
+import com.ewoodbury.scarlet.core.internal.{
+  BroadcastId,
+  Partition,
+  PartitionId,
+  RetryPolicy,
+  ShuffleId,
+}
 import com.ewoodbury.scarlet.runtime.api.*
 
 class TestPluggability extends AnyFlatSpec with Matchers {

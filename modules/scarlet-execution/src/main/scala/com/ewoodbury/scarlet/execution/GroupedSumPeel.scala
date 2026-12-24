@@ -1,12 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.PairStep
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.columnar.internal.PairStep
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * Structural peel label for the pair steps a grouped sum walks.
  *
- * This is not an action shape, not a [[com.ewoodbury.scarlet.core.Plan]] node, and not a
+ * This is not an action shape, not a [[com.ewoodbury.scarlet.core.internal.Plan]] node, and not a
  * [[PhysicalOp]]. It names the filters and pair maps [[PhysicalPlanner.peelPairOps]] walks above a
  * grouped int-pair source, in source order. A typed int-pair source is `GroupedSum(Scan)`. Those
  * steps wrap the scan as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. The label does not

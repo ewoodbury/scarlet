@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.GroupByKey
-import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.columnar.internal.GroupByKey
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * Represents a stage: a sequence of narrow transformations that can be executed together. Each

@@ -5,9 +5,9 @@ import java.util.concurrent.{CancellationException, TimeoutException}
 import scala.collection.mutable
 import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, PairStep}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, PairStep}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
 /**
@@ -859,7 +859,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
 /**
  * Registers the default execution service when the execution module is loaded. A service already
- * installed in [[com.ewoodbury.scarlet.core.ExecutionService]] is left in place.
+ * installed in [[com.ewoodbury.scarlet.core.internal.ExecutionService]] is left in place.
  */
 private[scarlet] object DefaultExecutionService {
 

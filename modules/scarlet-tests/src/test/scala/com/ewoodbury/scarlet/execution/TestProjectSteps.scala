@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, Expr}
 
 /** Narrow steps of a project tree. */
 class TestProjectSteps extends AnyFlatSpec with Matchers:

@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.javaapi
 import java.lang.reflect.{Constructor, RecordComponent}
 
 import com.ewoodbury.scarlet.api.{ColumnCodec, RecordValues}
-import com.ewoodbury.scarlet.core.{ColumnField, ScarletFailure}
+import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.core.internal.ScarletFailure
 
 /** Java record bridge. Reflection stays in this module; [[Table]] and SQL only forward. */
 private[javaapi] object Records:

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.ColumnarFallback
+import com.ewoodbury.scarlet.columnar.internal.ColumnarFallback
 
 import Executor.Columns
 
@@ -23,6 +23,6 @@ private[execution] object ColumnsConcat:
     case (Columns.Outer(a, side), Columns.Outer(b, same)) if side == same =>
       Columns.Outer(a ++ b, side)
     case _ =>
-      throw new com.ewoodbury.scarlet.columnar.ColumnarFallback(
+      throw new com.ewoodbury.scarlet.columnar.internal.ColumnarFallback(
         "union sides have different columns",
       )

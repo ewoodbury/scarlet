@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core
 
+import com.ewoodbury.scarlet.core.internal.FunctionWitness
+
 /**
  * The element kind of a typed collection, when a plan can name it.
  *
@@ -11,8 +13,8 @@ package com.ewoodbury.scarlet.core
  * stack. A pair, a triple, or a wide row has none and the collection keeps its row path.
  *
  * The witness table lives here rather than in execution because both the plan builder and the
- * planner need it. [[FunctionWitness.declaredSignature]] does the reflection; this names the
- * signature.
+ * planner need it. [[com.ewoodbury.scarlet.core.internal.FunctionWitness.declaredSignature]] does
+ * the reflection; this names the signature.
  */
 trait ElemKind[A]:
 

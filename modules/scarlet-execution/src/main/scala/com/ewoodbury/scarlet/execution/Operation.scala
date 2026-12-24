@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.{ColumnPick, Expr, Measure, Plan, Rel}
 
 /**
  * Planner IR for the steps applied inside a stage. [[Stage]] is what runs. [[StageBuilder]] builds
@@ -29,7 +29,7 @@ private[scarlet] sealed trait WideOpMeta {
 private[scarlet] final case class SimpleWideOpMeta(
     kind: WideOpKind,
     numPartitions: Int,
-    joinStrategy: Option[com.ewoodbury.scarlet.core.Plan.JoinStrategy] = None,
+    joinStrategy: Option[com.ewoodbury.scarlet.core.internal.Plan.JoinStrategy] = None,
     sides: Seq[StageBuilder.Side] = Seq.empty,
 ) extends WideOpMeta
 

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Selected rank split for an int or long key sort.

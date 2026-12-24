@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.{TextRule, TextTrim}
+
 class TestTextRule extends AnyFlatSpec with Matchers:
 
   "upper" should "map ASCII and send ß to ẞ" in {

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.IntLongBinReduce
+import com.ewoodbury.scarlet.columnar.internal.IntLongBinReduce
 
 import Executor.Columns
 import RunColumns.interpretAt

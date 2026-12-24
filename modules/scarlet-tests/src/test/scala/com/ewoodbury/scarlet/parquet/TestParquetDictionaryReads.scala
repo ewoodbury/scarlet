@@ -10,8 +10,9 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.columnar.{BatchCodec, StringHashJoin, WideBatch}
+import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, StringHashJoin, WideBatch}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{WideColumns, WideUtf8}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.*
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
@@ -486,13 +487,15 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
   /** The batched Parquet dictionary read as `(Utf8Dict, Int32)` columnar join inputs. */
   private def dictionaryPairBatches(
       path: Path,
-  ): Vector[com.ewoodbury.scarlet.columnar.ColumnBatch] =
+  ): Vector[com.ewoodbury.scarlet.columnar.internal.ColumnBatch] =
     val batches = ParquetReaderInternal.openBatches(path, pairSchema, Some(Vector("s", "id")))
     try batches.toVector.map(inputs => WideBatch.encode(WideColumns(inputs)))
     finally batches.close()
 
   /** The eager expanded read packed back into `(Utf8Dict, Int32)` batches. */
-  private def expandedPairBatches(path: Path): Vector[com.ewoodbury.scarlet.columnar.ColumnBatch] =
+  private def expandedPairBatches(
+      path: Path,
+  ): Vector[com.ewoodbury.scarlet.columnar.internal.ColumnBatch] =
     val rows =
       ParquetReader
         .read(path, pairSchema, projection = Some(Vector("s", "id")))

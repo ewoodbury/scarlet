@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /** Batch accessors shared by the column-kernel suites. */
 trait ColumnKernelFixture extends Matchers with Assertions:

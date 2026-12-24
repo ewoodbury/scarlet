@@ -10,7 +10,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.internal.{DatasetPlans, ScarletEngineAccess}
-import com.ewoodbury.scarlet.columnar.{GroupByKeySpill, SpillStore}
+import com.ewoodbury.scarlet.columnar.internal.{GroupByKeySpill, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{EngineConfig, WorkerLocals}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport

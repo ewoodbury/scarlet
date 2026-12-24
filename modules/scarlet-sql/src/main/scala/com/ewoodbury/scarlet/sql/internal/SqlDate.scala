@@ -6,6 +6,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Addition, Subtraction}
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, ScarletFailure}
 
 /**
  * A date literal, a timestamp literal, a time literal, and the one interval folded onto a date.

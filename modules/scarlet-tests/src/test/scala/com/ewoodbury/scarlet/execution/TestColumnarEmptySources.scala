@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.internal.{Partition, Plan}
 
 /** Empty typed sources keep a descriptor; a disagreeing descriptor is refused. */
 class TestColumnarEmptySources

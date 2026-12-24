@@ -7,17 +7,16 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Typed `keys` and `values` on top of another typed plan.
  *
- * The picked project is one [[com.ewoodbury.scarlet.core.Rel.Project]] of
- * [[com.ewoodbury.scarlet.core.Rel.ElemScan]] with the child plan as its source, so these cases
- * check that the composition collects the same rows with columnar execution on and off. A keys
- * over a typed sort and a keys over a typed group are both here.
+ * The picked project is one [[com.ewoodbury.scarlet.core.internal.Rel.Project]] of
+ * [[com.ewoodbury.scarlet.core.internal.Rel.ElemScan]] with the child plan as its source, so these
+ * cases check that the composition collects the same rows with columnar execution on and off. A
+ * keys over a typed sort and a keys over a typed group are both here.
  */
 /** A null string key is covered; the wart is intentional in this test. */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))

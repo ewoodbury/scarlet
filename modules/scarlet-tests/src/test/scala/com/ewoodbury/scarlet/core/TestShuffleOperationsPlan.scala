@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.api.{Dataset, TestDatasetSupport}
+import com.ewoodbury.scarlet.core.internal.{AggKind, JoinPlace, Partition, Plan, Rel}
 
 class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
   val toDataset: [T] => (seq: Seq[T]) => Dataset[T] = [T] =>

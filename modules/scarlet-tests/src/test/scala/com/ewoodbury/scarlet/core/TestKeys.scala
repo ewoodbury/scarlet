@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.internal.{JoinKey, SortKey}
+
 /** Sort and join keys keep the ordinal the kernels already use. */
 class TestKeys extends AnyFlatSpec with Matchers:
 

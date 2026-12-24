@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.javaapi
 
-import com.ewoodbury.scarlet.core.internal.BatchAccess
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{Row as CoreRow, *}
 
 /**

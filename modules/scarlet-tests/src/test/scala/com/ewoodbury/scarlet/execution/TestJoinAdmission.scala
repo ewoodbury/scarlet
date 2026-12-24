@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -6,9 +7,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.columnar.internal.{LogicalType, Selection}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Partition, Plan}
 import com.ewoodbury.scarlet.execution.PlanInfo.{
   Bound,
   NullAdmission,

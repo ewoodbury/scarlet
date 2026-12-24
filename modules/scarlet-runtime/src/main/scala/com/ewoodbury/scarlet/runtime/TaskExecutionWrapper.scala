@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.runtime
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{CancellationToken, Partition, RetryPolicy}
+import com.ewoodbury.scarlet.core.CancellationToken
+import com.ewoodbury.scarlet.core.internal.{Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
 /**

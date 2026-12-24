@@ -5,7 +5,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{Plan, QueryOptions}
+import com.ewoodbury.scarlet.core.QueryOptions
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * The [[com.ewoodbury.scarlet.core.QueryOptions]] a plan instance was produced under, retained by

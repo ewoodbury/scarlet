@@ -1,9 +1,10 @@
 package com.ewoodbury.scarlet.columnar
-
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideColumns, WideInput}
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.WideColumns
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideInput}
 import com.ewoodbury.scarlet.execution.BatchColumns.*
 
 /**

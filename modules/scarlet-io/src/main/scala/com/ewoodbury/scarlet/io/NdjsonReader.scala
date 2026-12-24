@@ -6,7 +6,12 @@ import java.nio.file.{Files, Path}
 
 import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
+<<<<<<< HEAD
 import com.ewoodbury.scarlet.core.{BatchCursor, ColumnField, Row, TableSource}
+=======
+import com.ewoodbury.scarlet.core.internal.BatchCursor
+import com.ewoodbury.scarlet.core.{ColumnField, Row, TableSource, WideInput}
+>>>>>>> origin/main
 import com.ewoodbury.scarlet.io.internal.{
   Closeables,
   NdjsonBatches,

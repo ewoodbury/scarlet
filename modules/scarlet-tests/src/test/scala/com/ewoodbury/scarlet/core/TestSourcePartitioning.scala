@@ -1,10 +1,12 @@
 package com.ewoodbury.scarlet.core
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.support.Check
 
 class TestSourcePartitioning extends AnyFlatSpec with Matchers {

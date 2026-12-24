@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.StageId
+import com.ewoodbury.scarlet.core.internal.StageId
 import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 import StageBuilder.{ShuffleInput, Side, StageGraph}

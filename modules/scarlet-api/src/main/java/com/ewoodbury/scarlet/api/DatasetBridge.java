@@ -4,7 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
-import com.ewoodbury.scarlet.core.Plan;
+import com.ewoodbury.scarlet.core.internal.Plan;
 
 /**
  * Builds a {@code Dataset} and reads its plan without a public {@code Dataset(Plan)} or {@code

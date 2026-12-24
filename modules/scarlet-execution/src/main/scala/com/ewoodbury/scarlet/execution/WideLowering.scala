@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Schema of a wide physical operator.
@@ -23,7 +24,7 @@ private[execution] object WideLowering:
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       fieldsOf(child).flatMap { fields =>
-        com.ewoodbury.scarlet.core.WideAggregate
+        com.ewoodbury.scarlet.core.internal.WideAggregate
           .output(fields, key, measure, key2, distinct, textMin)
       }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
@@ -61,7 +62,7 @@ private[execution] object WideLowering:
   private def sameFields(left: PhysicalOp, right: PhysicalOp): Option[Vector[ColumnField]] =
     (fieldsOf(left), fieldsOf(right)) match
       case (Some(leftFields), Some(rightFields))
-          if com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields) =>
+          if com.ewoodbury.scarlet.core.internal.Schema.same(leftFields, rightFields) =>
         Some(leftFields)
       case _ =>
         None
@@ -99,7 +100,7 @@ private[execution] object WideLowering:
     fields.lift(ordinal).map(_.kind)
 
   private def schema(
-      partitions: Seq[com.ewoodbury.scarlet.core.Partition[?]],
+      partitions: Seq[com.ewoodbury.scarlet.core.internal.Partition[?]],
   ): Option[Vector[ColumnField]] =
     val tables = partitions.map(_.data).collect { case columns: WideColumns => columns }
     if tables.size == partitions.size && tables.nonEmpty then

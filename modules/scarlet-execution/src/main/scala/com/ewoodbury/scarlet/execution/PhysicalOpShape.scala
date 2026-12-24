@@ -38,7 +38,9 @@ private[execution] object PhysicalOpShape:
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
     case WideProject(child, steps, _) =>
       val computes =
-        steps.exists(_.isInstanceOf[com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Compute])
+        steps.exists(
+          _.isInstanceOf[com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step.Compute],
+        )
       val name = if computes then "WideCompute" else "WideProject"
       s"$name(${child.shape})"
     case join @ WideJoin(_, _, _, _, strategy) =>

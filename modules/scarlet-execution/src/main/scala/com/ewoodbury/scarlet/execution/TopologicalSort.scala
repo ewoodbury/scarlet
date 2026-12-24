@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.StageId
+import com.ewoodbury.scarlet.core.internal.StageId
 
 /**
  * Utility class for performing topological sort on stage dependencies.

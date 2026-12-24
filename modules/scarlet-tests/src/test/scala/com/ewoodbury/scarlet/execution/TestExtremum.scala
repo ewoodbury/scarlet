@@ -7,9 +7,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.GroupByKey
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel}
+import com.ewoodbury.scarlet.columnar.internal.GroupByKey
+import com.ewoodbury.scarlet.core.internal.{AggKind, EngineConfig, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**

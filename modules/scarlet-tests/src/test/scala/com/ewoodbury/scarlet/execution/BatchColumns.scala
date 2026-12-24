@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /** Typed column accessors shared by the columnar and execution suites. */
 object BatchColumns extends Assertions:

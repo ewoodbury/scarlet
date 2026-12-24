@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{AggKind, Partition}
+import com.ewoodbury.scarlet.columnar.internal.LogicalType
+import com.ewoodbury.scarlet.core.internal.{AggKind, Partition}
 import com.ewoodbury.scarlet.execution.schema.*
 
 /**

@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.execution
+
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.BeforeAndAfterEach
@@ -8,9 +9,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, Int32Column}
-import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.columnar.internal.{ColumnMetrics, CountingSink, Int32Column}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -19,9 +19,9 @@ import com.ewoodbury.scarlet.support.Check
  *
  * The first row is a present pair, so classification runs the encode. The null value is on key 2,
  * which the key filter keeps. `collect` of that filtered pair plan is not the oracle:
- * [[com.ewoodbury.scarlet.columnar.BatchCodec.decodeIntPairs]] rejects a clear bit. The bit is
- * read from the interpreted columns. A row-path filter unboxes a null to `0`, so a value filter is
- * not compared to that path.
+ * [[com.ewoodbury.scarlet.columnar.internal.BatchCodec.decodeIntPairs]] rejects a clear bit. The
+ * bit is read from the interpreted columns. A row-path filter unboxes a null to `0`, so a value
+ * filter is not compared to that path.
  */
 class TestNullPairScan
     extends AnyFlatSpec
@@ -174,7 +174,7 @@ class TestNullPairScan
     }
 
   private def int32(
-      batch: com.ewoodbury.scarlet.columnar.ColumnBatch,
+      batch: com.ewoodbury.scarlet.columnar.internal.ColumnBatch,
       ordinal: Int,
   ): Int32Column =
     batch.columns.lift(ordinal) match

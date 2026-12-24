@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.TestDatasetSupport
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.execution.{Stage, Task}
 
 class TestPartitionSemantics extends AnyFlatSpec with Matchers {

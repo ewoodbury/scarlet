@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.BinaryKey
+import com.ewoodbury.scarlet.columnar.internal.BinaryKey
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{DecimalRules, Partition, ScarletFailure, TextRule}
 
 /**
  * Numbered-row sort helpers used by [[WideOrderSpill]].

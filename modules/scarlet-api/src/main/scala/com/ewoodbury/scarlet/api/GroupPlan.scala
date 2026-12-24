@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.api
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * Builds a relational group from the key list and the measure list.

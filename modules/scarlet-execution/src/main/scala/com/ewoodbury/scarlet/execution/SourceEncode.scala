@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.immutable.ArraySeq
 
-import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.Partition
 
 /**
  * Encodes source partitions into column batches.
@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.Partition
 private[execution] object SourceEncode:
 
   private[execution] def encodeFloats(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.DoubleArrays
+    import com.ewoodbury.scarlet.core.internal.DoubleArrays
 
     partitions.map { partition =>
       partition.data match
@@ -28,7 +28,7 @@ private[execution] object SourceEncode:
     }.toVector
 
   private[execution] def encodeLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.LongArrays
+    import com.ewoodbury.scarlet.core.internal.LongArrays
 
     partitions.map { partition =>
       partition.data match
@@ -41,7 +41,7 @@ private[execution] object SourceEncode:
    * bit, so `0L` stays a value. Other operators still use [[encodeLongs]], which unboxes.
    */
   private[execution] def encodeNullableLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.LongArrays
+    import com.ewoodbury.scarlet.core.internal.LongArrays
 
     partitions.map { partition =>
       partition.data match
@@ -57,7 +57,7 @@ private[execution] object SourceEncode:
   private[execution] def encodeNullableDoubles(
       partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.DoubleArrays
+    import com.ewoodbury.scarlet.core.internal.DoubleArrays
 
     partitions.map { partition =>
       partition.data match
@@ -102,7 +102,7 @@ private[execution] object SourceEncode:
     else BatchCodec.nullableFloat64s(built)
 
   private[execution] def encodeFloat32s(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.FloatArrays
+    import com.ewoodbury.scarlet.core.internal.FloatArrays
 
     partitions.map { partition =>
       partition.data match
@@ -118,7 +118,7 @@ private[execution] object SourceEncode:
   private[execution] def encodeNullableFloat32s(
       partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.FloatArrays
+    import com.ewoodbury.scarlet.core.internal.FloatArrays
 
     partitions.map { partition =>
       partition.data match
@@ -145,7 +145,7 @@ private[execution] object SourceEncode:
     else Float32Codec.fromNullable(built)
 
   private[execution] def encodeBools(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.BoolArrays
+    import com.ewoodbury.scarlet.core.internal.BoolArrays
 
     partitions.map { partition =>
       partition.data match
@@ -154,7 +154,7 @@ private[execution] object SourceEncode:
     }.toVector
 
   private[execution] def encodeInts(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.IntArrays
+    import com.ewoodbury.scarlet.core.internal.IntArrays
 
     partitions.map { partition =>
       partition.data match
@@ -180,7 +180,7 @@ private[execution] object SourceEncode:
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneSide(partitions: Seq[Partition[?]], key: Boolean): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.IntPairArrays
+    import com.ewoodbury.scarlet.core.internal.IntPairArrays
 
     partitions.map { partition =>
       partition.data match
@@ -213,7 +213,7 @@ private[execution] object SourceEncode:
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeLongSide(partitions: Seq[Partition[?]], key: Boolean): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    import com.ewoodbury.scarlet.core.internal.LongPairArrays
 
     partitions.map { partition =>
       partition.data match
@@ -241,7 +241,7 @@ private[execution] object SourceEncode:
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneLongPartition(partition: Partition[?]): ColumnBatch =
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    import com.ewoodbury.scarlet.core.internal.LongPairArrays
 
     partition.data match
       case pairs: LongPairArrays => BatchCodec.copiedLongPairs(pairs.keys, pairs.values)
@@ -261,7 +261,7 @@ private[execution] object SourceEncode:
   private[execution] def shareOwnedLongPairs(
       partitions: Seq[Partition[?]],
   ): Option[Vector[ColumnBatch]] =
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    import com.ewoodbury.scarlet.core.internal.LongPairArrays
 
     def shareOne(pairs: LongPairArrays): ColumnBatch =
       val rows = pairs.keys.length
@@ -296,7 +296,7 @@ private[execution] object SourceEncode:
       partitions: Seq[Partition[?]],
       encodeBoxed: Iterable[(Int, Int)] => ColumnBatch,
   ): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.IntPairArrays
+    import com.ewoodbury.scarlet.core.internal.IntPairArrays
 
     partitions.map { partition =>
       partition.data match
@@ -307,12 +307,12 @@ private[execution] object SourceEncode:
     }.toVector
 
   /**
-   * An owned [[com.ewoodbury.scarlet.core.StringArrays]] has no nulls. It is dictionary-coded with
-   * [[BatchCodec.allValidStrings]]. Any other partition stays on [[BatchCodec.strings]], which
-   * still packs a presence bitmap.
+   * An owned [[com.ewoodbury.scarlet.core.internal.StringArrays]] has no nulls. It is
+   * dictionary-coded with [[BatchCodec.allValidStrings]]. Any other partition stays on
+   * [[BatchCodec.strings]], which still packs a presence bitmap.
    */
   private[execution] def encodeStrings(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
-    import com.ewoodbury.scarlet.core.StringArrays
+    import com.ewoodbury.scarlet.core.internal.StringArrays
 
     partitions.map { partition =>
       partition.data match

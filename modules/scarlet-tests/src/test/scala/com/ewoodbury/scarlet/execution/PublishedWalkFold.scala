@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.EpochMinute
 
 /**
  * Small samples for the published statements whose keys no longer fit in [[PublishedWalk]].

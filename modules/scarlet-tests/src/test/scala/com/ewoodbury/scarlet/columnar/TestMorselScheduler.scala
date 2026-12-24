@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.columnar
-
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, CyclicBarrier, TimeUnit}
@@ -9,6 +8,8 @@ import scala.jdk.CollectionConverters.*
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.internal.*
 
 class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

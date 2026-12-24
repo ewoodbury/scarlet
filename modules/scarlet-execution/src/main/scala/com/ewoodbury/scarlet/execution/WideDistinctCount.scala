@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.WideDistinct
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, Row}
+import com.ewoodbury.scarlet.columnar.internal.WideDistinct
+import com.ewoodbury.scarlet.core.internal.Plan
+import com.ewoodbury.scarlet.core.{ColumnKind, Row}
 
 /**
  * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.

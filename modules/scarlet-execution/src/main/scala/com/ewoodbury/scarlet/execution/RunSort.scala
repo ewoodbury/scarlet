@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.IntPairArrays
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.IntPairArrays
 
 import Executor.Columns
 

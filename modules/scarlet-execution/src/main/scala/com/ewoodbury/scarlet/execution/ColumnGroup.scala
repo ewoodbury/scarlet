@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, HashExchange, WideGroup, WideGroupList}
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  HashExchange,
+  WideGroup,
+  WideGroupList,
+}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{Measure, Partition}
 
 /**
  * Folds staged column batches with the existing [[WideGroup]] / [[WideGroupList]] kernels and

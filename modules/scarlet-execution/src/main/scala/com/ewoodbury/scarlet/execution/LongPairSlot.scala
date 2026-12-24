@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.execution
  * The project sits on a scan or a long-pair filter stack. Neither function is read. A second
  * project, a second slot, and a whole-row filter are not this shape. [[FilterChain.selected]]
  * stops at the project, so the slot indexes those projected batches and
- * [[com.ewoodbury.scarlet.columnar.RankSplitLong]] sorts that index.
+ * [[com.ewoodbury.scarlet.columnar.internal.RankSplitLong]] sorts that index.
  */
 private[execution] object LongPairSlot:
 

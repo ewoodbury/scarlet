@@ -13,9 +13,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{MorselPoolClosed, Partition, RetryPolicy}
+import com.ewoodbury.scarlet.columnar.internal.MorselScheduler
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, MorselPoolClosed, Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler

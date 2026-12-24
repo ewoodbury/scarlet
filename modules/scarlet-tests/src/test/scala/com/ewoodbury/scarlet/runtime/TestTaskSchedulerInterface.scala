@@ -5,7 +5,7 @@ import scala.concurrent.duration.*
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
+import com.ewoodbury.scarlet.core.internal.{Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
 
 class TestTaskSchedulerInterface extends AnyFlatSpec with Matchers {

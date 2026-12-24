@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, StageId}
+import com.ewoodbury.scarlet.core.internal.{Plan, StageId}
 
 /**
  * Row shuffles for the typed sorts. The caller supplies the key and the ordering. A null component

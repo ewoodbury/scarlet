@@ -3,9 +3,9 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, Int64Column}
-import com.ewoodbury.scarlet.core.internal.EngineConfig
-import com.ewoodbury.scarlet.core.{Plan, Row, WideInput}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, Int32Column, Int64Column}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, Plan}
+import com.ewoodbury.scarlet.core.{Row, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}

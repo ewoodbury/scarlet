@@ -1,11 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{TypedJoin as _, *}
+import com.ewoodbury.scarlet.columnar.internal.LogicalType
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
- * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.Plan]].
+ * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.internal.Plan]].
  *
  * A narrow node carries its user function: [[PhysicalOp.Filter]] its predicate,
  * [[PhysicalOp.MapValue]], [[PhysicalOp.IntLongMapValue]] and [[PhysicalOp.MapKey]] their mapper.
@@ -191,7 +192,7 @@ private[scarlet] enum PhysicalOp:
    */
   case WideProject(
       child: PhysicalOp,
-      steps: Vector[com.ewoodbury.scarlet.columnar.NarrowPipeline.Step],
+      steps: Vector[com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step],
       fields: Vector[ColumnField],
   )
 
@@ -237,7 +238,7 @@ private[scarlet] enum PhysicalOp:
   case WideGroupList(
       child: PhysicalOp,
       keys: Vector[Int],
-      measures: Vector[com.ewoodbury.scarlet.core.Measure],
+      measures: Vector[com.ewoodbury.scarlet.core.internal.Measure],
   )
 
   /**

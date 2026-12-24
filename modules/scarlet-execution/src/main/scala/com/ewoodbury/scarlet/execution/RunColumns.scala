@@ -2,8 +2,9 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
 
-import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
 
 import Executor.{Columns, Piece, Tree, eval, inPieces}
 import NarrowPipeline.Step

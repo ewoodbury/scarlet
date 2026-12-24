@@ -1,12 +1,12 @@
 package com.ewoodbury.scarlet.columnar
-
 import scala.collection.immutable.ArraySeq
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{DoubleArrays, IntArrays, IntPairArrays, LongPairArrays}
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.{DoubleArrays, IntArrays, IntPairArrays, LongPairArrays}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:

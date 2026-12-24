@@ -3,6 +3,11 @@ package com.ewoodbury.scarlet.parquet.internal
 import java.nio.charset.StandardCharsets
 
 import com.ewoodbury.scarlet.core.*
+<<<<<<< HEAD
+=======
+import com.ewoodbury.scarlet.core.internal.*
+import com.ewoodbury.scarlet.parquet.ParquetReader
+>>>>>>> origin/main
 
 /**
  * Exact footer aggregates for a [[ParquetReaderInternal.ParquetTable]]. `None` means the scan must

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**

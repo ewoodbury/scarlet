@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.internal.Plan
 
 /**
  * Type-changing element maps stay on the row path; a boolean project after a filter is refused.

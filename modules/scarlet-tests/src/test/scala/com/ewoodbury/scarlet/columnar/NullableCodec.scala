@@ -1,4 +1,5 @@
 package com.ewoodbury.scarlet.columnar
+import com.ewoodbury.scarlet.columnar.internal.*
 
 /**
  * Test-side builders and readers for nullable single-column and int-pair batches. A clear validity

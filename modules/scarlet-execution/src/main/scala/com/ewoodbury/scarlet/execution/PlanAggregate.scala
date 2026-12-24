@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selection}
-import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Expr, Plan, Rel}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnarFallback, Selection}
+import com.ewoodbury.scarlet.core.internal.{AggKind, ColumnPick, Expr, Plan, Rel}
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
 
