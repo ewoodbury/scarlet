@@ -7,20 +7,16 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Inner join of wide batches on one int, long, decimal, date, timestamp, time, binary, or uuid
- * key.
- *
- * The int, long, and decimal match is the existing hash join kernel. Binary and uuid keys build
- * their own open-addressed chain table, hashing bytes or both uuid halves and comparing by value.
+ * key. Int, long, and decimal use the hash join kernel. Binary and uuid hash and compare by value.
  * Each side's value column is the row index, so payload columns are copied by that index. A null
  * key is not inserted and is not probed. A null payload is copied.
  *
  * Hash mode joins each shuffle bucket with itself and returns one output batch per bucket,
- * including an empty bucket. `eval` runs the per-bucket join; the default is sequential. When
- * spill is on, a hash bucket whose int or long build estimate is over the spill budget is written
- * with the existing spill store and read back. Float, bool, and float32 columns stay in memory.
- * Spill off writes nothing. Broadcast mode hashes the right side once and probes every left batch.
- * Output is every left column, then every right column except the key. A left outer join keeps
- * each present left key. A missing partner is invalid. A stored zero stays present.
+ * including an empty one. `eval` runs the per-bucket join; the default is sequential. Spill writes
+ * an int or long bucket whose build estimate is over budget and reads it back. Other kinds stay in
+ * memory. Broadcast hashes the right side once. Output is every left column, then every right
+ * column except the key. A left outer join keeps each present left key. A missing partner is
+ * invalid, and a stored zero stays present.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideJoin:
@@ -596,12 +592,16 @@ private[scarlet] object WideJoin:
           else
             val dictionary = source.dictionary
             val remap = new Array[Int](dictionary.length)
-            var code = 0
-            while code < dictionary.length do
-              remap(code) = builder.intern(dictionary(code)) + 1
-              code += 1
+            // Intern only codes this part writes; the source dictionary is the whole batch.
             at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-              (output, row) => out(output) = remap(codes(row)) - 1,
+              (output, row) => {
+                val old = codes(row)
+                var mapped = remap(old)
+                if mapped == 0 then
+                  mapped = builder.intern(dictionary(old)) + 1
+                  remap(old) = mapped
+                out(output) = mapped - 1
+              },
               output => Validity.setBit(words, output),
             )
         batchIndex += 1
