@@ -387,6 +387,71 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     liked.foreach(cell => cell shouldBe Cell.Bool(false))
   }
 
+  it should "compare dates and timestamps with and without nulls" in {
+    val dates = computed(
+      WideColumns(
+        Vector(
+          WideInput.nullableDates("a", Array(1, 2, 3, 4), Array(true, false, true, true)),
+          WideInput.dates("b", Array(2, 2, 2, 2)),
+        ),
+      ),
+      ColumnExpr.Compare(CompareOp.Lt, 0, 1),
+      "lt",
+    )
+    dates.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Null,
+      Cell.Bool(false),
+      Cell.Bool(false),
+    )
+    val equal = computed(
+      WideColumns(
+        Vector(
+          WideInput.dates("a", Array(1, 2, 2, 4)),
+          WideInput.dates("b", Array(2, 2, 3, 3)),
+        ),
+      ),
+      ColumnExpr.Compare(CompareOp.Eq, 0, 1),
+      "eq",
+    )
+    equal.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(false),
+      Cell.Bool(true),
+      Cell.Bool(false),
+      Cell.Bool(false),
+    )
+    val stamps = computed(
+      WideColumns(
+        Vector(
+          WideInput.nullableTimestamps("a", Array(1L, 2L, 3L), Array(true, false, true)),
+          WideInput.timestamps("b", Array(3L, 2L, 1L)),
+        ),
+      ),
+      ColumnExpr.Compare(CompareOp.Ge, 0, 1),
+      "ge",
+    )
+    stamps.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(false),
+      Cell.Null,
+      Cell.Bool(true),
+    )
+    val allStamps = computed(
+      WideColumns(
+        Vector(
+          WideInput.timestamps("a", Array(1L, 2L, 3L)),
+          WideInput.timestamps("b", Array(3L, 2L, 1L)),
+        ),
+      ),
+      ColumnExpr.Compare(CompareOp.Ne, 0, 1),
+      "ne",
+    )
+    allStamps.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Bool(true),
+      Cell.Bool(false),
+      Cell.Bool(true),
+    )
+  }
+
   private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[Row] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     val rows = WideBatch.decode(batch, fields)
