@@ -186,11 +186,9 @@ private[scarlet] object LongHashJoin:
       denseOffsets = offsets
 
     private def insertInt(): Unit =
-      var row = 0
-      while (row < rows) do
-        // A null key stays out of the table. Its payload is 0, and inserting it would match
-        // probe key 0.
-        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+      if (buildAllPresent) then
+        var row = 0
+        while (row < rows) do
           val key = buildKeyValues(row).toInt
           var slot = ColumnHash.mix(key) & mask
           var placed = false
@@ -205,14 +203,33 @@ private[scarlet] object LongHashJoin:
               uniqueKeys = false
               placed = true
             else slot = (slot + 1) & mask
-        row += 1
+          row += 1
+      else
+        var row = 0
+        while (row < rows) do
+          // A null key stays out of the table. Its payload is 0, and inserting it would match
+          // probe key 0.
+          if (Validity.isSet(keyWords, row)) then
+            val key = buildKeyValues(row).toInt
+            var slot = ColumnHash.mix(key) & mask
+            var placed = false
+            while (!placed) do
+              val entry = packedSlots(slot)
+              if (entry == 0L) then
+                packedSlots(slot) = ((row + 1).toLong << 32) | (key.toLong & 0xffffffffL)
+                placed = true
+              else if (entry.toInt == key) then
+                next(row) = (entry >>> 32).toInt - 1
+                packedSlots(slot) = (entry & 0xffffffffL) | ((row + 1).toLong << 32)
+                uniqueKeys = false
+                placed = true
+              else slot = (slot + 1) & mask
+          row += 1
 
     private def insertLong(): Unit =
-      var row = 0
-      while (row < rows) do
-        // A null key stays out of the table. Its payload is 0, and inserting it would match
-        // probe key 0.
-        if (buildAllPresent || Validity.isSet(keyWords, row)) then
+      if (buildAllPresent) then
+        var row = 0
+        while (row < rows) do
           val key = buildKeyValues(row)
           var slot = slotOfLong(key)
           var placed = false
@@ -227,7 +244,28 @@ private[scarlet] object LongHashJoin:
               uniqueKeys = false
               placed = true
             else slot = (slot + 1) & mask
-        row += 1
+          row += 1
+      else
+        var row = 0
+        while (row < rows) do
+          // A null key stays out of the table. Its payload is 0, and inserting it would match
+          // probe key 0.
+          if (Validity.isSet(keyWords, row)) then
+            val key = buildKeyValues(row)
+            var slot = slotOfLong(key)
+            var placed = false
+            while (!placed) do
+              if (head(slot) == -1) then
+                head(slot) = row
+                slotKey(slot) = key
+                placed = true
+              else if (slotKey(slot) == key) then
+                next(row) = head(slot)
+                head(slot) = row
+                uniqueKeys = false
+                placed = true
+              else slot = (slot + 1) & mask
+          row += 1
 
     def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
       if (intKeys) then
@@ -293,14 +331,14 @@ private[scarlet] object LongHashJoin:
       var row = 0
       var haveLast = false
       var lastKey = 0
-      var lastSlot = -1
+      var lastHead = -1
       while (row < probeRows) do
         if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val keyLong = probeKeyValues(row)
           if (keyLong == keyLong.toInt.toLong) then
             val key = keyLong.toInt
-            val slot =
-              if (haveLast && key == lastKey) then lastSlot
+            val buildHead =
+              if (haveLast && key == lastKey) then lastHead
               else
                 var found = ColumnHash.mix(key) & mask
                 var entry = 0L
@@ -312,10 +350,10 @@ private[scarlet] object LongHashJoin:
                   else found = (found + 1) & mask
                 haveLast = true
                 lastKey = key
-                lastSlot = if (entry == 0L) then -1 else found
-                lastSlot
-            if (slot >= 0) then
-              outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
+                lastHead = if (entry == 0L) then -1 else (entry >>> 32).toInt - 1
+                lastHead
+            if (buildHead >= 0) then
+              outBuild(filled) = buildHead
               outProbe(filled) = row
               filled += 1
         row += 1
@@ -391,6 +429,7 @@ private[scarlet] object LongHashJoin:
       var haveLast = false
       var lastKey = 0
       var lastSlot = -1
+      var lastHead = -1
       while (row < probeRows) do
         if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val keyLong = probeKeyValues(row)
@@ -410,6 +449,7 @@ private[scarlet] object LongHashJoin:
                 haveLast = true
                 lastKey = key
                 lastSlot = if (entry == 0L) then -1 else found
+                lastHead = if (entry == 0L) then -1 else (entry >>> 32).toInt - 1
                 lastSlot
             if (slot >= 0) then
               if (uniqueKeys) then
@@ -417,7 +457,7 @@ private[scarlet] object LongHashJoin:
                   outCapacity = ColumnHash.doubled(outCapacity)
                   outBuild = Arrays.copyOf(outBuild, outCapacity)
                   outProbe = Arrays.copyOf(outProbe, outCapacity)
-                outBuild(filled) = (packedSlots(slot) >>> 32).toInt - 1
+                outBuild(filled) = lastHead
                 outProbe(filled) = row
                 filled += 1
               else
