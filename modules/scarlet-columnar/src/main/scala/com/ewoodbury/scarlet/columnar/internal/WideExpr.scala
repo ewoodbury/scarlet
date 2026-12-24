@@ -332,6 +332,26 @@ private[scarlet] object WideExpr:
    * A date compares with a date and a timestamp with a timestamp, in storage units. A null on
    * either side leaves the result null. A pattern compare is refused, as it is for every kind.
    */
+  private def orderedDays(op: CompareOp, left: Int, right: Int): Boolean = op match
+    case CompareOp.Gt => left > right
+    case CompareOp.Ge => left >= right
+    case CompareOp.Lt => left < right
+    case CompareOp.Le => left <= right
+    case CompareOp.Eq => left == right
+    case CompareOp.Ne => left != right
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
+
+  private def orderedLongs(op: CompareOp, left: Long, right: Long): Boolean = op match
+    case CompareOp.Gt => left > right
+    case CompareOp.Ge => left >= right
+    case CompareOp.Lt => left < right
+    case CompareOp.Le => left <= right
+    case CompareOp.Eq => left == right
+    case CompareOp.Ne => left != right
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
+
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def compareDays(
       op: CompareOp,
@@ -340,18 +360,27 @@ private[scarlet] object WideExpr:
       length: Int,
   ): Column =
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        if CompareOp.signed(op, java.lang.Integer.compare(left.values(row), right.values(row)))
-        then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+    val lv = left.values
+    val rv = right.values
+    val leftAll = Validity.livePresent(left.validity, length)
+    val rightAll = Validity.livePresent(right.validity, length)
+    if leftAll && rightAll then
+      var row = 0
+      while row < length do
+        if orderedDays(op, lv(row), rv(row)) then out(row) = 1.toByte
+        row += 1
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val lw = left.validity.words
+      val rw = right.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while row < length do
+        if (leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row)) then
+          present(row) = true
+          if orderedDays(op, lv(row), rv(row)) then out(row) = 1.toByte
+        row += 1
+      BoolColumn.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def compareLongs(
@@ -363,18 +392,25 @@ private[scarlet] object WideExpr:
       length: Int,
   ): Column =
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        if CompareOp.signed(op, java.lang.Long.compare(leftValues(row), rightValues(row))) then
-          out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+    val leftAll = Validity.livePresent(left.validity, length)
+    val rightAll = Validity.livePresent(right.validity, length)
+    if leftAll && rightAll then
+      var row = 0
+      while row < length do
+        if orderedLongs(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
+        row += 1
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val lw = left.validity.words
+      val rw = right.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while row < length do
+        if (leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row)) then
+          present(row) = true
+          if orderedLongs(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
+        row += 1
+      BoolColumn.of(out, Validity.packed(present), length)
 
   // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

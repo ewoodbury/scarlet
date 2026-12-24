@@ -414,6 +414,8 @@ private[scarlet] object WideGroup:
       throw new IllegalArgumentException("Keys requires at least one measure"),
     )
     private var cap = 16
+    private var mask = 15
+    private var limit = 11
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
@@ -862,6 +864,8 @@ private[scarlet] object WideGroup:
         lastSlot = -1
         sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
+        mask = cap - 1
+        limit = cap * 7 / 10
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
         base = if denseFit then low - (cap - span) / 2L else 0L
@@ -874,7 +878,7 @@ private[scarlet] object WideGroup:
           if (dense && (key - base < 0L || key - base >= cap)) then
             dense = false
             grow()
-            if ((size + 1) * 10 > cap * 7) then grow()
+            if (size >= limit) then grow()
             place(key)
           else if (dense) then
             val at = (key - base).toInt
@@ -884,14 +888,13 @@ private[scarlet] object WideGroup:
               size += 1
             at
           else
-            if ((size + 1) * 10 > cap * 7) then grow()
+            if (size >= limit) then grow()
             place(key)
         lastKey = key
         lastSlot = found
         found
 
     private def place(key: Long): Int =
-      val mask = cap - 1
       var index = ColumnHash.mixLong(key) & mask
       // Two probes per iteration. The first empty or equal slot is still the one returned.
       while (used(index) && keys(index) != key) {
@@ -914,6 +917,8 @@ private[scarlet] object WideGroup:
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
+      mask = cap - 1
+      limit = cap * 7 / 10
       keys = new Array[Long](cap)
       used = new Array[Boolean](cap)
       if hasDistinct then distinctSets = new Array[LongSet](cap)
