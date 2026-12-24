@@ -156,6 +156,11 @@ private[scarlet] object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else if (numPartitions & (numPartitions - 1)) == 0 then
+      val mask = numPartitions - 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        values(row) & mask
+      }
     else
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
         Math.floorMod(values(row), numPartitions)
@@ -170,6 +175,12 @@ private[scarlet] object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else if (numPartitions & (numPartitions - 1)) == 0 then
+      val mask = numPartitions - 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        val value = values(row)
+        ((value ^ (value >>> 32)).toInt) & mask
+      }
     else
       assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
         Math.floorMod(java.lang.Long.hashCode(values(row)), numPartitions)

@@ -142,11 +142,8 @@ private[columnar] final class Measures(
       val _ = slotAt(row)
       row += 1
     }
-    val width = math.max(16, Integer.highestOneBit(math.max(rows, 1) * 2) << 1)
-    val mask = width - 1
-    val seenSlot = new Array[Int](width)
-    val minCode = new Array[Int](width)
-    val maxCode = new Array[Int](width)
+    val minCode = new Array[Int](cap)
+    val maxCode = new Array[Int](cap)
     row = 0
     while (row < rows) {
       val slot = slotAt(row)
@@ -154,31 +151,26 @@ private[columnar] final class Measures(
         counts(slot) += 1L
         if (Validity.isSet(words, row)) then
           val code = codes(row)
-          var at = (slot * 0x9e3779b1L).toInt & mask
-          var guard = 0
-          while (guard < width && seenSlot(at) != 0 && seenSlot(at) != slot + 1) {
-            at = (at + 1) & mask
-            guard += 1
-          }
-          if (guard == width) then
-            throw new IllegalStateException("string aggregate table is full")
-          if (seenSlot(at) == 0) then
-            seenSlot(at) = slot + 1
-            minCode(at) = code
-            maxCode(at) = code
+          val held = minCode(slot)
+          if (held == 0) then
+            minCode(slot) = code + 1
+            maxCode(slot) = code + 1
           else
-            if (rank(code) < rank(minCode(at))) then minCode(at) = code
-            if (rank(code) > rank(maxCode(at))) then maxCode(at) = code
+            val currentMin = held - 1
+            if (rank(code) < rank(currentMin)) then minCode(slot) = code + 1
+            val currentMax = maxCode(slot) - 1
+            if (rank(code) > rank(currentMax)) then maxCode(slot) = code + 1
           if (keepPresent) then presents(slot) += 1L
       row += 1
     }
-    var at = 0
-    while (at < width) {
-      if (seenSlot(at) != 0) then
-        val slot = seenSlot(at) - 1
-        noteText(slot, dictionary(minCode(at)))
-        if (maxCode(at) != minCode(at)) then noteText(slot, dictionary(maxCode(at)))
-      at += 1
+    var slot = 0
+    while (slot < cap) {
+      val held = minCode(slot)
+      if (held != 0) then
+        noteText(slot, dictionary(held - 1))
+        val maxHeld = maxCode(slot)
+        if (maxHeld != held) then noteText(slot, dictionary(maxHeld - 1))
+      slot += 1
     }
 
   def count(slot: Int): Unit = counts(slot) += 1L
