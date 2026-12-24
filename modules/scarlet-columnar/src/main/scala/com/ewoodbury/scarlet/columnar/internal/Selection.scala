@@ -680,7 +680,12 @@ private[scarlet] object Selection:
   ): Int =
     Int32Select.restrict(int32At(batch, ordinal), predicate, index, count)
 
-  private def seedRows(start: Int, length: Int, index: Array[Int], keep: Int => Boolean): Int =
+  private inline def seedRows(
+      start: Int,
+      length: Int,
+      index: Array[Int],
+      inline keep: Int => Boolean,
+  ): Int =
     val end = start + length
     var row = start
     var written = 0
@@ -692,7 +697,11 @@ private[scarlet] object Selection:
     }
     written
 
-  private def restrictRows(index: Array[Int], count: Int, keep: Int => Boolean): Int =
+  private inline def restrictRows(
+      index: Array[Int],
+      count: Int,
+      inline keep: Int => Boolean,
+  ): Int =
     var read = 0
     var written = 0
     while (read < count) {
