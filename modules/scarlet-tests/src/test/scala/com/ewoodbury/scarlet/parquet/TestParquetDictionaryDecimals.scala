@@ -9,6 +9,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{
+  ParquetFormat,
+  PlainCodecs,
+  Rle,
+  Thrift,
+  ThriftStruct,
+}
 
 /**
  * The hand-built fixtures of the FIXED_LEN_BYTE_ARRAY dictionary path: DuckDB writes decimal

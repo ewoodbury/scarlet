@@ -19,6 +19,13 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.parquet.internal.{
+  ParquetFormat,
+  ParquetMeta,
+  Thrift,
+  ThriftReader,
+  ThriftStruct,
+}
 
 /**
  * Parquet page compression: writer/reader round-trips for UNCOMPRESSED, SNAPPY, and ZSTD with
