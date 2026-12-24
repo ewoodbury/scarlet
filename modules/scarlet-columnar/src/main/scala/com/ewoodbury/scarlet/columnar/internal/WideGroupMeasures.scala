@@ -278,6 +278,36 @@ private[columnar] final class Measures(
         doubleSums(slot) += value.toDouble
 
   /**
+   * Grows every accumulator array to `next` slots, keeping the existing prefix in place. Used by
+   * the ordered-run path, where slots append in order and no remapping is needed.
+   */
+  def resizeTo(next: Int): Unit =
+    if next != cap then
+      counts = copyResize(counts, next)
+      seen = copyResize(seen, next)
+      presents = copyResize(presents, next)
+      longSums = copyResize(longSums, next)
+      doubleSums = copyResize(doubleSums, next)
+      intMin = copyResize(intMin, next)
+      intMax = copyResize(intMax, next)
+      longMin = copyResize(longMin, next)
+      longMax = copyResize(longMax, next)
+      doubleMin = copyResize(doubleMin, next)
+      doubleMax = copyResize(doubleMax, next)
+      floatMin = copyResize(floatMin, next)
+      floatMax = copyResize(floatMax, next)
+      textMin = copyResize(textMin, next)
+      textMax = copyResize(textMax, next)
+      cap = next
+
+  private def copyResize[A: ClassTag](source: Array[A], next: Int): Array[A] =
+    if source.isEmpty then source
+    else
+      val out = new Array[A](next)
+      System.arraycopy(source, 0, out, 0, math.min(source.length, next))
+      out
+
+  /**
    * Moves live accumulators into the grown key table; `mapping(old)` is the new slot or `-1`.
    */
   def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
@@ -332,6 +362,71 @@ private[columnar] final class Measures(
         dense(slots, validity, false),
       ) ++
         (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
+
+  /** The same columns as [[columns]] when live slots are `0` until `rows`. */
+  def columnsPrefix(rows: Int): IndexedSeq[Column] =
+    val outCounts = java.util.Arrays.copyOf(counts, rows)
+    val present = java.util.Arrays.copyOf(seen, rows)
+    val validity = Validity.packed(present)
+    val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
+    val minColumn = densePrefix(rows, validity, minimum = true)
+    if slim then Vector(countColumn, countColumn, minColumn, countColumn)
+    else
+      Vector(
+        countColumn,
+        sumColumnPrefix(rows, validity),
+        minColumn,
+        densePrefix(rows, validity, false),
+      ) ++
+        (if (keepPresent) then Vector(presentColumnPrefix(rows)) else Vector.empty)
+
+  private def presentColumnPrefix(rows: Int): Column =
+    Int64Column.of(
+      java.util.Arrays.copyOf(presents, rows),
+      Validity.allValid(rows),
+      rows,
+    )
+
+  private def sumColumnPrefix(rows: Int, validity: Validity): Column =
+    if (decimal) then
+      DecimalColumn.of(
+        DecimalRules.MaxPrecision,
+        decimalScale,
+        java.util.Arrays.copyOf(longSums, rows),
+        validity,
+        rows,
+      )
+    else
+      familyKind match
+        case Family.Ints | Family.Longs =>
+          Int64Column.of(java.util.Arrays.copyOf(longSums, rows), validity, rows)
+        case Family.Doubles | Family.Floats =>
+          Float64Column.of(java.util.Arrays.copyOf(doubleSums, rows), validity, rows)
+        case Family.Strings => densePrefix(rows, validity, minimum = true)
+
+  private def densePrefix(rows: Int, validity: Validity, minimum: Boolean): Column =
+    familyKind match
+      case Family.Ints =>
+        val values = java.util.Arrays.copyOf(if (minimum) then intMin else intMax, rows)
+        if (kind == ColumnKind.Date) then DateColumn.of(values, validity, rows)
+        else Int32Column.of(values, validity, rows)
+      case Family.Longs =>
+        val values = java.util.Arrays.copyOf(if (minimum) then longMin else longMax, rows)
+        if (decimal) then DecimalColumn.of(decimalPrecision, decimalScale, values, validity, rows)
+        else if (kind == ColumnKind.Timestamp) then TimestampColumn.of(values, validity, rows)
+        else if (kind == ColumnKind.Time) then TimeColumn.of(values, validity, rows)
+        else Int64Column.of(values, validity, rows)
+      case Family.Doubles =>
+        val values = java.util.Arrays.copyOf(if (minimum) then doubleMin else doubleMax, rows)
+        Float64Column.of(values, validity, rows)
+      case Family.Floats =>
+        val values = java.util.Arrays.copyOf(if (minimum) then floatMin else floatMax, rows)
+        Float32Column.of(values, validity, rows)
+      case Family.Strings =>
+        val source = if (minimum) then textMin else textMax
+        DictUtf8Column.fromNullable(
+          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(row))),
+        )
 
   private def presentColumn(slots: Array[Int]): Column =
     Int64Column.of(
