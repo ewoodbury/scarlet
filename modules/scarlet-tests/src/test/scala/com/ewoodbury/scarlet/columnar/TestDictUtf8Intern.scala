@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.DictUtf8Column
 
-/** First-seen dictionary codes stay stable when the intern hash strides long text. */
+/** First-seen dictionary codes stay stable across repeated and long-text interning. */
 class TestDictUtf8Intern extends AnyFlatSpec with Matchers:
 
   "dictionary intern" should "reuse a code for the same text and keep first-seen order" in {
@@ -21,7 +21,7 @@ class TestDictUtf8Intern extends AnyFlatSpec with Matchers:
     words.toArray.toVector shouldBe Vector("alpha", "alpha-beta", "alpha-beta!")
   }
 
-  it should "tell apart long strings that differ only between stride samples" in {
+  it should "tell apart long strings that differ in a single character" in {
     val words = DictUtf8Column.Words.empty
     val base = "0123456789abcdefghij"
     val skipped = "0X23456789abcdefghij"
