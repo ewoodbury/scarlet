@@ -16,10 +16,11 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredic
  */
 private[scarlet] object RuntimeFilter:
 
-  private val MaxBuildRows: Long = 8192L
-  private val MaxDistinctKeys: Int = 4096
-  private val DistinctSlots: Int = 8192
-  private val MaxBloomBlocks: Int = 8192
+  private val MaxBuildRows: Long = 262144L
+  private val MaxDistinctKeys: Int = 200000
+  private val MinDistinctSlots: Int = 8192
+  private val MaxDistinctSlots: Int = 524288
+  private val MaxBloomBlocks: Int = 262144
 
   private val builtCount = new AtomicInteger
   private val skippedCount = new AtomicInteger
@@ -59,7 +60,12 @@ private[scarlet] object RuntimeFilter:
         val _ = skippedCount.incrementAndGet()
         None
       else
-        val builder = new Builder(kind, blocks)
+        val distinctSlots =
+          math.min(
+            MaxDistinctSlots,
+            ColumnHash.nextPowerOfTwo(math.max(MinDistinctSlots, total.toInt * 2)),
+          )
+        val builder = new Builder(kind, blocks, distinctSlots)
         if absorbBatches(batches, key, kind, builder) && builder.usable then
           val _ = builtCount.incrementAndGet()
           Some(new JoinFilter(kind, builder.bounds, new BlockedBloom(builder.blocks)))
@@ -164,7 +170,7 @@ private[scarlet] object RuntimeFilter:
         builder.addHash(hashUuid(column.msbs(row), column.lssbs(row)))
       absorbUuid(column, builder, row + 1)
 
-  private final class Builder(val kind: ColumnKind, blockCount: Int):
+  private final class Builder(val kind: ColumnKind, blockCount: Int, distinctSlots: Int):
     val blocks = new Array[Long](blockCount)
     private val minLong = Array(Long.MaxValue)
     private val maxLong = Array(Long.MinValue)
@@ -172,8 +178,8 @@ private[scarlet] object RuntimeFilter:
     private val maxText = Array("")
     private val hasRange = Array(false)
     private val present = Array(0)
-    private val distinctKeys = new Array[Long](DistinctSlots)
-    private val distinctUsed = new Array[Boolean](DistinctSlots)
+    private val distinctKeys = new Array[Long](distinctSlots)
+    private val distinctUsed = new Array[Boolean](distinctSlots)
     private val distinctCount = Array(0)
     private val overflow = Array(false)
 
@@ -212,7 +218,7 @@ private[scarlet] object RuntimeFilter:
 
     private def addDistinct(hash: Long): Unit =
       if !overflow(0) then
-        val slot = (hash ^ (hash >>> 32)).toInt & (DistinctSlots - 1)
+        val slot = (hash ^ (hash >>> 32)).toInt & (distinctSlots - 1)
         if insertDistinct(hash, slot) then
           distinctCount(0) = distinctCount(0) + 1
           if distinctCount(0) > MaxDistinctKeys then overflow(0) = true
@@ -224,7 +230,7 @@ private[scarlet] object RuntimeFilter:
         distinctKeys(slot) = hash
         true
       else if distinctKeys(slot) == hash then false
-      else insertDistinct(hash, (slot + 1) & (DistinctSlots - 1))
+      else insertDistinct(hash, (slot + 1) & (distinctSlots - 1))
 
   private[columnar] final class BlockedBloom(val blocks: Array[Long]):
     private val mask = blocks.length - 1
