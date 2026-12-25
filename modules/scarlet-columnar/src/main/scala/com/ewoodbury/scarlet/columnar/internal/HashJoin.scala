@@ -247,6 +247,19 @@ private[scarlet] object HashJoin:
     table.insert()
     table
 
+  /** A build table hashed once and probed from many probe batches, as a broadcast join does. */
+  final class BuildOnce private[scarlet] (private val table: BuildTable):
+    def write(probeKeys: Int32Column, probeValues: Int32Column): ColumnBatch =
+      if (probeKeys.length == 0) then ColumnBatches.emptyIntJoin
+      else table.write(probeKeys, probeValues)
+
+  object BuildOnce:
+    private[scarlet] def apply(table: BuildTable): BuildOnce = new BuildOnce(table)
+
+  def buildOnce(buildKeys: Int32Column, buildValues: Int32Column): BuildOnce =
+    noteKernel()
+    BuildOnce(indexed(buildKeys, buildValues))
+
   /** Slot count of one shuffle-hash build. An empty side reports zero. */
   private[scarlet] def innerSlotCount(build: JoinSide): Int =
     val keys = ColumnHash.int32At(build.batch, build.key)
@@ -254,7 +267,7 @@ private[scarlet] object HashJoin:
     require(keys.length == values.length, "build key and value columns differ in length")
     if (keys.length == 0) then 0 else indexed(keys, values).slotCount
 
-  private final class BuildTable(buildKeys: Int32Column, buildValues: Int32Column):
+  private[scarlet] final class BuildTable(buildKeys: Int32Column, buildValues: Int32Column):
     private val rows: Int = buildKeys.length
     private val slots = new JoinSlots(rows, Long.MaxValue)
     private val buildKeyValues: Array[Int] = buildKeys.values

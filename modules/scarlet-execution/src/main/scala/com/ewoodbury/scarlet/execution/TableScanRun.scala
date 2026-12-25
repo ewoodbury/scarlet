@@ -235,7 +235,8 @@ private[execution] object TableScanRun:
   ): Boolean = parts match
     case stream: ScanPartitions => stream.install(filter, columnName)
     case _ => false
-
+  private[execution] def streamedRows(parts: Seq[Partition[?]]): Option[Long] =
+    parts match { case stream: ScanPartitions => stream.footerRows; case _ => None }
   private final case class ScanRuntimeFilter(filter: JoinFilter, columnName: String)
 
   /** The pushed hints for every table scan in `plan`, without scanning anything. */
@@ -411,7 +412,7 @@ private[execution] object TableScanRun:
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
     private val runtime = new AtomicReference[Option[ScanRuntimeFilter]](None)
     private val nulls = new NullPool()
-
+    def footerRows: Option[Long] = Footer.rows(source)
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else

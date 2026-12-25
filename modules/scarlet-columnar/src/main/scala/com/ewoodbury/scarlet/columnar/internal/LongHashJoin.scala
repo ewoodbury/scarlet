@@ -65,7 +65,18 @@ private[scarlet] object LongHashJoin:
     table.insert()
     table
 
-  private final class BuildTable(buildKeys: Int64Column):
+  /** A build table hashed once and probed from many probe batches, as a broadcast join does. */
+  final class BuildOnce private[scarlet] (private val table: BuildTable):
+    def writeIndices(probeKeys: Int64Column): (Array[Int], Array[Int], Int) =
+      if (probeKeys.length == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else table.writeIndices(probeKeys)
+
+  object BuildOnce:
+    private[scarlet] def apply(table: BuildTable): BuildOnce = new BuildOnce(table)
+
+  def buildOnce(buildKeys: Int64Column): BuildOnce = BuildOnce(indexed(buildKeys))
+
+  private[scarlet] final class BuildTable(buildKeys: Int64Column):
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1
