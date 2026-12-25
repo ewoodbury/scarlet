@@ -315,8 +315,11 @@ object DuckDbProfile:
     println("SUITE click")
     val dir = settings.dir.resolve("click")
     Files.createDirectories(dir)
-    val path = dir.resolve("hits-" + settings.hits.toString + ".parquet")
-    if !Files.exists(path) then
+    val provided = sys.env.get("PROFILE_HITS_PATH").filter(_.trim.nonEmpty)
+    val path = ProfileCompare.resolveHitsPath(provided, dir.resolve("hits-" + settings.hits.toString + ".parquet"), Files.exists(_)) match
+      case Right(resolved) => resolved
+      case Left(message) => throw new IllegalStateException(message)
+    if provided.isEmpty && !Files.exists(path) then
       System.err.println(s"generating hits rows=${settings.hits}")
       execute(
         connection,
@@ -409,7 +412,8 @@ object DuckDbProfile:
       val duck = attempt(duckRows(connection, query.sql))
       (scarlet.toOption, duck.toOption) match
         case (Some(left), Some(right)) =>
-          timedStatus(query.sql, left, right) match
+          timedStatus(query.sql, left, right)
+            .orElse(tieLimitStatus(connection, query.sql, left, right)) match
             case Some(status) =>
               attempt {
                 val _ = Vector.fill(settings.warmup) {
@@ -492,11 +496,45 @@ object DuckDbProfile:
       right: Vector[Vector[String]],
   ): Option[String] =
     val ordered = sql.toLowerCase(Locale.ROOT).contains("order by")
-    if canon(left, ordered) == canon(right, ordered) then Some("match")
+    if ProfileCompare.rowsAgree(left, right, ordered) then Some("match")
     // Same rows in a different order, with the same order-key values, differ only in tie order.
-    else if canon(left, false) == canon(right, false) && keysAgree(sql, left, right) then
-      Some("tie")
+    else if ProfileCompare.rowsAgree(left, right, ordered = false) && keysAgree(sql, left, right)
+    then Some("tie")
     else None
+
+  /** True when the first `ORDER BY` key is descending. */
+  private def descending(sql: String): Boolean =
+    val lower = sql.toLowerCase(java.util.Locale.ROOT)
+    lower.lastIndexOf("order by") match
+      case at if at >= 0 => """(?i)\bdesc\b""".r.findFirstIn(lower.substring(at)).isDefined
+      case _ => false
+
+  /** Tie-cutoff validation against a DuckDB `FETCH FIRST ... WITH TIES` reference. */
+  private def tieLimitStatus(
+      connection: Connection,
+      sql: String,
+      left: Vector[Vector[String]],
+      right: Vector[Vector[String]],
+  ): Option[String] =
+    val ordered = sql.toLowerCase(Locale.ROOT).contains("order by")
+    val referenceOpt =
+      for
+        referenceSql <- ProfileCompare.tieReferenceSql(sql)
+        reference <- attempt(duckRows(connection, referenceSql)).toOption
+      yield reference
+    referenceOpt.flatMap { reference =>
+      if ordered then
+        for
+          limit <- ProfileCompare.limitOf(sql)
+          width <- left.headOption.orElse(right.headOption).map(_.length)
+          keyIndex <- keyColumn(sql, width)
+          if ProfileCompare.tieLimit(left, right, reference, limit, keyIndex, descending(sql))
+        yield "tie-limit"
+      else
+        ProfileCompare.limitOf(sql).filter(limit =>
+          ProfileCompare.unorderedLimit(left, right, reference, limit),
+        ).map(_ => "tie-limit")
+    }
 
   private def keysAgree(
       sql: String,
@@ -504,10 +542,11 @@ object DuckDbProfile:
       right: Vector[Vector[String]],
   ): Boolean =
     val width = left.headOption.orElse(right.headOption).map(_.length).getOrElse(0)
-    keyColumn(sql, width).exists { index =>
-      left.forall(_.length > index) && right.forall(_.length > index) &&
-      column(left, index) == column(right, index)
-    }
+    keyColumn(sql, width) match
+      case None => true
+      case Some(index) =>
+        left.forall(_.length > index) && right.forall(_.length > index) &&
+        column(left, index) == column(right, index)
 
   private def column(rows: Vector[Vector[String]], index: Int): Vector[String] =
     rows.map(row => normalizeCell(row.lift(index).getOrElse(""))).sorted
@@ -638,10 +677,6 @@ object DuckDbProfile:
       }
     done :+ last
 
-  private def canon(rows: Vector[Vector[String]], ordered: Boolean): Vector[String] =
-    val lines = rows.map(row => row.map(normalizeCell).mkString("\t"))
-    if ordered then lines else lines.sorted
-
   private def normalizeCell(text: String): String =
     Try(LocalDate.parse(text)).toOption match
       case Some(day) => day.toEpochDay.toString
@@ -727,7 +762,7 @@ object DuckDbProfile:
     render(result).flatten.mkString(",")
 
   private def cellsAgree(left: String, right: String): Boolean =
-    normalizeCell(left) == normalizeCell(right)
+    ProfileCompare.cellsAgree(left, right)
 
   private def schemaOf(connection: Connection, path: Path): Vector[ColumnField] =
     val quoted = sqlPath(path.toAbsolutePath)
