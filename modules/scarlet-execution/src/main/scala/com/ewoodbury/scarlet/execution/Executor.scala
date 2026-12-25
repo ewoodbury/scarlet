@@ -230,34 +230,16 @@ private[execution] object Executor:
     stagedTables(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
-    compiled(op) match
-      case Some(tree) if hasStream(tree) =>
-        RunColumns.countNarrow(tree, query).getOrElse {
-          stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
-        }
-      case compiledTree =>
-        compiledTree
-          .flatMap { tree =>
-            RunColumns
-              .foldIntJoin(tree, None, query)
-              .orElse(RunColumns.countIntDistinct(tree, query))
-              .orElse(RunColumns.countNarrow(tree, query))
-          }
-          .getOrElse {
-            stagedTables(op, query).foldLeft(0L)((total, slice) =>
-              total + slice.batch.length.toLong,
-            )
-          }
-
-  private def hasStream(tree: Tree): Boolean = tree match
-    case Tree.Scan(scan) => streamOf(scan.partitions).isDefined
-    case Tree.Chain(input, _) => hasStream(input)
-    case Tree.Join(left, right, _, _, _, _, _) => hasStream(left) || hasStream(right)
-    case Tree.Union(left, right) => hasStream(left) || hasStream(right)
-    case Tree.Distinct(input) => hasStream(input)
-    case Tree.Intersect(left, right, _) => hasStream(left) || hasStream(right)
-    case Tree.Except(left, right, _) => hasStream(left) || hasStream(right)
-    case Tree.Window(input, _, _, _, _) => hasStream(input)
+    compiled(op)
+      .flatMap { tree =>
+        RunColumns
+          .foldIntJoin(tree, None, query)
+          .orElse(RunColumns.countIntDistinct(tree, query))
+          .orElse(RunColumns.countNarrow(tree, query))
+      }
+      .getOrElse {
+        stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
+      }
 
   /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
   def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
