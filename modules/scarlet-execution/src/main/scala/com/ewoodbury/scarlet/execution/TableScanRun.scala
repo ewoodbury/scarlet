@@ -550,13 +550,8 @@ private[execution] object TableScanRun:
     }
     WideColumns(inputs)
 
-  /**
-   * Reusable all-null arrays per batch length. Every value is a null placeholder that the wide
-   * path never writes, so missing projected columns can share these arrays and skip the per-field
-   * fill, clone, and validation that `WideInput.allNull` performs for each batch.
-   */
-  /* All-null string/binary arrays are never written after their fill, so one per length serves all
-   * partitions. */
+  // Reusable all-null arrays per batch length: never written after fill, so string/binary
+  // arrays are shared across partitions and skip per-field fill, clone, and validation.
   private val sharedStrings = new java.util.concurrent.ConcurrentHashMap[Int, Array[String]]()
   private val sharedBinaries =
     new java.util.concurrent.ConcurrentHashMap[Int, Array[BinaryBytes]]()
