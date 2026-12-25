@@ -42,6 +42,7 @@ private[parquet] object ParquetGroupDecode:
           schema,
           reader.statisticsOf(group),
           reader.textBounds(group),
+          reader.doubleBounds(group),
         ) && dictionaryMayMatch(reader, group, schema, pushed)
 
   /**

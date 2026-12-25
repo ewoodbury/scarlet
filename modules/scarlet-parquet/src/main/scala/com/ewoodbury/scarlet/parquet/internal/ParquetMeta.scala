@@ -482,6 +482,24 @@ private[parquet] object ParquetMeta:
     case _ => None
 
   /**
+   * The floating-point statistics bound, or none when the bytes are not that physical type. A
+   * `NaN` bound is undecidable, so it decodes to none and never prunes a row group.
+   */
+  def statDouble(physical: Int, bytes: Array[Byte]): Option[Double] = physical match
+    case ParquetFormat.TypeDouble =>
+      if bytes.length < 8 then None
+      else
+        val value = java.lang.Double.longBitsToDouble(Cursor(bytes, 0).littleEndian(8))
+        if java.lang.Double.isNaN(value) then None else Some(value)
+    case ParquetFormat.TypeFloat =>
+      if bytes.length < 4 then None
+      else
+        val value =
+          java.lang.Float.intBitsToFloat(Cursor(bytes, 0).littleEndian(4).toInt).toDouble
+        if java.lang.Double.isNaN(value) then None else Some(value)
+    case _ => None
+
+  /**
    * ColumnIndex bytes. Boundary order is UNORDERED; null counts are written when every page has
    * one.
    */
