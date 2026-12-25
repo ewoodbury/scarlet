@@ -42,7 +42,7 @@ class TestDecimalHoisted extends AnyFlatSpec with Matchers:
       Some(ColumnKind.Decimal(4, 2))
     DecimalRules.resultKind(DecimalRules.Op.Divide, 4, 2, 4, 2) shouldBe
       Some(ColumnKind.Decimal(18, 4))
-    DecimalRules.resultKind(DecimalRules.Op.Multiply, 18, 10, 18, 10) shouldBe None
+    DecimalRules.resultKind(DecimalRules.Op.Multiply, 18, 10, 18, 10) shouldBe empty
   }
 
   "apply" should "add and subtract after aligning scales, negatives included" in {
