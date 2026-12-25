@@ -136,7 +136,7 @@ class TestParallelParquetBatches extends AnyFlatSpec with Matchers with BeforeAn
       val error = new AtomicReference[Option[Throwable]](None)
       val consumer = new Thread(() =>
         try result.set(idsOf(batches))
-        catch case thrown: Throwable => error.set(Some(thrown)),
+        catch case thrown: Exception => error.set(Some(thrown)),
       )
       consumer.start()
       try
@@ -181,7 +181,7 @@ class TestParallelParquetBatches extends AnyFlatSpec with Matchers with BeforeAn
               )
           delivered.set(drain(Vector.empty))
         catch
-          case thrown: Throwable =>
+          case thrown: Exception =>
             error.set(Some(thrown))
         finally batches.close(),
       )
