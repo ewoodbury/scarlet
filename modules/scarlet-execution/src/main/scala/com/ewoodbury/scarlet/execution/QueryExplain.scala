@@ -67,23 +67,19 @@ private[execution] object QueryExplain:
     if estimates.isEmpty then "" else "\ncardinality:\n" + estimates.mkString("\n")
 
   /** Every plan node in `plan`, parents before children, without reading any partitions. */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def plansOf(value: Any): List[Plan[?]] = value match
-    case plan: Plan[?] =>
-      val children: List[Plan[?]] = plan match
-        case _: Plan.Source[?] | _: Plan.TableScan => Nil
-        case product: Product =>
-          product.productIterator.toList.flatMap {
-            case child: Plan[?] => List(child)
-            case iterable: Iterable[?] =>
-              iterable.toList.flatMap {
-                case child: Plan[?] => List(child)
-                case _ => Nil
-              }
-            case _ => Nil
-          }
-      plan +: children.flatMap(plansOf)
-    case _ => Nil
+  private def plansOf(plan: Plan[?]): List[Plan[?]] = plan match
+    case _: Plan.Source[?] | _: Plan.TableScan => List(plan)
+    case op: Plan.RelOp[?] => plan +: op.sources.toList.flatMap(plansOf)
+    case op: Plan.CoGroupOp[?, ?, ?] => plan +: (plansOf(op.left) ++ plansOf(op.right))
+    case op: Plan.MapOp[?, ?] => plan +: plansOf(op.source)
+    case op: Plan.FilterOp[?] => plan +: plansOf(op.source)
+    case op: Plan.FlatMapOp[?, ?] => plan +: plansOf(op.source)
+    case op: Plan.FlatMapValuesOp[?, ?, ?] => plan +: plansOf(op.source)
+    case op: Plan.MapPartitionsOp[?, ?] => plan +: plansOf(op.source)
+    case op: Plan.RepartitionOp[?] => plan +: plansOf(op.source)
+    case op: Plan.CoalesceOp[?] => plan +: plansOf(op.source)
+    case op: Plan.PartitionByOp[?, ?] => plan +: plansOf(op.source)
+    case op: Plan.SortByOp[?, ?] => plan +: plansOf(op.source)
 
   /** One value per line, two spaces per depth. Only products, primitives, and plans recurse. */
   private def lines(value: Any, depth: Int): List[String] =
