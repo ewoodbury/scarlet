@@ -30,7 +30,19 @@ private[scarlet] object DecimalHashJoin:
     table.insert()
     table
 
-  private final class BuildTable(buildKeys: DecimalColumn, buildValues: Int64Column):
+  /** A build table hashed once and probed from many probe batches, as a broadcast join does. */
+  final class BuildOnce private[scarlet] (private val table: BuildTable):
+    def write(probeKeys: DecimalColumn, probeValues: Int64Column): ColumnBatch =
+      if (probeKeys.length == 0) then ColumnBatches.emptyLongJoin
+      else table.write(probeKeys, probeValues)
+
+  object BuildOnce:
+    private[scarlet] def apply(table: BuildTable): BuildOnce = new BuildOnce(table)
+
+  def buildOnce(buildKeys: DecimalColumn, buildValues: Int64Column): BuildOnce =
+    BuildOnce(indexed(buildKeys, buildValues))
+
+  private[scarlet] final class BuildTable(buildKeys: DecimalColumn, buildValues: Int64Column):
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1

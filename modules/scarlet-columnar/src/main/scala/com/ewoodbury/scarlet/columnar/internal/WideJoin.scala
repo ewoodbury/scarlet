@@ -65,10 +65,12 @@ private[scarlet] object WideJoin:
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
+    val index = buildIndex(build, rightKey, kind)
     val matched = left.iterator
       .filter(_.length > 0)
       .flatMap { probe =>
-        local(Seq(probe), Seq(build), leftKey, rightKey, kind)
+        if (build.length == 0) then Seq.empty[ColumnBatch]
+        else Seq(matchWith(probe, index, build, leftKey, rightKey, kind))
       }
       .toSeq
     (
@@ -121,10 +123,11 @@ private[scarlet] object WideJoin:
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val prototype = concat(right, rightFields, Vector.empty, -1)
+    val index = buildIndex(prototype, rightKey, kind)
     val matched = left.iterator
       .filter(_.length > 0)
       .flatMap { probe =>
-        localLeft(Seq(probe), Seq(prototype), prototype, leftKey, rightKey, kind)
+        localLeftWith(probe, index, prototype, leftKey, rightKey, kind)
       }
       .toSeq
     (
@@ -171,6 +174,103 @@ private[scarlet] object WideJoin:
       val extra = preserve(probe, prototype, probeKey, buildKey, hits)
       matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
 
+  private def localLeftWith(
+      probe: ColumnBatch,
+      index: BuildIndex,
+      prototype: ColumnBatch,
+      probeKey: Int,
+      buildKey: Int,
+      kind: ColumnKind,
+  ): Seq[ColumnBatch] =
+    if (probe.length == 0) then Seq.empty[ColumnBatch]
+    else
+      val hits = new Array[Boolean](probe.length)
+      val matched =
+        if (prototype.length == 0) then None
+        else Some(matchWith(probe, index, prototype, probeKey, buildKey, kind, Some(hits)))
+      val extra = preserve(probe, prototype, probeKey, buildKey, hits)
+      matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
+
+  /** A build side hashed once and probed from many probe batches. */
+  private sealed trait BuildIndex
+  private final case class LongIndex(build: LongHashJoin.BuildOnce) extends BuildIndex
+  private final case class IntIndex(build: HashJoin.BuildOnce) extends BuildIndex
+  private final case class DecimalIndex(build: DecimalHashJoin.BuildOnce) extends BuildIndex
+  private case object FallbackIndex extends BuildIndex
+
+  private def buildIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): BuildIndex =
+    kind match
+      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        LongIndex(LongHashJoin.buildOnce(longHashKey(build, buildKey, kind)))
+      case ColumnKind.Int32 | ColumnKind.Date =>
+        val side = indexed(build, buildKey, kind)
+        IntIndex(HashJoin.buildOnce(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)))
+      case ColumnKind.Decimal(_, _) =>
+        val side = indexed(build, buildKey, kind)
+        DecimalIndex(
+          DecimalHashJoin.buildOnce(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),
+        )
+      case _ => FallbackIndex
+
+  private def matchWith(
+      probe: ColumnBatch,
+      index: BuildIndex,
+      build: ColumnBatch,
+      probeKey: Int,
+      buildKey: Int,
+      kind: ColumnKind,
+      hit: Option[Array[Boolean]] = None,
+  ): ColumnBatch =
+    val (buildAt, probeAt, rows) = index match
+      case LongIndex(table) =>
+        table.writeIndices(longHashKey(probe, probeKey, kind))
+      case IntIndex(table) =>
+        val side = indexed(probe, probeKey, kind)
+        joinedIndices(
+          table.write(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)),
+          decimal = false,
+        )
+      case DecimalIndex(table) =>
+        val side = indexed(probe, probeKey, kind)
+        joinedIndices(
+          table.write(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),
+          decimal = true,
+        )
+      case FallbackIndex =>
+        kind match
+          case ColumnKind.Binary => WideJoinMatches.binaryMatches(probe, build, probeKey, buildKey)
+          case ColumnKind.Uuid => WideJoinMatches.uuidMatches(probe, build, probeKey, buildKey)
+          case other =>
+            throw new IllegalArgumentException(
+              "wide join key must be int, long, decimal, date, timestamp, time, binary, " +
+                s"or uuid, found $other",
+            )
+    gather(probe, build, buildAt, probeAt, rows, buildKey, hit)
+
+  private def joinedIndices(joined: ColumnBatch, decimal: Boolean): (Array[Int], Array[Int], Int) =
+    val matched = joined.length
+    val buildRows = new Array[Int](matched)
+    val probeRows = new Array[Int](matched)
+    if (decimal) then
+      val foundBuild = ColumnHash.int64At(joined, 1).values
+      val foundProbe = ColumnHash.int64At(joined, 2).values
+      var row = 0
+      while (row < matched) {
+        buildRows(row) = foundBuild(row).toInt
+        probeRows(row) = foundProbe(row).toInt
+        row += 1
+      }
+    else
+      val foundBuild = ColumnHash.int32At(joined, 1).values
+      val foundProbe = ColumnHash.int32At(joined, 2).values
+      var row = 0
+      while (row < matched) {
+        buildRows(row) = foundBuild(row)
+        probeRows(row) = foundProbe(row)
+        row += 1
+      }
+    (buildRows, probeRows, matched)
+
   private def matchRows(
       probe: ColumnBatch,
       build: ColumnBatch,
@@ -179,49 +279,17 @@ private[scarlet] object WideJoin:
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
-    val (buildAt, probeAt, rows) = kind match
-      case ColumnKind.Binary => binaryMatches(probe, build, probeKey, buildKey)
-      case ColumnKind.Uuid => uuidMatches(probe, build, probeKey, buildKey)
-      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        LongHashJoin.innerIndices(
-          longHashKey(build, buildKey, kind),
-          longHashKey(probe, probeKey, kind),
-        )
-      case _ =>
-        val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, kind), 0, 1)
-        val buildSide = HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1)
-        val joined = kind match
-          case ColumnKind.Int32 | ColumnKind.Date =>
-            HashJoin.innerInt32(buildSide, probeSide)
-          case ColumnKind.Decimal(_, _) =>
-            DecimalHashJoin.inner(buildSide, probeSide)
-          case other =>
-            throw new IllegalArgumentException(
-              "wide join key must be int, long, decimal, date, timestamp, time, binary, " +
-                s"or uuid, found $other",
-            )
-        val matched = joined.length
-        val buildRows = new Array[Int](matched)
-        val probeRows = new Array[Int](matched)
-        if (decimalKind(kind)) then
-          val foundBuild = ColumnHash.int64At(joined, 1).values
-          val foundProbe = ColumnHash.int64At(joined, 2).values
-          var row = 0
-          while (row < matched) {
-            buildRows(row) = foundBuild(row).toInt
-            probeRows(row) = foundProbe(row).toInt
-            row += 1
-          }
-        else
-          val foundBuild = ColumnHash.int32At(joined, 1).values
-          val foundProbe = ColumnHash.int32At(joined, 2).values
-          var row = 0
-          while (row < matched) {
-            buildRows(row) = foundBuild(row)
-            probeRows(row) = foundProbe(row)
-            row += 1
-          }
-        (buildRows, probeRows, matched)
+    matchWith(probe, buildIndex(build, buildKey, kind), build, probeKey, buildKey, kind, hit)
+
+  private def gather(
+      probe: ColumnBatch,
+      build: ColumnBatch,
+      buildAt: Array[Int],
+      probeAt: Array[Int],
+      rows: Int,
+      buildKey: Int,
+      hit: Option[Array[Boolean]],
+  ): ColumnBatch =
     hit.foreach { flags =>
       var mark = 0
       while (mark < rows) {
@@ -614,192 +682,6 @@ private[scarlet] object WideJoin:
       DictUtf8Column.of(dictionaries(part), outputs(part), validity, totals(part))
     }
 
-  private def binaryMatches(
-      probe: ColumnBatch,
-      build: ColumnBatch,
-      probeKey: Int,
-      buildKey: Int,
-  ): (Array[Int], Array[Int], Int) =
-    val probeColumn = binaryAt(probe, probeKey)
-    val buildColumn = binaryAt(build, buildKey)
-    val buildRows = build.length
-    val cap = ColumnHash.tableSize(math.max(buildRows, 1))
-    val mask = cap - 1
-    val head = Array.fill(cap)(-1)
-    val next = Array.fill(buildRows)(-1)
-    var row = 0
-    while row < buildRows do
-      if buildColumn.isValid(row) then
-        val hash = BinaryKey.hashBinary(
-          buildColumn.bytes,
-          buildColumn.offsets(row),
-          buildColumn.offsets(row + 1),
-        )
-        var slot = ColumnHash.mix(hash) & mask
-        var placed = false
-        while !placed do
-          val existing = head(slot)
-          if existing < 0 then
-            head(slot) = row
-            placed = true
-          else if binaryAt(buildColumn, existing, row) then
-            next(row) = existing
-            head(slot) = row
-            placed = true
-          else slot = (slot + 1) & mask
-      row += 1
-    var outCapacity = math.max(16, probe.length)
-    var buildOut = new Array[Int](outCapacity)
-    var probeOut = new Array[Int](outCapacity)
-    var count = 0
-    row = 0
-    while row < probe.length do
-      if probeColumn.isValid(row) then
-        val hash = BinaryKey.hashBinary(
-          probeColumn.bytes,
-          probeColumn.offsets(row),
-          probeColumn.offsets(row + 1),
-        )
-        var slot = ColumnHash.mix(hash) & mask
-        var done = false
-        while !done do
-          val existing = head(slot)
-          if existing < 0 then done = true
-          else if binaryAt(buildColumn, existing, probeColumn, row) then
-            var buildRow = existing
-            while buildRow >= 0 do
-              if count == outCapacity then
-                outCapacity = ColumnHash.doubled(outCapacity)
-                buildOut = java.util.Arrays.copyOf(buildOut, outCapacity)
-                probeOut = java.util.Arrays.copyOf(probeOut, outCapacity)
-              buildOut(count) = buildRow
-              probeOut(count) = row
-              count += 1
-              buildRow = next(buildRow)
-            done = true
-          else slot = (slot + 1) & mask
-      row += 1
-    (
-      java.util.Arrays.copyOf(buildOut, count),
-      java.util.Arrays.copyOf(probeOut, count),
-      count,
-    )
-
-  private def uuidMatches(
-      probe: ColumnBatch,
-      build: ColumnBatch,
-      probeKey: Int,
-      buildKey: Int,
-  ): (Array[Int], Array[Int], Int) =
-    val probeColumn = uuidAt(probe, probeKey)
-    val buildColumn = uuidAt(build, buildKey)
-    val buildRows = build.length
-    val cap = ColumnHash.tableSize(math.max(buildRows, 1))
-    val mask = cap - 1
-    val head = Array.fill(cap)(-1)
-    val next = Array.fill(buildRows)(-1)
-    var row = 0
-    while row < buildRows do
-      if buildColumn.isValid(row) then
-        val hash = BinaryKey.hashUuid(buildColumn.msbs(row), buildColumn.lssbs(row))
-        var slot = ColumnHash.mix(hash) & mask
-        var placed = false
-        while !placed do
-          val existing = head(slot)
-          if existing < 0 then
-            head(slot) = row
-            placed = true
-          else if uuidAt(buildColumn, existing, row) then
-            next(row) = existing
-            head(slot) = row
-            placed = true
-          else slot = (slot + 1) & mask
-      row += 1
-    var outCapacity = math.max(16, probe.length)
-    var buildOut = new Array[Int](outCapacity)
-    var probeOut = new Array[Int](outCapacity)
-    var count = 0
-    row = 0
-    while row < probe.length do
-      if probeColumn.isValid(row) then
-        val hash = BinaryKey.hashUuid(probeColumn.msbs(row), probeColumn.lssbs(row))
-        var slot = ColumnHash.mix(hash) & mask
-        var done = false
-        while !done do
-          val existing = head(slot)
-          if existing < 0 then done = true
-          else if uuidAt(buildColumn, existing, probeColumn, row) then
-            var buildRow = existing
-            while buildRow >= 0 do
-              if count == outCapacity then
-                outCapacity = ColumnHash.doubled(outCapacity)
-                buildOut = java.util.Arrays.copyOf(buildOut, outCapacity)
-                probeOut = java.util.Arrays.copyOf(probeOut, outCapacity)
-              buildOut(count) = buildRow
-              probeOut(count) = row
-              count += 1
-              buildRow = next(buildRow)
-            done = true
-          else slot = (slot + 1) & mask
-      row += 1
-    (
-      java.util.Arrays.copyOf(buildOut, count),
-      java.util.Arrays.copyOf(probeOut, count),
-      count,
-    )
-
-  private def binaryAt(column: BinaryColumn, left: Int, right: Int): Boolean =
-    BinaryKey.compareBinary(
-      column.bytes,
-      column.offsets(left),
-      column.offsets(left + 1),
-      column.bytes,
-      column.offsets(right),
-      column.offsets(right + 1),
-    ) == 0
-
-  private def binaryAt(
-      left: BinaryColumn,
-      leftRow: Int,
-      right: BinaryColumn,
-      rightRow: Int,
-  ): Boolean =
-    BinaryKey.compareBinary(
-      left.bytes,
-      left.offsets(leftRow),
-      left.offsets(leftRow + 1),
-      right.bytes,
-      right.offsets(rightRow),
-      right.offsets(rightRow + 1),
-    ) == 0
-
-  private def uuidAt(column: UuidColumn, left: Int, right: Int): Boolean =
-    column.msbs(left) == column.msbs(right) && column.lssbs(left) == column.lssbs(right)
-
-  private def uuidAt(
-      left: UuidColumn,
-      leftRow: Int,
-      right: UuidColumn,
-      rightRow: Int,
-  ): Boolean =
-    left.msbs(leftRow) == right.msbs(rightRow) && left.lssbs(leftRow) == right.lssbs(rightRow)
-
-  private def binaryAt(batch: ColumnBatch, ordinal: Int): BinaryColumn =
-    ColumnKernel.columnAt(batch, ordinal) match
-      case column: BinaryColumn => column
-      case other =>
-        throw new IllegalArgumentException(
-          s"column $ordinal is ${other.logicalType}, expected Binary",
-        )
-
-  private def uuidAt(batch: ColumnBatch, ordinal: Int): UuidColumn =
-    ColumnKernel.columnAt(batch, ordinal) match
-      case column: UuidColumn => column
-      case other =>
-        throw new IllegalArgumentException(
-          s"column $ordinal is ${other.logicalType}, expected Uuid",
-        )
-
   private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
     kind match
@@ -880,12 +762,12 @@ private[scarlet] object WideJoin:
           DecimalRules.hash(key.values(row), key.scale),
         )
       case ColumnKind.Binary =>
-        val key = binaryAt(batch, keyOrdinal)
+        val key = WideJoinMatches.binaryAt(batch, keyOrdinal)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, false)(row =>
           BinaryKey.hashBinary(key.bytes, key.offsets(row), key.offsets(row + 1)),
         )
       case ColumnKind.Uuid =>
-        val key = uuidAt(batch, keyOrdinal)
+        val key = WideJoinMatches.uuidAt(batch, keyOrdinal)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, false)(row =>
           BinaryKey.hashUuid(key.msbs(row), key.lssbs(row)),
         )
@@ -1194,7 +1076,3 @@ private[scarlet] object WideJoin:
               s"column $ordinal is ${other.logicalType}, expected Time",
             )
       case _ => ColumnHash.int64At(batch, ordinal)
-
-  private def decimalKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Decimal(_, _) => true
-    case _ => false
