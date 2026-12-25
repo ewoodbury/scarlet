@@ -193,18 +193,18 @@ private[scarlet] object WideJoin:
 
   /** A build side hashed once and probed from many probe batches. */
   private sealed trait BuildIndex
-  private final case class LongIndex(build: LongHashJoin.BuildOnce) extends BuildIndex
-  private final case class IntIndex(build: HashJoin.BuildOnce) extends BuildIndex
+  private final case class PrimitiveLongIndex(build: PrimitiveHashJoin.BuildOnce)
+      extends BuildIndex
+  private final case class PrimitiveIntIndex(build: PrimitiveHashJoin.BuildOnce) extends BuildIndex
   private final case class DecimalIndex(build: DecimalHashJoin.BuildOnce) extends BuildIndex
   private case object FallbackIndex extends BuildIndex
 
   private def buildIndex(build: ColumnBatch, buildKey: Int, kind: ColumnKind): BuildIndex =
     kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
-        LongIndex(LongHashJoin.buildOnce(longHashKey(build, buildKey, kind)))
+        PrimitiveLongIndex(PrimitiveHashJoin.build(longHashKey(build, buildKey, kind)))
       case ColumnKind.Int32 | ColumnKind.Date =>
-        val side = indexed(build, buildKey, kind)
-        IntIndex(HashJoin.buildOnce(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)))
+        PrimitiveIntIndex(PrimitiveHashJoin.buildInt(intHashKey(build, buildKey, kind)))
       case ColumnKind.Decimal(_, _) =>
         val side = indexed(build, buildKey, kind)
         DecimalIndex(
@@ -222,14 +222,10 @@ private[scarlet] object WideJoin:
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
     val (buildAt, probeAt, rows) = index match
-      case LongIndex(table) =>
-        table.writeIndices(longHashKey(probe, probeKey, kind))
-      case IntIndex(table) =>
-        val side = indexed(probe, probeKey, kind)
-        joinedIndices(
-          table.write(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)),
-          decimal = false,
-        )
+      case PrimitiveLongIndex(table) =>
+        table.writeIndices(longHashKey(probe, probeKey, kind), hit)
+      case PrimitiveIntIndex(table) =>
+        table.writeIndicesInt(intHashKey(probe, probeKey, kind), hit)
       case DecimalIndex(table) =>
         val side = indexed(probe, probeKey, kind)
         joinedIndices(

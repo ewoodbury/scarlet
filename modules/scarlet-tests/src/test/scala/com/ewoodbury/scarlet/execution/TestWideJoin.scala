@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
-import com.ewoodbury.scarlet.columnar.internal.HashJoin
+import com.ewoodbury.scarlet.columnar.internal.PrimitiveHashJoin
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
@@ -55,9 +55,9 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
     hashed.count() shouldBe expected.size.toLong
     broadcast.count() shouldBe expected.size.toLong
-    HashJoin.resetKernelCallsForTest()
+    PrimitiveHashJoin.resetKernelCallsForTest()
     val hashRows = both(hashed)
-    HashJoin.kernelCallsForTest should be > 0
+    PrimitiveHashJoin.kernelCallsForTest should be > 0
     hashRows.map(_.fields).distinct shouldBe List(fields)
     cells(hashRows) shouldBe cellsOf(expected)
     cells(both(broadcast)) shouldBe cellsOf(expected)
