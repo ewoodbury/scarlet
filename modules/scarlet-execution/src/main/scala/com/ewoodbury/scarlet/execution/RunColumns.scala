@@ -282,6 +282,14 @@ private[execution] object RunColumns:
   private[execution] def resetFoldedGroupsForTest(): Unit =
     foldedGroups.set(0)
 
+  /** Fused affine sum folds since the last [[resetFoldedAffineSumsForTest]]. */
+  private val foldedAffineSums = new AtomicInteger(0)
+
+  private[execution] def foldedAffineSumsForTest: Int = foldedAffineSums.get()
+
+  private[execution] def resetFoldedAffineSumsForTest(): Unit =
+    foldedAffineSums.set(0)
+
   private[execution] def foldGroup(
       scan: PhysicalOp.Scan,
       steps: Vector[Step],
@@ -343,6 +351,220 @@ private[execution] object RunColumns:
           Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
         }
       }
+
+  /** A sum of `source + delta`, with the computed value wrapped as an int when `int32Result`. */
+  private final case class Affine(source: Int, delta: Long, int32Result: Boolean)
+
+  /**
+   * A global list of sums whose sources are int or long batch columns, or `source + literal` and
+   * `source - literal` computes of them, folds in the scan's narrow pass. Each piece feeds its
+   * survivors' source values once through [[NarrowPipeline.foldAffine]] and every affine sum
+   * updates from the wrapped value, so no computed column is materialized and each source is read
+   * once. A null source skips its sums, a sum with no present row stays null, and the count is
+   * every surviving row, as [[WideGroup.listed]] emits. None, and the staged group runs, when a
+   * step is not a leading filter or an affine compute, a measure is not such a sum, or the scan is
+   * below [[FoldRows]].
+   */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"),
+  )
+  private[execution] def foldAffineSums(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    if measures.isEmpty || !measures.forall(_.isInstanceOf[Measure.Sum]) then None
+    else
+      for
+        fields <- scanFields(scan)
+        shape <- affineShape(fields, steps, measures)
+        out <- GroupShape.output(shape.narrowed, Vector.empty, measures)
+        if out.size == measures.size + 1
+        // A streamed scan is one-shot, so its row count is unknown; the fold state is only the
+        // measures, so the threshold applies to staged scans alone.
+        rows =
+          if scan.partitions.isInstanceOf[StreamedPartitions] then FoldRows
+          else scan.partitions.iterator.map(_.data.size.toLong).sum
+        if rows >= FoldRows && (shape.filters.isEmpty || fusesAll(scan, shape.filters)) &&
+          !query.memory.shouldSpill(measures.size.toLong * 32L + 1024L)
+      yield
+        val _ = foldedAffineSums.incrementAndGet()
+        val bySource = shape.affines.zipWithIndex
+          .groupBy(_._1.source)
+          .view
+          .mapValues(_.map(_._2).toArray)
+          .toMap
+        val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
+          val sums = new Array[Long](measures.size)
+          val seen = new Array[Boolean](measures.size)
+          val count = new Array[Long](1)
+          val sink = new NarrowPipeline.AffineSink:
+            def chunk(
+                views: Array[NarrowPipeline.AffineSource],
+                dense: Boolean,
+                sel: Array[Int],
+                n: Int,
+            ): Unit =
+              count(0) += n.toLong
+              var at = 0
+              while at < views.length do
+                val view = views(at)
+                val ms = bySource.getOrElse(shape.sources(at), Array.emptyIntArray)
+                var i = 0
+                while i < n do
+                  val r = if dense then i else sel(i)
+                  if view.pres == null || view.pres(r) then
+                    val base = view.off + r
+                    var mi = 0
+                    while mi < ms.length do
+                      val m = ms(mi)
+                      val a = shape.affines(m)
+                      sums(m) +=
+                        (if view.ints != null then
+                           if a.int32Result then (view.ints(base) + a.delta.toInt).toLong
+                           else view.ints(base).toLong + a.delta
+                         else view.longs(base) + a.delta)
+                      seen(m) = true
+                      mi += 1
+                  i += 1
+                at += 1
+          if !NarrowPipeline.foldAffine(
+              slice.fields,
+              slice.batch,
+              shape.filters,
+              shape.sources,
+              from,
+              until,
+              sink,
+            )
+          then throw new IllegalStateException("an affine sum's narrow pass did not fold")
+          (sums, seen, count(0))
+        }.flatten
+        val total = new Array[Long](measures.size)
+        val anySeen = new Array[Boolean](measures.size)
+        var rowCount = 0L
+        pieces.foreach { (sums, seen, count) =>
+          rowCount += count
+          var m = 0
+          while m < measures.size do
+            total(m) += sums(m)
+            anySeen(m) = anySeen(m) || seen(m)
+            m += 1
+        }
+        val columns: Vector[Column] =
+          Vector(Int64Column.of(Array(rowCount), Validity.allValid(1), 1)) ++
+            measures.indices.map { m =>
+              Int64Column.of(Array(total(m)), Validity.packed(Array(anySeen(m))), 1)
+            }
+        Seq(
+          Partition(
+            Seq(
+              WideColumnExchange.ColumnSlice(
+                out,
+                new ColumnBatch(columns.map(_.logicalType), columns, 1),
+              ),
+            ),
+          ),
+        )
+
+  private final case class AffineShape(
+      filters: Vector[Step],
+      sources: Vector[Int],
+      affines: Array[Affine],
+      narrowed: Vector[ColumnField],
+  )
+
+  /** The affine shape of `steps` for `measures`, or None when any part is not affine. */
+  private def affineShape(
+      fields: Vector[ColumnField],
+      steps: Vector[Step],
+      measures: Vector[Measure],
+  ): Option[AffineShape] =
+    val width = fields.size
+    val intKind = (ordinal: Int) =>
+      fields.lift(ordinal).map(_.kind).exists {
+        case ColumnKind.Int32 | ColumnKind.Int64 => true
+        case _ => false
+      }
+    def affineAdd(
+        left: Int,
+        right: Int,
+        sign: Long,
+        filters: Vector[Step],
+        lits: Map[Int, (Long, Boolean)],
+        affines: Map[Int, Affine],
+    ): Option[(Vector[Step], Map[Int, (Long, Boolean)], Map[Int, Affine], Boolean)] =
+      val ordinal = width + lits.size + affines.size
+      List((left, right), (right, left)).collectFirst {
+        case (source, lit) if source < width && intKind(source) && lits.contains(lit) =>
+          val (value, isInt32) = lits(lit)
+          val int32Result = isInt32 && fields.lift(source).exists(_.kind == ColumnKind.Int32)
+          (filters, lits, affines + (ordinal -> Affine(source, sign * value, int32Result)), true)
+      }
+    val walk = steps.foldLeft(
+      Option(
+        (
+          Vector.empty[Step],
+          Map.empty[Int, (Long, Boolean)],
+          Map.empty[Int, Affine],
+          false,
+          Vector.empty[Vector[(Int, String)]],
+        ),
+      ),
+    ) {
+      case (Some((filters, lits, affines, computing, projects)), step) =>
+        step match
+          case Step.Filter(column, _) if !computing && column < width && projects.isEmpty =>
+            Some((filters :+ step, lits, affines, computing, projects))
+          case Step.Compute(expr, name) if projects.isEmpty =>
+            val ordinal = width + lits.size + affines.size
+            expr match
+              case ColumnExpr.Lit(ColumnLiteral.Int32(value)) =>
+                Some((filters, lits + (ordinal -> (value.toLong, true)), affines, true, projects))
+              case ColumnExpr.Lit(ColumnLiteral.Int64(value)) =>
+                Some((filters, lits + (ordinal -> (value, false)), affines, true, projects))
+              case ColumnExpr.Add(left, right) =>
+                affineAdd(left, right, 1L, filters, lits, affines).map { case (f, l, a, c) =>
+                  (f, l, a, c, projects)
+                }
+              case ColumnExpr.Sub(left, right) =>
+                affineAdd(left, right, -1L, filters, lits, affines).map { case (f, l, a, c) =>
+                  (f, l, a, c, projects)
+                }
+              case _ => None
+          case Step.Project(spec) =>
+            Some((filters, lits, affines, computing, projects :+ spec))
+          case _ => None
+      case (None, _) => None
+    }
+    walk.flatMap { case (filters, _, affines, _, projects) =>
+      val resolved = measures.map(_.source).map { ordinal =>
+        val before = projects.reverse
+          .foldLeft(Option(ordinal)) { (found, spec) =>
+            found.flatMap(at => spec.lift(at).map(_._1))
+          }
+          .getOrElse(-1)
+        affines
+          .get(before)
+          .orElse(
+            Option.when(before < width && intKind(before))(
+              Affine(before, 0L, fields.lift(before).exists(_.kind == ColumnKind.Int32)),
+            ),
+          )
+      }
+      if resolved.exists(_.isEmpty) then None
+      else
+        val all = resolved.flatten
+        Some(
+          AffineShape(
+            filters,
+            all.map(_.source).distinct,
+            all.toArray,
+            NarrowPipeline.run(fields, emptyOf(fields), steps)._1,
+          ),
+        )
+    }
 
   /**
    * A typed count over a compiled pair stack: every stripe of every partition folds into the group
