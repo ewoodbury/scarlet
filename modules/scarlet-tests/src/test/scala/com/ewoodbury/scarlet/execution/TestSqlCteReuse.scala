@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * A non-recursive CTE referenced more than once is executed once per statement and reused; a
