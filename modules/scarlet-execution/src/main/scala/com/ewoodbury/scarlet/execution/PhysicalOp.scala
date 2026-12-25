@@ -254,6 +254,13 @@ private[scarlet] enum PhysicalOp:
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
 
+  /**
+   * The fused form of a `WideSort` under a `WideLimit`: order by `keys`, drop `skip` rows, then
+   * keep `count`. Execution selects only the first `skip + count` rows instead of sorting the
+   * whole input. Output kind and fields are the child's. The result is one partition.
+   */
+  case WideTopN(child: PhysicalOp, keys: Vector[SortKey], count: Int, skip: Int = 0)
+
 private[scarlet] object PhysicalOp:
 
   /**

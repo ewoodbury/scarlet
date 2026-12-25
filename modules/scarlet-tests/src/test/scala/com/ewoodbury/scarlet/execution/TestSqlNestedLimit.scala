@@ -16,19 +16,19 @@ class TestSqlNestedLimit extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   // ids 1..8
   "a limit over a derived limit" should "keep the tighter count under one limit" in {
     val sql = "select id from (select id from ids order by id limit 5) t limit 3"
-    same(sql, ints(1, 2, 3)) shouldBe "WideLimit(WideSort(Scan))"
+    same(sql, ints(1, 2, 3)) shouldBe "WideTopN(3,Scan)"
   }
 
   it should "add the offsets into one skip" in {
     val sql =
       "select id from (select id from ids order by id limit 5 offset 2) t limit 3 offset 1"
-    same(sql, ints(4, 5, 6)) shouldBe "WideLimit(3,WideSort(Scan))"
+    same(sql, ints(4, 5, 6)) shouldBe "WideTopN(3,3,Scan)"
   }
 
   it should "keep both limits when a new order sits between them" in {
     val sql =
       "select id from (select id from ids order by id limit 5) t order by id desc limit 3"
-    same(sql, ints(5, 4, 3)) shouldBe "WideLimit(WideSort(WideLimit(WideSort(Scan))))"
+    same(sql, ints(5, 4, 3)) shouldBe "WideTopN(3,WideTopN(5,Scan))"
   }
 
   protected def tables: Map[String, Dataset[Row]] =

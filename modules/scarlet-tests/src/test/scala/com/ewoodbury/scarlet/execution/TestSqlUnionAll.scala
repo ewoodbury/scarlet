@@ -60,7 +60,7 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (columnar, shape) = rows(sql, tables, optimize = true)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
     sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideLimit")
+    shape should include("WideTopN")
     shape should include("Union")
   }
 

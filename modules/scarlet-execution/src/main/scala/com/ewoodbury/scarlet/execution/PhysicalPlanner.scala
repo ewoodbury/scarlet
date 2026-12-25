@@ -152,6 +152,9 @@ private[scarlet] object PhysicalPlanner:
     case Rel.Sort(input, keys, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => sort(op, keys)), rest)
+    case Rel.Limit(Rel.Sort(input, keys, None), count, skip) =>
+      val (child, rest) = physical(input, sources)
+      (child.flatMap(op => topN(op, keys, count, skip)), rest)
     case Rel.Limit(input, count, skip) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => limit(op, count, skip)), rest)
@@ -463,6 +466,23 @@ private[scarlet] object PhysicalPlanner:
   private def limit(child: PhysicalOp, count: Int, skip: Int): Option[PhysicalOp] =
     if count < 0 || skip < 0 then None
     else Some(PhysicalOp.WideLimit(child, count, skip))
+
+  /**
+   * A limit directly over a sort fuses into one Top-N node; anything else declines to the separate
+   * `WideSort` + `WideLimit` shape.
+   */
+  private def topN(
+      child: PhysicalOp,
+      keys: Vector[SortKey],
+      count: Int,
+      skip: Int,
+  ): Option[PhysicalOp] =
+    WideLowering.fieldsOf(child) match
+      case Some(fields)
+          if count >= 0 && skip >= 0 && keys.nonEmpty &&
+            keys.forall(key => sortable(fields, key.ordinal)) =>
+        Some(PhysicalOp.WideTopN(child, keys, count, skip))
+      case _ => None
 
   private def keysOk(
       left: PhysicalOp,

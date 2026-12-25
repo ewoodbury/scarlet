@@ -371,6 +371,29 @@ private[execution] object Executor:
             addStep(sorted, Step.Project(select.map((ordinal, name) => (at(ordinal), name))))
           case None => addStep(chain(tree, Piece.Sort(keys)), Step.Project(select))
       }
+    // A select over a Top-N keeps only its columns and the keys through the selection, the same
+    // narrowing as a select over a sort, then applies the limit.
+    case PhysicalOp.WideProject(
+          PhysicalOp.WideTopN(child, keys, count, skip),
+          Vector(Step.Project(select)),
+          _,
+        ) =>
+      compiled(child).map { tree =>
+        narrowed(child, tree, select.map(_._1) ++ keys.map(_.ordinal)) match
+          case Some((kept, at)) =>
+            val topped =
+              chain(
+                chain(
+                  kept,
+                  Piece.Sort(keys.map(key => key.copy(ordinal = at(key.ordinal)))),
+                ),
+                Piece.Limit(count, skip),
+              )
+            addStep(topped, Step.Project(select.map((ordinal, name) => (at(ordinal), name))))
+          case None =>
+            val topped = chain(chain(tree, Piece.Sort(keys)), Piece.Limit(count, skip))
+            addStep(topped, Step.Project(select))
+      }
     case PhysicalOp.WideProject(child, steps, _) =>
       compiled(child).map(tree => steps.foldLeft(tree)(addStep))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
@@ -401,6 +424,9 @@ private[execution] object Executor:
       }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
+    case PhysicalOp.WideTopN(child, keys, count, skip) =>
+      // `topped` fuses the sort and limit into one bounded `Piece.Top` at eval time.
+      compiled(child).map(tree => chain(chain(tree, Piece.Sort(keys)), Piece.Limit(count, skip)))
     case PhysicalOp.WideJoin(left, right, leftKey, rightKey, strategy) =>
       joinTree(left, right, leftKey, rightKey, strategy.broadcast, strategy.outer)
     case PhysicalOp.Union(left, right) =>

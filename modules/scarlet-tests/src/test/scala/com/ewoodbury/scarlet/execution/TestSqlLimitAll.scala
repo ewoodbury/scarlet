@@ -25,7 +25,7 @@ class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "limit all with an offset" should "skip then keep the rest" in {
     same("select id from t order by id limit all offset 2", lastTwo) shouldBe
-      "WideLimit(2,WideSort(Scan))"
+      "WideTopN(2147483647,2,Scan)"
   }
 
   "limit all after a union" should "keep every distinct row" in {
@@ -37,7 +37,7 @@ class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   "limit all offset after a union" should "skip then keep the rest" in {
     val sql =
       "select id from t union select id from t order by id limit all offset 2"
-    same(sql, lastTwo) shouldBe "WideLimit(2,WideSort(WideDistinct(Union(Scan, Scan))))"
+    same(sql, lastTwo) shouldBe "WideTopN(2147483647,2,WideDistinct(Union(Scan, Scan)))"
   }
 
   protected def tables: Map[String, Dataset[Row]] =

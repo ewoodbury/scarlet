@@ -31,6 +31,7 @@ private[execution] object WideLowering:
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
     case PhysicalOp.WideSort(child, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
+    case PhysicalOp.WideTopN(child, _, _, _) => fieldsOf(child)
     case PhysicalOp.WideDistinct(child) => fieldsOf(child)
     case PhysicalOp.WideSetOp(left, right, _, _) => sameFields(left, right)
     case PhysicalOp.WideWindow(child, _, _, calls, _) =>
