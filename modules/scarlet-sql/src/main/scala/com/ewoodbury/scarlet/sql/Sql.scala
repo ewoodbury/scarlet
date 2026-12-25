@@ -30,7 +30,7 @@ object QueryResult:
         throw ScarletFailure.user("this result is a scalar; as needs a row result")
 
 /**
- * Turns one SELECT into the wide builders.
+ * Turns one SELECT into a collection.
  *
  * The parser dependency stays in this module. A statement outside the closed set throws, and the
  * message names the SQL construct.
