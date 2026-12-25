@@ -103,7 +103,12 @@ class TestParquetLateMaterialization extends AnyFlatSpec with Matchers with Befo
         try batches.toVector.flatMap(inputs => WideColumns(inputs).rows.map(_.cells))
         finally batches.close()
       rows shouldBe (3 to 8).map(id => Vector(Cell.Utf8(s"p$id"))).toVector
-      seen.get() shouldBe Vector((0, 0), (0, 1), (1, 0), (1, 1))
+      // Decode order across groups is parallel; within a group the predicate leaf (0) is
+      // always decoded before the payload leaf (1).
+      val decoded = seen.get()
+      decoded.toSet shouldBe Set((0, 0), (0, 1), (1, 0), (1, 1))
+      decoded.indexOf((0, 0)) shouldBe <(decoded.indexOf((0, 1)))
+      decoded.indexOf((1, 0)) shouldBe <(decoded.indexOf((1, 1)))
     }
   }
 
