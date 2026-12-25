@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.ColumnKind
-import com.ewoodbury.scarlet.core.internal.StreamedPartitions
+import com.ewoodbury.scarlet.core.internal.{CompareOp, StreamedPartitions}
 
 /**
  * Picks broadcast for an unhinted inner join when the build side's row count is already known.
@@ -44,6 +44,28 @@ private[execution] object JoinCost:
     case ColumnKind.Utf8 | ColumnKind.Binary => 16L
     case ColumnKind.Uuid => 16L
     case _ => 8L
+
+  /**
+   * Post-filter row estimate for build-side choice: a known scan count scaled by each
+   * [[PhysicalOp.WideFilter]] on the path (equality one in twenty, a range one in three, anything
+   * else one in ten), and the larger side for a join. Unknown when no scan count is known.
+   * [[knownRows]] stays the unfiltered count for the broadcast budget.
+   */
+  private[execution] def estimatedRows(op: PhysicalOp): Option[Long] = op match
+    case PhysicalOp.WideFilter(child, _, compare) =>
+      estimatedRows(child).map(rows => math.max(1L, math.round(rows * selectivity(compare.op))))
+    case PhysicalOp.WideProject(child, _, _) => estimatedRows(child)
+    case PhysicalOp.WideJoin(left, right, _, _, _) =>
+      for
+        leftRows <- estimatedRows(left)
+        rightRows <- estimatedRows(right)
+      yield math.max(leftRows, rightRows)
+    case other => knownRows(other)
+
+  private def selectivity(op: CompareOp): Double = op match
+    case CompareOp.Eq => 0.05
+    case CompareOp.Gt | CompareOp.Ge | CompareOp.Lt | CompareOp.Le => 1.0 / 3.0
+    case _ => 0.1
 
   /**
    * Row count of a scan whose every partition stores its size. Wrappers that never add rows reuse
