@@ -252,7 +252,7 @@ private[execution] object Executor:
   private def hasStream(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => streamOf(scan.partitions).isDefined
     case Tree.Chain(input, _) => hasStream(input)
-    case Tree.Join(left, right, _, _, _, _) => hasStream(left) || hasStream(right)
+    case Tree.Join(left, right, _, _, _, _, _) => hasStream(left) || hasStream(right)
     case Tree.Union(left, right) => hasStream(left) || hasStream(right)
     case Tree.Distinct(input) => hasStream(input)
     case Tree.Intersect(left, right, _) => hasStream(left) || hasStream(right)
@@ -275,7 +275,7 @@ private[execution] object Executor:
       op: PhysicalOp,
       query: QueryContext,
   ): Seq[WideColumnExchange.ColumnSlice] =
-    val tree = compiled(op).getOrElse(refuse(op))
+    val tree = compiled(op).map(JoinLiveness.annotate).getOrElse(refuse(op))
     scoped(query) {
       eval(tree, query).iterator.flatMap(WideColumnExchange.slicesOf).toVector
     }
@@ -316,6 +316,7 @@ private[execution] object Executor:
         rightKey: Int,
         broadcast: Boolean,
         outer: Boolean,
+        keep: Option[Set[Int]] = None,
     )
     case Union(left: Tree, right: Tree)
     case Distinct(input: Tree)
@@ -330,7 +331,7 @@ private[execution] object Executor:
     )
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[Row]]] =
-    compiled(op).map { tree =>
+    compiled(op).map(JoinLiveness.annotate).map { tree =>
       scoped(query) {
         val finished = eval(tree, query)
         finished.map { part =>
@@ -707,7 +708,7 @@ private[execution] object Executor:
                 s"a pair step $op runs only in a fused typed count, not the wide stage loop",
               )
         }
-      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
+      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep) =>
         val (probeParts, buildParts) =
           if outer then
             val leftParts = eval(left, query)
@@ -748,6 +749,7 @@ private[execution] object Executor:
             broadcast,
             outer,
             query,
+            keep,
           )
         }
       case Tree.Union(left, right) =>

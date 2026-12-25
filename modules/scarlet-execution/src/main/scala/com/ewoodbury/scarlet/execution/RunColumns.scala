@@ -591,9 +591,9 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     tree match
-      case Tree.Join(left, right, leftKey, rightKey, _, false) =>
+      case Tree.Join(left, right, leftKey, rightKey, _, false, _) =>
         joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
-      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false), pieces) =>
+      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _), pieces) =>
         joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
       case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
         foldIntJoin(input, None, query)
