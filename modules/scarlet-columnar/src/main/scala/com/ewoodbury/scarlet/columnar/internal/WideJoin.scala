@@ -55,6 +55,62 @@ private[scarlet] object WideJoin:
     )
     (fields, batches)
 
+  /**
+   * Single-node shared hash join. The build side is concatenated and hashed once, then each
+   * non-empty probe batch is probed against that read-only table one morsel at a time, without
+   * splitting or copying either side; probe morsels are dealt into `partitions` contiguous buckets
+   * so the result keeps [[hash]]'s one output per partition. `BuildOnce` probes read the built
+   * table and allocate only per-call output, so concurrent bucket probes are safe. Falls back to
+   * [[hash]] for binary and uuid keys (whose match builds a local table per probe) and when spill
+   * is on and the build estimate is over budget. Rows within a bucket follow probe order.
+   */
+  def shared(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      partitions: Int,
+      conf: EngineConfig,
+      eval: BucketEval = sequential,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
+    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
+    val buildRows = right.foldLeft(0L)((sum, batch) => sum + batch.length.toLong)
+    if (
+        kind == ColumnKind.Binary || kind == ColumnKind.Uuid ||
+        buildRows > Int.MaxValue.toLong ||
+        (conf.spillEnabled && buildRows > 0 &&
+          WideExchange.retainedBytes(buildRows.toInt, hashedLong(kind)) >
+          conf.spillBudgetBytes)
+      )
+    then hash(left, right, leftFields, rightFields, leftKey, rightKey, partitions, conf, eval)
+    else
+      val fields = outputFields(leftFields, rightFields, rightKey)
+      val width = math.max(partitions, 1)
+      val build = concat(right, rightFields, Vector.empty, -1)
+      val probes = left.filter(_.length > 0).toArray
+      if (build.length == 0 || probes.isEmpty) then
+        (fields, Vector.fill(width)(empty(leftFields, rightFields, rightKey)))
+      else
+        val index = buildIndex(build, rightKey, kind)
+        val batches = eval(
+          (0 until width).toVector,
+          part =>
+            var matched: Vector[ColumnBatch] = Vector.empty
+            var probeAt = 0
+            while probeAt < probes.length do
+              if (probeAt * width / probes.length == part) then
+                val found = matchWith(probes(probeAt), index, build, leftKey, rightKey, kind)
+                if (found.length > 0) then matched = matched :+ found
+              probeAt += 1
+            matched match
+              case Vector() => empty(leftFields, rightFields, rightKey)
+              case Vector(single) => single
+              case many => ColumnBatches.concat(many),
+        )
+        (fields, batches)
+
   def broadcast(
       left: Seq[ColumnBatch],
       right: Seq[ColumnBatch],
