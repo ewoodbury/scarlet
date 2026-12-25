@@ -93,9 +93,24 @@ private[scarlet] object DistinctKernel:
       if (parts.isEmpty) then empty else dedupeOne(ColumnBatches.concat(parts))
     }
 
+  /** Largest table `ColumnHash.nextPowerOfTwo` can return without a negative size. */
+  private[columnar] val maxSetCapacity: Int = 1 << 30
+
+  /**
+   * Capacity hint above `rows`, computed in `Long` and capped at [[maxSetCapacity]], so a batch
+   * above about 716M rows cannot overflow `Int` or make `nextPowerOfTwo` return a negative size.
+   */
+  private[columnar] def capacityHint(rows: Int): Int =
+    math.min(rows.toLong * 3L / 2L + 1L, maxSetCapacity.toLong).toInt
+
+  /** Capacity hint above a row total, capped the same way as [[capacityHint]]. */
+  private[columnar] def capacityHintForTotal(total: Long): Int =
+    if total >= maxSetCapacity.toLong then maxSetCapacity
+    else math.min(total * 3L / 2L, maxSetCapacity.toLong).toInt
+
   private def dedupe(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int32At(batch, 0)
-    val table = new IntSet(batch.length * 3 / 2 + 1)
+    val table = new IntSet(capacityHint(batch.length))
     firsts(batch, keys, row => table.add(keys.values(row)))
 
   /**
@@ -104,17 +119,17 @@ private[scarlet] object DistinctKernel:
    */
   private def dedupeStrings(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new IntSet(batch.length * 3 / 2 + 1)
+    val table = new IntSet(capacityHint(batch.length))
     firsts(batch, keys, row => table.add(keys.codes(row)))
 
   private def dedupeLongs(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(batch.length * 3 / 2 + 1)
+    val table = new LongSet(capacityHint(batch.length))
     firsts(batch, keys, row => table.add(keys.values(row)))
 
   private def dedupeDoubles(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(batch.length * 3 / 2 + 1)
+    val table = new LongSet(capacityHint(batch.length))
     firsts(
       batch,
       keys,
@@ -195,6 +210,8 @@ private[scarlet] object DistinctKernel:
       true
 
     private def grow(): Unit =
+      if keys.length >= maxSetCapacity then
+        throw new IllegalStateException("distinct set cannot grow past 2^30 slots")
       val oldKeys = keys
       val oldUsed = used
       keys = new Array[Int](oldKeys.length * 2)
@@ -244,6 +261,8 @@ private[scarlet] object DistinctKernel:
         false
 
     private def grow(): Unit =
+      if keys.length >= maxSetCapacity then
+        throw new IllegalStateException("distinct set cannot grow past 2^30 slots")
       val oldKeys = keys
       keys = new Array[Long](oldKeys.length * 2)
       threshold = keys.length * 3 / 4

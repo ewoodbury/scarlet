@@ -56,10 +56,9 @@ private[scarlet] object WideDistinct:
       case other =>
         throw new IllegalArgumentException(s"distinct of $other is not supported")
 
-  /** Capacity hint above the row total, so the set never grows while scanning. */
+  /** Capacity hint above the row total, capped at 2^30 so the set size stays positive. */
   private def totalRows(batches: Seq[ColumnBatch]): Int =
-    val total = batches.foldLeft(0L)(_ + _.length)
-    if (total > Int.MaxValue / 2) then Int.MaxValue else (total * 3 / 2).toInt
+    DistinctKernel.capacityHintForTotal(batches.foldLeft(0L)(_ + _.length))
 
   /**
    * Appends the distinct count of `distinct` onto a finished group batch. Keys in that batch are
