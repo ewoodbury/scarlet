@@ -154,7 +154,7 @@ final class TestRuntimeJoinFilter
     RuntimeFilter.filtersSkippedForTest should be >= 1
 
     RuntimeFilter.resetForTest()
-    val large = recordingSource(buildSchema, intRows((1 to 9000).toVector, k => k))
+    val large = recordingSource(buildSchema, intRows((1 to 300000).toVector, k => k))
     val largeSql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk"
     rowsOf(
       Sql.run(
@@ -174,7 +174,7 @@ final class TestRuntimeJoinFilter
     RuntimeFilter.filtersSkippedForTest should be >= 1
 
     RuntimeFilter.resetForTest()
-    val manyKeys = recordingSource(buildSchema, intRows((1 to 5000).toVector, k => k))
+    val manyKeys = recordingSource(buildSchema, intRows((1 to 262144).toVector, k => k))
     rowsOf(
       Sql.run(
         largeSql,
@@ -190,6 +190,27 @@ final class TestRuntimeJoinFilter
     )
     RuntimeFilter.filtersBuiltForTest shouldBe 0
     RuntimeFilter.filtersSkippedForTest should be >= 1
+  }
+
+  "a build above the old distinct cap" should "still build a filter and keep exact results" in {
+    val probe = recordingSource(probeSchema, intRows(Vector(1, 2, 3, 6001), k => k))
+    val build = recordingSource(buildSchema, intRows((1 to 6000).toVector, k => k))
+    val sql = "select p.pk, b.bv from p join b on p.pk = b.bk order by p.pk"
+    rowsOf(
+      Sql.run(
+        sql,
+        Map[String, Dataset[Row]](
+          "p" -> Dataset.fromSource(probe.source),
+          "b" -> Dataset.fromSource(build.source),
+        ),
+      ),
+    ) shouldBe Vector(
+      Vector(Cell.Int32(1), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(2)),
+      Vector(Cell.Int32(3), Cell.Int32(3)),
+    )
+    RuntimeFilter.filtersBuiltForTest shouldBe 1
+    RuntimeFilter.rowsFilteredForTest should be >= 1L
   }
 
   "a typed string join" should "filter the probe batches before probing" in {
