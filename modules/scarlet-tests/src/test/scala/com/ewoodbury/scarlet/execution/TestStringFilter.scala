@@ -82,6 +82,15 @@ class TestStringFilter
     idsOf(planned) shouldBe Vector(4)
   }
 
+  "ordering" should "keep the present rows on the boundary for Ge, Le, and Lt" in {
+    val ge = ColumnCompare(CompareOp.Ge, ColumnLiteral.Utf8("a"))
+    idsOf(table.filterColumn(1, ge)) shouldBe Vector(1, 4)
+    val le = ColumnCompare(CompareOp.Le, ColumnLiteral.Utf8("a"))
+    idsOf(table.filterColumn(1, le)) shouldBe Vector(1, 2, 5)
+    val lt = ColumnCompare(CompareOp.Lt, ColumnLiteral.Utf8("b"))
+    idsOf(table.filterColumn(1, lt)) shouldBe Vector(1, 2, 5)
+  }
+
   "like" should "match a pattern and drop a null" in {
     val planned = table.filterColumn(1, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("%a%")))
     idsOf(planned) shouldBe Vector(1)
