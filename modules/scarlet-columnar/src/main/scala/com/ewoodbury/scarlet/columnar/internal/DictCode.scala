@@ -49,6 +49,14 @@ private[columnar] object DictCode:
    * row count and must match both arrays.
    */
   def encode(values: Array[String], present: Array[Boolean], length: Int): DictUtf8Column =
+    encode(values, present, length, fullyPresent = false)
+
+  def encode(
+      values: Array[String],
+      present: Array[Boolean],
+      length: Int,
+      fullyPresent: Boolean,
+  ): DictUtf8Column =
     require(values.length == length, s"values length ${values.length} does not match $length")
     require(present.length == length, s"presence length ${present.length} does not match $length")
     val codes = new Array[Int](length)
@@ -76,7 +84,12 @@ private[columnar] object DictCode:
             cachedCount += 1
             codes(row) = code
       row += 1
-    DictUtf8Column.of(words.toArray, codes, Validity.packed(present), length)
+    DictUtf8Column.of(
+      words.toArray,
+      codes,
+      if fullyPresent then Validity.allValid(length) else Validity.packed(present),
+      length,
+    )
 
   /** Ascending [[TextRule]] order of each dictionary code. Equal strings keep a total order. */
   def rank(dictionary: Array[String]): Array[Int] =

@@ -91,6 +91,7 @@ private[scarlet] final class WideInt64 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Long],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
@@ -100,96 +101,105 @@ private[scarlet] final class WideInt64 private[scarlet] (
       field.kind match
         case ColumnKind.Decimal(precision, scale) => Cell.Decimal(precision, scale, values(row))
         case _ => Cell.Int64(values(row))
-  def renamed(name: String): WideColumn = new WideInt64(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideInt64(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideInt64(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideInt64(field, out, bits, all)
 
 private[scarlet] final class WideFloat64 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Double],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Float64(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideFloat64(field.copy(name = name), values, present)
+    new WideFloat64(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Double](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideFloat64(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideFloat64(field, out, bits, all)
 
 private[scarlet] final class WideBool private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Boolean],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Bool(values(row)) else Cell.Null
-  def renamed(name: String): WideColumn = new WideBool(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideBool(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Boolean](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideBool(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideBool(field, out, bits, all)
 
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
-  def renamed(name: String): WideColumn = new WideUtf8(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideUtf8(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
-    new WideUtf8(field, out, bits)
+    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
+    new WideUtf8(field, out, bits, all)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Float],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Float32(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideFloat32(field.copy(name = name), values, present)
+    new WideFloat32(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Float](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideFloat32(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideFloat32(field, out, bits, all)
 
 /** Days since 1970-01-01. A clear presence bit stores `0` and is null. */
 private[scarlet] final class WideDate private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Int],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Date(values(row)) else Cell.Null
-  def renamed(name: String): WideColumn = new WideDate(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideDate(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Int](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideDate(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideDate(field, out, bits, all)
 
 /**
  * Microseconds since 1970-01-01T00:00:00, with no zone. A clear presence bit stores `0` and is
@@ -199,19 +209,20 @@ private[scarlet] final class WideTimestamp private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Long],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell =
     if (present(row)) then Cell.Timestamp(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideTimestamp(field.copy(name = name), values, present)
+    new WideTimestamp(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideTimestamp(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideTimestamp(field, out, bits, all)
 
 /**
  * Microseconds since midnight, 00:00:00 through 23:59:59.999999. A clear bit stores `0` and is
@@ -221,17 +232,19 @@ private[scarlet] final class WideTime private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Long],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Time(values(row)) else Cell.Null
-  def renamed(name: String): WideColumn = new WideTime(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideTime(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherValues(values, present, rows, count, out, bits)
-    new WideTime(field, out, bits)
+    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    new WideTime(field, out, bits, all)
 
 /**
  * An immutable run of bytes per row. A clear presence bit is null; the stored value of a null row
@@ -241,18 +254,19 @@ private[scarlet] final class WideBinary private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[BinaryBytes],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Binary(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideBinary(field.copy(name = name), values, present)
+    new WideBinary(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[BinaryBytes](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherOr(values, present, rows, count, out, bits, BinaryBytes.empty)
-    new WideBinary(field, out, bits)
+    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, BinaryBytes.empty)
+    new WideBinary(field, out, bits, all)
 
 /**
  * The two longs of a UUID per row. A clear presence bit is null and stores `0`.
@@ -262,20 +276,21 @@ private[scarlet] final class WideUuid private[scarlet] (
     private[scarlet] val msbs: Array[Long],
     private[scarlet] val lssbs: Array[Long],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = msbs.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell =
     if (present(row)) then Cell.Uuid(msbs(row), lssbs(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUuid(field.copy(name = name), msbs, lssbs, present)
+    new WideUuid(field.copy(name = name), msbs, lssbs, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val outMsb = new Array[Long](count)
     val outLsb = new Array[Long](count)
     val bits = new Array[Boolean](count)
-    ColumnCopy.gatherUuid(msbs, lssbs, present, rows, count, outMsb, outLsb, bits)
-    new WideUuid(field, outMsb, outLsb, bits)
+    val all = ColumnCopy.gatherUuid(msbs, lssbs, present, rows, count, outMsb, outLsb, bits)
+    new WideUuid(field, outMsb, outLsb, bits, all)
 
 /**
  * One index walk for every [[WideColumn]] row copy.
@@ -307,7 +322,7 @@ private object ColumnCopy:
     }
     all
 
-  /** Same copy when the caller does not store the all-present bit. */
+  /** Same copy as `gather`; returns whether every selected row is present. */
   inline def gatherValues[A](
       values: Array[A],
       present: Array[Boolean],
@@ -315,10 +330,8 @@ private object ColumnCopy:
       count: Int,
       out: Array[A],
       bits: Array[Boolean],
-  ): Unit =
-    val all = gather(values, present, rows, count, out, bits)
-    // WideInt32 stores this bit. Other kinds only need the copied arrays.
-    if !all then ()
+  ): Boolean =
+    gather(values, present, rows, count, out, bits)
 
   /** Writes `empty` for an absent row. Reference columns use this so the slot is never null. */
   inline def gatherOr[A](
@@ -329,15 +342,18 @@ private object ColumnCopy:
       out: Array[A],
       bits: Array[Boolean],
       empty: A,
-  ): Unit =
+  ): Boolean =
     var index = 0
+    var all = true
     while (index < count) {
       val row = rows(index)
       val bit = present(row)
       bits(index) = bit
       out(index) = if (bit) then values(row) else empty
+      if !bit then all = false
       index += 1
     }
+    all
 
   inline def gatherUuid(
       msbs: Array[Long],
@@ -348,8 +364,9 @@ private object ColumnCopy:
       outMsb: Array[Long],
       outLsb: Array[Long],
       bits: Array[Boolean],
-  ): Unit =
+  ): Boolean =
     var index = 0
+    var all = true
     while (index < count) {
       val row = rows(index)
       val bit = present(row)
@@ -357,5 +374,7 @@ private object ColumnCopy:
       if (bit) then
         outMsb(index) = msbs(row)
         outLsb(index) = lssbs(row)
+      else all = false
       index += 1
     }
+    all

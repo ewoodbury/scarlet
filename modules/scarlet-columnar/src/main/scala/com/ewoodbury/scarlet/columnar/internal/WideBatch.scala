@@ -212,7 +212,7 @@ private[scarlet] object WideBatch:
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
       if hasAnyPresent(utf8.present, 0, utf8.length) then
-        DictCode.encode(utf8.values, utf8.present, utf8.length)
+        DictCode.encode(utf8.values, utf8.present, utf8.length, utf8.fullyPresent)
       else emptyStrings(utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
@@ -253,6 +253,16 @@ private[scarlet] object WideBatch:
   // Pack presence flags straight into validity words, without a per-row closure call.
   private def bits(column: WideColumn): Validity = column match
     case c: WideInt32 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideInt64 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideFloat64 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideFloat32 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideBool if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideUtf8 if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideDate if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideTimestamp if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideTime if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideBinary if c.fullyPresent => Validity.allValid(c.length)
+    case c: WideUuid if c.fullyPresent => Validity.allValid(c.length)
     case c: WideInt32 => pack(c.present, c.length)
     case c: WideInt64 => pack(c.present, c.length)
     case c: WideFloat64 => pack(c.present, c.length)
