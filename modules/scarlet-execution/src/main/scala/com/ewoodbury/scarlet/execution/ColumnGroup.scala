@@ -5,6 +5,7 @@ import com.ewoodbury.scarlet.columnar.internal.{
   HashExchange,
   WideGroup,
   WideGroupList,
+  WideUngrouped,
 }
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{Measure, Partition}
@@ -42,8 +43,10 @@ private[execution] object ColumnGroup:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(parts, keys, query) { (batches, fields) =>
       ColumnSpill.group(batches, fields, keys, measures, query) {
-        WideGroup
-          .listed(batches, fields, keys, measures)
+        val ungrouped =
+          if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
+        ungrouped
+          .orElse(WideGroup.listed(batches, fields, keys, measures))
           .getOrElse(WideGroupList.aggregate(batches, fields, keys, measures))
       }
     }
