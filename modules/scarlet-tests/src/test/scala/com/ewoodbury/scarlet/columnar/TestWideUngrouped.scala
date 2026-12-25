@@ -78,7 +78,7 @@ final class TestWideUngrouped extends AnyFlatSpec with Matchers:
     val (_, batch) = WideUngrouped.aggregate(Seq.empty, fields, measures).get
     batch.length shouldBe 1
     longValue(batch, 0, 0) shouldBe Some(0L)
-    longValue(batch, 1, 0) shouldBe None
+    longValue(batch, 1, 0) shouldBe empty
     longValue(batch, 2, 0) shouldBe Some(0L)
   }
 
@@ -92,11 +92,11 @@ final class TestWideUngrouped extends AnyFlatSpec with Matchers:
     val measures = Vector(Measure.Sum(0), Measure.Min(0), Measure.Distinct(0))
     val (_, out) = WideUngrouped.aggregate(Seq(batch), fields, measures).get
     longValue(out, 0, 0) shouldBe Some(2L)
-    longValue(out, 1, 0) shouldBe None
-    longValue(out, 2, 0) shouldBe None
+    longValue(out, 1, 0) shouldBe empty
+    longValue(out, 2, 0) shouldBe empty
     longValue(out, 3, 0) shouldBe Some(0L)
   }
 
   it should "decline a decimal distinct" in {
-    WideUngrouped.aggregate(input, fields, Vector(Measure.Distinct(2))) shouldBe None
+    WideUngrouped.aggregate(input, fields, Vector(Measure.Distinct(2))) shouldBe empty
   }
