@@ -224,11 +224,17 @@ private[execution] object JoinChain:
               candidateOp <- ops.lift(candidate)
               candidateEstimate <- estimates.lift(candidate).flatten
             yield (
-              ColumnLower.joinUnordered(
+              // Ordered, not unordered: when the accumulated side estimates smaller than the
+              // candidate, lowerJoin swaps so the smaller side stays the build (right) side.
+              // joinUnordered would force a large candidate (for example a fact table joined
+              // second) into the build position and regress those queries.
+              ColumnLower.lowerJoin(
                 current,
                 candidateOp,
                 JoinKey(leftKey),
                 JoinKey(candidateColumn),
+                None,
+                false,
               ),
               candidateEstimate,
             )

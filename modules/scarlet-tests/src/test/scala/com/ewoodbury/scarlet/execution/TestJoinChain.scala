@@ -35,3 +35,34 @@ class TestJoinChain extends AnyFlatSpec with Matchers:
     )
     rows.headOption.flatMap(_.fields.headOption.map(_.name)) shouldBe Some("n")
   }
+
+  it should "keep the written output when a larger leaf joins a smaller accumulated side" in {
+    val a = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2, 3)), WideInput.ints("m", Array(10, 20, 30))),
+      1,
+    )
+    val b = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2)), WideInput.ints("p", Array(100, 200))),
+      1,
+    )
+    val c = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("p", Array(100, 200, 999)), WideInput.ints("q", Array(1000, 2000, 9999))),
+      1,
+    )
+    val d = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("q", Array(1000, 2000)), WideInput.ints("r", Array(7, 8))),
+      1,
+    )
+    // A join B on n, then C on p (index 2), then D on q (index 3). B and D are the smallest
+    // leaves, so the chain starts at B and joins the larger A next: the build side must stay
+    // the smaller side, with the output projected back to written order.
+    val joined = a.joinColumns(b, 0, 0).joinColumns(c, 2, 0).joinColumns(d, 3, 0)
+    val rows = joined.collect().toVector.sortBy(row => ints(row).headOption)
+    rows.map(ints) shouldBe Vector(
+      Vector(1, 10, 100, 1000, 7),
+      Vector(2, 20, 200, 2000, 8),
+    )
+    rows.headOption.map(_.fields.map(_.name)) shouldBe Some(
+      Vector("n", "m", "p", "q", "r"),
+    )
+  }

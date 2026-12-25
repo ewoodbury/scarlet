@@ -27,14 +27,6 @@ private[scarlet] object ColumnLower:
     if !outer && broadcast.isEmpty then orderedJoin(left, right, leftKey, rightKey)
     else emitJoin(left, right, leftKey, rightKey, broadcast, outer)
 
-  /** The wide join node for these children, with no pairwise swap. */
-  def joinUnordered(
-      left: PhysicalOp,
-      right: PhysicalOp,
-      leftKey: JoinKey,
-      rightKey: JoinKey,
-  ): PhysicalOp = emitJoin(left, right, leftKey, rightKey, None, outer = false)
-
   private def orderedJoin(
       left: PhysicalOp,
       right: PhysicalOp,
