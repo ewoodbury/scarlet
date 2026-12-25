@@ -81,6 +81,8 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |          <WideColumns>
         |        Nil
         |    Columns
+        |cardinality:
+        |  Aggregate: ~1 rows
         |path: columnar
         |physical:
         |WideGroup(Scan)""".stripMargin
@@ -129,6 +131,8 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |          <WideColumns>
         |        Nil
         |    Columns
+        |cardinality:
+        |  Filter: ~1 rows
         |path: columnar
         |physical:
         |WideFilter1(Scan)""".stripMargin
@@ -152,6 +156,8 @@ class TestQueryIntrospection extends AnyFlatSpec with Matchers with BeforeAndAft
         |          <WideColumns>
         |        Nil
         |    Columns
+        |cardinality:
+        |  Scan: ~3 rows
         |path: columnar
         |physical:
         |Scan""".stripMargin

@@ -1,28 +1,35 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.internal.Plan
+import com.ewoodbury.scarlet.core.internal.{Plan, StreamedPartitions}
 
 /**
- * The stable, readable string `explain` returns: the plan as the collection holds it, the path
+ * The stable, readable string `explain` returns: the bound plan as execution lowers it, the path
  * [[PhysicalPlanner.lower]] chooses for it, and — when the plan is refused — the one-line refusal
  * reason [[LoweringTrace]] records, captured without printing to stderr and without the trace
- * flag. Nothing here executes the plan: `lower` decides, it does not run.
+ * flag. Nothing here executes the plan: `lower` decides, it does not run, and binding a table scan
+ * only opens its streamed cursor lazily, so a later action still reads the scan once.
  *
  * The plan tree masks what varies per run or holds data: functions, partitions, and other
  * collections render as their simple class name, so the string stays deterministic. Case names and
- * primitive fields render as they are.
+ * primitive fields render as they are. A [[StreamedPartitions]] cursor renders as a token: it is
+ * one-shot, so rendering must never iterate it.
  */
 private[execution] object QueryExplain:
 
   def of(plan: Plan[?], query: QueryContext): String =
-    val decided =
-      LoweringTrace.captured(plan)(candidate => PhysicalPlanner.lower(candidate, query))
-    val planPart = ("plan:" +: lines(plan, 0)).mkString("\n") + pushdownLines(plan)
-    decided._1 match
-      case Some(physical) =>
-        planPart + "\npath: columnar\nphysical:\n" + PhysicalOpShape.of(physical)
-      case None =>
-        planPart + "\npath: row fallback\nreason: " + decided._2
+    // Pushdown hints and cardinality come from the plan as held: binding replaces table scans
+    // with streamed sources, which carry neither.
+    val hints = pushdownLines(plan) + cardinalityLines(plan)
+    TableScanRun.withBound(plan) { bound =>
+      val decided =
+        LoweringTrace.captured(bound)(candidate => PhysicalPlanner.lower(candidate, query))
+      val planPart = ("plan:" +: lines(bound, 0)).mkString("\n") + hints
+      decided._1 match
+        case Some(physical) =>
+          planPart + "\npath: columnar\nphysical:\n" + PhysicalOpShape.of(physical)
+        case None =>
+          planPart + "\npath: row fallback\nreason: " + decided._2
+    }
 
   /** Pushed hints per table scan, omitted when the plan has no table scan. */
   private def pushdownLines(plan: Plan[?]): String =
@@ -42,10 +49,48 @@ private[execution] object QueryExplain:
       }
       "\npushdown:\n" + rows.mkString("\n")
 
+  /**
+   * Estimated row counts (`~rows`) for every plan node that has one: a `RelOp` from
+   * [[Cardinality]], a table scan from its source's `estimatedRows`. Omitted when no node in the
+   * plan knows an estimate.
+   */
+  private def cardinalityLines(plan: Plan[?]): String =
+    val estimates = plansOf(plan).flatMap {
+      case op: Plan.RelOp[?] =>
+        val estimate = Cardinality.estimate(op.rel)
+        if estimate == Cardinality.Unknown then Nil
+        else Vector(s"  ${op.rel.productPrefix}: ~$estimate rows")
+      case scan: Plan.TableScan =>
+        scan.source.estimatedRows.map(rows => s"  TableScan: ~$rows rows").toVector
+      case _ => Vector.empty[String]
+    }
+    if estimates.isEmpty then "" else "\ncardinality:\n" + estimates.mkString("\n")
+
+  /** Every plan node in `plan`, parents before children, without reading any partitions. */
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  private def plansOf(value: Any): List[Plan[?]] = value match
+    case plan: Plan[?] =>
+      val children: List[Plan[?]] = plan match
+        case _: Plan.Source[?] | _: Plan.TableScan => Nil
+        case product: Product =>
+          product.productIterator.toList.flatMap {
+            case child: Plan[?] => List(child)
+            case iterable: Iterable[?] =>
+              iterable.toList.flatMap {
+                case child: Plan[?] => List(child)
+                case _ => Nil
+              }
+            case _ => Nil
+          }
+      plan +: children.flatMap(plansOf)
+    case _ => Nil
+
   /** One value per line, two spaces per depth. Only products, primitives, and plans recurse. */
   private def lines(value: Any, depth: Int): List[String] =
     val pad = "  " * depth
     value match
+      // A one-shot cursor: render as a token, never iterate it.
+      case _: StreamedPartitions => List(pad + "<StreamedPartitions>")
       case product: Product if product.productArity > 0 =>
         val fields: List[Any] = product.productIterator.toList
         (pad + product.productPrefix) +: fields.flatMap((field: Any) => lines(field, depth + 1))
