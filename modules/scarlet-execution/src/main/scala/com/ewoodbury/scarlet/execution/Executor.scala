@@ -1033,12 +1033,11 @@ private[execution] object Executor:
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
     inputs match
-      case stream: StreamedPartitions =>
-        stream.iterator.map { part =>
-          WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length)).toVector
-        }.toVector
-      case _ =>
-        inPiecesBatch(inputs, query)(f)
+      // A streamed scan is drained once into partitions, then folded on the scheduler exactly
+      // like staged inputs: the fold itself is the parallel work, so folding each decoded batch
+      // serially on the calling thread regressed SF1 against the staged path.
+      case stream: StreamedPartitions => inPiecesBatch(stream.iterator.toVector, query)(f)
+      case _ => inPiecesBatch(inputs, query)(f)
 
   private def inPiecesBatch[B](inputs: Seq[Partition[?]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
