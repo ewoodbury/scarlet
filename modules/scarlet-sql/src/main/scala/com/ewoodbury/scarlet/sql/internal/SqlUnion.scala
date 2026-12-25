@@ -34,7 +34,7 @@ private[sql] object SqlUnion:
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
   ): QueryResult =
-    val bound = SqlWith.bind(set, tables)
+    val bound = SqlWith.bind(set, tables, explainOnly)
     val selects =
       Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
     val ops = Option(set.getOperations)

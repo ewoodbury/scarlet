@@ -134,7 +134,7 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
   ): QueryResult =
-    val bound = SqlWith.bind(plain, tables)
+    val bound = SqlWith.bind(plain, tables, explainOnly)
     val joins = plain.getJoins
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
