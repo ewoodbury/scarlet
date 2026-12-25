@@ -110,10 +110,14 @@ private[sql] object SqlConvert:
   ): QueryResult =
     parsed.synchronized {
       explaining.withValue(explainOnly) {
-        parsed match
-          case plain: PlainSelect => convert(plain, tables, explainOnly)
-          case set: SetOperationList => SqlUnion(set, tables, explainOnly)
-          case other => unsupported(other)
+        SqlShared.cache.withValue(
+          Option.when(!explainOnly)(new SqlShared.Cache(SqlShared.renderingOf(parsed))),
+        ) {
+          parsed match
+            case plain: PlainSelect => convert(plain, tables, explainOnly)
+            case set: SetOperationList => SqlUnion(set, tables, explainOnly)
+            case other => unsupported(other)
+        }
       }
     }
 
