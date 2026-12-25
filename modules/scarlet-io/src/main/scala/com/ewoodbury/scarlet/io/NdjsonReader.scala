@@ -45,7 +45,7 @@ object NdjsonReader:
     read(in, schema, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
-  def read(
+  private[scarlet] def read(
       in: InputStream,
       schema: Vector[ColumnField],
       projection: Option[Vector[String]],
@@ -104,7 +104,7 @@ object NdjsonReader:
   /**
    * Opens `in` for chunked reads; the iterator closes it at the end of the stream or on `close`.
    */
-  def batches(
+  private[scarlet] def batches(
       in: InputStream,
       schema: Vector[ColumnField],
       chunkRows: Int,
