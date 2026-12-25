@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.core.internal.{WideInput}
 
 import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager, ResultSet}
-import java.time.{LocalDate, LocalDateTime, ZoneOffset}
+import java.time.LocalDate
 import java.util.Locale
 
 import jdk.jfr.{Configuration, Recording}
@@ -502,39 +502,37 @@ object DuckDbProfile:
     then Some("tie")
     else None
 
-  /** True when the first `ORDER BY` key is descending. */
-  private def descending(sql: String): Boolean =
-    val lower = sql.toLowerCase(java.util.Locale.ROOT)
-    lower.lastIndexOf("order by") match
-      case at if at >= 0 => """(?i)\bdesc\b""".r.findFirstIn(lower.substring(at)).isDefined
-      case _ => false
-
-  /** Tie-cutoff validation against a DuckDB `FETCH FIRST ... WITH TIES` reference. */
+  /** Tie-cutoff validation against an ordered, keyed DuckDB reference with LIMIT/OFFSET removed. */
   private def tieLimitStatus(
       connection: Connection,
       sql: String,
       left: Vector[Vector[String]],
       right: Vector[Vector[String]],
   ): Option[String] =
-    val ordered = sql.toLowerCase(Locale.ROOT).contains("order by")
-    val referenceOpt =
-      for
-        referenceSql <- ProfileCompare.tieReferenceSql(sql)
-        reference <- attempt(duckRows(connection, referenceSql)).toOption
-      yield reference
-    referenceOpt.flatMap { reference =>
-      if ordered then
+    val width = left.headOption.orElse(right.headOption).map(_.length).getOrElse(0)
+    if ProfileCompare.hasOrderBy(sql) then
+      val reference =
+        for
+          referenceSql <- ProfileCompare.tieReferenceSql(sql)
+          reference <- attempt(duckRows(connection, referenceSql)).toOption
+        yield reference
+      reference.flatMap { rows =>
+        for
+          (limit, offset) <- ProfileCompare.limitOffset(sql)
+          keyCount = ProfileCompare.orderItems(sql).length
+          if ProfileCompare.tieWindow(left, right, rows, width, keyCount, limit, offset)
+        yield "tie-limit"
+      }
+    else if ProfileCompare.hasOffset(sql) then None
+    else
+      val reference =
         for
           limit <- ProfileCompare.limitOf(sql)
-          width <- left.headOption.orElse(right.headOption).map(_.length)
-          keyIndex <- keyColumn(sql, width)
-          if ProfileCompare.tieLimit(left, right, reference, limit, keyIndex, descending(sql))
-        yield "tie-limit"
-      else
-        ProfileCompare.limitOf(sql).filter(limit =>
-          ProfileCompare.unorderedLimit(left, right, reference, limit),
-        ).map(_ => "tie-limit")
-    }
+          reference <- attempt(duckRows(connection, ProfileCompare.stripLimitOffset(sql))).toOption
+        yield (limit, reference)
+      reference.flatMap { (limit, rows) =>
+        Option.when(ProfileCompare.unorderedLimit(left, right, rows, limit))("tie-limit")
+      }
 
   private def keysAgree(
       sql: String,
@@ -542,160 +540,11 @@ object DuckDbProfile:
       right: Vector[Vector[String]],
   ): Boolean =
     val width = left.headOption.orElse(right.headOption).map(_.length).getOrElse(0)
-    keyColumn(sql, width) match
-      case None => true
-      case Some(index) =>
-        left.forall(_.length > index) && right.forall(_.length > index) &&
-        column(left, index) == column(right, index)
-
-  private def column(rows: Vector[Vector[String]], index: Int): Vector[String] =
-    rows.map(row => normalizeCell(row.lift(index).getOrElse(""))).sorted
-
-  private def keyColumn(sql: String, width: Int): Option[Int] =
-    val lower = sql.toLowerCase(Locale.ROOT)
-    if width <= 0 then None
-    else if !lower.contains("order by") then Some(width - 1)
-    else
-      orderKey(sql).flatMap { token =>
-        if token.startsWith("count(") then Some(width - 1)
-        else if token.forall(_.isDigit) then
-          token.toIntOption.filter(number => number >= 1 && number <= width).map(_ - 1)
-        else
-          val items = selectItems(sql)
-          val alias = items.zipWithIndex.collectFirst {
-            case (item, index) if hasAlias(item, token) => index
-          }
-          val named = items.zipWithIndex.collectFirst {
-            case (item, index) if bare(item) == token => index
-          }
-          val starred =
-            if items.exists(item => item.trim == "*") then
-              hitsSchema.zipWithIndex.collectFirst {
-                case (field, index) if field.name.toLowerCase(Locale.ROOT) == token => index
-              }
-            else None
-          alias.orElse(named).orElse(starred).filter(index => index >= 0 && index < width)
-      }
-
-  private def hasAlias(item: String, token: String): Boolean =
-    val parts = item.toLowerCase(Locale.ROOT).trim.split("\\s+").toVector
-    val marker = parts.lift(parts.length - 2).getOrElse("")
-    val alias = parts.lift(parts.length - 1).getOrElse("")
-    parts.length >= 2 && marker == "as" && alias == token
-
-  private def bare(item: String): String =
-    val parts = item.trim.split("\\s+").toVector
-    val marker = parts.lift(parts.length - 2).getOrElse("").toLowerCase(Locale.ROOT)
-    val body =
-      if parts.length >= 2 && marker == "as" then parts.dropRight(2).mkString(" ")
-      else item.trim
-    body.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")
-
-  private def selectItems(sql: String): Vector[String] =
-    val lower = sql.toLowerCase(Locale.ROOT)
-    val selectAt = lower.indexOf("select")
-    if selectAt < 0 then Vector.empty
-    else
-      val body = sql.substring(selectAt + "select".length)
-      val fromAt = indexOfTop(body, "from")
-      if fromAt < 0 then Vector.empty
-      else splitCommas(body.substring(0, fromAt)).map(_.trim).filter(_.nonEmpty)
-
-  private def orderKey(sql: String): Option[String] =
-    val lower = sql.toLowerCase(Locale.ROOT)
-    val at = lower.lastIndexOf("order by")
-    if at < 0 then None
-    else
-      val raw = takeOrderExpr(sql.substring(at + "order by".length)).trim
-      val text = raw.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")
-      if text.isEmpty then None else Some(text)
-
-  private final case class Take(buf: String, depth: Int, quote: Char, done: Boolean)
-
-  private def takeOrderExpr(text: String): String =
-    text.zipWithIndex
-      .foldLeft(Take("", 0, 0.toChar, false)) { (take, item) =>
-        val (ch, index) = item
-        if take.done then take
-        else if take.depth == 0 && take.quote == 0.toChar && stopAt(text, index) then
-          take.copy(done = true)
-        else if take.quote != 0.toChar then
-          val next = if ch == take.quote then 0.toChar else take.quote
-          take.copy(buf = take.buf + ch, quote = next)
-        else if ch == '\'' || ch == '"' then take.copy(buf = take.buf + ch, quote = ch)
-        else if ch == '(' then take.copy(buf = take.buf + ch, depth = take.depth + 1)
-        else if ch == ')' then take.copy(buf = take.buf + ch, depth = math.max(0, take.depth - 1))
-        else if take.depth == 0 && ch == ',' then take.copy(done = true)
-        else take.copy(buf = take.buf + ch)
-      }
-      .buf
-
-  private def stopAt(text: String, index: Int): Boolean =
-    val rest = text.substring(index).dropWhile(_.isWhitespace)
-    val word = rest.takeWhile(_.isLetter).toLowerCase(Locale.ROOT)
-    val boundary = rest.lift(word.length).forall(ch => !ch.isLetterOrDigit && ch != '_')
-    boundary && StopWords.contains(word)
-
-  private val StopWords: Set[String] = Set("limit", "offset", "asc", "desc", "nulls", "fetch")
-
-  private final case class Walk(depth: Int, quote: Char, found: Int, word: String, start: Int)
-
-  private def indexOfTop(text: String, word: String): Int =
-    val target = word.toLowerCase(Locale.ROOT)
-    val walked = text.zipWithIndex.foldLeft(Walk(0, 0.toChar, -1, "", -1)) { (walk, item) =>
-      val (ch, index) = item
-      if walk.found >= 0 then walk
-      else if walk.quote != 0.toChar then
-        val next = if ch == walk.quote then 0.toChar else walk.quote
-        walk.copy(quote = next, word = "", start = -1)
-      else if ch == '\'' || ch == '"' then walk.copy(quote = ch, word = "", start = -1)
-      else if ch == '(' then walk.copy(depth = walk.depth + 1, word = "", start = -1)
-      else if ch == ')' then walk.copy(depth = math.max(0, walk.depth - 1), word = "", start = -1)
-      else if walk.depth == 0 && (ch.isLetterOrDigit || ch == '_') then
-        val start = if walk.word.isEmpty then index else walk.start
-        walk.copy(word = walk.word + ch, start = start)
-      else if walk.depth == 0 && walk.word.toLowerCase(Locale.ROOT) == target then
-        walk.copy(found = walk.start, word = "", start = -1)
-      else walk.copy(word = "", start = -1)
-    }
-    if walked.found >= 0 then walked.found
-    else if walked.word.toLowerCase(Locale.ROOT) == target then walked.start
-    else -1
-
-  private def splitCommas(text: String): Vector[String] =
-    val (done, last, _, _) =
-      text.foldLeft((Vector.empty[String], "", 0, 0.toChar)) { (state, ch) =>
-        val (parts, buf, depth, quote) = state
-        if quote != 0.toChar then
-          val next = if ch == quote then 0.toChar else quote
-          (parts, buf + ch, depth, next)
-        else if ch == '\'' || ch == '"' then (parts, buf + ch, depth, ch)
-        else if ch == '(' then (parts, buf + ch, depth + 1, quote)
-        else if ch == ')' then (parts, buf + ch, math.max(0, depth - 1), quote)
-        else if ch == ',' && depth == 0 then (parts :+ buf, "", 0, quote)
-        else (parts, buf + ch, depth, quote)
-      }
-    done :+ last
-
-  private def normalizeCell(text: String): String =
-    Try(LocalDate.parse(text)).toOption match
-      case Some(day) => day.toEpochDay.toString
-      case None =>
-        Try(BigDecimal(text)).toOption match
-          case Some(number) => number.bigDecimal.stripTrailingZeros.toPlainString
-          case None => normalizeTime(text)
-
-  private def normalizeTime(text: String): String =
-    timestampMicros(text).getOrElse(text)
-
-  private def timestampMicros(text: String): Option[String] =
-    val iso = text.trim.replace(' ', 'T')
-    val trimmed = if iso.endsWith("Z") then iso.dropRight(1) else iso
-    Try(LocalDateTime.parse(trimmed)).toOption.map { moment =>
-      val seconds = moment.toEpochSecond(ZoneOffset.UTC)
-      val extra = moment.getNano.toLong / 1000L
-      (seconds * 1000000L + extra).toString
-    }
+    val indexes =
+      if sql.toLowerCase(Locale.ROOT).contains("order by") then
+        ProfileCompare.orderKeyIndexes(sql, hitsSchema.map(_.name), width)
+      else None
+    ProfileCompare.keysAgree(left, right, indexes)
 
   private def diffText(left: Vector[Vector[String]], right: Vector[Vector[String]]): String =
     s"scarletRows=${left.length} duckRows=${right.length} scarlet=${clip(left.take(2).toString)} " +
