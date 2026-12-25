@@ -133,11 +133,18 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
       loop(0)
       java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
+  // Buffers are single-use: `input` runs once per decoded batch, so when the values array is
+  // already exact-size it is handed over instead of copied. `presentRef` is exact-size too, since
+  // it grows alongside the values array.
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values)
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    if valuesRef(0).length == n then
+      if !anyAbsent then buildDense(valuesRef(0))
+      else build(valuesRef(0), presentRef(0))
+    else
+      val values = java.util.Arrays.copyOf(valuesRef(0), n)
+      if !anyAbsent then buildDense(values)
+      else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -167,6 +174,8 @@ private[parquet] final class DateBuffer(name: String, initial: Int = 16)
     extends IntValueBuffer(name, initial):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.nullableDates(name, values, present)
+  override protected def buildDense(values: Array[Int]): WideInput =
+    WideInput.dates(name, values)
 
 private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
@@ -245,11 +254,18 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
       loop(0)
       java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
+  // Buffers are single-use: `input` runs once per decoded batch, so when the values array is
+  // already exact-size it is handed over instead of copied. `presentRef` is exact-size too, since
+  // it grows alongside the values array.
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values)
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    if valuesRef(0).length == n then
+      if !anyAbsent then buildDense(valuesRef(0))
+      else build(valuesRef(0), presentRef(0))
+    else
+      val values = java.util.Arrays.copyOf(valuesRef(0), n)
+      if !anyAbsent then buildDense(values)
+      else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -293,6 +309,8 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
 
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.nullableTimestamps(name, values, present)
+  override protected def buildDense(values: Array[Long]): WideInput =
+    WideInput.timestamps(name, values)
 
   private def scaledToMicros(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
