@@ -123,6 +123,26 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
     ).sorted
   }
 
+  it should "slice one large probe batch into row ranges across partitions" in {
+    val build = intBatch((0 until 10).map(key => (Some(key), Some(key * 10))))
+    val probe = intBatch((0 until 5000).map(row => (Some(row % 10), Some(row))))
+    val (_, out) = WideJoin.shared(
+      Seq(probe),
+      Seq(build),
+      intLeft,
+      intRight,
+      0,
+      0,
+      4,
+      EngineConfig.get,
+      parallelEval,
+    )
+    out.length shouldBe 4
+    allRows(out).sorted shouldBe (0 until 5000)
+      .map(row => (Some(row % 10), Some(row), Some((row % 10) * 10)))
+      .sorted
+  }
+
   it should "match the partitioned hash join multiset under a parallel probe" in {
     val build = intBatch(
       Seq((Some(1), Some(10)), (Some(2), Some(20)), (Some(2), Some(21)), (Some(4), Some(40))),

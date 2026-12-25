@@ -57,10 +57,10 @@ private[scarlet] object WideJoin:
 
   /**
    * Single-node shared hash join. The build side is concatenated and hashed once, then probe
-   * morsels dealt into `partitions` contiguous buckets are concatenated once (probe input only)
-   * and probed against that read-only table, keeping [[hash]]'s one output per partition without
-   * re-concatenating join output. Unlike [[hash]], neither side is split and copied by key hash.
-   * `BuildOnce` probes read the built table and allocate only per-call output, so concurrent
+   * batches are split into row-range slices and dealt round-robin into `partitions` buckets, each
+   * slice probed directly against that read-only table without copying probe input, keeping
+   * [[hash]]'s one output per partition. Unlike [[hash]], neither side is split and copied by key
+   * hash. `BuildOnce` probes read the built table and allocate only per-call output, so concurrent
    * bucket probes are safe. Falls back to [[hash]] for binary and uuid keys (whose match builds a
    * local table per probe) and when spill is on and the build estimate is over budget. Rows within
    * a bucket follow probe order.
@@ -95,19 +95,22 @@ private[scarlet] object WideJoin:
         (fields, Vector.fill(width)(empty(leftFields, rightFields, rightKey)))
       else
         val index = buildIndex(build, rightKey, kind)
+        val totalRows = probes.map(_.length.toLong).sum
+        val sliceRows = math.max(1024, (totalRows / (width.toLong * 4)).toInt)
+        val units = probes.flatMap(probe => ColumnBatches.slice(probe, sliceRows))
         val batches = eval(
           (0 until width).toVector,
           part =>
-            var bucket: Vector[ColumnBatch] = Vector.empty
-            var probeAt = 0
-            while probeAt < probes.length do
-              if (probeAt * width / probes.length == part) then bucket = bucket :+ probes(probeAt)
-              probeAt += 1
-            if (bucket.isEmpty) then empty(leftFields, rightFields, rightKey)
-            else
-              val probe = concat(bucket, Vector.empty, Vector.empty, -1)
-              val matched = matchWith(probe, index, build, leftKey, rightKey, kind)
-              if (matched.length == 0) then empty(leftFields, rightFields, rightKey) else matched,
+            var matched: Vector[ColumnBatch] = Vector.empty
+            var at = part
+            while at < units.length do
+              val found = matchWith(units(at), index, build, leftKey, rightKey, kind)
+              if (found.length > 0) then matched = matched :+ found
+              at += width
+            matched match
+              case Vector() => empty(leftFields, rightFields, rightKey)
+              case Vector(single) => single
+              case many => ColumnBatches.concat(many),
         )
         (fields, batches)
 
