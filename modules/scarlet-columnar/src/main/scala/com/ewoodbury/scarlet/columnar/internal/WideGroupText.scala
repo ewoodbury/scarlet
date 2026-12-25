@@ -281,10 +281,15 @@ private[scarlet] object WideGroupText:
           hashes(index) = oldHashes(row)
           var k = 0
           while k < width do
-            nums(k)(index) = oldNums(k)(row)
-            seconds(k)(index) = oldSeconds(k)(row)
-            texts(k)(index) = oldTexts(k)(row)
-            bins(k)(index) = oldBins(k)(row)
+            // Only the arrays a kind writes are ever read back; skip the rest.
+            if text(k) then
+              nums(k)(index) = oldNums(k)(row)
+              texts(k)(index) = oldTexts(k)(row)
+            else if binary(k) then bins(k)(index) = oldBins(k)(row)
+            else if uuid(k) then
+              nums(k)(index) = oldNums(k)(row)
+              seconds(k)(index) = oldSeconds(k)(row)
+            else nums(k)(index) = oldNums(k)(row)
             presents(k)(index) = oldPresents(k)(row)
             k += 1
           mapping(row) = index
