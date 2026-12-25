@@ -859,6 +859,9 @@ private[scarlet] object WideGroup:
 
     def keyColumn(column: Column, from: Int, until: Int): Unit = window(Seq((column, from, until)))
 
+    /** Number of distinct groups held in this table. */
+    private[scarlet] def groupCount: Int = size
+
     /** Folds `other`'s groups into this table. Int and long measures only. */
     def merge(other: Keys): Keys =
       require(sides.size == 1 && other.sides.size == 1, "only one-measure tables merge")
