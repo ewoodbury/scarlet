@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -352,8 +354,11 @@ private[execution] object RunColumns:
         }
       }
 
-  /** A sum of `source + delta`, with the computed value wrapped as an int when `int32Result`. */
-  private final case class Affine(source: Int, delta: Long, int32Result: Boolean)
+  /**
+   * A sum of `source + delta`, or `delta - source` when `negate`, with the computed value wrapped
+   * as an int when `int32Result`.
+   */
+  private final case class Affine(source: Int, delta: Long, int32Result: Boolean, negate: Boolean)
 
   /**
    * A global list of sums whose sources are int or long batch columns, or `source + literal` and
@@ -365,9 +370,6 @@ private[execution] object RunColumns:
    * step is not a leading filter or an affine compute, a measure is not such a sum, or the scan is
    * below [[FoldRows]].
    */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"),
-  )
   private[execution] def foldAffineSums(
       scan: PhysicalOp.Scan,
       steps: Vector[Step],
@@ -399,6 +401,7 @@ private[execution] object RunColumns:
           val sums = new Array[Long](measures.size)
           val seen = new Array[Boolean](measures.size)
           val count = new Array[Long](1)
+          val sources = shape.sources.toArray
           val sink = new NarrowPipeline.AffineSink:
             def chunk(
                 views: Array[NarrowPipeline.AffineSource],
@@ -407,28 +410,42 @@ private[execution] object RunColumns:
                 n: Int,
             ): Unit =
               count(0) += n.toLong
-              var at = 0
-              while at < views.length do
-                val view = views(at)
-                val ms = bySource.getOrElse(shape.sources(at), Array.emptyIntArray)
-                var i = 0
-                while i < n do
+              @tailrec def sumsLoop(
+                  view: NarrowPipeline.AffineSource,
+                  base: Int,
+                  ms: Array[Int],
+                  mi: Int,
+              ): Unit =
+                if mi < ms.length then
+                  val m = ms(mi)
+                  val a = shape.affines(m)
+                  sums(m) += (
+                    if view.ints != null then
+                      if a.negate then
+                        if a.int32Result then (a.delta.toInt - view.ints(base)).toLong
+                        else a.delta - view.ints(base).toLong
+                      else if a.int32Result then (view.ints(base) + a.delta.toInt).toLong
+                      else view.ints(base).toLong + a.delta
+                    else if a.negate then a.delta - view.longs(base)
+                    else view.longs(base) + a.delta
+                  )
+                  seen(m) = true
+                  sumsLoop(view, base, ms, mi + 1)
+              @tailrec def rowsLoop(
+                  view: NarrowPipeline.AffineSource,
+                  ms: Array[Int],
+                  i: Int,
+              ): Unit =
+                if i < n then
                   val r = if dense then i else sel(i)
-                  if view.pres == null || view.pres(r) then
-                    val base = view.off + r
-                    var mi = 0
-                    while mi < ms.length do
-                      val m = ms(mi)
-                      val a = shape.affines(m)
-                      sums(m) +=
-                        (if view.ints != null then
-                           if a.int32Result then (view.ints(base) + a.delta.toInt).toLong
-                           else view.ints(base).toLong + a.delta
-                         else view.longs(base) + a.delta)
-                      seen(m) = true
-                      mi += 1
-                  i += 1
-                at += 1
+                  if view.pres == null || view.pres(r) then sumsLoop(view, view.off + r, ms, 0)
+                  rowsLoop(view, ms, i + 1)
+              @tailrec def viewsLoop(at: Int): Unit =
+                if at < views.length then
+                  val view = views(at)
+                  rowsLoop(view, bySource.getOrElse(sources(at), Array.emptyIntArray), 0)
+                  viewsLoop(at + 1)
+              viewsLoop(0)
           if !NarrowPipeline.foldAffine(
               slice.fields,
               slice.batch,
@@ -443,15 +460,19 @@ private[execution] object RunColumns:
         }.flatten
         val total = new Array[Long](measures.size)
         val anySeen = new Array[Boolean](measures.size)
-        var rowCount = 0L
-        pieces.foreach { (sums, seen, count) =>
-          rowCount += count
-          var m = 0
-          while m < measures.size do
+        val pieceArray = pieces.toArray
+        @tailrec def addMeasure(m: Int, sums: Array[Long], seen: Array[Boolean]): Unit =
+          if m < measures.size then
             total(m) += sums(m)
             anySeen(m) = anySeen(m) || seen(m)
-            m += 1
-        }
+            addMeasure(m + 1, sums, seen)
+        @tailrec def merge(index: Int, rowCount: Long): Long =
+          if index >= pieceArray.length then rowCount
+          else
+            val (sums, seen, count) = pieceArray(index)
+            addMeasure(0, sums, seen)
+            merge(index + 1, rowCount + count)
+        val rowCount = merge(0, 0L)
         val columns: Vector[Column] =
           Vector(Int64Column.of(Array(rowCount), Validity.allValid(1), 1)) ++
             measures.indices.map { m =>
@@ -490,17 +511,28 @@ private[execution] object RunColumns:
     def affineAdd(
         left: Int,
         right: Int,
-        sign: Long,
+        subtract: Boolean,
         filters: Vector[Step],
         lits: Map[Int, (Long, Boolean)],
         affines: Map[Int, Affine],
     ): Option[(Vector[Step], Map[Int, (Long, Boolean)], Map[Int, Affine], Boolean)] =
       val ordinal = width + lits.size + affines.size
-      List((left, right), (right, left)).collectFirst {
-        case (source, lit) if source < width && intKind(source) && lits.contains(lit) =>
+      // (source, literal, delta sign, negate): `source - literal` is source plus a negative
+      // delta; `literal - source` negates the source and keeps a positive delta.
+      val orders =
+        if subtract then List((left, right, -1L, false), (right, left, 1L, true))
+        else List((left, right, 1L, false), (right, left, 1L, false))
+      orders.collectFirst {
+        case (source, lit, sign, negate)
+            if source < width && intKind(source) && lits.contains(lit) =>
           val (value, isInt32) = lits(lit)
           val int32Result = isInt32 && fields.lift(source).exists(_.kind == ColumnKind.Int32)
-          (filters, lits, affines + (ordinal -> Affine(source, sign * value, int32Result)), true)
+          (
+            filters,
+            lits,
+            affines + (ordinal -> Affine(source, sign * value, int32Result, negate)),
+            true,
+          )
       }
     val walk = steps.foldLeft(
       Option(
@@ -525,12 +557,14 @@ private[execution] object RunColumns:
               case ColumnExpr.Lit(ColumnLiteral.Int64(value)) =>
                 Some((filters, lits + (ordinal -> (value, false)), affines, true, projects))
               case ColumnExpr.Add(left, right) =>
-                affineAdd(left, right, 1L, filters, lits, affines).map { case (f, l, a, c) =>
-                  (f, l, a, c, projects)
+                affineAdd(left, right, subtract = false, filters, lits, affines).map {
+                  case (f, l, a, c) =>
+                    (f, l, a, c, projects)
                 }
               case ColumnExpr.Sub(left, right) =>
-                affineAdd(left, right, -1L, filters, lits, affines).map { case (f, l, a, c) =>
-                  (f, l, a, c, projects)
+                affineAdd(left, right, subtract = true, filters, lits, affines).map {
+                  case (f, l, a, c) =>
+                    (f, l, a, c, projects)
                 }
               case _ => None
           case Step.Project(spec) =>
@@ -549,7 +583,7 @@ private[execution] object RunColumns:
           .get(before)
           .orElse(
             Option.when(before < width && intKind(before))(
-              Affine(before, 0L, fields.lift(before).exists(_.kind == ColumnKind.Int32)),
+              Affine(before, 0L, fields.lift(before).exists(_.kind == ColumnKind.Int32), false),
             ),
           )
       }

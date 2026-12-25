@@ -50,6 +50,18 @@ class TestAffineSumFusion extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     RunColumns.foldedAffineSumsForTest shouldBe 1
   }
 
+  "literal minus source sums" should "fold with the source negated" in {
+    val (got, _) = rows("select sum(5 - x), sum(1000000 - y) from t", input, true)
+    val negatedInt = Option.when(xPresent.exists(identity))(
+      (0 until rows).filter(i => xPresent(i)).map(i => (5 - xs(i)).toLong).sum,
+    )
+    val negatedLong = Some((0 until rows).map(i => 1000000L - ys(i)).sum)
+    got shouldBe List(Vector(cell(negatedInt), cell(negatedLong)))
+    RunColumns.foldedAffineSumsForTest shouldBe 1
+    samePaths("select sum(5 - x), sum(1000000 - y) from t", input)._1 shouldBe
+      List(Vector(cell(negatedInt), cell(negatedLong)))
+  }
+
   "affine sums" should "agree with the row path on overflow rows" in {
     samePaths(
       "select sum(x + 5), sum(x - 3) from t",
