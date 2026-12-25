@@ -16,33 +16,47 @@ import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
  */
 private[scarlet] object WideDecimal:
 
+  /**
+   * The result kind is derived once from the two columns and checked against `kind` once; the
+   * per-row kernel then returns only the unscaled `Long`, so no row re-derives the kind or boxes
+   * the result.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def arithmetic(
       left: Column,
       right: Column,
       kind: ColumnKind,
       length: Int,
-      op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind),
+      op: DecimalRules.Op,
   ): Column =
     val (precision, scale) = decimals(kind)
     val leftColumn = decimal(left)
     val rightColumn = decimal(right)
+    val produced = DecimalRules
+      .resultKind(
+        op,
+        leftColumn.precision,
+        leftColumn.scale,
+        rightColumn.precision,
+        rightColumn.scale,
+      )
+      .getOrElse(throw new IllegalArgumentException("decimal precision exceeds 18"))
+    if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
     val out = new Array[Long](length)
     val present = new Array[Boolean](length)
     var row = 0
     while (row < length) {
       if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        val (value, produced) = op(
+        present(row) = true
+        out(row) = DecimalRules.apply(
+          op,
           leftColumn.values(row),
-          leftColumn.precision,
           leftColumn.scale,
           rightColumn.values(row),
-          rightColumn.precision,
           rightColumn.scale,
+          precision,
+          scale,
         )
-        if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
-        present(row) = true
-        out(row) = value
       row += 1
     }
     DecimalColumn.of(precision, scale, out, Validity.packed(present), length)

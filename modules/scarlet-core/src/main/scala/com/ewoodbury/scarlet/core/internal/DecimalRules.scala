@@ -167,6 +167,88 @@ private[scarlet] object DecimalRules:
       store(product(left, right), kind)
     }
 
+  /** The four binary operations a wide batch evaluates, chosen once per column pair. */
+  enum Op:
+    case AddCapped, SubtractCapped, Divide, Multiply
+
+  /**
+   * Result kind of `op` for a column pair, derived once per batch. `None` when the declared
+   * precision or scale passes 18, exactly as the per-row forms refuse it.
+   */
+  def resultKind(
+      op: Op,
+      leftPrecision: Int,
+      leftScale: Int,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): Option[ColumnKind] = op match
+    case Op.AddCapped | Op.SubtractCapped =>
+      addKindCapped(leftPrecision, leftScale, rightPrecision, rightScale)
+    case Op.Divide => divKind(leftPrecision, leftScale, rightPrecision, rightScale)
+    case Op.Multiply => mulKind(leftPrecision, leftScale, rightPrecision, rightScale)
+
+  /**
+   * One row of `op` at a result kind already derived by [[resultKind]]: returns only the unscaled
+   * `Long`, so a batch loop neither re-derives the kind nor boxes the result. Overflow and
+   * 19th-digit refusals match the per-row forms.
+   */
+  def apply(
+      op: Op,
+      left: Long,
+      leftScale: Int,
+      right: Long,
+      rightScale: Int,
+      resultPrecision: Int,
+      resultScale: Int,
+  ): Long = op match
+    case Op.AddCapped =>
+      addAt(left, leftScale, right, rightScale, resultPrecision, resultScale)
+    case Op.SubtractCapped =>
+      addAt(left, leftScale, negate(right), rightScale, resultPrecision, resultScale)
+    case Op.Multiply => multiplyAt(left, right, resultPrecision)
+    case Op.Divide =>
+      divideAt(left, leftScale, right, rightScale, resultPrecision, resultScale)
+
+  private def addAt(
+      left: Long,
+      leftScale: Int,
+      right: Long,
+      rightScale: Int,
+      resultPrecision: Int,
+      resultScale: Int,
+  ): Long =
+    val sum =
+      addExact(align(left, resultScale - leftScale), align(right, resultScale - rightScale))
+    if (!fits(sum, resultPrecision)) then refuse(resultPrecision)
+    sum
+
+  private def multiplyAt(left: Long, right: Long, resultPrecision: Int): Long =
+    val value = product(left, right)
+    if (!fits(value, resultPrecision)) then refuse(resultPrecision)
+    value
+
+  private def divideAt(
+      left: Long,
+      leftScale: Int,
+      right: Long,
+      rightScale: Int,
+      resultPrecision: Int,
+      resultScale: Int,
+  ): Long =
+    if (right == 0L) then throw new IllegalArgumentException("divide by zero")
+    val quotient = java.math.BigDecimal
+      .valueOf(left, leftScale)
+      .divide(
+        java.math.BigDecimal.valueOf(right, rightScale),
+        resultScale,
+        java.math.RoundingMode.HALF_UP,
+      )
+    val unscaled =
+      try quotient.unscaledValue().longValueExact()
+      catch case _: ArithmeticException => refuse(MaxPrecision)
+    if (!fits(unscaled, resultPrecision)) then refuse(resultPrecision)
+    unscaled
+
   /** Quotient rounded half away from zero. A zero divisor throws. A 19th digit throws. */
   def divide(
       left: Long,
