@@ -47,10 +47,10 @@ private[sql] object SqlWith:
 
   /**
    * A non-recursive CTE referenced more than once in one statement is executed once and reused:
-   * its rows are collected here, while binding, and rebuilt as an in-memory wide source. The
-   * cache lives only in this `bind` call, so a later statement execution sees current data.
-   * References are counted in the main select and in every CTE body; anything the counter cannot
-   * see simply keeps the lazy path, which stays correct.
+   * its rows are collected here, while binding, and rebuilt as an in-memory wide source. The cache
+   * lives only in this `bind` call, so a later statement execution sees current data. References
+   * are counted in the main select and in every CTE body; anything the counter cannot see simply
+   * keeps the lazy path, which stays correct.
    */
   private def materialize(rows: Dataset[Row]): Dataset[Row] =
     val collected = rows.collect().toVector
@@ -80,7 +80,8 @@ private[sql] object SqlWith:
 
   private def countJoins(plain: PlainSelect, name: String): Int =
     val listed = plain.getJoins
-    if listed == null then 0 else listed.asScala.map(join => countFrom(join.getRightItem, name)).sum
+    if listed == null then 0
+    else listed.asScala.map(join => countFrom(join.getRightItem, name)).sum
 
   private def countFrom(item: FromItem, name: String): Int = Option(item) match
     case Some(table: Table) if table.getName != null && table.getName.equalsIgnoreCase(name) => 1

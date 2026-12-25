@@ -3,14 +3,14 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.internal.{ColumnCompare, CompareOp, Rel}
 
 /**
- * Advisory row-count estimates per logical plan node. Nothing here changes a result: the
- * estimates only inform later planning work (405). A scan reads its stored estimate
- * (`Rel.Scan.rows`, fed by `TableSource.estimatedRows` or the exact length of an in-memory wide
- * source) and is [[Unknown]] when the scan does not know. A filter applies a selectivity default
- * by compare kind — equality one in twenty, a range one in three, anything else one in ten — and
- * a conjunction of filters multiplies, since each filter node sees the previous estimate. A
- * group keeps a tenth of its input. A join keeps the larger side, the usual key-uniqueness guess
- * when no key statistics are available.
+ * Advisory row-count estimates per logical plan node. Nothing here changes a result: the estimates
+ * only inform later planning work (405). A scan reads its stored estimate (`Rel.Scan.rows`, fed by
+ * `TableSource.estimatedRows` or the exact length of an in-memory wide source) and is [[Unknown]]
+ * when the scan does not know. A filter applies a selectivity default by compare kind — equality
+ * one in twenty, a range one in three, anything else one in ten — and a conjunction of filters
+ * multiplies, since each filter node sees the previous estimate. A group keeps a tenth of its
+ * input. A join keeps the larger side, the usual key-uniqueness guess when no key statistics are
+ * available.
  */
 private[execution] object Cardinality:
 

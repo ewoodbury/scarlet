@@ -33,7 +33,9 @@ class TestCardinality extends AnyFlatSpec with Matchers:
   }
 
   it should "multiply across a conjunction" in {
-    Cardinality.estimate(filtered(filtered(scan(Some(300L)), CompareOp.Gt), CompareOp.Eq)) shouldBe 5L
+    Cardinality.estimate(
+      filtered(filtered(scan(Some(300L)), CompareOp.Gt), CompareOp.Eq),
+    ) shouldBe 5L
   }
 
   "a limit" should "cap the child estimate" in {
