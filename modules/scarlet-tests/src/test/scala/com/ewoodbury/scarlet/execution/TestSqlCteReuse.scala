@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.Sql
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
@@ -68,4 +69,35 @@ class TestSqlCteReuse extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val second = rows(sql, input(Array(1, 5, 6), Array(0, 0, 0)), optimize = true)._1
     first shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
     second shouldBe List(Vector(Cell.Int32(5)), Vector(Cell.Int32(6)))
+  }
+
+  /**
+   * Each body divides by zero, so executing or materializing the multiply-referenced inner CTE
+   * fails. Explain must only plan, so it succeeds; running the statement still fails.
+   */
+  "explain of a nested multiply-referenced cte" should "not execute it inside a derived table" in {
+    val sql =
+      "select id from (with bad as (select id / 0 as id from t) " +
+        "select a.id from bad a join bad b on a.id = b.id) d"
+    val tables = input(Array(1, 2, 3), Array(0, 0, 0))
+    Sql.explain(sql, tables).nonEmpty shouldBe true
+    intercept[Exception](Sql.run(sql, tables))
+  }
+
+  it should "not execute it inside a cte body" in {
+    val sql =
+      "with outer_cte as (with bad as (select id / 0 as id from t) " +
+        "select a.id from bad a join bad b on a.id = b.id) select id from outer_cte"
+    val tables = input(Array(1, 2, 3), Array(0, 0, 0))
+    Sql.explain(sql, tables).nonEmpty shouldBe true
+    intercept[Exception](Sql.run(sql, tables))
+  }
+
+  it should "not execute it inside a scalar subquery" in {
+    val sql =
+      "select id, (with bad as (select id / 0 as id from t) " +
+        "select max(a.id) from bad a join bad b on a.id = b.id) as m from t"
+    val tables = input(Array(1, 2, 3), Array(0, 0, 0))
+    Sql.explain(sql, tables).nonEmpty shouldBe true
+    intercept[Exception](Sql.run(sql, tables))
   }

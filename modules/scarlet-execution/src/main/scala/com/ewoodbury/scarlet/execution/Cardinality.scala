@@ -36,7 +36,9 @@ private[execution] object Cardinality:
     case Rel.Union(left, right) =>
       val (leftEstimate, rightEstimate) = (estimate(left), estimate(right))
       if leftEstimate == Unknown || rightEstimate == Unknown then Unknown
-      else leftEstimate + rightEstimate
+      else
+        val sum = leftEstimate + rightEstimate
+        if sum < 0L then Long.MaxValue else sum
     case Rel.Distinct(input) => scaled(estimate(input), 0.5)
     case Rel.Intersect(left, right, _) =>
       val (leftEstimate, rightEstimate) = (estimate(left), estimate(right))

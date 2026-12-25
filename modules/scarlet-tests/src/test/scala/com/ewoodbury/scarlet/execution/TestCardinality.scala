@@ -59,6 +59,11 @@ class TestCardinality extends AnyFlatSpec with Matchers:
     Cardinality.estimate(Rel.Union(scan(Some(10L)), scan(Some(30L)))) shouldBe 40L
   }
 
+  it should "saturate instead of overflowing" in {
+    val big = scan(Some(Long.MaxValue - 1L))
+    Cardinality.estimate(Rel.Union(big, scan(Some(10L)))) shouldBe Long.MaxValue
+  }
+
   "an unknown input" should "stay unknown through a filter" in {
     Cardinality.estimate(filtered(scan(None), CompareOp.Eq)) shouldBe Cardinality.Unknown
   }
