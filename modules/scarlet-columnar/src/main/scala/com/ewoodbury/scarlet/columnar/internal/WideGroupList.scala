@@ -33,7 +33,11 @@ private[scarlet] object WideGroupList:
         s"columns $keys of ${fields.map(_.kind)} do not group",
       )
     }
-    averaged(batches, fields, keys, measures, out)
+    val ungrouped =
+      if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures)
+      else None
+    ungrouped
+      .orElse(averaged(batches, fields, keys, measures, out))
       .orElse(counted(batches, fields, keys, measures, out))
       .getOrElse {
         val folded = GroupList.fold(

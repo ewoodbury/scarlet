@@ -1,0 +1,154 @@
+package com.ewoodbury.scarlet.columnar.internal
+
+import com.ewoodbury.scarlet.core.internal.{GroupShape, Measure}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+
+/**
+ * Ungrouped aggregates: no keys, one output row.
+ *
+ * One accumulator per distinct source column folds every batch at slot 0, so a list of sums over
+ * one column and a list of sums over many columns each take one pass per source, not one pass per
+ * measure. `COUNT(DISTINCT)` keeps a single set for the whole input instead of a per-group table.
+ * Empty input still emits the one row: count zero, null measures, distinct zero.
+ */
+private[scarlet] object WideUngrouped:
+
+  def aggregate(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val out = GroupShape.output(fields, Vector.empty, measures)
+    out.flatMap(outFields => run(batches, fields, measures, outFields))
+
+  private def run(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val distincts = measures.collect { case Measure.Distinct(at) => at }
+    if distincts.exists(at =>
+        fields.lift(at).exists {
+          case ColumnField(_, ColumnKind.Decimal(_, _)) => true
+          case _ => false
+        },
+      )
+    then None
+    else
+      val body = measures.filter {
+        case Measure.Distinct(_) => false
+        case _ => true
+      }
+      val sources = body.map(_.source).distinct
+      val kinds = sources.map(at => fields.lift(at).map(_.kind))
+      val distinctKinds = distincts.map(at => fields.lift(at).map(_.kind))
+      if !kinds.forall(_.isDefined) || !distinctKinds.forall(_.isDefined) ||
+        !supported(body, fields)
+      then None
+      else
+        val distinctCounts = distincts.zip(distinctKinds.flatten).map { (at, kind) =>
+          WideDistinct.count(batches, at, kind)
+        }
+        val count = batches.map(_.length).sum.toLong
+        val built = build(batches, body, sources, kinds.flatten, count)
+        val columns = interleave(built, measures, distinctCounts)
+        Some((out, new ColumnBatch(columns.map(_.logicalType), columns, 1)))
+
+  private def supported(measures: Vector[Measure], fields: Vector[ColumnField]): Boolean =
+    measures.forall { measure =>
+      fields.lift(measure.source).exists { field =>
+        field.kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+              ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+              ColumnKind.Time =>
+            measure match
+              case Measure.Sum(_) =>
+                field.kind match
+                  case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
+                      ColumnKind.Float64 | ColumnKind.Decimal(_, _) =>
+                    true
+                  case _ => false
+              case Measure.Min(_) | Measure.Max(_) => true
+              case Measure.Present(_) => true
+              case Measure.Distinct(_) => false
+          case _ => false
+      }
+    }
+
+  private def build(
+      batches: Seq[ColumnBatch],
+      body: Vector[Measure],
+      sources: Vector[Int],
+      kinds: Vector[ColumnKind],
+      count: Long,
+  ): Vector[Column] =
+    if body.isEmpty then Vector(Int64Column.of(Array(count), Validity.allValid(1), 1))
+    else
+      val sides = kinds.zip(sources).map { (kind, source) =>
+        val side = new Measures(
+          kind,
+          body.exists {
+            case Measure.Present(at) => at == source
+            case _ => false
+          },
+        )
+        val decimal = kind match
+          case ColumnKind.Decimal(_, _) => true
+          case _ => false
+        if decimal && !body.exists {
+            case Measure.Sum(at) => at == source
+            case _ => false
+          }
+        then side.skipSum()
+        side
+      }
+      val sumsOnly =
+        body.forall {
+          case Measure.Sum(_) => true
+          case _ => false
+        } && !kinds.exists {
+          case ColumnKind.Decimal(_, _) => true
+          case _ => false
+        }
+      batches.foreach { batch =>
+        if sumsOnly then
+          sides.lazyZip(sources).foreach((side, col) => side.sumIntoZero(batch, col))
+        else sides.lazyZip(sources).foreach((side, col) => side.take(batch, col)(_ => 0))
+      }
+      val chosen = body.map {
+        case Measure.Sum(at) => (sources.indexOf(at), 1)
+        case Measure.Min(at) => (sources.indexOf(at), 2)
+        case Measure.Max(at) => (sources.indexOf(at), 3)
+        case Measure.Present(at) => (sources.indexOf(at), 4)
+        case Measure.Distinct(_) => throw new IllegalArgumentException("distinct in body")
+      }
+      WideGroup.laid(Vector.empty, sides, Array(0), chosen).columns.toVector
+
+  private def interleave(
+      built: Vector[Column],
+      measures: Vector[Measure],
+      distinctCounts: Vector[Long],
+  ): Vector[Column] =
+    val (rest, _) = measures.foldLeft((Vector.empty[Column], (1, 0))) {
+      case ((acc, (pick, distinctIndex)), measure) =>
+        measure match
+          case Measure.Distinct(_) =>
+            val found = distinctCounts
+              .lift(distinctIndex)
+              .getOrElse(
+                throw new IllegalArgumentException("distinct count missing"),
+              )
+            (
+              acc :+ Int64Column.of(Array(found), Validity.allValid(1), 1),
+              (pick, distinctIndex + 1),
+            )
+          case _ =>
+            val found = built
+              .lift(pick)
+              .getOrElse(
+                throw new IllegalArgumentException("measure column missing"),
+              )
+            (acc :+ found, (pick + 1, distinctIndex))
+    }
+    built.headOption.toVector ++ rest
