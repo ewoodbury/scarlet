@@ -276,6 +276,30 @@ private[scarlet] object Optimize:
    * Pushing it can only drop right rows that no left row could keep true; the original filter
    * still runs above the join. Used for OR filters that mix both sides, such as TPC-H Q19.
    */
+  /**
+   * The right side already carries an appended necessary-condition wrapper: a project that appends
+   * one bool column, an `Eq true` filter on it, and a restoring project that drops it. Wrapping
+   * again would stack another Project/Filter pair on every push recursion, so the push declines
+   * and the filter stays above the join (the existing wrapper already prunes).
+   */
+  private def alreadyWrapped(right: Rel): Boolean = right match
+    case Rel.Project(
+          Rel.Filter(
+            Rel.Project(_, spec, None),
+            appended,
+            ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+          ),
+          base,
+          None,
+        ) if appended == spec.size - 1 && base.size == spec.size - 1 =>
+      base.zip(spec).forall { case ((outerExpr, outerName), (innerExpr, innerName)) =>
+        outerExpr == innerExpr && outerName == innerName
+      }
+    case Rel.Project(inner, _, None) => alreadyWrapped(inner)
+    case Rel.Filter(inner, _, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
+      alreadyWrapped(inner)
+    case _ => false
+
   private def pushedNecessary(
       inner: Rel,
       expr: Expr,
@@ -285,7 +309,7 @@ private[scarlet] object Optimize:
     inner match
       case join: Rel.Join
           if keepsTrue(compare) && join.place == JoinPlace.Wide && !join.outer &&
-            known.nonEmpty && quiet(expr, known) =>
+            known.nonEmpty && quiet(expr, known) && !alreadyWrapped(join.right) =>
         val Rel.Join(left, right, _, rightKey, _, _, _, _) = join
         (WideFields.knownRel(left), WideFields.knownRel(right)) match
           case (Some(lf), Some(rf)) if rightKey.ordinal >= 0 && rightKey.ordinal < rf.size =>
