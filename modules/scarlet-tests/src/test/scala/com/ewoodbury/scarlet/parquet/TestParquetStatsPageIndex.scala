@@ -49,7 +49,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
       )
       val afterX = compare("s", TableCompareOp.Gt, Cell.Utf8("x"))
       val afterRows = seen(path, textSchema, afterX)
-      afterRows._2 shouldBe Vector(2, 3)
+      afterRows._2.sorted shouldBe Vector(2, 3)
       afterRows._1.map(row => row.lift(0).getOrElse(fail("missing cell"))) shouldBe Vector(
         Cell.Utf8("xray"),
         Cell.Utf8("zebra"),
@@ -57,7 +57,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
         Cell.Utf8("ñandú"),
       )
       val fromMango = compare("s", TableCompareOp.Ge, Cell.Utf8("mango"))
-      seen(path, textSchema, fromMango)._2 shouldBe Vector(1, 2, 3)
+      seen(path, textSchema, fromMango)._2.sorted shouldBe Vector(1, 2, 3)
       val range = TablePredicate.And(
         compare("s", TableCompareOp.Ge, Cell.Utf8("mango")),
         compare("s", TableCompareOp.Le, Cell.Utf8("pear")),
@@ -339,7 +339,7 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
         compare("id", TableCompareOp.Gt, Cell.Int32(40000)),
       )
       val (rows, groups) = seen(path, schema, predicate)
-      groups shouldBe Vector(0, 1)
+      groups.sorted shouldBe Vector(0, 1)
       rows shouldBe Vector(0, 1, 2, 40001).map(i => Vector(Cell.Int32(i)))
     }
   }

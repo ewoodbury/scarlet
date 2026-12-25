@@ -1,0 +1,241 @@
+package com.ewoodbury.scarlet.parquet.internal
+
+import java.io.RandomAccessFile
+import java.nio.file.Path
+import java.util.HashMap
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
+import java.util.concurrent.locks.ReentrantLock
+
+import scala.annotation.tailrec
+import scala.util.control.NonFatal
+
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.{WideInput, WorkerLocals}
+
+/**
+ * The parallel chunked Parquet read: row groups decoded by worker threads, each with its own file
+ * handle and reader, emitted in file order. A worker decodes group `g` only while
+ * `g < nextExpected + 2 * workers`, so at most `2 * workers` groups are decoded or in flight and
+ * not yet emitted or skipped. Pruning, predicate filtering, and page masks go through
+ * [[ParquetGroupDecode]], identical to the sequential iterator. A decode failure in any group
+ * fails the read with that error once the groups before it are delivered, and [[close]] stops
+ * every worker and closes every handle. Workers start lazily on the first read, so opening a
+ * cursor never decodes.
+ */
+private[parquet] final class ParallelParquetBatches private[parquet] (
+    path: Path,
+    schema: Vector[ColumnField],
+    indices: Vector[Int],
+    predicate: Option[TablePredicate],
+    workers: Int,
+    onDecode: (Int, Int) => Unit = (_, _) => (),
+) extends Iterator[Vector[WideInput]]
+    with AutoCloseable:
+
+  private enum Step:
+    case Ready, End, Skipped, Wait, Closed
+    case Fail(error: Throwable)
+
+  private val lock = new ReentrantLock()
+  private val changed = lock.newCondition()
+  private val arrived = new HashMap[Int, Option[Vector[WideInput]]]()
+  private val nextClaim = new AtomicInteger(0)
+  private val stopping = new AtomicBoolean(false)
+  private val closedFlag = new AtomicBoolean(false)
+  private val started = new AtomicBoolean(false)
+  private val failure = new AtomicReference[Option[(Int, Throwable)]](None)
+  private val threads = new AtomicReference[Vector[Thread]](Vector.empty)
+  private val groupCount = new AtomicInteger(-1)
+  private val nextExpected = new AtomicInteger(0)
+  private val dones = new AtomicInteger(0)
+  private val exhausted = new AtomicBoolean(false)
+  private val window = 2 * workers
+
+  def hasNext: Boolean =
+    if exhausted.get() then false
+    else if closedFlag.get() then throw new IllegalStateException("the batch iterator is closed")
+    else
+      start()
+      advance()
+
+  @tailrec
+  private def advance(): Boolean =
+    lock.lock()
+    val step =
+      try decide()
+      finally lock.unlock()
+    step match
+      case Step.Ready => true
+      case Step.End =>
+        close()
+        false
+      case Step.Skipped => advance()
+      case Step.Wait =>
+        awaitChange()
+        advance()
+      case Step.Fail(error) =>
+        close()
+        throw error
+      case Step.Closed => throw new IllegalStateException("the batch iterator is closed")
+
+  /** Called with [[lock]] held. */
+  private def decide(): Step =
+    val expected = nextExpected.get()
+    if arrived.containsKey(expected) then
+      arrived.get(expected) match
+        case Some(_) => Step.Ready
+        case None =>
+          arrived.remove(expected)
+          release(expected)
+          Step.Skipped
+    else if closedFlag.get() then Step.Closed
+    else
+      val finished = dones.get() >= workers
+      failure.get() match
+        case Some((failedAt, error)) if expected >= failedAt || finished => Step.Fail(error)
+        case _ =>
+          if finished && expected >= groupCount.get() then
+            exhausted.set(true)
+            Step.End
+          else if finished then
+            throw new IllegalStateException(s"row group $expected was not delivered")
+          else Step.Wait
+
+  /** Called with [[lock]] held: the consumer is done with `expected`, so the window moves. */
+  private def release(expected: Int): Unit =
+    nextExpected.set(expected + 1)
+    changed.signalAll()
+
+  private def awaitChange(): Unit =
+    lock.lock()
+    try if !settled() then changed.await()
+    catch
+      case _: InterruptedException =>
+        Thread.currentThread().interrupt()
+        if closedFlag.get() then throw new IllegalStateException("the batch iterator is closed")
+    finally lock.unlock()
+
+  /** Called with [[lock]] held: whether [[decide]] would not wait. */
+  private def settled(): Boolean =
+    val expected = nextExpected.get()
+    arrived.containsKey(expected) || closedFlag.get() || dones.get() >= workers ||
+    failure.get().exists((failedAt, _) => expected >= failedAt)
+
+  def next(): Vector[WideInput] =
+    if !hasNext then throw new NoSuchElementException("no more batches")
+    lock.lock()
+    try
+      val expected = nextExpected.get()
+      arrived.remove(expected) match
+        case Some(batch) =>
+          release(expected)
+          batch
+        case None => throw new NoSuchElementException("no more batches")
+    finally lock.unlock()
+
+  def close(): Unit =
+    if closedFlag.compareAndSet(false, true) then
+      stop()
+      val running = threads.get()
+      running.foreach(_.interrupt())
+      running.foreach { thread =>
+        try thread.join(2000L)
+        catch case _: InterruptedException => Thread.currentThread().interrupt()
+      }
+
+  private def stop(): Unit =
+    stopping.set(true)
+    lock.lock()
+    try changed.signalAll()
+    finally lock.unlock()
+
+  private def start(): Unit =
+    if started.compareAndSet(false, true) && !closedFlag.get() then
+      val probe = new RandomAccessFile(path.toFile, "r")
+      try groupCount.set(ParquetMeta.readFooter(probe).rowGroups.size)
+      finally probe.close()
+      val snapshot = WorkerLocals.snapshot()
+      threads.set((0 until workers).toVector.map { worker =>
+        val thread = new Thread(
+          () => WorkerLocals.using(snapshot)(runWorker()),
+          s"scarlet-parquet-decode-$worker",
+        )
+        thread.setDaemon(true)
+        thread.start()
+        thread
+      })
+
+  private def runWorker(): Unit =
+    val opened = new AtomicReference[Option[ParquetFileReader]](None)
+    try
+      val file = new RandomAccessFile(path.toFile, "r")
+      val meta = ParquetMeta.readFooter(file)
+      val noted = (group: Int, column: Int) =>
+        ParquetPages.note()
+        onDecode(group, column)
+      val reader = new ParquetFileReader(path, file, meta, noted)
+      opened.set(Some(reader))
+      decodeLoop(reader)
+    catch
+      case _: InterruptedException =>
+        Thread.currentThread().interrupt()
+      case NonFatal(error) =>
+        recordFailure(nextClaim.get(), error)
+    finally
+      opened.get().foreach { reader =>
+        try reader.close()
+        catch case _: Exception => ()
+      }
+      lock.lock()
+      try
+        dones.incrementAndGet()
+        changed.signalAll()
+      finally lock.unlock()
+
+  @tailrec
+  private def decodeLoop(reader: ParquetFileReader): Unit =
+    if !stopping.get() then
+      val group = nextClaim.getAndIncrement()
+      if group < groupCount.get() && awaitWindow(group) then
+        decodeOne(reader, group)
+        decodeLoop(reader)
+
+  /** Waits until `group` is inside the prefetch window. False when the read is stopping. */
+  private def awaitWindow(group: Int): Boolean =
+    lock.lock()
+    try
+      @tailrec
+      def waitInside(): Boolean =
+        if stopping.get() || Thread.currentThread().isInterrupted then false
+        else if group < nextExpected.get() + window then true
+        else
+          try changed.await()
+          catch
+            case _: InterruptedException =>
+              Thread.currentThread().interrupt()
+          waitInside()
+      waitInside()
+    finally lock.unlock()
+
+  private def decodeOne(reader: ParquetFileReader, group: Int): Unit =
+    try
+      val batch = ParquetGroupDecode.batchFor(reader, group, schema, indices, predicate)
+      lock.lock()
+      try
+        arrived.put(group, batch)
+        changed.signalAll()
+      finally lock.unlock()
+    catch
+      case error: InterruptedException => throw error
+      case NonFatal(error) => recordFailure(group, error)
+
+  /** Records the earliest failed group, so groups before it are still delivered first. */
+  private def recordFailure(group: Int, error: Throwable): Unit =
+    @tailrec
+    def record(): Unit =
+      val current = failure.get()
+      if current.forall((failedAt, _) => group < failedAt) &&
+        !failure.compareAndSet(current, Some((group, error)))
+      then record()
+    record()
+    stop()

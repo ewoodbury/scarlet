@@ -6,7 +6,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.BatchCursor
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, WideInput}
 import com.ewoodbury.scarlet.parquet.RowGroupFilter
 
 /**
@@ -62,23 +62,29 @@ object ParquetReaderInternal:
       projection: Option[Vector[String]],
       predicate: Option[TablePredicate] = None,
       onDecode: (Int, Int) => Unit = (_, _) => (),
-  ): ParquetBatches =
+  ): Iterator[Vector[WideInput]] & AutoCloseable =
     val file = open(path)
     try
       val meta = ParquetMeta.readFooter(file)
       validate(meta.leaves, schema)
       val indices = projected(schema, projection)
-      val noted = (group: Int, column: Int) =>
-        ParquetPages.note()
-        onDecode(group, column)
-      new ParquetBatches(
-        new ParquetFileReader(path, file, meta, noted),
-        schema,
-        indices,
-        predicate,
-      )
+      val workers = com.ewoodbury.scarlet.core.internal.EngineConfig.get.threadPoolSize
+      if meta.rowGroups.size > 1 && workers > 1 then
+        file.close()
+        new ParallelParquetBatches(path, schema, indices, predicate, workers, onDecode)
+      else
+        val noted = (group: Int, column: Int) =>
+          ParquetPages.note()
+          onDecode(group, column)
+        new ParquetBatches(
+          new ParquetFileReader(path, file, meta, noted),
+          schema,
+          indices,
+          predicate,
+        )
     catch
       case error: RuntimeException =>
+        // The parallel path already closed the probe handle; closing again is a no-op.
         file.close()
         throw error
 
