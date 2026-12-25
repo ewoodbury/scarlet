@@ -22,7 +22,14 @@ private[sql] object SqlPred:
   private[sql] def predicate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
     SqlConvert.unwrap(expr) match
       case and: AndExpression =>
-        predicate(and.getRightExpression, predicate(and.getLeftExpression, frame))
+        // Plain filters first, then anti-joins (NOT EXISTS), then semi-joins (EXISTS). All
+        // conjuncts filter the same frame schema, so the order is semantics-preserving; the
+        // anti-join's null-key union branch then duplicates only the base frame, not the
+        // semi-join chain that would otherwise already sit above it.
+        val parts = SqlFrom.conjuncts(and)
+        val (anti, rest) = parts.partition(part => existsPolarity(part).contains(true))
+        val (plain, semi) = rest.partition(part => !existsPolarity(part).contains(false))
+        (plain ++ anti ++ semi).foldLeft(frame)((current, part) => predicate(part, current))
       case or: OrExpression =>
         val (built, ordinal) = boolExpr(or, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
@@ -31,6 +38,16 @@ private[sql] object SqlPred:
       case _: JdbcParameter =>
         throw ScarletFailure.unsupported("a sql parameter is not supported in a WHERE condition")
       case other => compare(other, frame)
+
+  /** `Some(true)` for an anti-join (`NOT EXISTS`), `Some(false)` for a semi-join (`EXISTS`). */
+  private def existsPolarity(expr: Expression): Option[Boolean] =
+    SqlConvert.unwrap(expr) match
+      case exists: ExistsExpression => Some(exists.isNot)
+      case not: NotExpression =>
+        SqlConvert.unwrap(not.getExpression) match
+          case exists: ExistsExpression => Some(!exists.isNot)
+          case _ => None
+      case _ => None
 
   private def negate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
     SqlConvert.unwrap(expr) match
