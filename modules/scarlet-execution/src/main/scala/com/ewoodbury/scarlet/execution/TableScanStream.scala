@@ -1,0 +1,274 @@
+package com.ewoodbury.scarlet.execution
+
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
+
+import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter.JoinFilter
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
+
+/**
+ * The lazy streamed cursor behind a bound [[Plan.TableScan]], and batch alignment into wide
+ * columns.
+ */
+private[execution] object TableScanStream:
+
+  private[execution] final class ScanPartitions(
+      val schema: Vector[ColumnField],
+      source: TableSource,
+      projection: Option[Vector[String]],
+      limit: Option[Long],
+      basePredicate: Option[TablePredicate],
+      input: TableScanRun.InputRows,
+  ) extends StreamedPartitions:
+    private val closed = new AtomicBoolean(false)
+    private val claimed = new AtomicBoolean(false)
+    private val finished = new AtomicBoolean(false)
+    private val rows = new AtomicLong(0L)
+    private val pending = new AtomicReference[Option[Partition[Row]]](None)
+    private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
+    private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
+    private val nulls = new NullPool()
+    def footerRows: Option[Long] = TableScanFooter.footerRows(source)
+    def install(filter: JoinFilter, columnName: String): Boolean =
+      if closed.get() || finished.get() || cursor.get().isDefined then false
+      else
+        runtime.set(Some(TableScanRun.ScanRuntimeFilter(filter, columnName)))
+        true
+
+    override def close(): Unit =
+      if closed.compareAndSet(false, true) then cursor.getAndSet(None).foreach(_.close())
+
+    private def ensureCursor(): Option[ColumnarCursor] =
+      cursor.get() match
+        case Some(opened) => Some(opened)
+        case None =>
+          if closed.get() then None
+          else
+            val opened = source.scan(projection, limit, combinedPredicate())
+            cursor.set(Some(opened))
+            if closed.get() then
+              cursor.getAndSet(None).foreach(_.close())
+              None
+            else Some(opened)
+
+    private def combinedPredicate(): Option[TablePredicate] =
+      val runtimePredicate = runtime.get().flatMap { entry =>
+        entry.filter.tablePredicate(entry.columnName)
+      }
+      (basePredicate, runtimePredicate) match
+        case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
+        case (Some(one), None) => Some(one)
+        case (None, Some(one)) => Some(one)
+        case (None, None) => None
+
+    override def knownSize: Int = -1
+
+    override def length: Int = iterator.toVector.length
+
+    override def apply(index: Int): Partition[Row] = iterator.drop(index).next()
+
+    override def iterator: Iterator[Partition[Row]] =
+      if !claimed.compareAndSet(false, true) then
+        throw new IllegalStateException("a table scan can be read only once")
+      new Iterator[Partition[Row]]:
+        def hasNext: Boolean =
+          pending.get() match
+            case Some(_) => true
+            case None =>
+              pull() match
+                case Some(part) =>
+                  pending.set(Some(part))
+                  true
+                case None => false
+
+        def next(): Partition[Row] =
+          if !hasNext then throw new NoSuchElementException("table scan has no more batches")
+          else
+            pending.getAndSet(None) match
+              case Some(part) => part
+              case None => throw new NoSuchElementException("table scan has no more batches")
+
+    private def pull(): Option[Partition[Row]] =
+      if finished.get() || closed.get() then None
+      else if limit.exists(rows.get() >= _) then
+        close()
+        None
+      else
+        try
+          CancellationToken.checkCurrent()
+          ensureCursor() match
+            case None =>
+              val _ = finished.set(true)
+              close()
+              None
+            case Some(active) =>
+              if !active.hasNext then
+                val _ = finished.set(true)
+                close()
+                None
+              else
+                val aligned = align(schema, projection, active.next(), nulls)
+                input.add(aligned.length.toLong)
+                val room = limit match
+                  case Some(cap) =>
+                    val left = cap - rows.get()
+                    if left <= 0L then 0
+                    else if left >= aligned.length.toLong then aligned.length
+                    else left.toInt
+                  case None => aligned.length
+                if room <= 0 then
+                  val _ = finished.set(true)
+                  close()
+                  None
+                else
+                  val kept =
+                    if room < aligned.length then aligned.slice(0, room) else aligned
+                  val total = rows.addAndGet(kept.length.toLong)
+                  if limit.exists(total >= _) then
+                    val _ = finished.set(true)
+                    close()
+                  Some(Partition(kept))
+        catch
+          case error =>
+            try close()
+            catch case closing => error.addSuppressed(closing)
+            throw error
+
+  private[execution] def align(
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
+      batch: ColumnarBatch,
+      nulls: NullPool,
+  ): WideColumns =
+    val names = projection.getOrElse(schema.map(_.name))
+    val found = batch.fields.map(_.name)
+    if found != names then
+      throw ScarletFailure.user(
+        s"scan returned columns ${found.mkString(", ")}, expected ${names.mkString(", ")}",
+      )
+    val byName = names.zipWithIndex.toMap
+    val pool = if projection.isEmpty then None else Some(nulls.at(batch.length))
+    val inputs = schema.map { field =>
+      byName.get(field.name) match
+        case Some(column) =>
+          val found = columnField(batch.fields, column)
+          if found.kind != field.kind then
+            throw ScarletFailure.user(
+              s"column ${field.name} is ${found.kind}, expected ${field.kind}",
+            )
+          ScanInputs
+            .owned(field, batch, column)
+            .orElse(WideInput.fromBatch(field, batch, column))
+            .getOrElse(WideInput.ofCells(field, cellsOf(batch, column)))
+        case None =>
+          pool match
+            case Some(arrays) => arrays.input(field)
+            case None => WideInput.allNull(field, batch.length)
+    }
+    WideColumns(inputs)
+
+  // Reusable all-null arrays per batch length: never written after fill, so string/binary
+  // arrays are shared across partitions and skip per-field fill, clone, and validation.
+  private val sharedStrings = new java.util.concurrent.ConcurrentHashMap[Int, Array[String]]()
+  private val sharedBinaries =
+    new java.util.concurrent.ConcurrentHashMap[Int, Array[BinaryBytes]]()
+  private[execution] final class NullArrays(length: Int):
+    lazy val present = new Array[Boolean](length)
+    lazy val ints = new Array[Int](length)
+    lazy val longs = new Array[Long](length)
+    lazy val doubles = new Array[Double](length)
+    lazy val floats = new Array[Float](length)
+    lazy val bools = new Array[Boolean](length)
+    lazy val strings: Array[String] =
+      sharedStrings.computeIfAbsent(length, (len: Int) => Array.fill(len)(""))
+    lazy val binaries: Array[BinaryBytes] =
+      sharedBinaries.computeIfAbsent(length, (len: Int) => Array.fill(len)(BinaryBytes.empty))
+    private val inputs = new java.util.HashMap[ColumnField, WideInput]()
+
+    def input(field: ColumnField): WideInput =
+      Option(inputs.get(field)).getOrElse {
+        val built = allNull(field, this)
+        val _ = inputs.put(field, built)
+        built
+      }
+
+  private[execution] final class NullPool:
+    private val arrays = new java.util.HashMap[Int, NullArrays]()
+
+    def at(length: Int): NullArrays =
+      Option(arrays.get(length)).getOrElse {
+        val built = new NullArrays(length)
+        val _ = arrays.put(length, built)
+        built
+      }
+
+  private def allNull(field: ColumnField, pool: NullArrays): WideInput =
+    field.kind match
+      case ColumnKind.Int32 =>
+        WideInput.ownedNullableInts(field.name, pool.ints, pool.present)
+      case ColumnKind.Int64 =>
+        WideInput.ownedNullableLongs(field.name, pool.longs, pool.present)
+      case ColumnKind.Float64 =>
+        WideInput.ownedNullableDoubles(field.name, pool.doubles, pool.present)
+      case ColumnKind.Float32 =>
+        WideInput.ownedNullableFloats(field.name, pool.floats, pool.present)
+      case ColumnKind.Bool =>
+        WideInput.ownedNullableBools(field.name, pool.bools, pool.present)
+      case ColumnKind.Utf8 =>
+        WideInput.ownedNullableStrings(field.name, pool.strings, pool.present)
+      case ColumnKind.Decimal(precision, scale) =>
+        WideInput.ownedNullableDecimals(
+          field.name,
+          precision,
+          scale,
+          pool.longs,
+          pool.present,
+        )
+      case ColumnKind.Date =>
+        WideInput.nullableDates(field.name, pool.ints, pool.present)
+      case ColumnKind.Timestamp =>
+        WideInput.nullableTimestamps(field.name, pool.longs, pool.present)
+      case ColumnKind.Time =>
+        WideInput.nullableTimes(field.name, pool.longs, pool.present)
+      case ColumnKind.Binary =>
+        WideInput.nullableBinaries(field.name, pool.binaries, pool.present)
+      case ColumnKind.Uuid =>
+        WideInput.nullableUuids(field.name, pool.longs, pool.longs, pool.present)
+
+  private[execution] def columnField(fields: Vector[ColumnField], ordinal: Int): ColumnField =
+    fields.lift(ordinal) match
+      case Some(field) => field
+      case None =>
+        throw ScarletFailure.user(s"column $ordinal is not in the batch")
+
+  private[execution] def cellsOf(batch: ColumnarBatch, ordinal: Int): Vector[Cell] =
+    def cells[A](values: Array[A], present: Array[Boolean])(build: A => Cell): Vector[Cell] =
+      Vector.tabulate(batch.length) { row =>
+        if row >= present.length || !present(row) then Cell.Null else build(values(row))
+      }
+    BatchAccess.column(batch, ordinal) match
+      case found: WideInt32 => cells(found.values, found.present)(Cell.Int32.apply)
+      case found: WideInt64 =>
+        val precision = batch.fields.lift(ordinal).map(_.kind) match
+          case Some(ColumnKind.Decimal(p, s)) => (p, s)
+          case _ => (0, 0)
+        if precision._1 == 0 then cells(found.values, found.present)(Cell.Int64.apply)
+        else
+          val (p, s) = precision
+          cells(found.values, found.present)(value => Cell.Decimal(p, s, value))
+      case found: WideFloat64 => cells(found.values, found.present)(Cell.Float64.apply)
+      case found: WideFloat32 => cells(found.values, found.present)(Cell.Float32.apply)
+      case found: WideBool => cells(found.values, found.present)(Cell.Bool.apply)
+      case found: WideUtf8 => cells(found.values, found.present)(Cell.Utf8.apply)
+      case found: WideDate => cells(found.values, found.present)(Cell.Date.apply)
+      case found: WideTimestamp => cells(found.values, found.present)(Cell.Timestamp.apply)
+      case found: WideTime => cells(found.values, found.present)(Cell.Time.apply)
+      case found: WideBinary => cells(found.values, found.present)(Cell.Binary.apply)
+      case found: WideUuid =>
+        val msbs = found.msbs
+        val lssbs = found.lssbs
+        val present = found.present
+        Vector.tabulate(batch.length) { row =>
+          if row >= present.length || !present(row) then Cell.Null
+          else Cell.Uuid(msbs(row), lssbs(row))
+        }

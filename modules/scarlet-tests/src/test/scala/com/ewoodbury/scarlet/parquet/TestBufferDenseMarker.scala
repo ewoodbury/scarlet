@@ -11,7 +11,6 @@ import com.ewoodbury.scarlet.parquet.internal.{DateBuffer, Int64Buffer, Timestam
  * Parquet buffers hand dense date/timestamp/long columns over without copying, marked all-present,
  * and keep the marker honest when an absent row is present.
  */
-@SuppressWarnings(Array("org.wartremover.warts.SeqApply", "org.wartremover.warts.IterableOps"))
 class TestBufferDenseMarker extends AnyFlatSpec with Matchers:
 
   private def marker(column: WideColumn): Boolean = column match
@@ -31,7 +30,7 @@ class TestBufferDenseMarker extends AnyFlatSpec with Matchers:
     WideColumns(Vector(input))
 
   private def firstMarker(table: WideColumns): Boolean =
-    table.columns.headOption.map(marker).getOrElse(fail("no columns"))
+    table.columns.lift(0).map(marker).getOrElse(fail("no columns"))
 
   "a dense date buffer" should "mark the column and round-trip" in {
     val buffer = new DateBuffer("dt")
@@ -41,7 +40,7 @@ class TestBufferDenseMarker extends AnyFlatSpec with Matchers:
     val table = tableOf(buffer.input)
     firstMarker(table) shouldBe true
     WideBatch.decode(WideBatch.encode(table), table.fields) shouldBe table.rows
-    table.rows.map(_.cells.headOption.getOrElse(fail("no cells"))) shouldBe Vector(
+    table.rows.map(_.cells.lift(0).getOrElse(fail("no cells"))) shouldBe Vector(
       com.ewoodbury.scarlet.core.Cell.Date(1),
       com.ewoodbury.scarlet.core.Cell.Date(2),
       com.ewoodbury.scarlet.core.Cell.Date(3),
@@ -67,8 +66,7 @@ class TestBufferDenseMarker extends AnyFlatSpec with Matchers:
     WideBatch.decode(WideBatch.encode(table), table.fields) shouldBe table.rows
     table.rows
       .lift(1)
-      .map(_.cells.headOption)
-      .flatten
+      .flatMap(_.cells.lift(0))
       .getOrElse(fail("no row")) shouldBe com.ewoodbury.scarlet.core.Cell.Null
   }
 
