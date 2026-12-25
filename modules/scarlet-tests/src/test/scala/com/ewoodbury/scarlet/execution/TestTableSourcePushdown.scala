@@ -54,6 +54,70 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
     explained should include("projection: a, c")
   }
 
+  it should "push predicates into both sides of an inner join" in {
+    val left = new AtomicReference[Option[TablePredicate]](None)
+    val right = new AtomicReference[Option[TablePredicate]](None)
+    val explained = Sql.explain(
+      "select x.b, y.c from t as x join u as y on x.a = y.a where x.c > 10 and y.c < 30",
+      Map(
+        "t" -> Dataset.fromSource(predicateSource(left)),
+        "u" -> Dataset.fromSource(predicateSource(right)),
+      ),
+    )
+    explained should include("predicates: c > 10")
+    explained should include("predicates: c < 30")
+    Sql.run(
+      "select x.b, y.c from t as x join u as y on x.a = y.a where x.c > 10 and y.c < 30",
+      Map(
+        "t" -> Dataset.fromSource(predicateSource(left)),
+        "u" -> Dataset.fromSource(predicateSource(right)),
+      ),
+    ) match
+      case QueryResult.Rows(rows) =>
+        rows.collect().map(_.cells) shouldBe Vector(Vector(Cell.Utf8("v2"), Cell.Int32(20)))
+      case other => fail(s"expected rows, got $other")
+    def contains(predicate: Option[TablePredicate], wanted: TablePredicate): Boolean =
+      predicate match
+        case Some(found) =>
+          found == wanted || (found match
+            case TablePredicate.And(left, right) =>
+              contains(Some(left), wanted) || contains(Some(right), wanted)
+            case _ => false)
+        case None => false
+    contains(
+      left.get(),
+      TablePredicate.Compare("c", TableCompareOp.Gt, Cell.Int32(10)),
+    ) shouldBe true
+    contains(
+      right.get(),
+      TablePredicate.Compare("c", TableCompareOp.Lt, Cell.Int32(30)),
+    ) shouldBe true
+  }
+
+  private def predicateSource(seen: AtomicReference[Option[TablePredicate]]): TableSource =
+    new TableSource:
+      val schema: Vector[ColumnField] = TestTableSourcePushdown.this.schema
+
+      override def scan(
+          projection: Option[Seq[String]],
+          limit: Option[Long],
+          predicate: Option[TablePredicate],
+      ): ColumnarCursor =
+        val _ = seen.set(predicate)
+        scan(projection, limit)
+
+      def scan(projection: Option[Seq[String]], limit: Option[Long]): ColumnarCursor =
+        val names = projection.map(_.toVector).getOrElse(schema.map(_.name))
+        val ids = (1 to 3).toArray
+        val columns = names.map {
+          case "a" => Column.int32("a", ids)
+          case "b" => Column.utf8("b", ids.map(id => s"v$id"))
+          case "c" => Column.int32("c", ids.map(_ * 10))
+          case "d" => Column.int64("d", ids.map(_.toLong * 100L))
+          case other => throw new IllegalArgumentException(s"column $other is not in the table")
+        }
+        ColumnarCursor.of(Vector(Column.batch(columns)))
+
   it should "push a narrowest single column for count(*) and its filter column" in {
     val countSeen = new AtomicReference[Option[Seq[String]]](None)
     val countSource = wideSource(countSeen)
