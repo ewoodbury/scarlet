@@ -53,7 +53,7 @@ object CsvReader:
     read(in, schema, ',', true, None)
 
   /** Reads `in` to the end and closes it. The path form above carries the defaults. */
-  def read(
+  private[scarlet] def read(
       in: InputStream,
       schema: Vector[ColumnField],
       delimiter: Char,
@@ -127,7 +127,7 @@ object CsvReader:
   /**
    * Opens `in` for chunked reads; the iterator closes it at the end of the stream or on `close`.
    */
-  def batches(
+  private[scarlet] def batches(
       in: InputStream,
       schema: Vector[ColumnField],
       chunkRows: Int,
@@ -181,7 +181,7 @@ object CsvReader:
     infer(Files.newInputStream(path), delimiter, sampleRows)
 
   /** Infers from `in` and closes it. The first record is the header and supplies the names. */
-  def infer(
+  private[scarlet] def infer(
       in: InputStream,
       delimiter: Char,
       sampleRows: Int,

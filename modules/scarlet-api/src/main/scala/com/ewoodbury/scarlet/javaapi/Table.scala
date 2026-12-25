@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, ScarletFailure, WideIn
 import com.ewoodbury.scarlet.javaapi.internal.{ColumnsHandles, Records, TableHandles, TableSources}
 
 /**
- * A Java-friendly table: named primitive columns over the engine's wide-row collection. Build one
- * with `Table.builder`; the builder copies the arrays it is given, so the caller may modify them
+ * A Java-friendly table: named primitive columns over one collection. Build one with
+ * `Table.builder`; the builder copies the arrays it is given, so the caller may modify them
  * afterwards. A table is immutable once built and is any action target: [[ScarletEngine]],
  * `com.ewoodbury.scarlet.javaapi.sql.Sql`, or any engine action.
  */
