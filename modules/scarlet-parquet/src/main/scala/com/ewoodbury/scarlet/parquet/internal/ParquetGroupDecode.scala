@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
 
@@ -9,7 +11,6 @@ import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
  * identically whichever thread reads the group. A group that statistics or dictionary pruning
  * rules out, or whose pushed predicate keeps no rows, yields `None`.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[parquet] object ParquetGroupDecode:
 
   def batchFor(
@@ -113,14 +114,14 @@ private[parquet] object ParquetGroupDecode:
           ParquetPredicateEval.coded(pushed, coded),
         ) match
           case Some(fast) =>
-            var found = 0
-            var row = 0
-            while row < rows do
-              if fast.eval(row) != ParquetPredicateEval.False then
+            @tailrec
+            def keep(row: Int, found: Int): Int =
+              if row >= rows then found
+              else if fast.eval(row) != ParquetPredicateEval.False then
                 survivors(found) = row
-                found += 1
-              row += 1
-            found
+                keep(row + 1, found + 1)
+              else keep(row + 1, found)
+            keep(0, 0)
           case None =>
             val columns: Map[String, WideColumn] =
               leaves
