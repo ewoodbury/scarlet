@@ -656,6 +656,11 @@ private[execution] object Executor:
             RunColumns.foldGroup(scan, steps, k, m, query).map((2, _))
           case (
                 Tree.Scan(scan),
+                Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
+              ) if keys.isEmpty =>
+            RunColumns.foldAffineSums(scan, steps, measures, query).map((2, _))
+          case (
+                Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.Sort(
                   Vector(SortKey(value, true), SortKey(key, false)),
                 ) +:

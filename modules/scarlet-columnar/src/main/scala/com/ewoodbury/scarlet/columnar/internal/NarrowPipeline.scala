@@ -170,6 +170,38 @@ private[scarlet] object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     steps.nonEmpty && plan.take(steps, 0) == steps.length && plan.fold(key, value, sink)
 
+  /** One int or long batch column's chunk arrays for [[foldAffine]]: presence, and base offset. */
+  final class AffineSource(
+      val ints: Array[Int],
+      val longs: Array[Long],
+      val pres: Array[Boolean],
+      val off: Int,
+  )
+
+  /** Receives each chunk's survivors for [[foldAffine]], one view per requested source. */
+  trait AffineSink:
+    def chunk(sources: Array[AffineSource], dense: Boolean, sel: Array[Int], n: Int): Unit
+
+  /**
+   * Feeds each survivor's source values to `sink` in one chunked pass over `filterSteps` only.
+   * `sources` are field ordinals of int or long batch columns. The compute steps that would read
+   * them are not planned here: a caller fusing sums of `source + literal` applies the literal
+   * itself, so no computed column is ever materialized. False, with nothing evaluated, when a
+   * filter step does not fuse or a source is not an int or long batch column.
+   */
+  def foldAffine(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      filterSteps: Vector[Step],
+      sources: Vector[Int],
+      from: Int,
+      until: Int,
+      sink: AffineSink,
+  ): Boolean =
+    val plan = Plan(fields, batch, from, until)
+    (filterSteps.isEmpty || plan.take(filterSteps, 0) == filterSteps.length) &&
+    plan.foldSources(sources, sink)
+
   /**
    * [[fold]] of key 0 and value 1 of a null-free int pair batch under opaque int filters, such as
    * a typed `filterKeys` or `filterValues`. Each `(ordinal, keep)` narrows the chunk selection as
@@ -769,6 +801,22 @@ private[scarlet] object NarrowPipeline:
           }
           true
         case _ => false
+
+    /** [[foldAffine]]'s pass: every chunk's survivors, with each source's chunk arrays. */
+    def foldSources(sources: Vector[Int], sink: AffineSink): Boolean =
+      val wide = (reg: Int) => regs(reg).kind == I || regs(reg).kind == L
+      val resolved = sources.map(ordinal => slots.lift(ordinal).filter(wide))
+      if resolved.exists(_.isEmpty) then false
+      else
+        resolved.flatten.foreach(use)
+        val s = state()
+        val _ = sweep(s) { (_, _) =>
+          val views = resolved.flatten
+            .map(reg => new AffineSource(s.ints(reg), s.longs(reg), s.pres(reg), s.off(reg)))
+            .toArray
+          sink.chunk(views, s.dense, s.sel, s.n)
+        }
+        true
 
     private def state(): State =
       val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))
