@@ -144,6 +144,14 @@ private[scarlet] object WideBatch:
           if compare.op == CompareOp.Eq || compare.op == CompareOp.Ne =>
         fused
       case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s) => fused
+      case (ColumnKind.Utf8, ColumnLiteral.Utf8(constant))
+          if compare.op == CompareOp.Like || compare.op == CompareOp.Unlike =>
+        ColumnKernel.filterUtf8Like(
+          batch,
+          ordinal,
+          constant,
+          compare.op == CompareOp.Unlike,
+        )
       case (ColumnKind.Utf8, ColumnLiteral.Utf8(constant)) =>
         ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
       case (ColumnKind.Float32, _: ColumnLiteral.Float32) |

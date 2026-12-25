@@ -93,6 +93,33 @@ class TestStringFilter
     idsOf(planned) shouldBe Vector(2, 4, 5)
   }
 
+  "like" should "resolve prefix, suffix, substring, and multi-literal patterns" in {
+    val words = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7)),
+        WideInput.nullableStrings(
+          "word",
+          Array("apple", "apricot", "banana", "grape", "applepie", "ap", "xapple"),
+          Array(true, true, true, true, true, true, false),
+        ),
+      ),
+      1,
+    )
+    val like = (pattern: String) =>
+      idsOf(words.filterColumn(1, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8(pattern))))
+    like("ap%") shouldBe Vector(1, 2, 5, 6)
+    like("%e") shouldBe Vector(1, 4, 5)
+    like("%ap%") shouldBe Vector(1, 2, 4, 5, 6)
+    like("%ap%e%") shouldBe Vector(1, 4, 5)
+    like("apple") shouldBe Vector(1)
+    like("ap_le") shouldBe Vector(1)
+    like("%") shouldBe Vector(1, 2, 3, 4, 5, 6)
+    like("") shouldBe Vector.empty[Int]
+    idsOf(
+      words.filterColumn(1, ColumnCompare(CompareOp.Unlike, ColumnLiteral.Utf8("ap%"))),
+    ) shouldBe Vector(3, 4)
+  }
+
   private def idsOf(planned: Dataset[Row]): Vector[Int] =
     EngineConfig.set(EngineConfig.get.copy(columnarExecution = true))
     val columnar = ids(planned)
