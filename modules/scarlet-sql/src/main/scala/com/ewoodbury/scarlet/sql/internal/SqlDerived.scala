@@ -31,12 +31,13 @@ private[sql] object SqlDerived:
     if name == null || name.isEmpty then SqlConvert.unsupported(select)
     select.getSelect match
       case plain: PlainSelect =>
-        val rows = SqlConvert.convert(plain, tables, explainOnly = false) match
-          case QueryResult.Rows(built) => built
-          case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
+        val rows =
+          SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value) match
+            case QueryResult.Rows(built) => built
+            case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))
       case set: SetOperationList =>
-        val rows = SqlUnion(set, tables, explainOnly = false) match
+        val rows = SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value) match
           case QueryResult.Rows(built) => built
           case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))

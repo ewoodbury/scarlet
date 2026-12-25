@@ -58,11 +58,13 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     if keys.size != 2 then SqlConvert.unsupported(select)
     val plain = body(select)
-    val produced = SqlConvert.convert(plain, frame.tables, explainOnly = false) match
-      case QueryResult.Rows(rows) => rows
-      case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
+    val produced =
+      SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value) match
+        case QueryResult.Rows(rows) => rows
+        case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
     if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.user(oneKey)
-    if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then SqlParams.nothing(frame)
+    if isNot && !SqlConvert.explaining.value && (hasNull(produced, 0) || hasNull(produced, 1))
+    then SqlParams.nothing(frame)
     else if isNot then antiPairs(frame, produced, keys)
     else semiPairs(frame, produced, keys)
 

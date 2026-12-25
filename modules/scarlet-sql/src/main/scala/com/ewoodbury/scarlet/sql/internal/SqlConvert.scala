@@ -85,6 +85,14 @@ import com.ewoodbury.scarlet.sql.QueryResult
  */
 private[sql] object SqlConvert:
 
+  /**
+   * True while the enclosing statement is converted for explain. Nested selects (CTE bodies,
+   * derived tables, subqueries) read it so their own WITH clauses bind without executing, since
+   * those paths do not carry the flag themselves.
+   */
+  private[sql] val explaining: scala.util.DynamicVariable[Boolean] =
+    scala.util.DynamicVariable(false)
+
   def run(statement: String, tables: Map[String, Dataset[Row]]): QueryResult =
     dispatch(SqlSubstring.parse(statement), tables, explainOnly = false)
 
@@ -101,10 +109,12 @@ private[sql] object SqlConvert:
       explainOnly: Boolean,
   ): QueryResult =
     parsed.synchronized {
-      parsed match
-        case plain: PlainSelect => convert(plain, tables, explainOnly)
-        case set: SetOperationList => SqlUnion(set, tables, explainOnly)
-        case other => unsupported(other)
+      explaining.withValue(explainOnly) {
+        parsed match
+          case plain: PlainSelect => convert(plain, tables, explainOnly)
+          case set: SetOperationList => SqlUnion(set, tables, explainOnly)
+          case other => unsupported(other)
+      }
     }
 
   /**
@@ -134,7 +144,7 @@ private[sql] object SqlConvert:
       tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
   ): QueryResult =
-    val bound = SqlWith.bind(plain, tables)
+    val bound = SqlWith.bind(plain, tables, explainOnly)
     val joins = plain.getJoins
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
