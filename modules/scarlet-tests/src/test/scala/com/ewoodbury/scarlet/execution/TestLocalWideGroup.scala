@@ -69,6 +69,24 @@ class TestLocalWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport
     cells(both(planned)) shouldBe cellsOf(expected)
   }
 
+  it should "return the merged local result when dense batches escape the sample" in {
+    // Batch size 3 over 42 rows gives 14 batches; the sample reads batches 0, 4, 9 and 13,
+    // which repeat one key, while every other batch holds distinct keys.
+    val sampled = Set(0, 4, 9, 13)
+    val keys = Array.tabulate(42)(row => if sampled.contains(row / 3) then 0 else row)
+    val planned =
+      table(WideInput.ints("k", keys), WideInput.ints("q", Array.fill(42)(1))).groupColumns(0, 1)
+    val expected = List(
+      Vector(Cell.Int32(0), Cell.Int64(12L), Cell.Int64(12L), Cell.Int32(1), Cell.Int32(1)),
+    ) ++ (1 until 42)
+      .filter(row => !sampled.contains(row / 3))
+      .map { key =>
+        Vector(Cell.Int32(key), Cell.Int64(1L), Cell.Int64(1L), Cell.Int32(1), Cell.Int32(1))
+      }
+      .toList
+    cells(both(planned)) shouldBe cellsOf(expected)
+  }
+
   it should "merge more groups than the first hash table" in {
     val keys = Array.tabulate(40)(row => row % 20)
     val planned =

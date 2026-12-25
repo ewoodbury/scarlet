@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.WideGroup
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnBatches, WideGroup}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{Partition, WideAggregate}
 
@@ -11,10 +11,11 @@ import com.ewoodbury.scarlet.core.internal.{Partition, WideAggregate}
  * into hash-exchange buckets on this path.
  *
  * Only numeric keys with int or long measures merge exactly through [[WideGroup.Keys.merge]]. A
- * single batch, a chunk holding more than [[MaxLocalGroups]] groups, a chunk whose distinct groups
- * exceed a quarter of its rows (every chunk then holds most keys, so merging re-probes nearly
- * every group once per chunk and loses to the hash-partitioned path), an empty result, or a spill
- * decision declines here and [[ColumnGroup]] keeps the partitioned path.
+ * single batch, an empty result, a spill decision, or a pre-build sample that looks dense
+ * (distinct groups above a quarter of sampled rows, or likely above [[MaxLocalGroups]]) declines
+ * here and [[ColumnGroup]] keeps the partitioned path. A dense input the sample misses is never
+ * discarded: the built tables merge and return, so the baseline never re-runs after local work was
+ * paid for.
  */
 private[execution] object LocalWideGroup:
 
@@ -53,26 +54,22 @@ private[execution] object LocalWideGroup:
       if query.memory.shouldSpill(estimate) then None
       else
         query.memory.withReservation(estimate) {
-          val width = math.max(query.conf.defaultPartitions, 1)
-          val par = math.max(query.conf.threadPoolSize, 1)
-          val perChunk = math.max(1, (batches.length + par - 1) / par)
-          val tables = query.mapMorsels(batches.grouped(perChunk).toVector, par) { (_, chunk) =>
-            val table = new WideGroup.Keys(
-              keyKind.contains(ColumnKind.Int32) || keyKind.contains(ColumnKind.Date),
-              Vector(measureKind.getOrElse(ColumnKind.Int32)),
-              false,
-              temporalKey(keyKind),
-            )
-            table.absorb(chunk, key, Vector(measure))
-            (table, chunk.iterator.map(_.length).foldLeft(0)(_ + _))
-          }
-          val dense = tables.exists { (table, chunkRows) =>
-            table.groupCount > MaxLocalGroups || table.groupCount * 4 > chunkRows
-          }
-          if dense then None
+          if sampleDense(batches, rows, key, measure, keyKind, measureKind) then None
           else
+            val width = math.max(query.conf.defaultPartitions, 1)
+            val par = math.max(query.conf.threadPoolSize, 1)
+            val perChunk = math.max(1, (batches.length + par - 1) / par)
+            val tables = query.mapMorsels(batches.grouped(perChunk).toVector, par) { (_, chunk) =>
+              val table = new WideGroup.Keys(
+                keyKind.contains(ColumnKind.Int32) || keyKind.contains(ColumnKind.Date),
+                Vector(measureKind.getOrElse(ColumnKind.Int32)),
+                false,
+                temporalKey(keyKind),
+              )
+              table.absorb(chunk, key, Vector(measure))
+              table
+            }
             val merged = tables
-              .map(_._1)
               .reduceOption((acc, table) => acc.merge(table))
               .getOrElse(new WideGroup.Keys(true, ColumnKind.Int32))
             val batch = merged.emit()
@@ -86,6 +83,41 @@ private[execution] object LocalWideGroup:
                 }
               }
         }
+
+  /**
+   * Estimates density from up to four 64-row blocks spread across the batches, folded through a
+   * throwaway [[WideGroup.Keys]] table. Declines when the sample holds more than a quarter of its
+   * rows as distinct groups, or when scaling the sample density to the full input predicts more
+   * than [[MaxLocalGroups]] groups. Sampling only reads; it never changes results.
+   */
+  private def sampleDense(
+      batches: Vector[ColumnBatch],
+      rows: Int,
+      key: Int,
+      measure: Int,
+      keyKind: Option[ColumnKind],
+      measureKind: Option[ColumnKind],
+  ): Boolean =
+    val picks = Vector(0, batches.length / 3, 2 * batches.length / 3, batches.length - 1).distinct
+    val sample = picks.flatMap(index =>
+      batches
+        .lift(index)
+        .toVector
+        .flatMap(batch => ColumnBatches.slice(batch, 64).headOption.toVector),
+    )
+    val sampledRows = sample.iterator.map(_.length).foldLeft(0)(_ + _)
+    if sampledRows <= 0 then false
+    else
+      val table = new WideGroup.Keys(
+        keyKind.contains(ColumnKind.Int32) || keyKind.contains(ColumnKind.Date),
+        Vector(measureKind.getOrElse(ColumnKind.Int32)),
+        false,
+        temporalKey(keyKind),
+      )
+      table.absorb(sample, key, Vector(measure))
+      val distinct = table.groupCount
+      distinct * 4 > sampledRows ||
+      distinct.toLong * rows / sampledRows > MaxLocalGroups
 
   private def temporalKey(kind: Option[ColumnKind]): Option[ColumnKind] = kind match
     case Some(ColumnKind.Date) => Some(ColumnKind.Date)
