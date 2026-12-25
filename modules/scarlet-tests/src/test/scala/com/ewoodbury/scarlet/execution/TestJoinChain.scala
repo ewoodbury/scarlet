@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.*
 
 /** A reordered multi-way inner join returns the written columns and rows. */
 class TestJoinChain extends AnyFlatSpec with Matchers:
@@ -23,7 +23,10 @@ class TestJoinChain extends AnyFlatSpec with Matchers:
       1,
     )
     val c = DatasetPlans.ofColumns(
-      Vector(WideInput.ints("p", Array(100, 200, 999)), WideInput.ints("q", Array(1000, 2000, 9999))),
+      Vector(
+        WideInput.ints("p", Array(100, 200, 999)),
+        WideInput.ints("q", Array(1000, 2000, 9999)),
+      ),
       1,
     )
     // A join B on n, then C on B's p column (index 2 of the joined output).
@@ -46,7 +49,10 @@ class TestJoinChain extends AnyFlatSpec with Matchers:
       1,
     )
     val c = DatasetPlans.ofColumns(
-      Vector(WideInput.ints("p", Array(100, 200, 999)), WideInput.ints("q", Array(1000, 2000, 9999))),
+      Vector(
+        WideInput.ints("p", Array(100, 200, 999)),
+        WideInput.ints("q", Array(1000, 2000, 9999)),
+      ),
       1,
     )
     val d = DatasetPlans.ofColumns(
@@ -65,4 +71,48 @@ class TestJoinChain extends AnyFlatSpec with Matchers:
     rows.headOption.map(_.fields.map(_.name)) shouldBe Some(
       Vector("n", "m", "p", "q", "r"),
     )
+  }
+
+  it should "keep a filter between joins when the chain is reordered" in {
+    val a = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2, 3)), WideInput.ints("m", Array(10, 20, 30))),
+      1,
+    )
+    val b = DatasetPlans.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2)), WideInput.ints("p", Array(100, 200))),
+      1,
+    )
+    val c = DatasetPlans.ofColumns(
+      Vector(
+        WideInput.ints("p", Array(100, 200, 999)),
+        WideInput.ints("q", Array(1000, 2000, 9999)),
+      ),
+      1,
+    )
+    // Filter the A-B join on m > 15 before joining C: the residual must survive reordering.
+    val filtered = a
+      .joinColumns(b, 0, 0)
+      .filterColumn(
+        1,
+        ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(15)),
+      )
+    val rows = filtered.joinColumns(c, 2, 0).collect().toVector.sortBy(row => ints(row).headOption)
+    rows.map(ints) shouldBe Vector(Vector(2, 20, 200, 2000))
+  }
+
+  "JoinCost.estimatedRows" should "not charge equality selectivity for a boolean flag filter" in {
+    val table = WideColumns(Vector(WideInput.ints("n", Array(1, 2, 3, 4))))
+    val scan = PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(table)))
+    val flagged = PhysicalOp.WideFilter(
+      scan,
+      0,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+    JoinCost.estimatedRows(flagged) shouldBe Some(4L)
+    val equality = PhysicalOp.WideFilter(
+      scan,
+      0,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(2)),
+    )
+    JoinCost.estimatedRows(equality) shouldBe Some(1L)
   }
