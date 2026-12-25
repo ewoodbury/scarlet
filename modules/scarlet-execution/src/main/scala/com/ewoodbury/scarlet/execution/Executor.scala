@@ -230,34 +230,16 @@ private[execution] object Executor:
     stagedTables(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
-    compiled(op) match
-      case Some(tree) if hasStream(tree) =>
-        RunColumns.countNarrow(tree, query).getOrElse {
-          stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
-        }
-      case compiledTree =>
-        compiledTree
-          .flatMap { tree =>
-            RunColumns
-              .foldIntJoin(tree, None, query)
-              .orElse(RunColumns.countIntDistinct(tree, query))
-              .orElse(RunColumns.countNarrow(tree, query))
-          }
-          .getOrElse {
-            stagedTables(op, query).foldLeft(0L)((total, slice) =>
-              total + slice.batch.length.toLong,
-            )
-          }
-
-  private def hasStream(tree: Tree): Boolean = tree match
-    case Tree.Scan(scan) => streamOf(scan.partitions).isDefined
-    case Tree.Chain(input, _) => hasStream(input)
-    case Tree.Join(left, right, _, _, _, _, _) => hasStream(left) || hasStream(right)
-    case Tree.Union(left, right) => hasStream(left) || hasStream(right)
-    case Tree.Distinct(input) => hasStream(input)
-    case Tree.Intersect(left, right, _) => hasStream(left) || hasStream(right)
-    case Tree.Except(left, right, _) => hasStream(left) || hasStream(right)
-    case Tree.Window(input, _, _, _, _) => hasStream(input)
+    compiled(op)
+      .flatMap { tree =>
+        RunColumns
+          .foldIntJoin(tree, None, query)
+          .orElse(RunColumns.countIntDistinct(tree, query))
+          .orElse(RunColumns.countNarrow(tree, query))
+      }
+      .getOrElse {
+        stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
+      }
 
   /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
   def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
@@ -1051,12 +1033,11 @@ private[execution] object Executor:
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
     inputs match
-      case stream: StreamedPartitions =>
-        stream.iterator.map { part =>
-          WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length)).toVector
-        }.toVector
-      case _ =>
-        inPiecesBatch(inputs, query)(f)
+      // A streamed scan is drained once into partitions, then folded on the scheduler exactly
+      // like staged inputs: the fold itself is the parallel work, so folding each decoded batch
+      // serially on the calling thread regressed SF1 against the staged path.
+      case stream: StreamedPartitions => inPiecesBatch(stream.iterator.toVector, query)(f)
+      case _ => inPiecesBatch(inputs, query)(f)
 
   private def inPiecesBatch[B](inputs: Seq[Partition[?]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
