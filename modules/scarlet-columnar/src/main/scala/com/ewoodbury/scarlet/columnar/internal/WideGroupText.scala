@@ -34,8 +34,6 @@ private[scarlet] object WideGroupText:
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
 
-  private final class TextSide(val column: DictUtf8Column, val ids: Array[Int])
-
   private final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val intern = new DictIntern
@@ -108,19 +106,115 @@ private[scarlet] object WideGroupText:
       finally openCodes = Array.emptyIntArray
 
     private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
-      val rows = batch.length
+      if kinds.forall(_ == ColumnKind.Utf8) then absorbAllText(batch, keys, ordinals)
+      else
+        val (columns, ids, others, rowHash, absent) = readSides(batch, keys)
+        rowSlots.feed(batch, ordinals) { row =>
+          if absent(row) && !keepNull then -1
+          else slotOfMixed(columns, ids, others, row, rowHash(row))
+        }
+
+    /**
+     * All keys are dictionary-encoded text and null keys drop, so a row is identified by its
+     * dictionary codes. When the product of the dictionary sizes is small, one dense table maps
+     * the mixed-radix code to its slot and repeat rows never probe the hash table.
+     */
+    private def absorbAllText(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
       val keyOrds = keys.toArray
-      val kindAt = kinds.toArray
+      val rows = batch.length
+      val columns = new Array[DictUtf8Column](width)
+      val ids = new Array[Array[Int]](width)
       val rowHash = new Array[Int](rows)
       val absent = new Array[Boolean](rows)
-      val textSides = Array.fill(width)(Option.empty[TextSide])
-      val others = Array.fill(width)(Option.empty[WideGroupPair.KeyLongs])
+      var k = 0
+      while k < width do
+        val column = textColumn(batch, keyOrds(k))
+        val columnIds = DictCode.map(column, 0)(intern.idOf)
+        columns(k) = column
+        ids(k) = columnIds
+        val codes = column.codes
+        val words = column.validity.words
+        var row = 0
+        while row < rows do
+          val one =
+            if !Validity.isSet(words, row) then
+              absent(row) = true
+              ColumnHash.mixLong(0L)
+            else intern.hashOf(columnIds(codes(row)))
+          val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
+          rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
+          row += 1
+        k += 1
+      val tableSize = denseSize(columns)
+      if tableSize <= 0 then
+        rowSlots.feed(batch, ordinals) { row =>
+          if absent(row) then -1
+          else slotOfMixed(columns, ids, Array.empty, row, rowHash(row))
+        }
+      else
+        val codeSlot = new Array[Int](tableSize)
+        Arrays.fill(codeSlot, -1)
+        var row = 0
+        while row < rows do
+          if !absent(row) then
+            val at = composite(columns, row)
+            if codeSlot(at) < 0 then
+              codeSlot(at) = slotOfMixed(columns, ids, Array.empty, row, rowHash(row))
+          row += 1
+        rowSlots.feed(batch, ordinals) { row =>
+          if absent(row) then -1 else codeSlot(composite(columns, row))
+        }
+
+    /** Product of dictionary sizes, or -1 when it is empty or too large for a dense table. */
+    private def denseSize(columns: Array[DictUtf8Column]): Int =
+      var product = 1L
+      var k = 0
+      while k < width do
+        val size = columns(k).dictionary.length
+        if size <= 0 then return -1
+        product *= size
+        if product > 65536L then return -1
+        k += 1
+      product.toInt
+
+    private def composite(columns: Array[DictUtf8Column], row: Int): Int =
+      var at = 0
+      var k = 0
+      while k < width do
+        at = at * columns(k).dictionary.length + columns(k).codes(row)
+        k += 1
+      at
+
+    /**
+     * Reads every key side once into flat arrays, alongside the per-row hash and absence flags.
+     * Text sides keep their dictionary column and interned ids; other kinds keep their
+     * [[WideGroupPair.KeyLongs]] view. No per-key `Option` is built.
+     */
+    private def readSides(
+        batch: ColumnBatch,
+        keys: Vector[Int],
+    ): (
+        Array[DictUtf8Column],
+        Array[Array[Int]],
+        Array[WideGroupPair.KeyLongs],
+        Array[Int],
+        Array[Boolean],
+    ) =
+      val keyOrds = keys.toArray
+      val rows = batch.length
+      val columns = new Array[DictUtf8Column](width)
+      val ids = new Array[Array[Int]](width)
+      val others = new Array[WideGroupPair.KeyLongs](width)
+      val rowHash = new Array[Int](rows)
+      val absent = new Array[Boolean](rows)
+      val kindAt = kinds.toArray
       var k = 0
       while k < width do
         if text(k) then
           val column = textColumn(batch, keyOrds(k))
-          val ids = DictCode.map(column, 0)(intern.idOf)
-          textSides(k) = Some(new TextSide(column, ids))
+          val columnIds = DictCode.map(column, 0)(intern.idOf)
+          columns(k) = column
+          ids(k) = columnIds
           val codes = column.codes
           val words = column.validity.words
           var row = 0
@@ -129,7 +223,7 @@ private[scarlet] object WideGroupText:
               if !Validity.isSet(words, row) then
                 absent(row) = true
                 ColumnHash.mixLong(0L)
-              else intern.hashOf(ids(codes(row)))
+              else intern.hashOf(columnIds(codes(row)))
             // 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd
             // multiply; keys 0..2 keep the two-key and one-key hashes.
             val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
@@ -137,7 +231,7 @@ private[scarlet] object WideGroupText:
             row += 1
         else
           val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
-          others(k) = Some(side)
+          others(k) = side
           var row = 0
           while row < rows do
             val one =
@@ -151,10 +245,7 @@ private[scarlet] object WideGroupText:
             rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
             row += 1
         k += 1
-      rowSlots.feed(batch, ordinals) { row =>
-        if absent(row) && !keepNull then -1
-        else slotOfMixed(textSides, others, row, rowHash(row))
-      }
+      (columns, ids, others, rowHash, absent)
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val slots = WideGroup.liveSlots(used, size)
@@ -183,78 +274,75 @@ private[scarlet] object WideGroupText:
       index
 
     private def slotOfMixed(
-        textSides: Array[Option[TextSide]],
-        others: Array[Option[WideGroupPair.KeyLongs]],
+        columns: Array[DictUtf8Column],
+        ids: Array[Array[Int]],
+        others: Array[WideGroupPair.KeyLongs],
         row: Int,
         hash: Int,
     ): Int =
       if (size + 1) * 10 > cap * 7 then grow()
       var index = hash & (cap - 1)
-      while used(index) && !(hashes(index) == hash && sameMixed(index, textSides, others, row)) do
-        index = (index + 1) & (cap - 1)
+      while used(index) && !(hashes(index) == hash && sameMixed(index, columns, ids, others, row))
+      do index = (index + 1) & (cap - 1)
       if !used(index) then
         used(index) = true
         hashes(index) = hash
         var k = 0
         while k < width do
-          textSides(k) match
-            case Some(side) =>
-              val presentRow = side.column.isValid(row)
-              presents(k)(index) = presentRow
-              if !presentRow then texts(k)(index) = ""
-              else
-                val code = side.column.codes(row)
-                texts(k)(index) = side.column.dictionary(code)
-                nums(k)(index) = side.ids(code).toLong
-            case None =>
-              val read = others(k).getOrElse {
-                throw new IllegalStateException(s"key $k was not read")
-              }
-              val presentRow = read.present(row)
-              presents(k)(index) = presentRow
-              if !presentRow then
-                if binary(k) then bins(k)(index) = BinaryBytes.empty
-                else if uuid(k) then
-                  nums(k)(index) = 0L
-                  seconds(k)(index) = 0L
-                else nums(k)(index) = 0L
-              else if binary(k) then bins(k)(index) = read.binaries(row)
+          if text(k) then
+            val column = columns(k)
+            val presentRow = column.isValid(row)
+            presents(k)(index) = presentRow
+            if !presentRow then texts(k)(index) = ""
+            else
+              val code = column.codes(row)
+              texts(k)(index) = column.dictionary(code)
+              nums(k)(index) = ids(k)(code).toLong
+          else
+            val read = others(k)
+            val presentRow = read.present(row)
+            presents(k)(index) = presentRow
+            if !presentRow then
+              if binary(k) then bins(k)(index) = BinaryBytes.empty
               else if uuid(k) then
-                nums(k)(index) = read.values(row)
-                seconds(k)(index) = read.seconds(row)
-              else nums(k)(index) = read.values(row)
+                nums(k)(index) = 0L
+                seconds(k)(index) = 0L
+              else nums(k)(index) = 0L
+            else if binary(k) then bins(k)(index) = read.binaries(row)
+            else if uuid(k) then
+              nums(k)(index) = read.values(row)
+              seconds(k)(index) = read.seconds(row)
+            else nums(k)(index) = read.values(row)
           k += 1
         size += 1
       index
 
     private def sameMixed(
         index: Int,
-        textSides: Array[Option[TextSide]],
-        others: Array[Option[WideGroupPair.KeyLongs]],
+        columns: Array[DictUtf8Column],
+        ids: Array[Array[Int]],
+        others: Array[WideGroupPair.KeyLongs],
         row: Int,
     ): Boolean =
       var equal = true
       var k = 0
       while equal && k < width do
-        textSides(k) match
-          case Some(side) =>
-            val presentRow = side.column.isValid(row)
-            equal =
-              if keepNull && presents(k)(index) != presentRow then false
-              else if !presents(k)(index) then true
-              else nums(k)(index) == side.ids(side.column.codes(row)).toLong
-          case None =>
-            val read = others(k).getOrElse {
-              throw new IllegalStateException(s"key $k was not read")
-            }
-            equal =
-              if keepNull && presents(k)(index) != read.present(row) then false
-              else if !presents(k)(index) then true
-              else if binary(k) then bins(k)(index).equals(read.binaries(row))
-              else if uuid(k) then
-                nums(k)(index) == read.values(row) &&
-                seconds(k)(index) == read.seconds(row)
-              else nums(k)(index) == read.values(row)
+        if text(k) then
+          val column = columns(k)
+          equal =
+            if keepNull && presents(k)(index) != column.isValid(row) then false
+            else if !presents(k)(index) then true
+            else nums(k)(index) == ids(k)(column.codes(row)).toLong
+        else
+          val read = others(k)
+          equal =
+            if keepNull && presents(k)(index) != read.present(row) then false
+            else if !presents(k)(index) then true
+            else if binary(k) then bins(k)(index).equals(read.binaries(row))
+            else if uuid(k) then
+              nums(k)(index) == read.values(row) &&
+              seconds(k)(index) == read.seconds(row)
+            else nums(k)(index) == read.values(row)
         k += 1
       equal
 
