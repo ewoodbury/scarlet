@@ -152,11 +152,11 @@ private[scarlet] object WideExpr:
     case ColumnKind.Float32 =>
       float32(at(batch, left), at(batch, right), length, add, sub, div)
     case ColumnKind.Decimal(_, _) =>
-      val op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind) =
-        if (add) then DecimalRules.addCapped
-        else if (sub) then DecimalRules.subtractCapped
-        else if (div) then DecimalRules.divide
-        else DecimalRules.multiply
+      val op: DecimalRules.Op =
+        if (add) then DecimalRules.Op.AddCapped
+        else if (sub) then DecimalRules.Op.SubtractCapped
+        else if (div) then DecimalRules.Op.Divide
+        else DecimalRules.Op.Multiply
       WideDecimal.arithmetic(
         asDecimal(at(batch, left), length),
         asDecimal(at(batch, right), length),
