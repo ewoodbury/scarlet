@@ -550,11 +550,11 @@ private[execution] object TableScanRun:
     }
     WideColumns(inputs)
 
-  /**
-   * Reusable all-null arrays per batch length. Every value is a null placeholder that the wide
-   * path never writes, so missing projected columns can share these arrays and skip the per-field
-   * fill, clone, and validation that `WideInput.allNull` performs for each batch.
-   */
+  // Reusable all-null arrays per batch length: never written after fill, so string/binary
+  // arrays are shared across partitions and skip per-field fill, clone, and validation.
+  private val sharedStrings = new java.util.concurrent.ConcurrentHashMap[Int, Array[String]]()
+  private val sharedBinaries =
+    new java.util.concurrent.ConcurrentHashMap[Int, Array[BinaryBytes]]()
   private final class NullArrays(length: Int):
     lazy val present = new Array[Boolean](length)
     lazy val ints = new Array[Int](length)
@@ -562,8 +562,10 @@ private[execution] object TableScanRun:
     lazy val doubles = new Array[Double](length)
     lazy val floats = new Array[Float](length)
     lazy val bools = new Array[Boolean](length)
-    lazy val strings: Array[String] = Array.fill(length)("")
-    lazy val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
+    lazy val strings: Array[String] =
+      sharedStrings.computeIfAbsent(length, (len: Int) => Array.fill(len)(""))
+    lazy val binaries: Array[BinaryBytes] =
+      sharedBinaries.computeIfAbsent(length, (len: Int) => Array.fill(len)(BinaryBytes.empty))
     private val inputs = new java.util.HashMap[ColumnField, WideInput]()
 
     def input(field: ColumnField): WideInput =
