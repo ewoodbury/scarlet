@@ -58,6 +58,17 @@ class TestLocalWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport
     )
   }
 
+  it should "fall back on high-cardinality input with every key distinct" in {
+    val planned = table(
+      WideInput.ints("k", Array.tabulate(40)(row => row)),
+      WideInput.ints("q", Array.fill(40)(1)),
+    ).groupColumns(0, 1)
+    val expected = (0 until 40).toList.map { key =>
+      Vector(Cell.Int32(key), Cell.Int64(1L), Cell.Int64(1L), Cell.Int32(1), Cell.Int32(1))
+    }
+    cells(both(planned)) shouldBe cellsOf(expected)
+  }
+
   it should "merge more groups than the first hash table" in {
     val keys = Array.tabulate(40)(row => row % 20)
     val planned =

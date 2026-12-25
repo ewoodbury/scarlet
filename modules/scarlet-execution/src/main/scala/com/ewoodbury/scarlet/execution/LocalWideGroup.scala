@@ -11,8 +11,10 @@ import com.ewoodbury.scarlet.core.internal.{Partition, WideAggregate}
  * into hash-exchange buckets on this path.
  *
  * Only numeric keys with int or long measures merge exactly through [[WideGroup.Keys.merge]]. A
- * chunk holding more than [[MaxLocalGroups]] groups, an empty result, or a spill decision declines
- * here and [[ColumnGroup]] keeps the partitioned path.
+ * single batch, a chunk holding more than [[MaxLocalGroups]] groups, a chunk whose distinct groups
+ * exceed a quarter of its rows (every chunk then holds most keys, so merging re-probes nearly
+ * every group once per chunk and loses to the hash-partitioned path), an empty result, or a spill
+ * decision declines here and [[ColumnGroup]] keeps the partitioned path.
  */
 private[execution] object LocalWideGroup:
 
@@ -45,7 +47,7 @@ private[execution] object LocalWideGroup:
       case ColumnKind.Int32 | ColumnKind.Int64 => true
       case _ => false
     }
-    if rows <= 0 || !numericKey || !mergeableMeasure then None
+    if rows <= 0 || batches.length < 2 || !numericKey || !mergeableMeasure then None
     else
       val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
       if query.memory.shouldSpill(estimate) then None
@@ -62,11 +64,15 @@ private[execution] object LocalWideGroup:
               temporalKey(keyKind),
             )
             table.absorb(chunk, key, Vector(measure))
-            table
+            (table, chunk.iterator.map(_.length).foldLeft(0)(_ + _))
           }
-          if tables.exists(_.groupCount > MaxLocalGroups) then None
+          val dense = tables.exists { (table, chunkRows) =>
+            table.groupCount > MaxLocalGroups || table.groupCount * 4 > chunkRows
+          }
+          if dense then None
           else
             val merged = tables
+              .map(_._1)
               .reduceOption((acc, table) => acc.merge(table))
               .getOrElse(new WideGroup.Keys(true, ColumnKind.Int32))
             val batch = merged.emit()
