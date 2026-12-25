@@ -42,14 +42,14 @@ private[execution] object WideExtremum:
 
   /** The action's empty-column value is zero, matching the scan extremum kernels. */
   private def footerInt(plan: Plan[Row], ordinal: Int, least: Boolean): Option[Int] =
-    TableScanRun.footerExtremum(plan, ordinal, least).flatMap {
+    TableScanFooter.footerExtremum(plan, ordinal, least).flatMap {
       case Cell.Int32(value) => Some(value)
       case Cell.Null => Some(0)
       case _ => None
     }
 
   private def footerLong(plan: Plan[Row], ordinal: Int, least: Boolean): Option[Long] =
-    TableScanRun.footerExtremum(plan, ordinal, least).flatMap {
+    TableScanFooter.footerExtremum(plan, ordinal, least).flatMap {
       case Cell.Int64(value) => Some(value)
       case Cell.Null => Some(0L)
       case _ => None
