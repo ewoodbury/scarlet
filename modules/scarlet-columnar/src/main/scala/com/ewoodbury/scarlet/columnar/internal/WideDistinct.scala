@@ -23,11 +23,11 @@ private[scarlet] object WideDistinct:
     kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
           ColumnKind.Time =>
-        val seen = new LongSet(4)
+        val seen = new LongSet(totalRows(batches))
         batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
         seen.count
       case ColumnKind.Utf8 =>
-        val seen = new IntSet(16)
+        val seen = new IntSet(totalRows(batches))
         val intern = new DictIntern
         batches.foreach(batch => addTexts(seen, intern, batch, ordinal))
         seen.count
@@ -55,6 +55,10 @@ private[scarlet] object WideDistinct:
         intern.count
       case other =>
         throw new IllegalArgumentException(s"distinct of $other is not supported")
+
+  /** Capacity hint above the row total, capped at 2^30 so the set size stays positive. */
+  private def totalRows(batches: Seq[ColumnBatch]): Int =
+    DistinctKernel.capacityHintForTotal(batches.foldLeft(0L)(_ + _.length))
 
   /**
    * Appends the distinct count of `distinct` onto a finished group batch. Keys in that batch are
