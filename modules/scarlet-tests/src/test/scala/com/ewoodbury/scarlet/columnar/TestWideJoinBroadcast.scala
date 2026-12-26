@@ -102,6 +102,16 @@ class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
     out.length shouldBe 0
   }
 
+  "broadcast" should "reject unsupported key kinds even when a side is empty" in {
+    val unsupported = Vector(ColumnKind.Utf8, ColumnKind.Float64, ColumnKind.Float32, ColumnKind.Bool)
+    unsupported.foreach { kind =>
+      val fields = Vector(ColumnField("key", kind), ColumnField("value", ColumnKind.Int32))
+      a[IllegalArgumentException] should be thrownBy {
+        WideJoin.broadcast(Seq.empty, Seq.empty, fields, fields, 0, 0)
+      }
+    }
+  }
+
   "broadcastLeft" should "keep unmatched probes with an absent build value" in {
     val build = batch(Seq((Some(1), Some(10)), (Some(1), Some(11))))
     val probes = Seq(
