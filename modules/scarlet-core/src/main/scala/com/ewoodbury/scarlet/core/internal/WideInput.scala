@@ -469,8 +469,16 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableLongs(name, values, present, allSet(present))
+
+  def ownedNullableLongs(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new LongInput(name, values, present, fullyPresent = allSet(present))
+    new LongInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableLongs]]. */
   def ownedLongs(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
@@ -494,8 +502,16 @@ private[scarlet] object WideInput:
       values: Array[Double],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableDoubles(name, values, present, allSet(present))
+
+  def ownedNullableDoubles(
+      name: String,
+      values: Array[Double],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new DoubleInput(name, values, present, fullyPresent = allSet(present))
+    new DoubleInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableDoubles]]. */
   def ownedDoubles(name: String, values: Array[Double], present: Array[Boolean]): WideInput =
@@ -519,8 +535,16 @@ private[scarlet] object WideInput:
       values: Array[Boolean],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableBools(name, values, present, allSet(present))
+
+  def ownedNullableBools(
+      name: String,
+      values: Array[Boolean],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new BoolInput(name, values, present, fullyPresent = allSet(present))
+    new BoolInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableBools]]. */
   def ownedBools(name: String, values: Array[Boolean], present: Array[Boolean]): WideInput =
@@ -544,9 +568,17 @@ private[scarlet] object WideInput:
       values: Array[String],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableStrings(name, values, present, allSet(present))
+
+  def ownedNullableStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent = allSet(present))
+    new StringInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableStrings]]. */
   def ownedStrings(
@@ -555,6 +587,26 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     ownedNullableStrings(name, values, present)
+
+  /**
+   * Owned `Utf8` column decoded from a dictionary-encoded page. `dictionary` and `codes` are the
+   * page's own dictionary and per-row codes (already validated at decode time); `values` carries
+   * the same strings materialized per row for consumers that read values directly. `WideBatch`
+   * encodes straight from `dictionary`/`codes` instead of re-hashing `values`.
+   */
+  private[scarlet] def ownedCodedStrings(
+      name: String,
+      values: Array[String],
+      dictionary: Array[String],
+      codes: Array[Int],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    require(codes.length == values.length, s"column $name code length does not match values")
+    require(dictionary.nonEmpty, s"column $name dictionary is empty")
+    requireNoNull(name, values)
+    new StringInput(name, values, present, fullyPresent, dictionary, codes)
 
   /**
    * Owned dense `Float32` column. Takes `values` without copying. The caller must not modify
@@ -574,8 +626,16 @@ private[scarlet] object WideInput:
       values: Array[Float],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableFloats(name, values, present, allSet(present))
+
+  def ownedNullableFloats(
+      name: String,
+      values: Array[Float],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new FloatInput(name, values, present, fullyPresent = allSet(present))
+    new FloatInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableFloats]]. */
   def ownedFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
@@ -618,6 +678,16 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableDecimals(name, precision, scale, values, present, allSet(present))
+
+  def ownedNullableDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     DecimalRules.check(precision, scale)
     requireDecimalsFit(values, present, precision)
@@ -627,7 +697,7 @@ private[scarlet] object WideInput:
       scale,
       values,
       present,
-      fullyPresent = allSet(present),
+      fullyPresent,
     )
 
   /** Alias for [[ownedNullableDecimals]]. */
@@ -665,43 +735,76 @@ private[scarlet] object WideInput:
     )
 
   /** Owned nullable `Date` column. Takes both arrays without copying. */
-  private[scarlet] def ownedNullableDates(
+  def ownedNullableDates(
       name: String,
       values: Array[Int],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableDates(name, values, present, allSet(present))
+
+  private[scarlet] def ownedNullableDates(
+      name: String,
+      values: Array[Int],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new DateInput(name, values, present, fullyPresent = allSet(present))
+    new DateInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Timestamp` column. Takes both arrays without copying. */
-  private[scarlet] def ownedNullableTimestamps(
+  def ownedNullableTimestamps(
       name: String,
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableTimestamps(name, values, present, allSet(present))
+
+  private[scarlet] def ownedNullableTimestamps(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new TimestampInput(name, values, present, fullyPresent = allSet(present))
+    new TimestampInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
-  private[scarlet] def ownedNullableBinaries(
+  def ownedNullableBinaries(
       name: String,
       values: Array[BinaryBytes],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableBinaries(name, values, present, allSet(present))
+
+  private[scarlet] def ownedNullableBinaries(
+      name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
-    new BinaryInput(name, values, present, fullyPresent = allSet(present))
+    new BinaryInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Uuid` column. Takes all arrays without copying. */
-  private[scarlet] def ownedNullableUuids(
+  def ownedNullableUuids(
       name: String,
       msbs: Array[Long],
       lssbs: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableUuids(name, msbs, lssbs, present, allSet(present))
+
+  private[scarlet] def ownedNullableUuids(
+      name: String,
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, msbs.length, present.length)
     require(msbs.length == lssbs.length, s"column $name msb and lsb lengths differ")
-    new UuidInput(name, msbs, lssbs, present, fullyPresent = allSet(present))
+    new UuidInput(name, msbs, lssbs, present, fullyPresent)
 
   /** A primitive loop: the collection forall on an array boxes and dispatches per element. */
   private def allSet(flags: Array[Boolean]): Boolean =
@@ -834,10 +937,19 @@ private[scarlet] object WideInput:
       values: Array[String],
       present: Array[Boolean],
       val fullyPresent: Boolean = false,
+      dictionary: Array[String] = Array.empty[String],
+      codes: Array[Int] = Array.empty[Int],
   ) extends WideInput:
     def length: Int = values.length
     private[scarlet] def toColumn: WideColumn =
-      new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent)
+      new WideUtf8(
+        ColumnField(name, ColumnKind.Utf8),
+        values,
+        present,
+        fullyPresent,
+        dictionary,
+        codes,
+      )
 
   private final class FloatInput(
       val name: String,

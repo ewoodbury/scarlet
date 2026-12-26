@@ -181,7 +181,7 @@ private[parquet] final class DateBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDates(name, values, present)
   override protected def buildDense(values: Array[Int], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDates(name, values, present)
+    WideInput.ownedNullableDates(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
@@ -295,7 +295,7 @@ private[parquet] final class Int64Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableLongs(name, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableLongs(name, values, present)
+    WideInput.ownedNullableLongs(name, values, present, fullyPresent = true)
 
 private[parquet] final class DecimalBuffer(
     name: String,
@@ -306,7 +306,7 @@ private[parquet] final class DecimalBuffer(
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDecimals(name, precision, scale, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+    WideInput.ownedNullableDecimals(name, precision, scale, values, present, fullyPresent = true)
 
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
@@ -316,7 +316,7 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableTimestamps(name, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableTimestamps(name, values, present)
+    WideInput.ownedNullableTimestamps(name, values, present, fullyPresent = true)
 
   private def scaledToMicros(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
@@ -371,7 +371,7 @@ private[parquet] final class Float64Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDoubles(name, values, present)
   override protected def buildDense(values: Array[Double], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDoubles(name, values, present)
+    WideInput.ownedNullableDoubles(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
@@ -419,7 +419,7 @@ private[parquet] final class Float32Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableFloats(name, values, present)
   override protected def buildDense(values: Array[Float], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableFloats(name, values, present)
+    WideInput.ownedNullableFloats(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
     extends ValueBuffer(name, initial):
@@ -467,7 +467,7 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableBools(name, values, present)
   override protected def buildDense(values: Array[Boolean], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableBools(name, values, present)
+    WideInput.ownedNullableBools(name, values, present, fullyPresent = true)
 
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
@@ -477,7 +477,7 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
  */
 private[parquet] final class Utf8Buffer(
     name: String,
-    trackCodes: Boolean = false,
+    trackCodes: Boolean = true,
     initial: Int = 16,
 ) extends ValueBuffer(name, initial):
   private val valuesRef = new Array[Array[String]](1)
@@ -567,12 +567,21 @@ private[parquet] final class Utf8Buffer(
   protected def build(values: Array[String], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableStrings(name, values, present)
   protected def buildDense(values: Array[String], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableStrings(name, values, present)
+    WideInput.ownedNullableStrings(name, values, present, fullyPresent = true)
 
   def input: WideInput =
     val n = rows
     val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
+    if codedStore(0) && hasDictionary(0) && codeCount(0) == n then
+      WideInput.ownedCodedStrings(
+        name,
+        values,
+        dictionaryStore(0),
+        java.util.Arrays.copyOf(codeStore(0), n),
+        java.util.Arrays.copyOf(presentArray, n),
+        fullyPresent = !anyAbsent,
+      )
+    else if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
     else build(values, java.util.Arrays.copyOf(presentArray, n))
 
   def select(rows: Array[Int], count: Int): WideInput =
@@ -618,7 +627,7 @@ private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableBinaries(name, values, present)
   protected def buildDense(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableBinaries(name, values, present)
+    WideInput.ownedNullableBinaries(name, values, present, fullyPresent = true)
 
   def input: WideInput =
     val n = rows
@@ -656,7 +665,14 @@ private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
     lssbs += lsb
     present += true
   def input: WideInput =
-    WideInput.ownedNullableUuids(name, msbs.toArray, lssbs.toArray, present.toArray)
+    val presentArray = present.toArray
+    WideInput.ownedNullableUuids(
+      name,
+      msbs.toArray,
+      lssbs.toArray,
+      presentArray,
+      fullyPresent = presentArray.forall(identity),
+    )
 
   def select(rows: Array[Int], count: Int): WideInput =
     val sourceMsbs = msbs.toArray

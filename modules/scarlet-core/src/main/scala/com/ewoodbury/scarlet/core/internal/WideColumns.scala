@@ -151,12 +151,14 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
     private[scarlet] val fullyPresent: Boolean,
+    private[scarlet] val dictionary: Array[String] = Array.empty[String],
+    private[scarlet] val codes: Array[Int] = Array.empty[Int],
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUtf8(field.copy(name = name), values, present, fullyPresent)
+    new WideUtf8(field.copy(name = name), values, present, fullyPresent, dictionary, codes)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
