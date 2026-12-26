@@ -453,50 +453,39 @@ lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
   .settings(
     name := "scarlet-bench",
     commonSettings,
-    libraryDependencies ++= Seq(
-      // Assignment 445/456: Spark 4.x publishes Scala 2.13 artifacts only; keep Spark and
-      // Trino Test-scoped on scarlet-bench so no published module depends on them. scala-xml
-      // is excluded from Spark's tree (ScalaTest's scala-xml_3 and Spark's scala-xml_2.13
-      // cannot coexist in one configuration); the SQL/parquet path uses neither. The
-      // 2.13.16 scala-library/scala-reflect pair Spark needs at runtime is fetched by a
-      // task below, only when the Test classpath is needed.
-      scalatest % Test,
-      "org.apache.spark" % "spark-sql_2.13" % "4.0.0" % Test
-        exclude ("org.scala-lang", "scala-reflect")
-        exclude ("org.scala-lang", "scala-library")
-        exclude ("org.scala-lang.modules", "scala-xml_2.13")
-        exclude ("org.scala-lang.modules", "scala-xml_3"),
-      "io.trino" % "trino-jdbc" % "478" % Test,
-    ),
-    // Spark 4 needs the 2.13.16 scala-library/scala-reflect pair at runtime. sbt forces
-    // org.scala-lang artifacts to the project Scala version (3.9.0, which does not exist
-    // for scala-reflect), so the pair is fetched as unmanaged jars by a task, only when the
-    // Test classpath is actually needed (runMain), never while sbt loads.
-    Test / unmanagedJars ++= Def.task(
-      Seq("scala-library", "scala-reflect").map { name =>
-        val jar = baseDirectory.value / "lib" / s"$name-2.13.16.jar"
-        if (!jar.exists()) {
-          IO.createDirectory(jar.getParentFile)
-          val url = new java.net.URL(
-            s"https://repo1.maven.org/maven2/org/scala-lang/$name/2.13.16/$name-2.13.16.jar",
-          )
-          val in = url.openConnection().getInputStream
-          try java.nio.file.Files.copy(
-            in,
-            jar.toPath,
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-          )
-          finally in.close()
-        }
-        Attributed.blank(jar)
-      },
-    ).value,
+    libraryDependencies ++= Seq(scalatest % Test),
     publish / skip := true,
     // No suites live here; runMain stays in the sbt JVM, matching scarlet-tests.
     Test / test := {},
     Test / fork := false,
   )
   .dependsOn(`scarlet-tests` % "test->test")
+
+// Spark/Trino TPC-H cross-engine harness (assignment 445/462). Not aggregated and not
+// depended on by anything: `sbt test` never resolves or compiles it. Java-only with the
+// Scala 2.13 version pinned, so Spark 4's 2.13 artifacts resolve in the normal way and
+// no jar is downloaded by hand. Run explicitly:
+// `sbt "scarlet-crossengine/Test/runMain com.ewoodbury.scarlet.execution.CrossEngineTpchProfile"`.
+lazy val `scarlet-crossengine` = (project in file("modules/scarlet-crossengine"))
+  .settings(
+    name := "scarlet-crossengine",
+    // No Scala sources: the version only feeds build-plugin resolution. Spark's 2.13.16
+    // scala-library arrives transitively from spark-sql_2.13.
+    scalaVersion := "3.9.0",
+    crossPaths := false,
+    autoScalaLibrary := false,
+    // Emit JDK 17 bytecode so the Spark child JVM (which prefers JDK 17) can load it.
+    Test / javacOptions ++= Seq("-source", "17", "-target", "17"),
+    publish / skip := true,
+    libraryDependencies ++= Seq(
+      "org.apache.spark" % "spark-sql_2.13" % "4.0.0" % Test,
+      "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
+      "io.trino" % "trino-jdbc" % "478" % Test,
+    ),
+    // No suites live here; runMain stays in the sbt JVM.
+    Test / test := {},
+    Test / fork := false,
+  )
 
 // Umbrella artifact: `"com.ewoodbury" %% "scarlet"` brings in the API, SQL, and execution modules.
 // It has no sources of its own; its POM depends on the three modules.
