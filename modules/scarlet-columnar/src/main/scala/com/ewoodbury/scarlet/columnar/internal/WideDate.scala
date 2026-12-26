@@ -9,6 +9,10 @@ import com.ewoodbury.scarlet.core.internal.DateRule
  * is microseconds, so the epoch readers see whole seconds. Hour and second of a time of day use
  * those same seconds. A null cell stays null. An int32 or date hour or second is 0. Year of a time
  * is refused.
+ *
+ * The loops read the concrete value arrays and validity words directly. An all-present input skips
+ * per-row validity checks and emits [[Validity.allValid]]; otherwise the output validity is the
+ * input prefix, because a null cell stays null and every present cell becomes present.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideDate:
@@ -56,25 +60,66 @@ private[scarlet] object WideDate:
   ): Int32Column =
     column match
       case days: Int32Column =>
-        parts(count, days.isValid, row => ofDay(days.values(row)))
+        dayParts(count, days.validity, days.values, ofDay)
       case epochs: Int64Column =>
-        parts(count, epochs.isValid, row => ofEpoch(epochs.values(row)))
+        epochParts(count, epochs.validity, epochs.values, ofEpoch)
       case dates: DateColumn =>
-        parts(count, dates.isValid, row => ofDay(dates.values(row)))
+        dayParts(count, dates.validity, dates.values, ofDay)
       case stamps: TimestampColumn =>
-        parts(count, stamps.isValid, row => ofEpoch(DateRule.secondsOf(stamps.values(row))))
+        epochParts(
+          count,
+          stamps.validity,
+          stamps.values,
+          micros => ofEpoch(DateRule.secondsOf(micros)),
+        )
       case clocks: TimeColumn if clock =>
-        parts(count, clocks.isValid, row => ofEpoch(DateRule.secondsOf(clocks.values(row))))
+        epochParts(
+          count,
+          clocks.validity,
+          clocks.values,
+          micros => ofEpoch(DateRule.secondsOf(micros)),
+        )
       case other =>
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 
-  private def parts(count: Int, valid: Int => Boolean, partAt: Int => Int): Int32Column =
-    val values = new Array[Int](count)
-    val present = new Array[Boolean](count)
-    var row = 0
-    while row < count do
-      if valid(row) then
-        present(row) = true
-        values(row) = partAt(row)
-      row += 1
-    Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+  private def dayParts(
+      count: Int,
+      validity: Validity,
+      values: Array[Int],
+      partOf: Int => Int,
+  ): Int32Column =
+    val out = new Array[Int](count)
+    if Validity.livePresent(validity, count) then
+      var row = 0
+      while row < count do
+        out(row) = partOf(values(row))
+        row += 1
+      Int32Column.of(out, Validity.allValid(count), count)
+    else
+      val words = validity.words
+      var row = 0
+      while row < count do
+        if Validity.isSet(words, row) then out(row) = partOf(values(row))
+        row += 1
+      Int32Column.of(out, Validity.copyPrefix(validity, count), count)
+
+  private def epochParts(
+      count: Int,
+      validity: Validity,
+      values: Array[Long],
+      partOf: Long => Int,
+  ): Int32Column =
+    val out = new Array[Int](count)
+    if Validity.livePresent(validity, count) then
+      var row = 0
+      while row < count do
+        out(row) = partOf(values(row))
+        row += 1
+      Int32Column.of(out, Validity.allValid(count), count)
+    else
+      val words = validity.words
+      var row = 0
+      while row < count do
+        if Validity.isSet(words, row) then out(row) = partOf(values(row))
+        row += 1
+      Int32Column.of(out, Validity.copyPrefix(validity, count), count)
