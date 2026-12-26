@@ -432,6 +432,54 @@ private[scarlet] object WideInput:
     )
 
   /**
+   * Pooled all-null inputs: the caller guarantees `values` holds only the kind's zero/empty value,
+   * `present` is all-false, and neither array is ever written after this call. Takes both arrays
+   * without copying and skips validation, so building one per batch length is O(1).
+   */
+  private[scarlet] def trustedAllNullDates(
+      name: String,
+      values: Array[Int],
+      present: Array[Boolean],
+  ): WideInput =
+    new DateInput(name, values, present, fullyPresent = false)
+
+  private[scarlet] def trustedAllNullTimestamps(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    new TimestampInput(name, values, present, fullyPresent = false)
+
+  private[scarlet] def trustedAllNullTimes(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    new TimeInput(name, values, present, fullyPresent = false)
+
+  private[scarlet] def trustedAllNullBinaries(
+      name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+  ): WideInput =
+    new BinaryInput(name, values, present, fullyPresent = false)
+
+  private[scarlet] def trustedAllNullUuids(
+      name: String,
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    new UuidInput(name, msbs, lssbs, present, fullyPresent = false)
+
+  private[scarlet] def trustedAllNullStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+  ): WideInput =
+    new StringInput(name, values, present, fullyPresent = false)
+
+  /**
    * Owned dense `Int32` column. Takes `values` without copying. The caller must not modify
    * `values` after this call; the partition and the engine's encoded batch may share the array and
    * never write it.
