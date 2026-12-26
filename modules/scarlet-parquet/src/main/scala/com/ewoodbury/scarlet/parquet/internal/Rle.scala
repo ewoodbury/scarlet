@@ -129,41 +129,69 @@ private[parquet] object Rle:
         val groups = (header >>> 1).toInt
         val total = 8 * groups
         val emit = math.min(total, count - produced)
-        val runEnd = pos + groups * bitWidth
-        var bitBuffer = 0L
-        var bitsAvailable = 0
-        var k = 0
-        while k < emit do
-          if bitsAvailable < bitWidth then
-            if bitsAvailable == 0 && pos + 8 <= runEnd then
-              bitBuffer = (bytes(pos) & 0xffL) |
-                ((bytes(pos + 1) & 0xffL) << 8) |
-                ((bytes(pos + 2) & 0xffL) << 16) |
-                ((bytes(pos + 3) & 0xffL) << 24) |
-                ((bytes(pos + 4) & 0xffL) << 32) |
-                ((bytes(pos + 5) & 0xffL) << 40) |
-                ((bytes(pos + 6) & 0xffL) << 48) |
-                ((bytes(pos + 7) & 0xffL) << 56)
-              pos += 8
-              bitsAvailable = 64
-            else if pos + 4 <= runEnd then
-              bitBuffer |=
-                ((bytes(pos) & 0xffL) |
+        if bitWidth == 0 then
+          java.util.Arrays.fill(out, produced, produced + emit, 0)
+          produced += total
+        else if bitWidth == 16 then
+          var k = 0
+          while k < emit do
+            out(produced + k) = (bytes(pos) & 0xff) | ((bytes(pos + 1) & 0xff) << 8)
+            pos += 2
+            k += 1
+          produced += total
+        else if bitWidth == 1 || bitWidth == 2 || bitWidth == 4 || bitWidth == 8 then
+          // One group is `bitWidth` bytes holding eight values, least significant first.
+          val limit = produced + emit
+          var g = 0
+          while g < groups do
+            var packed = 0L
+            var b = 0
+            while b < bitWidth do
+              packed |= (bytes(pos) & 0xff).toLong << (8 * b)
+              pos += 1
+              b += 1
+            var v = 0
+            while v < 8 && produced + g * 8 + v < limit do
+              out(produced + g * 8 + v) = ((packed >>> (v * bitWidth)) & mask).toInt
+              v += 1
+            g += 1
+          produced += total
+        else
+          val runEnd = pos + groups * bitWidth
+          var bitBuffer = 0L
+          var bitsAvailable = 0
+          var k = 0
+          while k < emit do
+            if bitsAvailable < bitWidth then
+              if bitsAvailable == 0 && pos + 8 <= runEnd then
+                bitBuffer = (bytes(pos) & 0xffL) |
                   ((bytes(pos + 1) & 0xffL) << 8) |
                   ((bytes(pos + 2) & 0xffL) << 16) |
-                  ((bytes(pos + 3) & 0xffL) << 24)) << bitsAvailable
-              pos += 4
-              bitsAvailable += 32
-            else
-              while bitsAvailable < bitWidth do
-                bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
-                pos += 1
-                bitsAvailable += 8
-          out(produced + k) = (bitBuffer & mask).toInt
-          bitBuffer >>>= bitWidth
-          bitsAvailable -= bitWidth
-          k += 1
-        produced += total
+                  ((bytes(pos + 3) & 0xffL) << 24) |
+                  ((bytes(pos + 4) & 0xffL) << 32) |
+                  ((bytes(pos + 5) & 0xffL) << 40) |
+                  ((bytes(pos + 6) & 0xffL) << 48) |
+                  ((bytes(pos + 7) & 0xffL) << 56)
+                pos += 8
+                bitsAvailable = 64
+              else if pos + 4 <= runEnd then
+                bitBuffer |=
+                  ((bytes(pos) & 0xffL) |
+                    ((bytes(pos + 1) & 0xffL) << 8) |
+                    ((bytes(pos + 2) & 0xffL) << 16) |
+                    ((bytes(pos + 3) & 0xffL) << 24)) << bitsAvailable
+                pos += 4
+                bitsAvailable += 32
+              else
+                while bitsAvailable < bitWidth do
+                  bitBuffer |= (bytes(pos) & 0xff).toLong << bitsAvailable
+                  pos += 1
+                  bitsAvailable += 8
+            out(produced + k) = (bitBuffer & mask).toInt
+            bitBuffer >>>= bitWidth
+            bitsAvailable -= bitWidth
+            k += 1
+          produced += total
     out
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
