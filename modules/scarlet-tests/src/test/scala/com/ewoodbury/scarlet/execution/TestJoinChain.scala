@@ -100,6 +100,124 @@ class TestJoinChain extends AnyFlatSpec with Matchers:
     rows.map(ints) shouldBe Vector(Vector(2, 20, 200, 2000))
   }
 
+  "JoinChain.chainJoin" should "join a selectively filtered leaf first" in {
+    def scanOp(fields: Vector[ColumnField], rows: Int): PhysicalOp =
+      val inputs = fields.map(field => WideInput.ints(field.name, Array.tabulate(rows)(identity)))
+      PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(WideColumns(inputs))))
+    def physical(
+        rel: Rel,
+        sources: Vector[Plan[?]],
+    ): (Option[PhysicalOp], Vector[Plan[?]]) =
+      rel match
+        case Rel.Scan(schema, _) =>
+          val fields = schema.fields
+          val rows = fields.headOption.map(_.name).getOrElse("") match
+            case "k" => 100
+            case "p" => 100
+            case _ => 1000
+          (Some(scanOp(fields, rows)), sources)
+        case Rel.Filter(input, column, compare) =>
+          physical(input, sources) match
+            case (Some(op), rest) => (Some(PhysicalOp.WideFilter(op, column, compare)), rest)
+            case other => other
+        case _ => (None, sources)
+    val fact = Rel.Scan(
+      Schema(Vector(ColumnField("k", ColumnKind.Int32), ColumnField("v", ColumnKind.Int32))),
+    )
+    val dim = Rel.Scan(
+      Schema(Vector(ColumnField("k", ColumnKind.Int32), ColumnField("p", ColumnKind.Int32))),
+    )
+    val filtered = Rel.Filter(
+      Rel.Scan(
+        Schema(Vector(ColumnField("p", ColumnKind.Int32), ColumnField("q", ColumnKind.Int32))),
+      ),
+      1,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(1)),
+    )
+    val written: Rel.Join = Rel.Join(
+      Rel.Join(fact, dim, JoinKey(0), JoinKey(0), None, false),
+      filtered,
+      JoinKey(2),
+      JoinKey(0),
+      None,
+      false,
+    )
+    val joined = JoinChain.chainJoin(written, Vector.empty, physical).flatMap(_._1)
+    def unwrap(op: PhysicalOp): PhysicalOp = op match
+      case PhysicalOp.WideProject(child, _, _) => unwrap(child)
+      case other => other
+    def containsFilter(op: PhysicalOp): Boolean = op match
+      case PhysicalOp.WideFilter(_, _, _) => true
+      case PhysicalOp.WideJoin(left, right, _, _, _) =>
+        containsFilter(left) || containsFilter(right)
+      case PhysicalOp.WideProject(child, _, _) => containsFilter(child)
+      case _ => false
+    joined.map(unwrap) match
+      case Some(PhysicalOp.WideJoin(inner, _, _, _, _)) =>
+        // The innermost join must be the filtered leaf joined to a dimension, not fact+dim.
+        inner match
+          case _: PhysicalOp.WideJoin => containsFilter(inner) shouldBe true
+          case _ => fail(s"expected a reordered inner join, got $inner")
+      case other => fail(s"expected a WideJoin, got $other")
+  }
+
+  "JoinChain.chainJoin" should "not reorder two unfiltered leaves through a low-cardinality edge" in {
+    def scanOp(fields: Vector[ColumnField], rows: Int): PhysicalOp =
+      val inputs = fields.map(field => WideInput.ints(field.name, Array.tabulate(rows)(identity)))
+      PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(WideColumns(inputs))))
+    def physical(
+        rel: Rel,
+        sources: Vector[Plan[?]],
+    ): (Option[PhysicalOp], Vector[Plan[?]]) =
+      rel match
+        case Rel.Scan(schema, _) =>
+          val fields = schema.fields
+          val rows = fields.lift(1).map(_.name).getOrElse("") match
+            case "v" => 1000
+            case "s" => 100
+            case _ => 10
+          (Some(scanOp(fields, rows)), sources)
+        case _ => (None, sources)
+    val fact = Rel.Scan(
+      Schema(Vector(ColumnField("k", ColumnKind.Int32), ColumnField("v", ColumnKind.Int32))),
+    )
+    val supplier = Rel.Scan(
+      Schema(Vector(ColumnField("k", ColumnKind.Int32), ColumnField("s", ColumnKind.Int32))),
+    )
+    val dim = Rel.Scan(
+      Schema(Vector(ColumnField("k", ColumnKind.Int32), ColumnField("d", ColumnKind.Int32))),
+    )
+    // Written order joins fact to supplier on k, then dim on k. Neither fact nor supplier is
+    // filtered, so the fact-supplier edge is many-to-many and must not be estimated as
+    // shrinking; the written order must be kept.
+    val written: Rel.Join = Rel.Join(
+      Rel.Join(fact, supplier, JoinKey(0), JoinKey(0), None, false),
+      dim,
+      JoinKey(0),
+      JoinKey(0),
+      None,
+      false,
+    )
+    val joined = JoinChain.chainJoin(written, Vector.empty, physical).flatMap(_._1)
+    def unwrap(op: PhysicalOp): PhysicalOp = op match
+      case PhysicalOp.WideProject(child, _, _) => unwrap(child)
+      case other => other
+    def secondField(op: PhysicalOp): Option[String] = unwrap(op) match
+      case PhysicalOp.Scan(_, Seq(partition)) =>
+        partition.data match
+          case columns: WideColumns => columns.fields.lift(1).map(_.name)
+          case _ => None
+      case _ => None
+    joined.map(unwrap) match
+      case Some(PhysicalOp.WideJoin(inner, right, _, _, _)) =>
+        inner match
+          case PhysicalOp.WideJoin(_, innerRight, _, _, _) =>
+            secondField(innerRight) shouldBe Some("s")
+            secondField(right) shouldBe Some("d")
+          case _ => fail(s"expected the written inner join, got $inner")
+      case other => fail(s"expected a WideJoin, got $other")
+  }
+
   "JoinCost.estimatedRows" should "not charge equality selectivity for a boolean flag filter" in {
     val table = WideColumns(Vector(WideInput.ints("n", Array(1, 2, 3, 4))))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(table)))
