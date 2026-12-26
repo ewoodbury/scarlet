@@ -29,8 +29,7 @@ private[scarlet] object DistinctKernel:
   private[scarlet] def intsCallsForTest: Int = intsCalls.get
 
   /** Clears [[intsCallsForTest]]. */
-  private[scarlet] def resetIntsForTest(): Unit =
-    intsCalls.set(0)
+  private[scarlet] def resetIntsForTest(): Unit = intsCalls.set(0)
 
   /** Scatter `batches` by value and dedupe each output partition. */
   def ints(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
@@ -44,18 +43,15 @@ private[scarlet] object DistinctKernel:
    * input is `partitions` empty string batches.
    */
   def strings(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    if (batches.isEmpty) then Vector.fill(partitions)(BatchCodec.strings(Seq.empty))
-    else
-      HashExchange
-        .partitionAllUtf8(
-          batches,
-          keyOrdinal = 0,
-          numPartitions = partitions,
-          parallelism = 1,
-          carryNullKeys = true,
-        )
-        .map(dedupeStrings)
+    bucketed(batches, partitions, BatchCodec.strings(Seq.empty), dedupeStrings)(batch =>
+      HashExchange.partitionAllUtf8(
+        Vector(batch),
+        keyOrdinal = 0,
+        numPartitions = partitions,
+        parallelism = 1,
+        carryNullKeys = true,
+      ),
+    )
 
   /**
    * Scatter `batches` by `Long.hashCode` and dedupe each output partition. A null is one value.
@@ -83,11 +79,9 @@ private[scarlet] object DistinctKernel:
   )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      scatter(batch).zipWithIndex.foreach { (chunk, part) =>
-        buckets(part) = buckets(part) :+ chunk
-      }
-    }
+    batches.foreach(batch =>
+      scatter(batch).zipWithIndex.foreach((chunk, part) => buckets(part) = buckets(part) :+ chunk),
+    )
     buckets.toVector.map { bucket =>
       val parts = bucket.filter(_.length > 0)
       if (parts.isEmpty) then empty else dedupeOne(ColumnBatches.concat(parts))
@@ -96,10 +90,7 @@ private[scarlet] object DistinctKernel:
   /** Largest table `ColumnHash.nextPowerOfTwo` can return without a negative size. */
   private[columnar] val maxSetCapacity: Int = 1 << 30
 
-  /**
-   * Capacity hint above `rows`, computed in `Long` and capped at [[maxSetCapacity]], so a batch
-   * above about 716M rows cannot overflow `Int` or make `nextPowerOfTwo` return a negative size.
-   */
+  /** Capacity hint above `rows`, computed in `Long` and capped at [[maxSetCapacity]]. */
   private[columnar] def capacityHint(rows: Int): Int =
     math.min(rows.toLong * 3L / 2L + 1L, maxSetCapacity.toLong).toInt
 
@@ -110,8 +101,9 @@ private[scarlet] object DistinctKernel:
 
   private def dedupe(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int32At(batch, 0)
-    val table = new IntSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.values(row)))
+    dedupeSet(batch, keys, new IntSet(capacityHint(batch.length)))((table, row) =>
+      table.add(keys.values(row)),
+    )
 
   /**
    * One bucket, one dictionary: [[HashExchange.partitionAllUtf8]] concatenates the bucket before
@@ -119,22 +111,26 @@ private[scarlet] object DistinctKernel:
    */
   private def dedupeStrings(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new IntSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.codes(row)))
+    dedupeSet(batch, keys, new IntSet(capacityHint(batch.length)))((table, row) =>
+      table.add(keys.codes(row)),
+    )
 
   private def dedupeLongs(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.values(row)))
+    dedupeSet(batch, keys, new LongSet(capacityHint(batch.length)))((table, row) =>
+      table.add(keys.values(row)),
+    )
 
   private def dedupeDoubles(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(capacityHint(batch.length))
-    firsts(
-      batch,
-      keys,
-      row => java.lang.Double.isNaN(keys.values(row)) || table.add(canonicalBits(keys.values(row))),
+    dedupeSet(batch, keys, new LongSet(capacityHint(batch.length)))((table, row) =>
+      java.lang.Double.isNaN(keys.values(row)) || table.add(canonicalBits(keys.values(row))),
     )
+
+  private inline def dedupeSet[S](batch: ColumnBatch, keys: Column, table: S)(
+      inline fresh: (S, Int) => Boolean,
+  ): ColumnBatch =
+    firsts(batch, keys, row => fresh(table, row))
 
   /**
    * The first row of each value that `fresh` admits, and the first null row, gathered in row
@@ -147,9 +143,7 @@ private[scarlet] object DistinctKernel:
   ): ColumnBatch =
     val (rows, words) = (batch.length, keys.validity.words)
     val kept = new Array[Int](rows)
-    var hasNull = false
-    var written = 0
-    var row = 0
+    var (hasNull, written, row) = (false, 0, 0)
     while (row < rows) do
       val present = Validity.isSet(words, row)
       if (if present then fresh(row) else !hasNull) then
@@ -157,8 +151,11 @@ private[scarlet] object DistinctKernel:
         kept(written) = row
         written += 1
       row += 1
-    val column = ColumnBatches.gather(keys, kept, written, written)
-    new ColumnBatch(batch.schema, Vector(column), written)
+    new ColumnBatch(
+      batch.schema,
+      Vector(ColumnBatches.gather(keys, kept, written, written)),
+      written,
+    )
 
   /**
    * `-0.0` bits are `Long.MinValue`. Scala `==` treats that value as `0.0`, whose bits are `0`.
@@ -181,10 +178,10 @@ private[scarlet] object DistinctKernel:
       dest.foreach(part => counts(part) += 1)
       val ids = counts.map(count => new Array[Int](count))
       val cursor = new Array[Int](partitions)
-      dest.indices.foreach { row =>
+      dest.indices.foreach(row =>
         ids(dest(row))(cursor(dest(row))) = row
-        cursor(dest(row)) += 1
-      }
+        cursor(dest(row)) += 1,
+      )
       Vector.tabulate(partitions) { part =>
         val column = ColumnBatches.gather(keys, ids(part), counts(part), counts(part))
         new ColumnBatch(batch.schema, Vector(column), counts(part))
