@@ -163,7 +163,7 @@ private[execution] object ColumnJoin:
         buckets(query),
       )
     else
-      WideJoin.hash(
+      WideJoin.shared(
         leftBatches,
         rightBatches,
         leftFields,
