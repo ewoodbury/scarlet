@@ -192,7 +192,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
   }
 
-  "grouping a date" should "sum the int measure and drop a null key" in {
+  "grouping a date" should "sum the int measure and keep a null key" in {
     val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDates("d", Array(1, 1, -3, 0), Array(true, true, true, false)),
@@ -203,10 +203,11 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     gathered(table.groupColumns(Vector(0), Vector(Measure.Sum(1)))) shouldBe Set(
       Vector(Cell.Date(1), Cell.Int64(2L), Cell.Int64(30L)),
       Vector(Cell.Date(-3), Cell.Int64(1L), Cell.Int64(5L)),
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(7L)),
     )
   }
 
-  "grouping a timestamp" should "sum the int measure and drop a null key" in {
+  "grouping a timestamp" should "sum the int measure and keep a null key" in {
     val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimestamps("t", Array(1L, 1L, -3L, 0L), Array(true, true, true, false)),
@@ -217,6 +218,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     gathered(table.groupColumns(Vector(0), Vector(Measure.Sum(1)))) shouldBe Set(
       Vector(Cell.Timestamp(1L), Cell.Int64(2L), Cell.Int64(30L)),
       Vector(Cell.Timestamp(-3L), Cell.Int64(1L), Cell.Int64(5L)),
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(7L)),
     )
   }
 
@@ -258,6 +260,7 @@ class TestTemporalKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     gathered(table.groupColumns(Vector(0), Vector(Measure.Min(1)))) shouldBe Set(
       Vector(Cell.Date(1), Cell.Int64(2L), Cell.Date(-2)),
       Vector(Cell.Date(-4), Cell.Int64(1L), Cell.Date(3)),
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Date(9)),
     )
   }
 

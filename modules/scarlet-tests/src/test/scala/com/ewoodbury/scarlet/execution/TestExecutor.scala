@@ -264,7 +264,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a keyed group" should "drop the null key and emit one partition per bucket" in {
+  "a keyed group" should "keep the null key and emit one partition per bucket" in {
     withShuffleWidth(4) {
       val staged = stage(keyed.groupColumns(0, 1))
       staged.size shouldBe 4
@@ -319,7 +319,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .groupColumns(0, 1)
     withShuffleWidth(4) {
       val expected = bag(stage(staged))
-      expected.size shouldBe 613
+      expected.size shouldBe 614
       bag(stage(fused)) shouldBe expected
     }
     val saved = EngineConfig.get
@@ -341,7 +341,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       val big = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))
       val staged = stage(keyed.groupColumns(0, 1).filterColumn(0, big))
       staged.size shouldBe 4
-      bag(staged) shouldBe sorted(keyedGroups.drop(1))
+      bag(staged) shouldBe sorted(keyedGroups.drop(1).dropRight(1))
     }
   }
 
@@ -397,6 +397,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           Vector(i(1), l(2), l(11), i(1)),
           Vector(i(2), l(2), l(9), i(4)),
           Vector(i(3), l(1), l(7), i(7)),
+          Vector(Cell.Null, l(1), l(99), i(99)),
         ),
       )
     }
@@ -429,11 +430,12 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     finally EngineConfig.set(saved)
   }
 
-  /** Groups of [[keyed]] by `k`, measure `q`: key, count, sum, min, max. The null key drops. */
+  /** Groups of [[keyed]] by `k`, measure `q`: key, count, sum, min, max. The null key groups. */
   private val keyedGroups: Vector[Vector[Cell]] = Vector(
     Vector(i(1), l(2), l(11), i(1), i(10)),
     Vector(i(2), l(2), l(9), i(4), i(5)),
     Vector(i(3), l(1), l(7), i(7), i(7)),
+    Vector(Cell.Null, l(1), l(99), i(99), i(99)),
   )
 
   /** [[probes]] inner join [[builds]] on `k`, in probe order: k, p, b. */

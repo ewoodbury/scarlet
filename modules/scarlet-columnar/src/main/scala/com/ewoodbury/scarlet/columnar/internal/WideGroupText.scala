@@ -12,9 +12,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * dictionary codes differ, and one code that changes string across batches does not. The row loop
  * reads that id. A single string key records `dictCode -> groupSlot` for the batch and does not
  * open a group for a dictionary string no row uses. Binary and uuid compare by value. A null key
- * is dropped unless the key list includes a binary or uuid column, which keeps one null group. An
- * empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output order is
- * not a contract.
+ * component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and `(NULL, NULL)` are distinct
+ * groups. An empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output
+ * order is not a contract.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideGroupText:
@@ -43,8 +43,7 @@ private[scarlet] object WideGroupText:
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
     private val binary = kinds.map(_ == ColumnKind.Binary).toArray
     private val uuid = kinds.map(_ == ColumnKind.Uuid).toArray
-    private val keepNull =
-      kinds.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
+    private var nullTextSlot = -1
     private var cap = 16
     private var nums = Array.fill(width)(new Array[Long](cap))
     private var seconds = Array.fill(width)(new Array[Long](cap))
@@ -63,7 +62,7 @@ private[scarlet] object WideGroupText:
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       keys match
-        case Vector(key) if text(0) && !keepNull =>
+        case Vector(key) if text(0) =>
           batches.foreach(batch => absorbDict(batch, key, ordinals))
         case _ =>
           batches.foreach(batch => absorbMixed(batch, keys, ordinals))
@@ -103,9 +102,25 @@ private[scarlet] object WideGroupText:
               codeSlot(code) = slotOfId(dictionary(code), codeId(code), codeHash(code))
           row += 1
         rowSlots.feed(batch, ordinals) { row =>
-          if Validity.isSet(words, row) then codeSlot(codes(row)) else -1
+          if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()
         }
       finally openCodes = Array.emptyIntArray
+
+    /** The one slot for null text keys, allocated on first use. */
+    private def nullTextSlotOf(): Int =
+      if (nullTextSlot >= 0) then nullTextSlot
+      else
+        if (size + 1) * 10 > cap * 7 then grow()
+        var index = 0
+        while (used(index)) index += 1
+        used(index) = true
+        hashes(index) = 0
+        presents(0)(index) = false
+        texts(0)(index) = ""
+        nums(0)(index) = 0L
+        size += 1
+        nullTextSlot = index
+        index
 
     private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
       val rows = batch.length
@@ -152,8 +167,7 @@ private[scarlet] object WideGroupText:
             row += 1
         k += 1
       rowSlots.feed(batch, ordinals) { row =>
-        if absent(row) && !keepNull then -1
-        else slotOfMixed(textSides, others, row, rowHash(row))
+        slotOfMixed(textSides, others, row, rowHash(row))
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
@@ -240,7 +254,7 @@ private[scarlet] object WideGroupText:
           case Some(side) =>
             val presentRow = side.column.isValid(row)
             equal =
-              if keepNull && presents(k)(index) != presentRow then false
+              if presents(k)(index) != presentRow then false
               else if !presents(k)(index) then true
               else nums(k)(index) == side.ids(side.column.codes(row)).toLong
           case None =>
@@ -248,7 +262,7 @@ private[scarlet] object WideGroupText:
               throw new IllegalStateException(s"key $k was not read")
             }
             equal =
-              if keepNull && presents(k)(index) != read.present(row) then false
+              if presents(k)(index) != read.present(row) then false
               else if !presents(k)(index) then true
               else if binary(k) then bins(k)(index).equals(read.binaries(row))
               else if uuid(k) then
@@ -302,6 +316,7 @@ private[scarlet] object WideGroupText:
           if moved < 0 then throw new IllegalStateException(s"group slot $old was not moved")
           openCodes(code) = moved
         code += 1
+      if (nullTextSlot >= 0) then nullTextSlot = mapping(nullTextSlot)
       rowSlots.reindex(mapping, oldCap, cap)
 
   private def mixUuid(msb: Long, lsb: Long): Int =

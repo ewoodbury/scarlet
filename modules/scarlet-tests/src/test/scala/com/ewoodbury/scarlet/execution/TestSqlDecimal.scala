@@ -245,10 +245,12 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     def ordered(rows: List[Row]): List[Vector[Cell]] =
       rows.map(_.cells).sortBy {
         case Vector(Cell.Decimal(_, _, value), _) => value
+        case Vector(Cell.Null, _) => Long.MinValue
         case other => throw new IllegalArgumentException(s"grouped row $other")
       }
     ordered(columnar) shouldBe ordered(plain)
     ordered(columnar) shouldBe List(
+      Vector(Cell.Null, Cell.Int64(1L)),
       Vector(Cell.Decimal(4, 2, 50L), Cell.Int64(1L)),
       Vector(Cell.Decimal(4, 2, 150L), Cell.Int64(2L)),
     )

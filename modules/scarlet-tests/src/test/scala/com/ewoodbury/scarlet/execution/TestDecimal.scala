@@ -252,7 +252,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(4L), Cell.Int64(2L)))
   }
 
-  "a decimal group key" should "drop a null and sum each present price" in {
+  "a decimal group key" should "keep a null and sum each present price" in {
     val planned = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableDecimals(
@@ -269,8 +269,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     val grouped = planned.groupColumns(Vector(0), Vector(Measure.Sum(1)))
     collect(grouped).map(_.cells).sortBy {
       case Vector(Cell.Decimal(_, _, value), _, _) => value
+      case Vector(Cell.Null, _, _) => Long.MinValue
       case other => throw new IllegalArgumentException(s"grouped row $other")
     } shouldBe List(
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(4L)),
       Vector(Cell.Decimal(4, 2, 50L), Cell.Int64(1L), Cell.Int64(2L)),
       Vector(Cell.Decimal(4, 2, 150L), Cell.Int64(2L), Cell.Int64(4L)),
     )

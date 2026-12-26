@@ -16,12 +16,12 @@ import DistinctKernel.LongSet
  * `textMin` appends one more string min. Binary orders and hashes as unsigned bytes; uuid hashes
  * both halves.
  *
- * One pass over each batch. A null key is dropped for other kinds; a binary or uuid key keeps one
- * null group. A null measure increments count and does not change sum, min, or max. A key whose
- * measures are all null still emits a row, with those aggregate columns null. Int sums widen to
- * long. Long sums wrap. Float and double sums are doubles. This does not build a list of values
- * and it does not call `groupByKey`. Output order is not a contract. Empty input emits no rows.
- * `distinct` appends an exact distinct count and does not change the aggregates already emitted.
+ * One pass over each batch. A null key folds into one null group for every key kind. A null
+ * measure increments count and does not change sum, min, or max. A key whose measures are all null
+ * still emits a row, with those aggregate columns null. Int sums widen to long. Long sums wrap.
+ * Float and double sums are doubles. This does not build a list of values and it does not call
+ * `groupByKey`. Output order is not a contract. Empty input emits no rows. `distinct` appends an
+ * exact distinct count and does not change the aggregates already emitted.
  */
 private[scarlet] object WideGroup:
 
@@ -191,6 +191,7 @@ private[scarlet] object WideGroup:
       present,
       temporalKey(keyKind),
       minOnly = minOnly,
+      keepNullKeys = true,
     )
 
   /**
@@ -421,9 +422,13 @@ private[scarlet] object WideGroup:
       keepPresent: Boolean,
       temporalKey: Option[ColumnKind] = None,
       minOnly: Boolean = false,
+      keepNullKeys: Boolean = true,
   ) extends NarrowPipeline.RowSink:
     def this(intKey: Boolean, measureKind: ColumnKind) =
-      this(intKey, Vector(measureKind), false, None)
+      this(intKey, Vector(measureKind), false, None, minOnly = false, keepNullKeys = true)
+
+    /** The null group's slot, or -1 when this table drops null keys (the codes-as-keys fold). */
+    private def nullSlotOrDrop(): Int = if (keepNullKeys) then nullSlotOf() else -1
     private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
 
     /** A decimal min or max must not sum. Int and long measures always sum. */
@@ -440,6 +445,8 @@ private[scarlet] object WideGroup:
     private var limit = 11
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
+    private var keyIsNull = new Array[Boolean](cap)
+    private var nullSlot = -1
     private var size = 0
     private var dense = false
     private var base = 0L
@@ -479,19 +486,21 @@ private[scarlet] object WideGroup:
         val ints = column.values
         val all = Validity.livePresent(column.validity, batch.length)
         side.take(batch, ordinal) { row =>
-          if (all || Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+          if (all || Validity.isSet(words, row)) then slotOf(ints(row).toLong)
+          else nullSlotOrDrop()
         }
       else
         val column = longColumn(batch, key)
         val longs = column.values
         val all = Validity.livePresent(column.validity, batch.length)
         side.take(batch, ordinal) { row =>
-          if (all || Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+          if (all || Validity.isSet(words, row)) then slotOf(longs(row)) else nullSlotOrDrop()
         }
 
     /**
-     * One numeric measure and a numeric distinct count in one slot pass. A null key is dropped, a
-     * null distinct value is not added, and every group keeps its exact distinct count.
+     * One numeric measure and a numeric distinct count in one slot pass. A null distinct value is
+     * not added, and every group keeps its exact distinct count. Null keys fold into the null
+     * slot; the sorted-runs path only runs when no batch carries a null key.
      */
     def absorbWithDistinct(
         batches: Seq[ColumnBatch],
@@ -507,6 +516,9 @@ private[scarlet] object WideGroup:
       )
       val sorted =
         minOnly && !intKey && !distinctInt &&
+          batches.forall(batch =>
+            Validity.livePresent(columnAt(batch, key).validity, batch.length),
+          ) &&
           batches.headOption.exists(batch => longMeasure(columnAt(batch, ordinal))) &&
           absorbSortedLongMin(batches, key, ordinal, distinct)
       if !sorted then
@@ -595,6 +607,8 @@ private[scarlet] object WideGroup:
         cap = next
         keys = new Array[Long](next)
         used = new Array[Boolean](next)
+        keyIsNull = new Array[Boolean](next)
+        nullSlot = -1
         distinctCounts = new Array[Long](next)
         contiguous = true
         var setKeys = new Array[Long](8)
@@ -713,7 +727,8 @@ private[scarlet] object WideGroup:
       val measureValues = measured.values
       val measureWords = measured.validity.words
       val rows = batch.length
-      if minOnly then
+      // The run-based branch assumes a present key on every row; null keys take the general path.
+      if minOnly && Validity.livePresent(keyWords, rows) then
         var row = 0
         var activeKey = 0L
         var activeSlot = -1
@@ -750,8 +765,9 @@ private[scarlet] object WideGroup:
       else
         var row = 0
         while row < rows do
-          if Validity.isSet(keyWords, row) then
-            val slot = slotOf(keyValues(row))
+          val slot =
+            if Validity.isSet(keyWords, row) then slotOf(keyValues(row)) else nullSlotOrDrop()
+          if slot >= 0 then
             if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctValues(row))
             measures.countLong(slot, measureValues(row), Validity.isSet(measureWords, row))
           row += 1
@@ -767,11 +783,9 @@ private[scarlet] object WideGroup:
         distinctWords: Array[Long],
     )(inline keyAt: Int => Long)(inline distinctAt: Int => Long): Unit =
       measures.rows(batch, ordinal) { row =>
-        if Validity.isSet(keyWords, row) then
-          val slot = slotOf(keyAt(row))
-          if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctAt(row))
-          slot
-        else -1
+        val slot = if Validity.isSet(keyWords, row) then slotOf(keyAt(row)) else nullSlotOrDrop()
+        if Validity.isSet(distinctWords, row) then addDistinct(slot, distinctAt(row))
+        slot
       }
 
     private def distinctInts(column: Column, ordinal: Int): Array[Int] = column match
@@ -811,7 +825,11 @@ private[scarlet] object WideGroup:
         narrow(at) = wide(at).toInt
         at += 1
       }
-      val presentKeys = Validity.allValid(rows)
+      // The sorted-runs table is contiguous and never carries a null slot; the probing table
+      // marks the null slot absent in the emitted key column.
+      val presentKeys =
+        if (contiguous || nullSlot < 0) then Validity.allValid(rows)
+        else Validity.pack(rows, row => !keyIsNull(slots(row)))
       val keyColumn: Column = temporalKey match
         case Some(ColumnKind.Date) => DateColumn.of(narrow, presentKeys, rows)
         case Some(ColumnKind.Timestamp) => TimestampColumn.of(wide, presentKeys, rows)
@@ -850,10 +868,10 @@ private[scarlet] object WideGroup:
           rows,
         )
 
-    /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
+    /** A narrow-pass survivor: a null key folds into the null group; a null value only counts. */
     def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit =
-      if (keyPresent) then
-        val slot = slotOf(key)
+      val slot = if (keyPresent) then slotOf(key) else nullSlotOrDrop()
+      if (slot >= 0) then
         measures.count(slot)
         if (valuePresent) then measures.noteBits(slot, value)
 
@@ -865,7 +883,11 @@ private[scarlet] object WideGroup:
       var index = 0
       while (index < other.cap) {
         if (other.used(index)) then
-          measures.merge(other.measures, index, slotOf(other.keys(index)))
+          if (!keepNullKeys && other.keyIsNull(index)) then ()
+          else
+            val target =
+              if (other.keyIsNull(index)) then nullSlotOf() else slotOf(other.keys(index))
+            measures.merge(other.measures, index, target)
         index += 1
       }
       this
@@ -924,6 +946,8 @@ private[scarlet] object WideGroup:
         limit = cap * 7 / 10
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
+        keyIsNull = new Array[Boolean](cap)
+        nullSlot = -1
         base = if denseFit then exactLow - (cap - span) / 2L else 0L
         dense = denseFit
 
@@ -1013,10 +1037,11 @@ private[scarlet] object WideGroup:
 
     private def place(key: Long): Int =
       var index = ColumnHash.mixLong(key) & mask
-      // Two probes per iteration. The first empty or equal slot is still the one returned.
-      while (used(index) && keys(index) != key) {
+      // Two probes per iteration. The first empty or equal slot is still the one returned. The
+      // null slot stores 0L but is never a match for a real key, including a real 0.
+      while (used(index) && (keyIsNull(index) || keys(index) != key)) {
         val next = (index + 1) & mask
-        if (!used(next) || keys(next) == key) then index = next
+        if (!used(next) || (!keyIsNull(next) && keys(next) == key)) then index = next
         else index = (index + 2) & mask
       }
       if (!used(index)) then
@@ -1030,6 +1055,7 @@ private[scarlet] object WideGroup:
       val oldCap = cap
       val oldKeys = keys
       val oldUsed = used
+      val oldKeyIsNull = keyIsNull
       val oldDistinct = distinctSets
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
@@ -1038,17 +1064,49 @@ private[scarlet] object WideGroup:
       limit = cap * 7 / 10
       keys = new Array[Long](cap)
       used = new Array[Boolean](cap)
+      keyIsNull = new Array[Boolean](cap)
+      nullSlot = -1
       if hasDistinct then distinctSets = new Array[LongSet](cap)
       size = 0
       var row = 0
       while (row < oldCap) {
         if (oldUsed(row)) then
-          val mapped = place(oldKeys(row))
+          val mapped =
+            if (oldKeyIsNull(row)) then
+              // The null slot carries no key value, so it must not probe by hash: a real 0
+              // key would match its stored 0L. Take the first free slot instead.
+              var free = 0
+              while (used(free)) free += 1
+              used(free) = true
+              keys(free) = 0L
+              keyIsNull(free) = true
+              size += 1
+              nullSlot = free
+              free
+            else place(oldKeys(row))
           mapping(row) = mapped
           if hasDistinct && oldDistinct(row) != null then distinctSets(mapped) = oldDistinct(row)
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))
+
+    /** The one slot for null keys, allocated on first use. Dense windows give way to probing. */
+    private def nullSlotOf(): Int =
+      if (nullSlot >= 0) then nullSlot
+      else
+        if (dense) then
+          dense = false
+          grow()
+        if (size >= limit) then grow()
+        var index = 0
+        while (used(index)) index += 1
+        used(index) = true
+        keys(index) = 0L
+        keyIsNull(index) = true
+        size += 1
+        lastSlot = -1
+        nullSlot = index
+        index
 
   private[columnar] def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
     columnAt(batch, ordinal) match

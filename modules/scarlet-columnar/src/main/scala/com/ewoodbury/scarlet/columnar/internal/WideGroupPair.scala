@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * Groups two int or long columns and aggregates one numeric column, and reads any single group key
  * column, including binary and uuid, for [[WideGroupText]]'s multi-key table.
  *
- * One pass over each batch. A null in either key is dropped. Measure nulls follow [[WideGroup]].
- * Output order is not a contract. This does not call `groupByKey`.
+ * One pass over each batch. A null in either key folds into the group for that key pair, with the
+ * null component emitted as null. Measure nulls follow [[WideGroup]]. Output order is not a
+ * contract. This does not call `groupByKey`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideGroupPair:
@@ -42,6 +43,8 @@ private[scarlet] object WideGroupPair:
     private var cap = 16
     private var keys0 = new Array[Long](cap)
     private var keys1 = new Array[Long](cap)
+    private var present0 = new Array[Boolean](cap)
+    private var present1 = new Array[Boolean](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
 
@@ -51,9 +54,12 @@ private[scarlet] object WideGroupPair:
         val right = readKeys(batch, key2, rightKind)
         sides.lazyZip(ordinals).foreach { (side, ordinal) =>
           side.take(batch, ordinal) { row =>
-            if (left.present(row) && right.present(row)) then
-              slotOf(left.values(row), right.values(row))
-            else -1
+            slotOf(
+              left.values(row),
+              right.values(row),
+              left.present(row),
+              right.present(row),
+            )
           }
         }
       }
@@ -62,6 +68,8 @@ private[scarlet] object WideGroupPair:
       val rows = size
       val out0 = new Array[Long](rows)
       val out1 = new Array[Long](rows)
+      val presentOut0 = new Array[Boolean](rows)
+      val presentOut1 = new Array[Boolean](rows)
       val slots = new Array[Int](rows)
       var cursor = 0
       var index = 0
@@ -69,28 +77,37 @@ private[scarlet] object WideGroupPair:
         if (used(index)) then
           out0(cursor) = keys0(index)
           out1(cursor) = keys1(index)
+          presentOut0(cursor) = present0(index)
+          presentOut1(cursor) = present1(index)
           slots(cursor) = index
           cursor += 1
         index += 1
       }
       val none = Array.empty[String]
-      val keys =
-        Vector(keyColumn(leftKind, out0, none, rows), keyColumn(rightKind, out1, none, rows))
+      val keys = Vector(
+        keyColumn(leftKind, out0, none, rows, present = presentOut0),
+        keyColumn(rightKind, out1, none, rows, present = presentOut1),
+      )
       WideGroup.laid(keys, sides, slots, picks)
 
-    private def slotOf(left: Long, right: Long): Int =
+    private def slotOf(left: Long, right: Long, leftPresent: Boolean, rightPresent: Boolean): Int =
       if ((size + 1) * 10 > cap * 7) then grow()
-      place(left, right)
+      place(left, right, leftPresent, rightPresent)
 
-    private def place(left: Long, right: Long): Int =
+    private def place(left: Long, right: Long, leftPresent: Boolean, rightPresent: Boolean): Int =
       var index = mix(left, right) & (cap - 1)
-      while (used(index) && (keys0(index) != left || keys1(index) != right)) {
+      while (
+        used(index) && (keys0(index) != left || keys1(index) != right ||
+          present0(index) != leftPresent || present1(index) != rightPresent)
+      ) {
         index = (index + 1) & (cap - 1)
       }
       if (!used(index)) then
         used(index) = true
         keys0(index) = left
         keys1(index) = right
+        present0(index) = leftPresent
+        present1(index) = rightPresent
         size += 1
       index
 
@@ -98,17 +115,22 @@ private[scarlet] object WideGroupPair:
       val oldCap = cap
       val old0 = keys0
       val old1 = keys1
+      val oldPresent0 = present0
+      val oldPresent1 = present1
       val oldUsed = used
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
       keys0 = new Array[Long](cap)
       keys1 = new Array[Long](cap)
+      present0 = new Array[Boolean](cap)
+      present1 = new Array[Boolean](cap)
       used = new Array[Boolean](cap)
       size = 0
       var row = 0
       while (row < oldCap) {
-        if (oldUsed(row)) then mapping(row) = place(old0(row), old1(row))
+        if (oldUsed(row)) then
+          mapping(row) = place(old0(row), old1(row), oldPresent0(row), oldPresent1(row))
         row += 1
       }
       sides.foreach(_.reindex(mapping, oldCap, cap))

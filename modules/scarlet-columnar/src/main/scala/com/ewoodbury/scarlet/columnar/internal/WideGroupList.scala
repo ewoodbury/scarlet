@@ -51,8 +51,8 @@ private[scarlet] object WideGroupList:
 
   /**
    * First-seen count for int, long, and string keys. None leaves the cell fold: a measure, a
-   * decimal, or any other kind stays there so its tie order does not move. A null key part drops
-   * the row. No keys is one group whose count is the input row count, including zero.
+   * decimal, or any other kind stays there so its tie order does not move. A null key part folds
+   * into its own group. No keys is one group whose count is the input row count, including zero.
    */
   private def counted(
       batches: Seq[ColumnBatch],
@@ -245,7 +245,9 @@ private[scarlet] object WideGroupList:
         @tailrec
         def note(row: Int): Unit =
           if row < rows then
-            slots(row) = if Validity.isSet(words, row) then table.slot(values(row).toLong) else -1
+            slots(row) =
+              if Validity.isSet(words, row) then table.slot(values(row).toLong)
+              else table.nullSlot()
             note(row + 1)
         note(0)
       else
@@ -253,7 +255,8 @@ private[scarlet] object WideGroupList:
         @tailrec
         def note(row: Int): Unit =
           if row < rows then
-            slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+            slots(row) =
+              if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
             note(row + 1)
         note(0)
       feed(sides, sources, batch, slots)
@@ -287,7 +290,7 @@ private[scarlet] object WideGroupList:
                 val slot = table.slot(dictionary(code))
                 mapped(code) = slot
                 slot
-          else slots(row) = -1
+          else slots(row) = table.nullSlot()
           note(row + 1)
       note(0)
       feed(sides, sources, batch, slots)
@@ -349,14 +352,28 @@ private[scarlet] object WideGroupList:
         narrow(row) = values(row).toInt
         copy(row + 1)
     copy(0)
-    Int32Column.of(narrow, Validity.allValid(values.length), values.length)
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(values.length)
+      else Validity.pack(values.length, row => row != table.nullPosition)
+    Int32Column.of(narrow, validity, values.length)
 
   private def longKey(table: LongKeys): Column =
     val values = table.ordered
-    Int64Column.of(values, Validity.allValid(values.length), values.length)
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(values.length)
+      else Validity.pack(values.length, row => row != table.nullPosition)
+    Int64Column.of(values, validity, values.length)
 
   private def textKey(table: TextKeys): Column =
-    DictUtf8Column.fromNullable(table.ordered.iterator.map(Some(_)).toSeq)
+    val ordered = table.ordered
+    if (table.nullPosition < 0) then
+      DictUtf8Column.fromNullable(ordered.iterator.map(Some(_)).toSeq)
+    else
+      DictUtf8Column.fromNullable(
+        Vector.tabulate(ordered.length)(row =>
+          if (row == table.nullPosition) then None else Some(ordered(row)),
+        ),
+      )
 
   /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
   private def read(
@@ -387,30 +404,54 @@ private[scarlet] object WideGroupList:
     private val cap = ColumnHash.tableSize(math.max(rows, 1))
     private val mask = cap - 1
     private val keys = new Array[Long](cap)
+    private val present = new Array[Boolean](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[Long](cap)
     private val count = new Array[Int](1)
+    private val nullIndex = Array.fill(1)(-1)
+    private val nullOrder = Array.fill(1)(-1)
 
     def slot(key: Long): Int =
       @tailrec
       def probe(index: Int): Int =
-        if used(index) && keys(index) != key then probe((index + 1) & mask) else index
+        if used(index) && (!present(index) || keys(index) != key) then probe((index + 1) & mask)
+        else index
       val index = probe(ColumnHash.mixLong(key) & mask)
       if !used(index) then
         used(index) = true
+        present(index) = true
         keys(index) = key
         order(count(0)) = key
         count(0) += 1
       index
 
+    /** The one slot for null keys, appended to `order` on first use. */
+    def nullSlot(): Int =
+      if (nullIndex(0) >= 0) then nullIndex(0)
+      else
+        @tailrec
+        def firstFree(index: Int): Int =
+          if used(index) then firstFree(index + 1) else index
+        val index = firstFree(0)
+        used(index) = true
+        keys(index) = 0L
+        nullOrder(0) = count(0)
+        order(count(0)) = 0L
+        count(0) += 1
+        nullIndex(0) = index
+        index
+
     def ordered: Array[Long] = Arrays.copyOf(order, count(0))
+
+    /** The `order` position of the null group, or -1 when no null key was seen. */
+    def nullPosition: Int = nullOrder(0)
 
     def slots: Array[Int] =
       val found = new Array[Int](count(0))
       @tailrec
       def copy(row: Int): Unit =
         if row < count(0) then
-          found(row) = find(order(row))
+          found(row) = if (row == nullOrder(0)) then nullIndex(0) else find(order(row))
           copy(row + 1)
       copy(0)
       found
@@ -418,7 +459,7 @@ private[scarlet] object WideGroupList:
     private def find(key: Long): Int =
       @tailrec
       def walk(index: Int): Int =
-        if keys(index) != key then walk((index + 1) & mask) else index
+        if !present(index) || keys(index) != key then walk((index + 1) & mask) else index
       walk(ColumnHash.mixLong(key) & mask)
 
   /** Open-addressed string keys. Equal strings from later batches join the first group. */
@@ -427,34 +468,57 @@ private[scarlet] object WideGroupList:
     private val mask = cap - 1
     private val texts = new Array[String](cap)
     private val hashes = new Array[Int](cap)
+    private val present = new Array[Boolean](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[String](cap)
     private val count = new Array[Int](1)
+    private val nullIndex = Array.fill(1)(-1)
+    private val nullOrder = Array.fill(1)(-1)
 
     def slot(text: String): Int =
       val hash = text.hashCode
       @tailrec
       def probe(index: Int): Int =
-        if used(index) && !(hashes(index) == hash && texts(index) == text) then
-          probe((index + 1) & mask)
+        if used(index) && (!present(index) || !(hashes(index) == hash && texts(index) == text))
+        then probe((index + 1) & mask)
         else index
       val index = probe(ColumnHash.mixHash(hash) & mask)
       if !used(index) then
         used(index) = true
+        present(index) = true
         hashes(index) = hash
         texts(index) = text
         order(count(0)) = text
         count(0) += 1
       index
 
+    /** The one slot for null keys, appended to `order` on first use. */
+    def nullSlot(): Int =
+      if (nullIndex(0) >= 0) then nullIndex(0)
+      else
+        @tailrec
+        def firstFree(index: Int): Int =
+          if used(index) then firstFree(index + 1) else index
+        val index = firstFree(0)
+        used(index) = true
+        texts(index) = ""
+        nullOrder(0) = count(0)
+        order(count(0)) = ""
+        count(0) += 1
+        nullIndex(0) = index
+        index
+
     def ordered: Array[String] = Arrays.copyOf(order, count(0))
+
+    /** The `order` position of the null group, or -1 when no null key was seen. */
+    def nullPosition: Int = nullOrder(0)
 
     def slots: Array[Int] =
       val found = new Array[Int](count(0))
       @tailrec
       def copy(row: Int): Unit =
         if row < count(0) then
-          found(row) = find(order(row))
+          found(row) = if (row == nullOrder(0)) then nullIndex(0) else find(order(row))
           copy(row + 1)
       copy(0)
       found
@@ -463,7 +527,8 @@ private[scarlet] object WideGroupList:
       val hash = text.hashCode
       @tailrec
       def walk(index: Int): Int =
-        if !(hashes(index) == hash && texts(index) == text) then walk((index + 1) & mask)
+        if !present(index) || !(hashes(index) == hash && texts(index) == text) then
+          walk((index + 1) & mask)
         else index
       walk(ColumnHash.mixHash(hash) & mask)
 
@@ -487,8 +552,10 @@ private[scarlet] object WideGroupList:
     private val texts = Array.tabulate(width) { key =>
       if tags(key) == textTag then new Array[String](rows) else new Array[String](0)
     }
+    private val presents = Array.fill(width)(new Array[Boolean](rows))
     private val scratchNum = new Array[Long](width)
     private val scratchText = new Array[String](width)
+    private val scratchPresent = new Array[Boolean](width)
     private val emptyInts = new Array[Int](0)
     private val emptyLongs = new Array[Long](0)
     private val emptyText = new Array[String](0)
@@ -536,9 +603,12 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def load(prepared: Prepared, row: Int, key: Int): Boolean =
       if key == width then true
-      else if !Validity.isSet(prepared.words(key), row) then false
       else
-        remember(prepared, row, key)
+        val present = Validity.isSet(prepared.words(key), row)
+        scratchPresent(key) = present
+        if present then remember(prepared, row, key)
+        else if tags(key) == textTag then scratchText(key) = ""
+        else scratchNum(key) = 0L
         load(prepared, row, key + 1)
 
     private def remember(prepared: Prepared, row: Int, key: Int): Unit =
@@ -551,13 +621,16 @@ private[scarlet] object WideGroupList:
       if key == width then acc
       else
         val piece =
-          if tags(key) == textTag then scratchText(key).hashCode
+          if !scratchPresent(key) then ColumnHash.mixLong(Long.MinValue)
+          else if tags(key) == textTag then scratchText(key).hashCode
           else ColumnHash.mixLong(scratchNum(key))
         mixParts(key + 1, ColumnHash.mixHash(acc ^ piece))
 
     @tailrec
     private def sameGroup(group: Int, key: Int): Boolean =
       if key == width then true
+      else if presents(key)(group) != scratchPresent(key) then false
+      else if !scratchPresent(key) then sameGroup(group, key + 1)
       else if tags(key) == textTag && texts(key)(group) != scratchText(key) then false
       else if tags(key) != textTag && numbers(key)(group) != scratchNum(key) then false
       else sameGroup(group, key + 1)
@@ -565,6 +638,7 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def copyParts(group: Int, key: Int): Unit =
       if key < width then
+        presents(key)(group) = scratchPresent(key)
         if tags(key) == textTag then texts(key)(group) = scratchText(key)
         else numbers(key)(group) = scratchNum(key)
         copyParts(group, key + 1)
@@ -629,13 +703,17 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def writeKeys(columns: Array[Column], n: Int, key: Int): Unit =
       if key < width then
+        val validity = Validity.pack(n, row => presents(key)(row))
         columns(key) = if tags(key) == intTag then
           val values = new Array[Int](n)
           copyInts(key, values, n, 0)
-          Int32Column.of(values, Validity.allValid(n), n)
+          Int32Column.of(values, validity, n)
         else if tags(key) == longTag then
-          Int64Column.of(Arrays.copyOf(numbers(key), n), Validity.allValid(n), n)
-        else DictUtf8Column.allValid(Arrays.copyOf(texts(key), n))
+          Int64Column.of(Arrays.copyOf(numbers(key), n), validity, n)
+        else
+          DictUtf8Column.fromNullable(
+            Vector.tabulate(n)(row => Option.when(presents(key)(row))(texts(key)(row))),
+          )
         writeKeys(columns, n, key + 1)
 
     @tailrec
