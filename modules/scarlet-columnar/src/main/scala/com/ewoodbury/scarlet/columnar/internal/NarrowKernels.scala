@@ -509,13 +509,18 @@ private[columnar] object NarrowKernels:
   private[columnar] def written(fn: Fn, leaves: Array[Int], d: Int): Kernel = s =>
     fn.bind(s)
     val (ints, longs, pd, pl) = (s.ints(d), s.longs(d), s.pres(d), presences(s, leaves))
-    rows(
-      s,
-      r =>
-        val on = pl == null || live(pl, r)
-        if pd != null then pd(r) = on
-        if on then if ints != null then ints(r) = fn.at(r).toInt else longs(r) = fn.at(r),
-    )
+    if (pl == null && pd != null && s.dense) then
+      // All leaves are null-free and the selection is every row: presence is all true.
+      java.util.Arrays.fill(pd, 0, s.n, true)
+      rows(s, r => if ints != null then ints(r) = fn.at(r).toInt else longs(r) = fn.at(r))
+    else
+      rows(
+        s,
+        r =>
+          val on = pl == null || live(pl, r)
+          if pd != null then pd(r) = on
+          if on then if ints != null then ints(r) = fn.at(r).toInt else longs(r) = fn.at(r),
+      )
 
   /** A per-row function and the nullable registers it reads. */
   private[columnar] type Leafed = (Fn, Vector[Int])
@@ -529,7 +534,8 @@ private[columnar] object NarrowKernels:
   /** Writes `IsNull`: true when `a` is absent, false when present. Never null. */
   private[columnar] def isNull(a: Int, d: Int): Kernel = s =>
     val (pa, z) = (s.pres(a), s.bytes(d))
-    rows(s, r => z(r) = if pa == null || pa(r) then 0.toByte else 1.toByte)
+    if (pa == null && s.dense) then java.util.Arrays.fill(z, 0, s.n, 0.toByte)
+    else rows(s, r => z(r) = if pa == null || pa(r) then 0.toByte else 1.toByte)
 
   /** Writes `IsTrue`: true only when `a` is a present true. Never null. */
   private[columnar] def isTrue(a: Int, d: Int): Kernel = s =>
@@ -701,12 +707,17 @@ private[columnar] object NarrowKernels:
     val pl = presences(s, leaves)
     if d >= 0 then
       val (z, pd) = (s.bytes(d), s.pres(d))
-      rows(
-        s,
-        r =>
-          val on = pl == null || live(pl, r)
-          if pd != null then pd(r) = on
-          if on then z(r) = if f(x.at(r), y.at(r)) then 1 else 0,
-      )
+      if (pl == null && pd != null && s.dense) then
+        // All leaves are null-free and the selection is every row: presence is all true.
+        java.util.Arrays.fill(pd, 0, s.n, true)
+        rows(s, r => z(r) = if f(x.at(r), y.at(r)) then 1 else 0)
+      else
+        rows(
+          s,
+          r =>
+            val on = pl == null || live(pl, r)
+            if pd != null then pd(r) = on
+            if on then z(r) = if f(x.at(r), y.at(r)) then 1 else 0,
+        )
     else if pl == null then narrow(s, r => f(x.at(r), y.at(r)))
     else narrow(s, r => live(pl, r) && f(x.at(r), y.at(r)))

@@ -412,7 +412,7 @@ private[scarlet] object Float64Pipeline:
       first: Float64Predicate,
       second: Float64Predicate,
   ): Double =
-    sumFloat(batch, true, (value, gate) => first(value) && second(value) && accept(gate, value))
+    sumFloat(batch, (value, gate) => first(value) && second(value) && accept(gate, value))
 
   def sumPF(
       batch: ColumnBatch,
@@ -421,7 +421,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && accept(gate, mapped0)
@@ -433,14 +432,14 @@ private[scarlet] object Float64Pipeline:
       first: Float64Predicate,
       second: Float64Map,
   ): Double =
-    sumFloat(batch, true, (value, gate) => first(value) && accept(gate, second(value)))
+    sumFloat(batch, (value, gate) => first(value) && accept(gate, second(value)))
 
   def sumPP(
       batch: ColumnBatch,
       first: Float64Map,
       second: Float64Map,
   ): Double =
-    sumFloat(batch, false, (value, gate) => accept(gate, second(first(value))))
+    sumFloat(batch, (value, gate) => accept(gate, second(first(value))))
 
   def sumFFF(
       batch: ColumnBatch,
@@ -450,7 +449,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => first(value) && second(value) && third(value) && accept(gate, value),
     )
 
@@ -462,7 +460,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && third(mapped0) && accept(gate, mapped0)
@@ -477,7 +474,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) &&
           {
@@ -494,7 +490,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped1 = second(first(value))
         third(mapped1) && accept(gate, mapped1)
@@ -509,7 +504,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => first(value) && second(value) && accept(gate, third(value)),
     )
 
@@ -521,7 +515,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && accept(gate, third(mapped0))
@@ -534,7 +527,7 @@ private[scarlet] object Float64Pipeline:
       second: Float64Map,
       third: Float64Map,
   ): Double =
-    sumFloat(batch, true, (value, gate) => first(value) && accept(gate, third(second(value))))
+    sumFloat(batch, (value, gate) => first(value) && accept(gate, third(second(value))))
 
   def sumPPP(
       batch: ColumnBatch,
@@ -542,7 +535,7 @@ private[scarlet] object Float64Pipeline:
       second: Float64Map,
       third: Float64Map,
   ): Double =
-    sumFloat(batch, false, (value, gate) => accept(gate, third(second(first(value)))))
+    sumFloat(batch, (value, gate) => accept(gate, third(second(first(value)))))
 
   def sumFFFF(
       batch: ColumnBatch,
@@ -553,7 +546,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) && second(value) && third(value) && fourth(value) && accept(gate, value),
     )
@@ -567,7 +559,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && third(mapped0) && fourth(mapped0) && accept(gate, mapped0)
@@ -583,7 +574,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) &&
           {
@@ -601,7 +591,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped1 = second(first(value))
         third(mapped1) && fourth(mapped1) && accept(gate, mapped1)
@@ -617,7 +606,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) &&
           second(value) &&
@@ -636,7 +624,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) &&
@@ -656,7 +643,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) &&
           {
@@ -674,7 +660,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped2 = third(second(first(value)))
         fourth(mapped2) && accept(gate, mapped2)
@@ -690,7 +675,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => first(value) && second(value) && third(value) && accept(gate, fourth(value)),
     )
 
@@ -703,7 +687,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && third(mapped0) && accept(gate, fourth(mapped0))
@@ -719,7 +702,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) =>
         first(value) &&
           {
@@ -737,7 +719,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped1 = second(first(value))
         third(mapped1) && accept(gate, fourth(mapped1))
@@ -753,7 +734,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => first(value) && second(value) && accept(gate, fourth(third(value))),
     )
 
@@ -766,7 +746,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => {
         val mapped0 = first(value)
         second(mapped0) && accept(gate, fourth(third(mapped0)))
@@ -782,7 +761,6 @@ private[scarlet] object Float64Pipeline:
   ): Double =
     sumFloat(
       batch,
-      true,
       (value, gate) => first(value) && accept(gate, fourth(third(second(value)))),
     )
 
@@ -793,18 +771,17 @@ private[scarlet] object Float64Pipeline:
       third: Float64Map,
       fourth: Float64Map,
   ): Double =
-    sumFloat(batch, false, (value, gate) => accept(gate, fourth(third(second(first(value))))))
+    sumFloat(batch, (value, gate) => accept(gate, fourth(third(second(first(value))))))
 
   def sumFiltered(batch: ColumnBatch, predicate: Float64Predicate): Double =
-    sumFloat(batch, true, (value, gate) => predicate(value) && accept(gate, value))
+    sumFloat(batch, (value, gate) => predicate(value) && accept(gate, value))
 
   def sumProjected(batch: ColumnBatch, mapper: Float64Map): Double =
-    sumFloat(batch, false, (value, gate) => accept(gate, mapper(value)))
+    sumFloat(batch, (value, gate) => accept(gate, mapper(value)))
 
   /** Add the fused values. Does not allocate an output column. */
   private inline def sumFloat(
       batch: ColumnBatch,
-      inline compact: Boolean,
       inline step: (Double, Gate) => Boolean,
   ): Double =
     require(
@@ -814,25 +791,18 @@ private[scarlet] object Float64Pipeline:
     val column = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
     val live = column.length
     val values = column.values
-    val words = column.validity.words
     val gate = new Gate
     var total = 0.0
     var row = 0
     if (Validity.livePresent(column.validity, live)) then
       while (row < live) {
-        val kept = step(values(row), gate)
-        inline if (compact) then
-          if (kept) then total += gate.value
-        else if (kept) then total += gate.value
+        if (step(values(row), gate)) then total += gate.value
         row += 1
       }
     else
+      val words = column.validity.words
       while (row < live) {
-        if (Validity.isSet(words, row)) then
-          val kept = step(values(row), gate)
-          inline if (compact) then
-            if (kept) then total += gate.value
-          else if (kept) then total += gate.value
+        if (Validity.isSet(words, row) && step(values(row), gate)) then total += gate.value
         row += 1
       }
     total
