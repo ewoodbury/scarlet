@@ -28,6 +28,12 @@ private[parquet] final class ParquetFileReader(
   private val chunkArrays: Array[Array[ParquetMeta.ColumnChunkMeta]] =
     meta.rowGroups.map(_.chunks.toArray).toArray
   private var cachedGroup: Int = -1
+
+  /** One decompression scratch for this reader's thread; pages are read synchronously. */
+  private val pageScratch = new PageScratch
+
+  /** Boolean plain-page values, reused across pages of this reader's thread. */
+  private var boolScratch: Array[Boolean] = Array.emptyBooleanArray
   private val cachedChunkInfo: Array[ChunkInfo] =
     Array.fill(leafArray.length)(ChunkInfo.Uninspected)
 
@@ -233,7 +239,7 @@ private[parquet] final class ParquetFileReader(
         case ParquetFormat.DictionaryPage =>
           dictionary = cachedDictionary(groupIndex, leafIndex).orElse {
             val compressed = readPagePayload(pageStart, header, where)
-            val page = ParquetCompressionCodecs.decompress(
+            val page = pageScratch.decompress(
               chunk.codec,
               compressed,
               header.uncompressedSize,
@@ -243,7 +249,7 @@ private[parquet] final class ParquetFileReader(
           }
         case ParquetFormat.DataPage =>
           val compressed = readPagePayload(pageStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
+          val page = pageScratch.decompress(
             chunk.codec,
             compressed,
             header.uncompressedSize,
@@ -305,7 +311,7 @@ private[parquet] final class ParquetFileReader(
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
         val compressed = readPagePayload(location.offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
+        val page = pageScratch.decompress(
           chunk.codec,
           compressed,
           header.uncompressedSize,
@@ -357,7 +363,7 @@ private[parquet] final class ParquetFileReader(
             s"$where: the dictionary offset is not a dictionary page",
           )
         val compressed = readPagePayload(offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
+        val page = pageScratch.decompress(
           chunk.codec,
           compressed,
           header.uncompressedSize,
@@ -471,7 +477,7 @@ private[parquet] final class ParquetFileReader(
       dictionaryHeader match
         case Some(header) if dictionaryStart >= 0L =>
           val compressed = readPagePayload(dictionaryStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
+          val page = pageScratch.decompress(
             chunk.codec,
             compressed,
             header.uncompressedSize,
@@ -605,8 +611,9 @@ private[parquet] final class ParquetFileReader(
         case ParquetFormat.Plain =>
           leaf.physical match
             case ParquetFormat.TypeBoolean =>
-              // Boolean PLAIN packs bits; decode the run into its own array first.
-              val values = new Array[Boolean](nonNull)
+              // Boolean PLAIN packs bits; decode the run into a scratch array first.
+              if boolScratch.length < nonNull then boolScratch = new Array[Boolean](nonNull)
+              val values = boolScratch
               var at = 0
               val cursor = Cursor(page, valueStart)
               PlainCodecs.readBool(cursor, nonNull, v => { values(at) = v; at += 1 })

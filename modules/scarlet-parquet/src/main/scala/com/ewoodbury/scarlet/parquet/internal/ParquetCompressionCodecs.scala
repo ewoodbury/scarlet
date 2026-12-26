@@ -47,14 +47,28 @@ private[parquet] object ParquetCompressionCodecs:
     val written = compressor.compress(input, 0, input.length, out, 0, capacity)
     java.util.Arrays.copyOf(out, written)
 
-  /** Decompresses a page payload into a buffer sized by the page header. */
+/**
+ * Reusable decompression scratch for one reader thread.
+ *
+ * One output buffer and one decompressor per codec, grown as larger pages arrive. The returned
+ * array is overwritten by the next `decompress` call, so a caller must finish reading the page
+ * before decompressing the next one; `ParquetFileReader` always does. Uncompressed pages still
+ * return the input array itself.
+ */
+final class PageScratch:
+  private val bufferRef =
+    new java.util.concurrent.atomic.AtomicReference[Array[Byte]](Array.emptyByteArray)
+  private val snappy = new SnappyDecompressor
+  private val zstd = new ZstdDecompressor
+
+  /** Decompresses a page payload into the scratch buffer, sized by the page header. */
   def decompress(
       codec: Int,
       input: Array[Byte],
       uncompressedSize: Int,
       where: String,
   ): Array[Byte] =
-    requirePageSize(uncompressedSize, "uncompressed", where)
+    ParquetCompressionCodecs.requirePageSize(uncompressedSize, "uncompressed", where)
     codec match
       case ParquetFormat.Uncompressed =>
         if input.length != uncompressedSize then
@@ -62,10 +76,8 @@ private[parquet] object ParquetCompressionCodecs:
             s"$where: uncompressed page payload is ${input.length} bytes, header expects $uncompressedSize",
           )
         input
-      case ParquetFormat.Snappy =>
-        decompressWith(new SnappyDecompressor, input, uncompressedSize, where)
-      case ParquetFormat.Zstd =>
-        decompressWith(new ZstdDecompressor, input, uncompressedSize, where)
+      case ParquetFormat.Snappy => decompressWith(snappy, input, uncompressedSize, where)
+      case ParquetFormat.Zstd => decompressWith(zstd, input, uncompressedSize, where)
       case other =>
         throw new IllegalArgumentException(
           s"$where: compression codec ${ParquetFormat.codecName(other)} ($other) is not supported",
@@ -77,9 +89,15 @@ private[parquet] object ParquetCompressionCodecs:
       uncompressedSize: Int,
       where: String,
   ): Array[Byte] =
-    val out = new Array[Byte](uncompressedSize)
+    val buffer = bufferRef.get()
+    val target =
+      if buffer.length < uncompressedSize then
+        val grown = new Array[Byte](uncompressedSize)
+        bufferRef.set(grown)
+        grown
+      else buffer
     val written =
-      try decompressor.decompress(input, 0, input.length, out, 0, uncompressedSize)
+      try decompressor.decompress(input, 0, input.length, target, 0, uncompressedSize)
       catch
         case error: RuntimeException =>
           throw new IllegalArgumentException(
@@ -90,4 +108,4 @@ private[parquet] object ParquetCompressionCodecs:
       throw new IllegalArgumentException(
         s"$where: compressed page decoded to $written bytes, header expects $uncompressedSize",
       )
-    out
+    target
