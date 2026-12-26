@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{WideColumn, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One row group's batch, decoded through a given reader. The sequential iterator and the parallel
@@ -19,13 +19,110 @@ private[parquet] object ParquetGroupDecode:
       schema: Vector[ColumnField],
       indices: Vector[Int],
       predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom] = None,
+      bloomColumn: Option[String] = None,
   ): Option[Vector[WideInput]] =
     if !kept(reader, group, schema, predicate) then None
     else
+      val bloomLeaf = (bloom, bloomColumn) match
+        case (Some(found), Some(name)) =>
+          schema.indexWhere(_.name == name) match
+            case index if index >= 0 =>
+              schema
+                .lift(index)
+                .filter(_.kind == found.kind)
+                .filter(_ => bloomSupported(found.kind))
+                .map(_ => index)
+            case _ => None
+        case _ => None
       predicate match
         case Some(pushed) if QueryOptions.current.maxInputRows.isEmpty =>
-          filteredBatch(reader, group, schema, indices, pushed)
-        case _ => plainBatch(reader, group, schema, indices, predicate)
+          filteredBatch(reader, group, schema, indices, pushed, bloom, bloomLeaf)
+        case _ =>
+          bloomLeaf match
+            case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
+              bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
+            case _ => plainBatch(reader, group, schema, indices, predicate)
+
+  private def bloomSupported(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid =>
+      true
+    case _ => false
+
+  /**
+   * A null key is kept; otherwise the bloom hash is computed straight from the primitive array.
+   */
+  private def bloomKeeps(bloom: ScanBloom, column: WideColumn, row: Int): Boolean =
+    column match
+      case found: WideInt32 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+      case found: WideInt64 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideDate =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+      case found: WideTimestamp =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideTime =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideUtf8 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.values(row)))
+      case found: WideBinary =>
+        if !found.present(row) then true
+        else
+          val data = found.values(row).toArray
+          bloom.mightContain(ScanBloom.hashBytes(data, 0, data.length))
+      case found: WideUuid =>
+        !found.present(row) || bloom.mightContain(
+          ScanBloom.hashUuid(found.msbs(row), found.lssbs(row)),
+        )
+      case _ =>
+        if !column.isPresent(row) then true
+        else ScanBloom.hashCell(column.cell(row)).forall(hash => bloom.mightContain(hash))
+
+  /** Decode the bloom key first; payload columns are decoded only for surviving rows. */
+  private def bloomBatch(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloom: ScanBloom,
+      leaf: Int,
+  ): Option[Vector[WideInput]] =
+    val schemaArray = schema.toArray
+    val keyBuffer =
+      ColumnBuffer.of(
+        schemaArray(leaf),
+        reader.leafOf(leaf),
+        expectedRows = expectedRows(reader, group),
+      )
+    decode(reader, group, Vector(leaf), Vector(keyBuffer), predicate)
+    val keyColumn = keyBuffer.input.toColumn
+    val rows = keyBuffer.rows
+    val survivors = new Array[Int](rows)
+    @tailrec
+    def collect(row: Int, found: Int): Int =
+      if row >= rows then found
+      else if bloomKeeps(bloom, keyColumn, row) then
+        survivors(found) = row
+        collect(row + 1, found + 1)
+      else collect(row + 1, found)
+    val count = collect(0, 0)
+    if count == 0 then None
+    else
+      val missing = indices.filterNot(_ == leaf)
+      val missingBuffers =
+        missing.map(index =>
+          ColumnBuffer.of(
+            schemaArray(index),
+            reader.leafOf(index),
+            expectedRows = expectedRows(reader, group),
+          ),
+        )
+      if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
+      val byLeaf = Map(leaf -> keyBuffer) ++ missing.zip(missingBuffers)
+      Some(indices.map(index => byLeaf(index).select(survivors, count)))
 
   private def kept(
       reader: ParquetFileReader,
@@ -93,10 +190,19 @@ private[parquet] object ParquetGroupDecode:
       schema: Vector[ColumnField],
       indices: Vector[Int],
       pushed: TablePredicate,
+      bloom: Option[ScanBloom],
+      bloomLeaf: Option[Int],
   ): Option[Vector[WideInput]] =
     predicateLeaves(schema, pushed) match
-      case None => plainBatch(reader, group, schema, indices, Some(pushed))
-      case Some(leaves) =>
+      case None =>
+        bloomLeaf match
+          case Some(leaf) if bloom.isDefined =>
+            bloomBatch(reader, group, schema, indices, Some(pushed), bloom.get, leaf)
+          case _ => plainBatch(reader, group, schema, indices, Some(pushed))
+      case Some(baseLeaves) =>
+        val leaves = bloomLeaf.fold(baseLeaves)(leaf =>
+          if baseLeaves.contains(leaf) then baseLeaves else baseLeaves :+ leaf,
+        )
         val schemaArray = schema.toArray
         val predicateBuffers =
           leaves.map(index =>
@@ -131,7 +237,24 @@ private[parquet] object ParquetGroupDecode:
                 }
                 .toMap
             ParquetPredicateEval.select(pushed, columns, survivors, rows)
-        if count == 0 then None
+        val finalCount = (bloom, bloomLeaf) match
+          case (Some(found), Some(leaf)) =>
+            leaves.zip(predicateBuffers).collectFirst {
+              case (l, buffer) if l == leaf => buffer.input
+            } match
+              case Some(keyInput) =>
+                val keyColumn = keyInput.toColumn
+                @tailrec
+                def keep(position: Int, keptCount: Int): Int =
+                  if position >= count then keptCount
+                  else if bloomKeeps(found, keyColumn, survivors(position)) then
+                    survivors(keptCount) = survivors(position)
+                    keep(position + 1, keptCount + 1)
+                  else keep(position + 1, keptCount)
+                keep(0, 0)
+              case None => count
+          case _ => count
+        if finalCount == 0 then None
         else
           val decoded = leaves.zip(predicateBuffers).toMap
           val missing = indices.filterNot(decoded.contains)
@@ -145,7 +268,7 @@ private[parquet] object ParquetGroupDecode:
             )
           if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
           val byLeaf = decoded ++ missing.zip(missingBuffers)
-          Some(indices.map(index => byLeaf(index).select(survivors, count)))
+          Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */
   private def codedColumns(
