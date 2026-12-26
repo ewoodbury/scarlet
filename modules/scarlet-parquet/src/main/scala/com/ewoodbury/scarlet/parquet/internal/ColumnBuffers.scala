@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 import scala.collection.mutable.ArrayBuffer
 
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{Utf8Codes, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -471,26 +471,28 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
 
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
- * dictionary-encoded, so a predicate can test codes and every row shares its dictionary's String
- * instance. A PLAIN page or a second dictionary falls back to the shared String references, which
- * still allocate nothing per row; a dictionary page decoded once is never decoded again per row.
+ * dictionary-encoded, so a predicate can test codes, the engine can adopt them without hashing
+ * each row, and every row shares its dictionary's String instance. A PLAIN page or a second
+ * dictionary falls back to the shared String references, which still allocate nothing per row; a
+ * dictionary page decoded once is never decoded again per row.
  */
 private[parquet] final class Utf8Buffer(
     name: String,
-    trackCodes: Boolean = false,
     initial: Int = 16,
 ) extends ValueBuffer(name, initial):
   private val valuesRef = new Array[Array[String]](1)
   valuesRef(0) = new Array[String](math.max(16, initial))
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
   private val hasDictionary = Array(false)
-  private val codedStore = Array(trackCodes)
-  private val codeStore = Array(new Array[Int](math.max(16, initial)))
-  private val codeCount = Array(0)
+  private val codedStore = Array(true)
+  // Slot-aligned with the values while coded, and allocated by the first dictionary, so a PLAIN
+  // chunk pays nothing. An absent slot keeps code zero.
+  private val codeStore = Array(Array.emptyIntArray)
 
   protected def capacity: Int = valuesRef(0).length
   protected def growValues(next: Int): Unit =
     valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
+    if coded then codeStore(0) = java.util.Arrays.copyOf(codeStore(0), next)
   protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = ""
 
   def add(value: String): Unit =
@@ -510,14 +512,11 @@ private[parquet] final class Utf8Buffer(
       where: String,
   ): Unit =
     if count > 0 then
-      if codedStore(0) then
-        if !hasDictionary(0) then
-          dictionaryStore(0) = dictionary
-          hasDictionary(0) = true
-        else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
+      if codedStore(0) then adopt(dictionary)
       val keepCodes = codedStore(0)
       val slot = reserveMany(count)
       val values = valuesRef(0)
+      val codes = codeStore(0)
       val size = dictionary.length
       @tailrec def loop(index: Int): Unit =
         if index < count then
@@ -526,7 +525,7 @@ private[parquet] final class Utf8Buffer(
             throw new IllegalArgumentException(
               s"$where: dictionary index $found is outside the $size-entry dictionary",
             )
-          if keepCodes then appendCode(found)
+          if keepCodes then codes(slot + index) = found
           values(slot + index) = dictionary(found)
           loop(index + 1)
       loop(0)
@@ -534,53 +533,56 @@ private[parquet] final class Utf8Buffer(
 
   /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
   def addFromDictionary(dictionary: Array[String], index: Int): Unit =
-    if codedStore(0) then
-      if !hasDictionary(0) then
-        dictionaryStore(0) = dictionary
-        hasDictionary(0) = true
-      else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
-    if codedStore(0) then appendCode(index)
+    if codedStore(0) then adopt(dictionary)
     val slot = reserve()
     valuesRef(0)(slot) = dictionary(index)
+    if codedStore(0) then codeStore(0)(slot) = index
     markPresent(slot)
 
-  override protected def onAbsent(): Unit =
-    if codedStore(0) then appendCode(0)
+  // Keeps the first dictionary; a second one ends coding, since its codes mean other strings.
+  private def adopt(dictionary: Array[String]): Unit =
+    if !hasDictionary(0) then
+      dictionaryStore(0) = dictionary
+      hasDictionary(0) = true
+      codeStore(0) = new Array[Int](capacity)
+    else if dictionaryStore(0).ne(dictionary) then codedStore(0) = false
 
   /** The codes and dictionary of every row when the whole chunk stayed dictionary-encoded. */
   def codedColumn: Option[CodedUtf8] =
-    if codedStore(0) && hasDictionary(0) then
-      val codes = java.util.Arrays.copyOf(codeStore(0), rows)
-      Some(CodedUtf8(dictionaryStore(0), codes, presentSnapshot))
+    if coded then Some(CodedUtf8(dictionaryStore(0), codeSnapshot, presentSnapshot))
     else None
 
-  private def appendCode(index: Int): Unit =
-    val count = codeCount(0)
-    val current = codeStore(0)
-    if count == current.length then
-      val grown = java.util.Arrays.copyOf(current, current.length * 2)
-      grown(count) = index
-      codeStore(0) = grown
-    else current(count) = index
-    codeCount(0) = count + 1
+  private def coded: Boolean = codedStore(0) && hasDictionary(0)
 
-  protected def build(values: Array[String], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableStrings(name, values, present)
-  protected def buildDense(values: Array[String], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableStrings(name, values, present)
+  private def codeSnapshot: Array[Int] = java.util.Arrays.copyOf(codeStore(0), rows)
+
+  private def built(
+      values: Array[String],
+      present: Array[Boolean],
+      codes: => Array[Int],
+  ): WideInput =
+    val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0))) else None
+    WideInput.ownedCodedStrings(name, values, present, view)
 
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    built(
+      java.util.Arrays.copyOf(valuesRef(0), n),
+      java.util.Arrays.copyOf(presentArray, n),
+      codeSnapshot,
+    )
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
     val selectedValues = new Array[String](count)
+    def codes: Array[Int] =
+      val all = codeStore(0)
+      val selected = new Array[Int](count)
+      eachRow(count)(index => selected(index) = all(rows(index)))
+      selected
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, allPresent(count))
+      built(selectedValues, allPresent(count), codes)
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -591,7 +593,7 @@ private[parquet] final class Utf8Buffer(
           selectedPresent(index) = true
         else selectedValues(index) = ""
       }
-      build(selectedValues, selectedPresent)
+      built(selectedValues, selectedPresent, codes)
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
 private[parquet] final case class CodedUtf8(
@@ -683,7 +685,6 @@ private[parquet] object ColumnBuffer:
   def of(
       field: ColumnField,
       leaf: LeafSchema,
-      trackCodes: Boolean = false,
       expectedRows: Int = 16,
   ): ColumnBuffer =
     val initial = math.max(16, expectedRows)
@@ -693,7 +694,7 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Float64 => Float64Buffer(field.name, initial)
       case ColumnKind.Float32 => Float32Buffer(field.name, initial)
       case ColumnKind.Bool => BoolBuffer(field.name, initial)
-      case ColumnKind.Utf8 => Utf8Buffer(field.name, trackCodes, initial)
+      case ColumnKind.Utf8 => Utf8Buffer(field.name, initial)
       case ColumnKind.Decimal(precision, scale) =>
         DecimalBuffer(field.name, precision, scale, initial)
       case ColumnKind.Date => DateBuffer(field.name, initial)

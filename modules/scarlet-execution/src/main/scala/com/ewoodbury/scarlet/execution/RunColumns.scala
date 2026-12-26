@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
-import Executor.{Columns, Piece, Tree, eval, inPieces}
+import Executor.{Columns, Piece, Tree, eval}
+import ExecutorBounded.inPieces
 import NarrowPipeline.Step
 import PairFold.PairOp
 
@@ -635,7 +636,7 @@ private[execution] object RunColumns:
             // The piece policy of [[Executor.inPieces]]: a partition is cut when it is longer
             // than the span, into pieces of about `rows / workers` rows, at least `PieceRows`.
             // The typed pair fold cuts its stripes the way SQL's fused group cuts its pieces.
-            val span = math.max(Executor.PieceRows.toLong, rows / workers + 1)
+            val span = math.max(ExecutorBounded.PieceRows.toLong, rows / workers + 1)
             foldPairStripes(
               scan,
               pairs.collect { case Piece.Pair(op) => op },
