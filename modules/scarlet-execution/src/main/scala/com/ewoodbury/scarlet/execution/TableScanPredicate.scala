@@ -58,11 +58,11 @@ private[execution] object TableScanPredicate:
       case Rel.Filter(input, column, compare) =>
         val below = pushedPredicate(input, leaf, fields)
         val own =
-          if pathClear(input) then
-            originOf(input, column, fields.size)
-              .flatMap(ordinal => convertPredicate(fields, ordinal, compare))
-          else None
+          originOf(input, column, fields.size)
+            .flatMap(ordinal => convertPredicate(fields, ordinal, compare))
+            .orElse(computedPredicate(input, column, compare, leaf, fields))
         (below, own) match
+          case (Some(left), Some(right)) if left == right => Some(left)
           case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
           case (Some(one), None) => Some(one)
           case (None, Some(one)) => Some(one)
@@ -90,15 +90,6 @@ private[execution] object TableScanPredicate:
         else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case _ => None
 
-  /** True when a filter's input reads the scan's columns without crossing a row barrier. */
-  private def pathClear(rel: Rel): Boolean = rel match
-    case _: Rel.Scan => true
-    case Rel.Filter(input, _, _) => pathClear(input)
-    case Rel.Project(input, _, None) => pathClear(input)
-    case Rel.Sort(input, _, None) => pathClear(input)
-    case Rel.Distinct(input) => pathClear(input)
-    case _ => false
-
   /** The scan ordinal a column of `rel` reads, or `None` for a computed or barrier column. */
   private def originOf(rel: Rel, ordinal: Int, width: Int): Option[Int] = rel match
     case _: Rel.Scan => Option.when(ordinal >= 0 && ordinal < width)(ordinal)
@@ -113,6 +104,238 @@ private[execution] object TableScanPredicate:
     case Rel.Limit(input, _, _) => originOf(input, ordinal, width)
     case Rel.Distinct(input) => originOf(input, ordinal, width)
     case _ => None
+
+  /**
+   * A predicate for `leaf` from a filter over a computed boolean column, e.g. a SQL `WHERE`
+   * lowered to `Project` computing the condition then `Filter` on it. Only a positively tested
+   * condition (`= true` / `<> false`) translates; the original filter stays above the scan, so
+   * anything untranslatable simply pushes nothing.
+   */
+  private def computedPredicate(
+      input: Rel,
+      column: Int,
+      compare: ColumnCompare,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Option[TablePredicate] =
+    val positive = compare match
+      case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) => true
+      case ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) => true
+      case _ => false
+    if !positive then None
+    else
+      input match
+        case Rel.Project(inner, spec, None) =>
+          spec.lift(column).flatMap { (expr, _) =>
+            expr match
+              case Expr.Col(_) => None
+              case _ => translate(expr, inner, 0, leaf, fields)
+          }
+        case _ => None
+
+  /**
+   * Translates a boolean `Expr` over `rel`'s columns into a predicate on the target leaf's scan.
+   * An `And` keeps whichever side translates (the kept side is still a necessary condition), and
+   * an `Or` pushes only when every branch yields a predicate: a branch with no constraint on the
+   * target scan would make the disjunction unconstrained there, so it contributes nothing instead
+   * of dropping matching rows. The original filter stays above the scan for exactness.
+   */
+  private def translate(
+      expr: Expr,
+      rel: Rel,
+      offset: Int,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Option[TablePredicate] =
+    expr match
+      case Expr.Col(ordinal) => resolveRef(rel, offset, leaf, ordinal, fields)
+      case Expr.Call(ColumnExpr.And(left, right), args) =>
+        (
+          at(args, left).flatMap(translate(_, rel, offset, leaf, fields)),
+          at(args, right).flatMap(translate(_, rel, offset, leaf, fields)),
+        ) match
+          case (Some(lp), Some(rp)) => Some(TablePredicate.And(lp, rp))
+          case (Some(found), None) => Some(found)
+          case (None, Some(found)) => Some(found)
+          case (None, None) => None
+      case Expr.Call(ColumnExpr.Or(left, right), args) =>
+        (
+          at(args, left).flatMap(translate(_, rel, offset, leaf, fields)),
+          at(args, right).flatMap(translate(_, rel, offset, leaf, fields)),
+        ) match
+          case (Some(lp), Some(rp)) => Some(TablePredicate.Or(lp, rp))
+          case _ => None
+      case Expr.Call(ColumnExpr.Compare(op, left, right), args) =>
+        for
+          leftExpr <- at(args, left)
+          rightExpr <- at(args, right)
+          found <- comparePredicate(op, leftExpr, rightExpr, rel, offset, leaf, fields)
+        yield found
+      case Expr.Call(ColumnExpr.IsNull(input), args) =>
+        at(args, input).flatMap {
+          case Expr.Col(ordinal) =>
+            leafOrdinal(rel, offset, leaf, ordinal).flatMap(ordinal =>
+              fields.lift(ordinal).map(field => TablePredicate.IsNull(field.name)),
+            )
+          case _ => None
+        }
+      case Expr.Call(ColumnExpr.Not(input), args) =>
+        at(args, input).flatMap {
+          case Expr.Call(ColumnExpr.IsNull(inner), innerArgs) =>
+            at(innerArgs, inner).flatMap {
+              case Expr.Col(ordinal) =>
+                leafOrdinal(rel, offset, leaf, ordinal).flatMap(ordinal =>
+                  fields.lift(ordinal).map(field => TablePredicate.IsNotNull(field.name)),
+                )
+              case _ => None
+            }
+          case _ => None
+        }
+      case _ => None
+
+  private def at(args: Vector[Expr], index: Int): Option[Expr] = args.lift(index)
+
+  /**
+   * A predicate for a column reference that stands for a computed boolean expression: a `Project`
+   * entry that is not a plain `Col` is translated against the project's input, so `Or`/`And` trees
+   * built over intermediate compute columns still reach the scan.
+   */
+  private def resolveRef(
+      rel: Rel,
+      offset: Int,
+      leaf: Int,
+      ordinal: Int,
+      fields: Vector[ColumnField],
+  ): Option[TablePredicate] =
+    rel match
+      case Rel.Project(input, spec, None) =>
+        spec.lift(ordinal).flatMap { (expr, _) =>
+          expr match
+            case Expr.Col(source) => resolveRef(input, offset, leaf, source, fields)
+            case _ => translate(expr, input, offset, leaf, fields)
+        }
+      case Rel.Filter(input, _, _) => resolveRef(input, offset, leaf, ordinal, fields)
+      case Rel.Sort(input, _, None) => resolveRef(input, offset, leaf, ordinal, fields)
+      case Rel.Limit(input, _, _) => resolveRef(input, offset, leaf, ordinal, fields)
+      case Rel.Distinct(input) => resolveRef(input, offset, leaf, ordinal, fields)
+      case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
+        (WideFields.knownRel(left), WideFields.knownRel(right)) match
+          case (Some(leftFields), Some(rightFields))
+              if rightKey.ordinal >= 0 && rightKey.ordinal < rightFields.size =>
+            if ordinal < leftFields.size then resolveRef(left, offset, leaf, ordinal, fields)
+            else
+              val rightOrdinal =
+                if ordinal - leftFields.size < rightKey.ordinal then ordinal - leftFields.size
+                else ordinal - leftFields.size + 1
+              resolveRef(
+                right,
+                offset + TableScanProjection.scanCount(left),
+                leaf,
+                rightOrdinal,
+                fields,
+              )
+          case _ => None
+      case Rel.Union(left, right) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          resolveRef(left, offset, leaf, ordinal, fields)
+        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
+      case Rel.Intersect(left, right, _) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          resolveRef(left, offset, leaf, ordinal, fields)
+        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
+      case Rel.Except(left, right, _) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          resolveRef(left, offset, leaf, ordinal, fields)
+        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
+      case _ => None
+
+  /** One `Col` against one literal, with the operator flipped when the literal comes first. */
+  private def comparePredicate(
+      op: CompareOp,
+      left: Expr,
+      right: Expr,
+      rel: Rel,
+      offset: Int,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Option[TablePredicate] =
+    def fromColumn(
+        column: Expr,
+        literal: Expr,
+        flipped: Boolean,
+    ): Option[TablePredicate] =
+      if flipped && (op == CompareOp.Like || op == CompareOp.Unlike) then None
+      else
+        for
+          case Expr.Col(ordinal) <- Some(column)
+          scanOrdinal <- leafOrdinal(rel, offset, leaf, ordinal)
+          value <- Expr.literal(literal)
+          predicate <- convertPredicate(
+            fields,
+            scanOrdinal,
+            ColumnCompare(flip(op, flipped), value),
+          )
+        yield predicate
+    (left, right) match
+      case (Expr.Col(_), _) => fromColumn(left, right, flipped = false)
+      case (_, Expr.Col(_)) => fromColumn(right, left, flipped = true)
+      case _ => None
+
+  private def flip(op: CompareOp, flipped: Boolean): CompareOp =
+    if !flipped then op
+    else
+      op match
+        case CompareOp.Gt => CompareOp.Lt
+        case CompareOp.Ge => CompareOp.Le
+        case CompareOp.Lt => CompareOp.Gt
+        case CompareOp.Le => CompareOp.Ge
+        case CompareOp.Eq => CompareOp.Eq
+        case CompareOp.Ne => CompareOp.Ne
+        // `LIKE` is not symmetric; a literal on the left is untranslatable.
+        case CompareOp.Like | CompareOp.Unlike => op
+
+  /**
+   * The scan ordinal of `rel`'s column `ordinal` when it reads the target leaf, where `offset`
+   * counts the scans before `rel` in tree order. Joins lay out as left fields then right fields
+   * minus the right key; anything crossing a barrier resolves to nothing.
+   */
+  private def leafOrdinal(rel: Rel, offset: Int, leaf: Int, ordinal: Int): Option[Int] =
+    rel match
+      case _: Rel.Scan => Option.when(offset == leaf && ordinal >= 0)(ordinal)
+      case Rel.Filter(input, _, _) => leafOrdinal(input, offset, leaf, ordinal)
+      case Rel.Project(input, spec, None) =>
+        spec.lift(ordinal).flatMap { (expr, _) =>
+          expr match
+            case Expr.Col(source) => leafOrdinal(input, offset, leaf, source)
+            case _ => None
+        }
+      case Rel.Sort(input, _, None) => leafOrdinal(input, offset, leaf, ordinal)
+      case Rel.Limit(input, _, _) => leafOrdinal(input, offset, leaf, ordinal)
+      case Rel.Distinct(input) => leafOrdinal(input, offset, leaf, ordinal)
+      case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
+        (WideFields.knownRel(left), WideFields.knownRel(right)) match
+          case (Some(leftFields), Some(rightFields))
+              if rightKey.ordinal >= 0 && rightKey.ordinal < rightFields.size =>
+            if ordinal < leftFields.size then leafOrdinal(left, offset, leaf, ordinal)
+            else
+              val rightOrdinal =
+                if ordinal - leftFields.size < rightKey.ordinal then ordinal - leftFields.size
+                else ordinal - leftFields.size + 1
+              leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, rightOrdinal)
+          case _ => None
+      case Rel.Union(left, right) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          leafOrdinal(left, offset, leaf, ordinal)
+        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
+      case Rel.Intersect(left, right, _) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          leafOrdinal(left, offset, leaf, ordinal)
+        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
+      case Rel.Except(left, right, _) =>
+        if leaf < offset + TableScanProjection.scanCount(left) then
+          leafOrdinal(left, offset, leaf, ordinal)
+        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
+      case _ => None
 
   private def convertPredicate(
       fields: Vector[ColumnField],
