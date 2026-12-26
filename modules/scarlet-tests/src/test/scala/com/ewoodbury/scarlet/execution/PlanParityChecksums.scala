@@ -42,7 +42,9 @@ private[execution] object PlanParityChecksums:
   val SqlGroupShape: String = "WideProject(WideGroup(Scan))"
   val TypedSortShape: String = "SortByIntKey(Scan)"
   val WideSortShape: String = "WideSort(Scan)"
-  val WideLimitShape: String = "WideLimit(WideSort(Scan))"
+
+  /** A limit directly over a sort fuses into one Top-N node. */
+  val WideLimitShape: String = "WideTopN(3,Scan)"
 
   val ScaleGroup1e5: Long = -6130942586053008909L
   val ScaleGroup1e6: Long = 6562167711509109020L

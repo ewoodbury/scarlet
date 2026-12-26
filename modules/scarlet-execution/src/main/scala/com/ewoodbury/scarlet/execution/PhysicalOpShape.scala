@@ -48,6 +48,9 @@ private[execution] object PhysicalOpShape:
       s"${strategy.tag}(${join.left.shape},${join.right.shape})"
     case WideLimit(child, _, skip) =>
       if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
+    case WideTopN(child, _, count, skip) =>
+      if skip == 0 then s"WideTopN($count,${child.shape})"
+      else s"WideTopN($count,$skip,${child.shape})"
 
   /** Case name and exactly `n` children. The separator is part of the pinned shape string. */
   private def render(op: PhysicalOp, n: Int, sep: String, why: String): String =

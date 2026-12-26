@@ -66,8 +66,8 @@ private[execution] object PlanInfo:
       list.keys.headOption match
         case Some(key) => hashColumns(key)
         case None => narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
-    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct |
-        _: PhysicalOp.WideSetOp | _: PhysicalOp.WideWindow =>
+    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideTopN |
+        _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp | _: PhysicalOp.WideWindow =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case PhysicalOp.Exchange(_) =>
       throw new IllegalStateException("exchange is only a child of aggregate or join")
@@ -513,6 +513,7 @@ private[execution] object PlanInfo:
       KernelChoice.IntHashAggregate
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideLimit => KernelChoice.Project
+    case _: PhysicalOp.WideTopN => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideDistinct => KernelChoice.Dedupe
     case _: PhysicalOp.WideSetOp => KernelChoice.Dedupe
     case _: PhysicalOp.WideWindow => KernelChoice.SortByLongKey

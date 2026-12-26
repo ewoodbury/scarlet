@@ -17,22 +17,22 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
   // ids 1..8
   "a fetch first" should "keep the first rows under one limit" in {
     val sql = "select id from ids order by id fetch first 3 rows only"
-    same(sql, ints(1, 2, 3)) shouldBe "WideLimit(WideSort(Scan))"
+    same(sql, ints(1, 2, 3)) shouldBe "WideTopN(3,Scan)"
   }
 
   it should "accept next and a singular row" in {
     val sql = "select id from ids order by id fetch next 1 row only"
-    same(sql, ints(1)) shouldBe "WideLimit(WideSort(Scan))"
+    same(sql, ints(1)) shouldBe "WideTopN(1,Scan)"
   }
 
   it should "treat a missing count as one row" in {
     val sql = "select id from ids order by id fetch first row only"
-    same(sql, ints(1)) shouldBe "WideLimit(WideSort(Scan))"
+    same(sql, ints(1)) shouldBe "WideTopN(1,Scan)"
   }
 
   it should "combine with an offset" in {
     val sql = "select id from ids order by id offset 2 fetch first 3 rows only"
-    same(sql, ints(3, 4, 5)) shouldBe "WideLimit(2,WideSort(Scan))"
+    same(sql, ints(3, 4, 5)) shouldBe "WideTopN(3,2,Scan)"
   }
 
   it should "name with ties" in {
@@ -50,7 +50,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     same(
       sql,
       ints(1, 2, 3),
-    ) shouldBe "WideLimit(WideSort(Union(WideFilter0(Scan), WideFilter0(Scan))))"
+    ) shouldBe "WideTopN(3,Union(WideFilter0(Scan), WideFilter0(Scan)))"
   }
 
   it should "combine with an offset" in {
@@ -58,7 +58,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
       "select id from ids where id <= 4 union all select id from ids where id >= 6 " +
         "order by id offset 3 fetch first 3 rows only"
     same(sql, ints(4, 6, 7)) shouldBe
-      "WideLimit(3,WideSort(Union(WideFilter0(Scan), WideFilter0(Scan))))"
+      "WideTopN(3,3,Union(WideFilter0(Scan), WideFilter0(Scan)))"
   }
 
   it should "name with ties" in {
@@ -82,31 +82,31 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
     val sql =
       "select id from dups union select id from others order by id fetch first 3 rows only"
     same(sql, ints(1, 2, 3)) shouldBe
-      "WideLimit(WideSort(WideDistinct(Union(Scan, Scan))))"
+      "WideTopN(3,WideDistinct(Union(Scan, Scan)))"
   }
 
   "a fetch after an intersect" should "keep the first shared values" in {
     val sql =
       "select id from dups intersect select id from others order by id fetch first 1 row only"
-    same(sql, ints(1)) should include("WideLimit(WideSort(WideIntersect(")
+    same(sql, ints(1)) should include("WideTopN(1,WideIntersect(")
   }
 
   "a fetch after an intersect all" should "keep the first copies" in {
     val sql =
       "select id from dups intersect all select id from others order by id fetch first 3 rows only"
-    same(sql, ints(1, 1, 2)) should include("WideLimit(WideSort(WideIntersect(")
+    same(sql, ints(1, 1, 2)) should include("WideTopN(3,WideIntersect(")
   }
 
   "a fetch after an except" should "keep the first leftover values" in {
     val sql =
       "select id from dups except select id from others order by id fetch first 1 row only"
-    same(sql, ints(3)) should include("WideLimit(WideSort(WideExcept(")
+    same(sql, ints(3)) should include("WideTopN(1,WideExcept(")
   }
 
   "a fetch after an except all" should "keep the first leftover copies" in {
     val sql =
       "select id from dups except all select id from others order by id fetch first 2 rows only"
-    same(sql, ints(2, 3)) should include("WideLimit(WideSort(WideExcept(")
+    same(sql, ints(2, 3)) should include("WideTopN(2,WideExcept(")
   }
 
   protected def tables: Map[String, Dataset[Row]] =

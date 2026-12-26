@@ -96,6 +96,7 @@ private[execution] object KindTable:
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
+    case WideTopN(child, _, _, _) => child.kind
     case WideJoin(_, _, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
       PhysicalOp.Kind.Columns
 
@@ -282,8 +283,8 @@ private[execution] object KindTable:
       join(node.kind, side)
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
-        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp |
-        _: PhysicalOp.WideWindow =>
+        _: PhysicalOp.WideLimit | _: PhysicalOp.WideTopN | _: PhysicalOp.WideDistinct |
+        _: PhysicalOp.WideSetOp | _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
 
   private def columns(kind: PhysicalOp.Kind): Output =

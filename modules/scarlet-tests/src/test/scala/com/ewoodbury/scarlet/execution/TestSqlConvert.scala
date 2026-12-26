@@ -153,7 +153,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ClickBenchSlice.topUserChecksum,
     )
     result shouldBe ClickBenchSlice.topUserMix
-    shape shouldBe "WideLimit(WideSort(WideGroup(Scan)))"
+    shape shouldBe "WideTopN(10,WideGroup(Scan))"
   }
 
   "count order" should "resolve count star" in {
@@ -164,7 +164,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (rows, _) = listed(sql, columnar = false)
     columnar.length shouldBe 10
     rows.length shouldBe 10
-    columnarShape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
+    columnarShape shouldBe "WideProject(WideTopN(10,WideGroup(Scan)))"
     countsOf(columnar) shouldBe List.fill(10)(1L)
     countsOf(rows) shouldBe List.fill(10)(1L)
   }
@@ -182,7 +182,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     cells shouldBe rows
     cells.map(_.cells) shouldBe List(Vector(Cell.Int32(4)), Vector(Cell.Int32(3)))
-    shape shouldBe "WideLimit(WideSort(Scan))"
+    shape shouldBe "WideTopN(2,Scan)"
   }
 
   "a url group" should "match query 33" in {
@@ -707,7 +707,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val tables = Map("hits" -> phraseHits())
     val (columnar, columnarShape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    columnarShape shouldBe "WideProject(WideLimit(WideSort(WideFilter3(Scan))))"
+    columnarShape shouldBe "WideProject(WideTopN(1,WideFilter3(Scan)))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.headOption.map(_.cells) shouldBe Some(Vector(Cell.Utf8("p0")))
   }
@@ -763,7 +763,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
     cells shouldBe rows
     cells.map(_.cells) shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    shape shouldBe "WideLimit(1,WideSort(Scan))"
+    shape shouldBe "WideTopN(2,1,Scan)"
   }
 
   "an ordered value" should "name the node" in {
