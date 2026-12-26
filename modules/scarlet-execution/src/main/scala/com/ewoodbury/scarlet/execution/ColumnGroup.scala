@@ -1,12 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  HashExchange,
-  WideGroup,
-  WideGroupList,
-  WideUngrouped,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{Measure, Partition}
 
@@ -28,12 +22,41 @@ private[execution] object ColumnGroup:
       textMin: Option[Int],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(parts, Vector(key), query) { (batches, fields) =>
-      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
-      ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
-        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
-      }
-    }
+    // Single numeric key and measure, spill off: fold each batch into a local key table and
+    // merge once, skipping the hash-exchange copy. Distinct, second keys, and text mins stay
+    // on the partition path.
+    val slices = parts.iterator.flatMap(WideColumnExchange.slicesOf).toVector
+    val local =
+      if (!query.conf.spillEnabled && key2.isEmpty && distinct.isEmpty && textMin.isEmpty) then
+        slices.headOption
+          .map(_.fields)
+          .filter(_.nonEmpty)
+          .flatMap { fields =>
+            val rows = slices.iterator.map(_.batch.length).foldLeft(0)(_ + _)
+            val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
+            if (query.memory.shouldSpill(estimate)) then None
+            else
+              query.memory.withReservation(estimate)(
+                WideGroup.localClassic(slices.map(_.batch), fields, key, measure),
+              )
+          }
+      else None
+    local match
+      case Some((outFields, batch)) =>
+        // Keep the partition-path contract: one partition per default partition, empty included.
+        val width = math.max(query.conf.defaultPartitions, 1)
+        val empty = WideBatch.encode(WidePack.columns(Vector.empty, outFields))
+        Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))) ++
+          Vector.fill(width - 1)(
+            Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))),
+          )
+      case None =>
+        run(parts, Vector(key), query) { (batches, fields) =>
+          val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
+          ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
+            WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
+          }
+        }
 
   def list(
       parts: Seq[Partition[?]],

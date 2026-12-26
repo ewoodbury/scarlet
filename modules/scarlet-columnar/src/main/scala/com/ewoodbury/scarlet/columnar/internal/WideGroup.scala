@@ -146,6 +146,40 @@ private[scarlet] object WideGroup:
       true
     case _ => false
 
+  /**
+   * One numeric key and one numeric measure folded thread-locally, one key table per batch, merged
+   * once into the first. Skips the hash-exchange copy `ColumnGroup` would otherwise make before
+   * folding. None for a distinct count, a second key, a string measure, a decimal or float
+   * measure, or a non-numeric key: those stay on the partition path, which handles them.
+   */
+  def localClassic(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val keyKind = fieldKind(fields, key)
+    val measureKind = fieldKind(fields, measure)
+    if (!numericKeyKind(keyKind) || !numericKeyKind(measureKind) || batches.isEmpty) then None
+    else
+      val out = WideAggregate.output(fields, key, measure, None, None, None).getOrElse {
+        throw new IllegalArgumentException(
+          s"columns $key and $measure of ${fields.map(_.kind)} do not group",
+        )
+      }
+      val picks =
+        if (dateOrTimestamp(fields, measure)) then Vector((0, 2), (0, 3))
+        else Vector.empty[(Int, Int)]
+      val kinds = Vector(measureKind)
+      val base = keysFor(kinds, keyKind, present = false)
+      batches.headOption.foreach(head => base.absorb(Seq(head), key, Vector(measure)))
+      batches.drop(1).foreach { batch =>
+        val part = keysFor(kinds, keyKind, present = false)
+        part.absorb(Seq(batch), key, Vector(measure))
+        base.merge(part)
+      }
+      Some((out, base.emit(picks)))
+
   /** One numeric key, one measure, and a numeric distinct count in a single slot pass. */
   private def tableWithDistinct(
       batches: Seq[ColumnBatch],
