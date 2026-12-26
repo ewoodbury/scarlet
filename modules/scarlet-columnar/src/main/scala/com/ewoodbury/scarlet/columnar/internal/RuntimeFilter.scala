@@ -345,9 +345,9 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row).toLong
-          if scanBloom.mightContain(mix64(value)) &&
-            (!bounded || (value >= low && value <= high))
-          then
+          // Bounds first: an out-of-range row needs no hash or bloom probe.
+          if bounded && (value < low || value > high) then dense(row + 1, written, dropped + 1)
+          else if scanBloom.mightContain(mix64(value)) then
             rows(written) = row
             dense(row + 1, written + 1, dropped)
           else dense(row + 1, written, dropped + 1)
@@ -382,9 +382,9 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row)
-          if scanBloom.mightContain(mix64(value)) &&
-            (!bounded || (value >= low && value <= high))
-          then
+          // Bounds first: an out-of-range row needs no hash or bloom probe.
+          if bounded && (value < low || value > high) then dense(row + 1, written, dropped + 1)
+          else if scanBloom.mightContain(mix64(value)) then
             rows(written) = row
             dense(row + 1, written + 1, dropped)
           else dense(row + 1, written, dropped + 1)
