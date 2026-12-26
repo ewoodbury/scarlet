@@ -691,9 +691,10 @@ private[scarlet] object LongHashJoin:
       val probeKeyValues = probeKeys.values
       val probeKeyWords = probeKeys.validity.words
       val probeRows = probeKeys.length
+      val probeAllPresent = Validity.livePresent(probeKeyWords, probeRows)
       var row = 0
       while (row < probeRows) {
-        if (Validity.isSet(probeKeyWords, row)) then
+        if (probeAllPresent || Validity.isSet(probeKeyWords, row)) then
           val key = probeKeyValues(row)
           var slot = slotOfLong(key)
           var resolved = false
