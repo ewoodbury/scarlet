@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.util
+
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -30,14 +32,18 @@ private[scarlet] object Optimize:
   def simplify(rel: Rel): Rel = rel match
     // An element chain has no columns to prune, and its filter is a closure, not a compare.
     case Rel.ElemScan(_) => rel
-    case Rel.FilterOpaque(input, fn, pick) => Rel.FilterOpaque(simplify(input), fn, pick)
+    case Rel.FilterOpaque(input, fn, pick) =>
+      val inner = simplify(input)
+      if (inner eq input) then rel else Rel.FilterOpaque(inner, fn, pick)
     // A typed keys, values, mapValues, or mapIntKey is an element project. Its pick names the
     // output column, so no wide project rewrite applies; the rule recurses into the input like
     // every other node and keeps the spec and the pick.
     case Rel.Project(input, outer, Some(pick)) =>
-      Rel.Project(simplify(input), outer, Some(pick))
+      val inner = simplify(input)
+      if (inner eq input) then rel else Rel.Project(inner, outer, Some(pick))
     case Rel.Project(input, outer, None) if barrier(outer) =>
-      Rel.Project(simplify(input), outer)
+      val inner = simplify(input)
+      if (inner eq input) then rel else Rel.Project(inner, outer)
     case Rel.Project(input, outer, None) =>
       val known = WideFields.knownRel(input).getOrElse(Vector.empty[ColumnField])
       val spec = distinctColumns(outer, known)
@@ -119,7 +125,8 @@ private[scarlet] object Optimize:
         case other => dropTrueFilter(other, column, compare)
     case Rel.Aggregate(input, keys, measures, kind) =>
       val simplified = simplify(input)
-      if kind.isDefined then Rel.Aggregate(simplified, keys, measures, kind)
+      if (simplified eq input) && kind.isDefined then rel
+      else if kind.isDefined then Rel.Aggregate(simplified, keys, measures, kind)
       else
         val group =
           prunedGroup(simplified, keys, measures).getOrElse(
@@ -128,7 +135,8 @@ private[scarlet] object Optimize:
         JoinedGroup.below(group).getOrElse(group)
     case Rel.Sort(input, keys, kind) =>
       val simplified = simplify(input)
-      if kind.isDefined then Rel.Sort(simplified, keys, kind)
+      if (simplified eq input) && kind.isDefined then rel
+      else if kind.isDefined then Rel.Sort(simplified, keys, kind)
       else
         simplified match
           case Rel.Sort(inner, innerKeys, None) if innerKeys == keys =>
@@ -146,19 +154,32 @@ private[scarlet] object Optimize:
           Rel.Limit(inner, fusedCount(innerCount, count, skip), fusedSkip(innerSkip, skip))
         case other => Rel.Limit(other, count, skip)
     case join: Rel.Join =>
-      join.copy(left = simplify(join.left), right = simplify(join.right))
+      val left = simplify(join.left)
+      val right = simplify(join.right)
+      if (left eq join.left) && (right eq join.right) then rel
+      else join.copy(left = left, right = right)
     case Rel.Union(left, right) =>
-      Rel.Union(simplify(left), simplify(right))
+      val newLeft = simplify(left)
+      val newRight = simplify(right)
+      if (newLeft eq left) && (newRight eq right) then rel else Rel.Union(newLeft, newRight)
     case Rel.Distinct(input) =>
       simplify(input) match
         case Rel.Distinct(inner) => Rel.Distinct(inner)
+        case other if other eq input => rel
         case other => Rel.Distinct(other)
     case Rel.Intersect(left, right, all) =>
-      Rel.Intersect(simplify(left), simplify(right), all)
+      val newLeft = simplify(left)
+      val newRight = simplify(right)
+      if (newLeft eq left) && (newRight eq right) then rel
+      else Rel.Intersect(newLeft, newRight, all)
     case Rel.Except(left, right, all) =>
-      Rel.Except(simplify(left), simplify(right), all)
+      val newLeft = simplify(left)
+      val newRight = simplify(right)
+      if (newLeft eq left) && (newRight eq right) then rel
+      else Rel.Except(newLeft, newRight, all)
     case Rel.Window(input, partitions, keys, calls, frame) =>
-      Rel.Window(simplify(input), partitions, keys, calls, frame)
+      val inner = simplify(input)
+      if (inner eq input) then rel else Rel.Window(inner, partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
 
   /**
@@ -246,11 +267,19 @@ private[scarlet] object Optimize:
     case _ => false
 
   /** True when `expr` cannot raise; decimal compares are allowed only at equal scale. */
-  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean = expr match
+  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean =
+    quietCached(expr, fields, new util.HashMap[Expr, Option[ColumnKind]]())
+
+  private def quietCached(
+      expr: Expr,
+      fields: Vector[ColumnField],
+      cache: util.HashMap[Expr, Option[ColumnKind]],
+  ): Boolean = expr match
     case Expr.Col(_) => true
     case _: Expr.Opaque => false
     case Expr.Call(op, args) =>
-      def kindAt(index: Int): Option[ColumnKind] = args.lift(index).flatMap(Expr.kind(_, fields))
+      def kindAt(index: Int): Option[ColumnKind] =
+        args.lift(index).flatMap(Expr.kindCached(_, fields, cache))
       val safeCompare = op match
         case ColumnExpr.Compare(cmp, left, right) =>
           cmp != CompareOp.Like && cmp != CompareOp.Unlike &&
@@ -268,7 +297,7 @@ private[scarlet] object Optimize:
       val argFields = args.indices.toVector.flatMap(index =>
         kindAt(index).map(kind => ColumnField(s"a$index", kind)),
       )
-      safeCompare && args.forall(quiet(_, fields)) &&
+      safeCompare && args.forall(quietCached(_, fields, cache)) &&
       ColumnExpr.resultKind(op, argFields).isDefined
 
   /**
