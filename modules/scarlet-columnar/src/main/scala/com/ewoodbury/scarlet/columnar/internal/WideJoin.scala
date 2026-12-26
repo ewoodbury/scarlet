@@ -154,8 +154,14 @@ private[scarlet] object WideJoin:
     else
       val longKey = hashedLong(kind)
       val width = math.max(partitions, 1)
+      // All-valid left keys take the plain split, exactly as an inner join; null keys are
+      // carried to part 0 only when the probe actually has one.
       val leftParts =
-        WideExchange.hold(split(left, leftKey, kind, width, carryNulls = true), longKey, conf)
+        WideExchange.hold(
+          split(left, leftKey, kind, width, carryNulls = !allValid(left, leftKey)),
+          longKey,
+          conf,
+        )
       val rightParts =
         WideExchange.hold(split(right, rightKey, kind, width, carryNulls = false), longKey, conf)
       val batches = eval(
@@ -781,6 +787,13 @@ private[scarlet] object WideJoin:
         val key = intHashKey(batch, keyOrdinal, kind)
         val index = Int32Column.of(ids, Validity.allValid(rows), rows)
         new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(key, index), rows)
+
+  /** True when every row of the key column in every batch is valid (one word scan per batch). */
+  private def allValid(batches: Seq[ColumnBatch], keyOrdinal: Int): Boolean =
+    batches.forall { batch =>
+      val key = ColumnKernel.columnAt(batch, keyOrdinal)
+      Validity.livePresent(key.validity, batch.length)
+    }
 
   private def split(
       batches: Seq[ColumnBatch],
