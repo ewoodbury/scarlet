@@ -166,6 +166,27 @@ private[parquet] object Rle:
         produced += total
     out
 
+  /**
+   * True when the first RLE run in `bytes[from, from + sectionLength)` is an RLE run of value 1
+   * covering at least `count` values, so every definition level is present.
+   */
+  def singleRunAllOnes(bytes: Array[Byte], from: Int, sectionLength: Int, count: Int): Boolean =
+    val end = from + sectionLength
+    var pos = from
+    var header = 0L
+    var shift = 0
+    var more = true
+    while more do
+      if pos >= end then return false
+      val b = bytes(pos) & 0xff
+      pos += 1
+      header |= (b & 0x7f).toLong << shift
+      if (b & 0x80) == 0 then more = false
+      else shift += 7
+    if (header & 1L) != 0L || (header >>> 1).toInt < count then false
+    else if pos >= end then false
+    else bytes(pos) == 1
+
   /** The bit width a dictionary of `size` entries needs for its indices. */
   def widthFor(size: Int): Int =
     var width = 0
