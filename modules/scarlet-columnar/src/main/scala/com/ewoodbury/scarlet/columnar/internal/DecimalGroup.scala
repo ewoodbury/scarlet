@@ -41,23 +41,42 @@ private[columnar] object DecimalGroup:
     val words = column.validity.words
     val values = column.values
     val limit = maxLimit
-    var row = 0
-    while (row < batch.length) {
-      val slot = slotAt(row)
-      if (slot >= 0) then
-        // Finding the slot can grow the key table and replace these arrays.
-        val countsNow = counts
-        val seenNow = seen
-        val lowNow = low
-        val highNow = high
-        val sumsNow = sums
-        val presentsNow = presents
-        countsNow(slot) += 1L
-        if (Validity.isSet(words, row)) then
+    // An all-present column skips the per-row validity bit test entirely.
+    if Validity.livePresent(words, batch.length) then
+      var row = 0
+      while (row < batch.length) {
+        val slot = slotAt(row)
+        if (slot >= 0) then
+          // Finding the slot can grow the key table and replace these arrays.
+          val countsNow = counts
+          val seenNow = seen
+          val lowNow = low
+          val highNow = high
+          val sumsNow = sums
+          val presentsNow = presents
+          countsNow(slot) += 1L
           note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted, limit)
           if (keepPresent) then presentsNow(slot) += 1L
-      row += 1
-    }
+        row += 1
+      }
+    else
+      var row = 0
+      while (row < batch.length) {
+        val slot = slotAt(row)
+        if (slot >= 0) then
+          // Finding the slot can grow the key table and replace these arrays.
+          val countsNow = counts
+          val seenNow = seen
+          val lowNow = low
+          val highNow = high
+          val sumsNow = sums
+          val presentsNow = presents
+          countsNow(slot) += 1L
+          if (Validity.isSet(words, row)) then
+            note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted, limit)
+            if (keepPresent) then presentsNow(slot) += 1L
+        row += 1
+      }
 
   private def note(
       slot: Int,
