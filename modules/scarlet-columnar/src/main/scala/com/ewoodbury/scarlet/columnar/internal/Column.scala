@@ -664,9 +664,10 @@ private[scarlet] object BinaryColumn:
     val present = new Array[Boolean](capacity)
     var slot = 0
     var total = 0
+    val whole = Validity.livePresent(column.validity, column.length)
     while (slot < count) {
       val row = index(slot)
-      if (column.isValid(row)) then
+      if (whole || column.isValid(row)) then
         present(slot) = true
         total += column.offsets(row + 1) - column.offsets(row)
       slot += 1
@@ -683,7 +684,13 @@ private[scarlet] object BinaryColumn:
         write += size
       slot += 1
     }
-    of(offsets, bytes, Validity.pack(capacity, row => present(row)), count)
+    of(
+      offsets,
+      bytes,
+      if whole then Validity.prefixValid(capacity, count)
+      else Validity.pack(capacity, row => present(row)),
+      count,
+    )
 
 /**
  * The two longs of a UUID per row: the most significant bits and the least significant bits. A
@@ -731,13 +738,20 @@ private[scarlet] object UuidColumn:
     val msbs = new Array[Long](capacity)
     val lssbs = new Array[Long](capacity)
     val present = new Array[Boolean](capacity)
+    val whole = Validity.livePresent(column.validity, column.length)
     var slot = 0
     while (slot < count) {
       val row = index(slot)
-      if (column.isValid(row)) then
+      if (whole || column.isValid(row)) then
         present(slot) = true
         msbs(slot) = column.msbs(row)
         lssbs(slot) = column.lssbs(row)
       slot += 1
     }
-    of(msbs, lssbs, Validity.pack(capacity, row => present(row)), count)
+    of(
+      msbs,
+      lssbs,
+      if whole then Validity.prefixValid(capacity, count)
+      else Validity.pack(capacity, row => present(row)),
+      count,
+    )
