@@ -276,7 +276,11 @@ private[scarlet] object WideOrder:
         while stop < ascending.length && ascending(stop) < end do stop += 1
         val nextAcc =
           if stop > next then
-            val rows = ascending.slice(next, stop).map(_ - start)
+            val rows = new Array[Int](stop - next)
+            var slot = 0
+            while slot < rows.length do
+              rows(slot) = ascending(next + slot) - start
+              slot += 1
             val columns =
               batch.columns.map(ColumnBatches.gather(_, rows, rows.length, rows.length))
             acc :+ new ColumnBatch(batch.schema, columns, rows.length)
@@ -318,6 +322,13 @@ private[scarlet] object WideOrder:
       val column = columnAt(atBatch(batches, batch), ordinal)
       val length = atBatch(batches, batch).length
       column match
+        case ints: Int32Column if Validity.livePresent(ints.validity, length) =>
+          var row = 0
+          while row < length do
+            keys(at) = ints.values(row).toLong
+            present(at) = true
+            at += 1
+            row += 1
         case ints: Int32Column =>
           var row = 0
           while row < length do
@@ -326,12 +337,23 @@ private[scarlet] object WideOrder:
               present(at) = true
             at += 1
             row += 1
+        case longs: Int64Column if Validity.livePresent(longs.validity, length) =>
+          System.arraycopy(longs.values, 0, keys, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case longs: Int64Column =>
           var row = 0
           while row < length do
             if longs.isValid(row) then
               keys(at) = longs.values(row)
               present(at) = true
+            at += 1
+            row += 1
+        case dates: DateColumn if Validity.livePresent(dates.validity, length) =>
+          var row = 0
+          while row < length do
+            keys(at) = dates.values(row).toLong
+            present(at) = true
             at += 1
             row += 1
         case dates: DateColumn =>
@@ -342,6 +364,10 @@ private[scarlet] object WideOrder:
               present(at) = true
             at += 1
             row += 1
+        case stamps: TimestampColumn if Validity.livePresent(stamps.validity, length) =>
+          System.arraycopy(stamps.values, 0, keys, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case stamps: TimestampColumn =>
           var row = 0
           while row < length do
@@ -350,6 +376,10 @@ private[scarlet] object WideOrder:
               present(at) = true
             at += 1
             row += 1
+        case times: TimeColumn if Validity.livePresent(times.validity, length) =>
+          System.arraycopy(times.values, 0, keys, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case times: TimeColumn =>
           var row = 0
           while row < length do
@@ -439,6 +469,13 @@ private[scarlet] object WideOrder:
       val column = columnAt(atBatch(batches, batch), ordinal)
       val length = atBatch(batches, batch).length
       column match
+        case texts: DictUtf8Column if Validity.livePresent(texts.validity, length) =>
+          var row = 0
+          while row < length do
+            keys(at) = texts.dictionary(texts.codes(row))
+            present(at) = true
+            at += 1
+            row += 1
         case texts: DictUtf8Column =>
           var row = 0
           while row < length do
@@ -565,6 +602,10 @@ private[scarlet] object WideOrder:
       val column = columnAt(atBatch(batches, batch), ordinal)
       val length = atBatch(batches, batch).length
       column match
+        case doubles: Float64Column if Validity.livePresent(doubles.validity, length) =>
+          System.arraycopy(doubles.values, 0, keys, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case doubles: Float64Column =>
           var row = 0
           while row < length do
@@ -596,6 +637,11 @@ private[scarlet] object WideOrder:
       val column = columnAt(atBatch(batches, batch), ordinal)
       val length = atBatch(batches, batch).length
       column match
+        case decimals: DecimalColumn
+            if decimals.scale == scale && Validity.livePresent(decimals.validity, length) =>
+          System.arraycopy(decimals.values, 0, keys, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case decimals: DecimalColumn if decimals.scale == scale =>
           var row = 0
           while row < length do
@@ -668,6 +714,11 @@ private[scarlet] object WideOrder:
       val column = columnAt(atBatch(batches, batch), ordinal)
       val length = atBatch(batches, batch).length
       column match
+        case uuids: UuidColumn if Validity.livePresent(uuids.validity, length) =>
+          System.arraycopy(uuids.msbs, 0, msbs, at, length)
+          System.arraycopy(uuids.lssbs, 0, lssbs, at, length)
+          java.util.Arrays.fill(present, at, at + length, true)
+          at += length
         case uuids: UuidColumn =>
           var row = 0
           while row < length do
