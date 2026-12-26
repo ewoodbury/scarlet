@@ -1,10 +1,14 @@
 package com.ewoodbury.scarlet.execution
+
+import java.nio.file.Files
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /** Static filters pushed below a join or union reach each scan independently. */
@@ -44,6 +48,66 @@ class TestTableScanPerScanPushdown extends AnyFlatSpec with Matchers with Before
     explained.linesIterator.toVector.collect {
       case line if line.trim.startsWith("predicates:") => line.trim
     }
+
+  private def parquetTable(): Dataset[Row] =
+    val path = Files.createTempDirectory("scarlet-pushdown").resolve("data.parquet")
+    ParquetWriter.write(Dataset.fromSource(source()), path, rowGroupRows = 2)
+    Dataset.fromSource(ParquetReader.source(path, schema))
+
+  private def intRows(query: String, inputs: Map[String, Dataset[Row]]): Vector[Int] =
+    Sql.run(query, inputs) match
+      case QueryResult.Rows(rows) =>
+        rows
+          .collect()
+          .toVector
+          .map(_.cells)
+          .collect { case Cell.Int32(value) +: _ => value }
+          .sorted
+      case other => fail(s"expected rows, got $other")
+
+  "a filter above a LIMIT" should "not push an AND into the Parquet scan below it" in {
+    val inputs = Map("p" -> parquetTable())
+    val query = "select a from (select a, b from p limit 2) s where a > 1 and b > 10"
+    scanPredicates(Sql.explain(query, inputs)) shouldBe Vector("predicates: none")
+    intRows(query, inputs) shouldBe Vector(2)
+  }
+
+  it should "not push an OR into the Parquet scan below it" in {
+    val inputs = Map("p" -> parquetTable())
+    val query = "select a from (select a, b from p limit 2) s where a > 2 or b > 20"
+    scanPredicates(Sql.explain(query, inputs)) shouldBe Vector("predicates: none")
+    intRows(query, inputs) shouldBe Vector.empty[Int]
+  }
+
+  it should "keep a filter below the LIMIT in the Parquet scan" in {
+    val inputs = Map("p" -> parquetTable())
+    val query = "select a from (select a from p where a > 1 or b > 20 limit 1) s where a > 2"
+    scanPredicates(Sql.explain(query, inputs)) shouldBe Vector("predicates: (a > 1 OR b > 20)")
+    intRows(query, inputs) shouldBe Vector.empty[Int]
+  }
+
+  "an OR above a left join" should "not reach the null-supplying Parquet scan" in {
+    val inputs = Map("t" -> parquetTable(), "u" -> parquetTable())
+    val query = "select x.a from t as x left join u as y on x.a = y.a " +
+      "where y.c is null or y.c > 250"
+    scanPredicates(Sql.explain(query, inputs)) shouldBe
+      Vector("predicates: none", "predicates: none")
+    intRows(query, inputs) shouldBe Vector(3)
+  }
+
+  "a pushed OR" should "drop repeated branches and factor shared conjuncts" in {
+    val repeated = Sql.explain(
+      "select a from t where (a = 1 and b = 10) or (a = 1 and b = 10) or (a = 1 and b = 10)",
+      tables,
+    )
+    scanPredicates(repeated) shouldBe Vector("predicates: a = 1 AND b = 10")
+    val query = "select a from t where (b > 15 and a = 2) or (b > 15 and a = 3)"
+    scanPredicates(Sql.explain(query, tables)) shouldBe
+      Vector("predicates: b > 15 AND (a = 2 OR a = 3)")
+    intRows(query, tables) shouldBe Vector(2, 3)
+    val absorbed = Sql.explain("select a from t where a > 1 or (a > 1 and b > 20)", tables)
+    scanPredicates(absorbed) shouldBe Vector("predicates: a > 1")
+  }
 
   "per-scan predicate pushdown" should "push a left-side filter into the left scan only" in {
     val explained = Sql.explain(
@@ -94,7 +158,10 @@ class TestTableScanPerScanPushdown extends AnyFlatSpec with Matchers with Before
     )
     // The left scan has a branch with no constraint, so it gets nothing; the right scan sees a
     // constraint in both branches, so the disjunction of the two is a necessary condition.
-    scanPredicates(explained) shouldBe Vector("predicates: none", "predicates: (c > 100 OR c > 200)")
+    scanPredicates(explained) shouldBe Vector(
+      "predicates: none",
+      "predicates: (c > 100 OR c > 200)",
+    )
   }
 
   it should "push a computed OR over one scan and keep literal-on-left comparisons" in {

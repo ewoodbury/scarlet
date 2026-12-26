@@ -43,12 +43,22 @@ private[execution] object TableScanPredicate:
     case Cell.Decimal(_, scale, value) => s"$value scale $scale"
     case Cell.Null => "NULL"
 
+  /** The simplified predicate pushable into leaf `leaf` of `rel`. */
+  private[execution] def pushedPredicate(
+      rel: Rel,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Option[TablePredicate] =
+    collectPredicate(rel, leaf, fields).map(TablePredicateSimplify.simplify)
+
   /**
    * The predicate pushable into leaf `leaf` (counted over `Rel.Scan` leaves in tree order). Binary
    * nodes descend to the side holding the leaf; a filter above a binary node can only contribute
-   * through its input, since `pathClear` is false across the node.
+   * through its input. A filter above `Limit` (count or offset), `Aggregate`, or `Window` never
+   * crosses it, and one above an outer join never reaches the null-supplying side: removing scan
+   * rows under any of those would change which rows the node produces.
    */
-  private[execution] def pushedPredicate(
+  private def collectPredicate(
       rel: Rel,
       leaf: Int,
       fields: Vector[ColumnField],
@@ -56,38 +66,37 @@ private[execution] object TableScanPredicate:
     rel match
       case _: Rel.Scan => None
       case Rel.Filter(input, column, compare) =>
-        val below = pushedPredicate(input, leaf, fields)
+        val below = collectPredicate(input, leaf, fields)
         val own =
           originOf(input, column, fields.size)
             .flatMap(ordinal => convertPredicate(fields, ordinal, compare))
             .orElse(computedPredicate(input, column, compare, leaf, fields))
         (below, own) match
-          case (Some(left), Some(right)) if left == right => Some(left)
           case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
           case (Some(one), None) => Some(one)
           case (None, Some(one)) => Some(one)
           case (None, None) => None
-      case Rel.Project(input, _, None) => pushedPredicate(input, leaf, fields)
-      case Rel.Limit(input, _, _) => pushedPredicate(input, leaf, fields)
-      case Rel.Sort(input, _, None) => pushedPredicate(input, leaf, fields)
-      case Rel.Distinct(input) => pushedPredicate(input, leaf, fields)
-      // A filter below an aggregate or a window already constrains its input subtree, so
-      // descending finds it; `pathClear` stays false across these, so a filter above them is
+      case Rel.Project(input, _, None) => collectPredicate(input, leaf, fields)
+      case Rel.Limit(input, _, _) => collectPredicate(input, leaf, fields)
+      case Rel.Sort(input, _, None) => collectPredicate(input, leaf, fields)
+      case Rel.Distinct(input) => collectPredicate(input, leaf, fields)
+      // A filter below a limit, aggregate, or window already constrains its input subtree, so
+      // descending finds it. The column walkers stop at these nodes, so a filter above them is
       // never pushed through.
-      case Rel.Aggregate(input, _, _, _) => pushedPredicate(input, leaf, fields)
-      case Rel.Window(input, _, _, _, _) => pushedPredicate(input, leaf, fields)
+      case Rel.Aggregate(input, _, _, _) => collectPredicate(input, leaf, fields)
+      case Rel.Window(input, _, _, _, _) => collectPredicate(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
-        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
-        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
+        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case Rel.Union(left, right) =>
-        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
-        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
+        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case Rel.Intersect(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
-        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
+        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case Rel.Except(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
-        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
+        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case _ => None
 
   /** The scan ordinal a column of `rel` reads, or `None` for a computed or barrier column. */
@@ -101,7 +110,6 @@ private[execution] object TableScanPredicate:
           case _ => None
       }
     case Rel.Sort(input, _, None) => originOf(input, ordinal, width)
-    case Rel.Limit(input, _, _) => originOf(input, ordinal, width)
     case Rel.Distinct(input) => originOf(input, ordinal, width)
     case _ => None
 
@@ -216,13 +224,13 @@ private[execution] object TableScanPredicate:
         }
       case Rel.Filter(input, _, _) => resolveRef(input, offset, leaf, ordinal, fields)
       case Rel.Sort(input, _, None) => resolveRef(input, offset, leaf, ordinal, fields)
-      case Rel.Limit(input, _, _) => resolveRef(input, offset, leaf, ordinal, fields)
       case Rel.Distinct(input) => resolveRef(input, offset, leaf, ordinal, fields)
-      case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
+      case Rel.Join(left, right, _, rightKey, _, outer, JoinPlace.Wide, _) =>
         (WideFields.knownRel(left), WideFields.knownRel(right)) match
           case (Some(leftFields), Some(rightFields))
               if rightKey.ordinal >= 0 && rightKey.ordinal < rightFields.size =>
             if ordinal < leftFields.size then resolveRef(left, offset, leaf, ordinal, fields)
+            else if outer then None
             else
               val rightOrdinal =
                 if ordinal - leftFields.size < rightKey.ordinal then ordinal - leftFields.size
@@ -310,13 +318,13 @@ private[execution] object TableScanPredicate:
             case _ => None
         }
       case Rel.Sort(input, _, None) => leafOrdinal(input, offset, leaf, ordinal)
-      case Rel.Limit(input, _, _) => leafOrdinal(input, offset, leaf, ordinal)
       case Rel.Distinct(input) => leafOrdinal(input, offset, leaf, ordinal)
-      case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
+      case Rel.Join(left, right, _, rightKey, _, outer, JoinPlace.Wide, _) =>
         (WideFields.knownRel(left), WideFields.knownRel(right)) match
           case (Some(leftFields), Some(rightFields))
               if rightKey.ordinal >= 0 && rightKey.ordinal < rightFields.size =>
             if ordinal < leftFields.size then leafOrdinal(left, offset, leaf, ordinal)
+            else if outer then None
             else
               val rightOrdinal =
                 if ordinal - leftFields.size < rightKey.ordinal then ordinal - leftFields.size
