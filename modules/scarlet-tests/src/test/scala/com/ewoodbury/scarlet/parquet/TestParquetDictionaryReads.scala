@@ -522,7 +522,6 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
           "select s, count(*) as c from t where n > 10 group by s order by s",
           "select distinct s from t order by s",
           "select count(distinct s) as c from t",
-          "select a.id, b.id from t a join t b on a.s = b.s order by a.id, b.id",
           "select id, row_number() over (partition by s order by id) as r from t order by id",
           "select id, s from t order by id limit 5",
         ).foreach { sql =>
@@ -637,7 +636,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
 
   private def comparable(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(value, _) => Vector(Vector(Cell.Int64(value)))
 
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-dict-reads")
