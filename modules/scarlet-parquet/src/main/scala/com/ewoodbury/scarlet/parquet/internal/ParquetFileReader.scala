@@ -31,6 +31,15 @@ private[parquet] final class ParquetFileReader(
   private val cachedChunkInfo: Array[ChunkInfo] =
     Array.fill(leafArray.length)(ChunkInfo.Uninspected)
 
+  // Per-reader decode scratch, reused across pages and grown only when a page is larger.
+  // Each array is consumed synchronously into a caller buffer before the next page decodes,
+  // so no scratch array ever escapes into a batch or a cached dictionary.
+  private var compressedScratch = Array.emptyByteArray
+  private var pageScratch = Array.emptyByteArray
+  private var headerWindow = Array.emptyByteArray
+  private var levelsScratch = Array.emptyIntArray
+  private var indicesScratch = Array.emptyIntArray
+
   def groupCount: Int = groupArray.length
 
   def numRows(groupIndex: Int): Long = groupArray(groupIndex).numRows
@@ -217,13 +226,9 @@ private[parquet] final class ParquetFileReader(
         throw new IllegalArgumentException(
           s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
         )
-      file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read < window.length then
-        throw new IllegalArgumentException(s"$where: the file ends inside a page header")
+      val window = readWindow(offset, chunkEnd, where)
       val header = ParquetMeta.parsePageHeader(ThriftReader(window))
-      if header.headerBytes > read then
+      if header.headerBytes > window.length then
         throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
       val pageStart = offset + header.headerBytes
       ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
@@ -232,23 +237,11 @@ private[parquet] final class ParquetFileReader(
       header.pageType match
         case ParquetFormat.DictionaryPage =>
           dictionary = cachedDictionary(groupIndex, leafIndex).orElse {
-            val compressed = readPagePayload(pageStart, header, where)
-            val page = ParquetCompressionCodecs.decompress(
-              chunk.codec,
-              compressed,
-              header.uncompressedSize,
-              where,
-            )
+            val page = decodePage(chunk.codec, pageStart, header, where)
             Some(readDictionary(where, leaf, page, header.numValues))
           }
         case ParquetFormat.DataPage =>
-          val compressed = readPagePayload(pageStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
-            chunk.codec,
-            compressed,
-            header.uncompressedSize,
-            where,
-          )
+          val page = decodePage(chunk.codec, pageStart, header, where)
           readDataPage(where, leaf, buffer, page, header, dictionary)
           remaining -= header.numValues
         case ParquetFormat.DataPageV2 =>
@@ -304,13 +297,7 @@ private[parquet] final class ParquetFileReader(
           header.encoding == ParquetFormat.PlainDictionary
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
-        val compressed = readPagePayload(location.offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
-          chunk.codec,
-          compressed,
-          header.uncompressedSize,
-          where,
-        )
+        val page = decodePage(chunk.codec, location.offset + header.headerBytes, header, where)
         readDataPage(where, leaf, buffer, page, header, dictionary)
         expected += header.numValues
     }
@@ -331,13 +318,9 @@ private[parquet] final class ParquetFileReader(
   private def readHeader(offset: Long, limit: Long, where: String): ParquetMeta.PageHeaderInfo =
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
-    file.seek(offset)
-    val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
-    val read = file.read(window)
-    if read < window.length then
-      throw new IllegalArgumentException(s"$where: the file ends inside a page header")
+    val window = readWindow(offset, limit, where)
     val header = ParquetMeta.parsePageHeader(ThriftReader(window))
-    if header.headerBytes > read then
+    if header.headerBytes > window.length then
       throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
     ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
     header
@@ -356,13 +339,7 @@ private[parquet] final class ParquetFileReader(
           throw new IllegalArgumentException(
             s"$where: the dictionary offset is not a dictionary page",
           )
-        val compressed = readPagePayload(offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
-          chunk.codec,
-          compressed,
-          header.uncompressedSize,
-          where,
-        )
+        val page = decodePage(chunk.codec, offset + header.headerBytes, header, where)
         readDictionary(where, leaf, page, header.numValues)
       }
     }
@@ -377,17 +354,43 @@ private[parquet] final class ParquetFileReader(
       throw new IllegalArgumentException(s"$where: the page index is truncated")
     bytes
 
-  private def readPagePayload(
+  /** Reads up to `HeaderWindow` bytes at `offset`, reusing the header window scratch. */
+  private def readWindow(offset: Long, limit: Long, where: String): Array[Byte] =
+    val length = math.min(HeaderWindow.toLong, limit - offset).toInt
+    if headerWindow.length != length then headerWindow = new Array[Byte](length)
+    file.seek(offset)
+    val read = file.read(headerWindow, 0, length)
+    if read < length then
+      throw new IllegalArgumentException(s"$where: the file ends inside a page header")
+    headerWindow
+
+  /**
+   * Reads one page payload into the compressed scratch and decompresses it into the page scratch.
+   */
+  private def decodePage(
+      codec: Int,
       pageStart: Long,
       header: ParquetMeta.PageHeaderInfo,
       where: String,
   ): Array[Byte] =
+    ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
+    if compressedScratch.length < header.compressedSize then
+      compressedScratch = new Array[Byte](header.compressedSize)
     file.seek(pageStart)
-    val compressed = new Array[Byte](header.compressedSize)
-    val pageRead = file.read(compressed)
+    val pageRead = file.read(compressedScratch, 0, header.compressedSize)
     if pageRead != header.compressedSize then
       throw new IllegalArgumentException(s"$where: the file ends inside a page")
-    compressed
+    if pageScratch.length < header.uncompressedSize then
+      pageScratch = new Array[Byte](header.uncompressedSize)
+    ParquetCompressionCodecs.decompressInto(
+      codec,
+      compressedScratch,
+      header.compressedSize,
+      pageScratch,
+      header.uncompressedSize,
+      where,
+    )
+    pageScratch
 
   private def cachedDictionary(groupIndex: Int, leafIndex: Int): Option[Dictionary] =
     if groupIndex != cachedGroup then None
@@ -470,13 +473,7 @@ private[parquet] final class ParquetFileReader(
     else
       dictionaryHeader match
         case Some(header) if dictionaryStart >= 0L =>
-          val compressed = readPagePayload(dictionaryStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
-            chunk.codec,
-            compressed,
-            header.uncompressedSize,
-            where,
-          )
+          val page = decodePage(chunk.codec, dictionaryStart, header, where)
           val found = readDictionary(where, leaf, page, header.numValues)
           ChunkInfo.HasDictionary(found, dictionaryOnly)
         case _ => ChunkInfo.NoDictionary
@@ -591,7 +588,11 @@ private[parquet] final class ParquetFileReader(
           length
         else 0
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if leaf.optional then
+          if levelsScratch.length < count then levelsScratch = new Array[Int](count)
+          Rle.decodeIntsInto(page, 4, count, 1, levelsScratch)
+          levelsScratch
+        else Array.emptyIntArray
       var nonNull = 0
       if leaf.optional then
         var index = 0
@@ -615,9 +616,19 @@ private[parquet] final class ParquetFileReader(
                 while row < count do
                   addBool(where, buffer, values(row))
                   row += 1
-              else walkLevels(buffer, levels)(slot => addBool(where, buffer, values(slot)))
+              else walkLevels(buffer, levels, count)(slot => addBool(where, buffer, values(slot)))
             case _ =>
-              decodePlain(where, leaf, buffer, page, valueStart, levels, allPresent, nonNull)
+              decodePlain(
+                where,
+                leaf,
+                buffer,
+                page,
+                valueStart,
+                levels,
+                count,
+                allPresent,
+                nonNull,
+              )
         case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
           val dict = dictionary.getOrElse(
             throw new IllegalArgumentException(
@@ -635,8 +646,11 @@ private[parquet] final class ParquetFileReader(
             throw new IllegalArgumentException(
               s"$where: dictionary index bit width $indexWidth is above 32",
             )
-          val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
-          writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
+          if indicesScratch.length < nonNull then indicesScratch = new Array[Int](nonNull)
+          if nonNull > 0 then
+            Rle.decodeIntsInto(page, valueStart + 1, nonNull, indexWidth, indicesScratch)
+          val indices = indicesScratch
+          writeDictionary(where, leaf, buffer, dict, indices, levels, count, allPresent, nonNull)
         case other =>
           throw new IllegalArgumentException(
             s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
@@ -650,6 +664,7 @@ private[parquet] final class ParquetFileReader(
       size: Int,
       indices: Array[Int],
       levels: Array[Int],
+      rowCount: Int,
       allPresent: Boolean,
       nonNull: Int,
   )(inline emit: Int => Unit): Unit =
@@ -666,7 +681,7 @@ private[parquet] final class ParquetFileReader(
     else
       var slot = 0
       var row = 0
-      while row < levels.length do
+      while row < rowCount do
         if levels(row) == 0 then buffer.addAbsent()
         else
           val index = indices(slot)
@@ -685,6 +700,7 @@ private[parquet] final class ParquetFileReader(
       dict: Dictionary,
       indices: Array[Int],
       levels: Array[Int],
+      rowCount: Int,
       allPresent: Boolean,
       nonNull: Int,
   ): Unit =
@@ -692,82 +708,82 @@ private[parquet] final class ParquetFileReader(
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: Int32Buffer) =>
         if allPresent then typed.addIndexedInts(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index).toInt),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index).toInt),
           )
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DecimalBuffer) =>
         if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index)),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index)),
           )
       case (ParquetFormat.TypeInt32, Dictionary.Ints(values), typed: DateBuffer) =>
         if allPresent then typed.addIndexedInts(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index).toInt),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index).toInt),
           )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: Int64Buffer) =>
         if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index)),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index)),
           )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: DecimalBuffer) =>
         if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index)),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index)),
           )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: TimestampBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(values(index)),
         )
       case (ParquetFormat.TypeDouble, Dictionary.Doubles(values), typed: Float64Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(values(index)),
         )
       case (ParquetFormat.TypeFloat, Dictionary.Floats(values), typed: Float32Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(values(index)),
         )
       case (ParquetFormat.TypeBoolean, Dictionary.Bools(values), typed: BoolBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(values(index)),
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
         if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.addFromDictionary(values, index),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.addFromDictionary(values, index),
           )
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: BinaryBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(BinaryBytes(values(index))),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(BinaryBytes(values(index))),
         )
       case (ParquetFormat.TypeByteArray, Dictionary.Texts(values), typed: Utf8Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(new String(values(index), StandardCharsets.UTF_8)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(new String(values(index), StandardCharsets.UTF_8)),
         )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: Int64Buffer) =>
         if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index)),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index)),
           )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: DecimalBuffer) =>
         if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
         else
-          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-            typed.add(values(index)),
+          emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+            index => typed.add(values(index)),
           )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: TimestampBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(values(index)),
         )
       case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs), typed: UuidBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(msbs(index), lssbs(index)),
+        emitDictionary(where, buffer, dict.size, indices, levels, rowCount, allPresent, nonNull)(
+          index => typed.add(msbs(index), lssbs(index)),
         )
       case _ =>
         var check = 0
@@ -784,13 +800,14 @@ private[parquet] final class ParquetFileReader(
             addFromDictionary(where, leaf, buffer, dict, indices(slot))
             slot += 1
         else
-          walkLevels(buffer, levels)(slot =>
+          walkLevels(buffer, levels, rowCount)(slot =>
             addFromDictionary(where, leaf, buffer, dict, indices(slot)),
           )
 
   private inline def forPlain(
       buffer: ColumnBuffer,
       levels: Array[Int],
+      rowCount: Int,
       allPresent: Boolean,
       nonNull: Int,
   )(inline readOne: => Unit): Unit =
@@ -801,7 +818,7 @@ private[parquet] final class ParquetFileReader(
         slot += 1
     else
       var row = 0
-      while row < levels.length do
+      while row < rowCount do
         if levels(row) == 0 then buffer.addAbsent()
         else readOne
         row += 1
@@ -813,6 +830,7 @@ private[parquet] final class ParquetFileReader(
       page: Array[Byte],
       valueStart: Int,
       levels: Array[Int],
+      rowCount: Int,
       allPresent: Boolean,
       nonNull: Int,
   ): Unit =
@@ -823,19 +841,19 @@ private[parquet] final class ParquetFileReader(
           case typed: Int32Buffer =>
             if allPresent then typed.addPlainInts(page, valueStart, nonNull)
             else
-              forPlain(buffer, levels, allPresent, nonNull)(
+              forPlain(buffer, levels, rowCount, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
               )
           case typed: DecimalBuffer =>
             if allPresent then typed.addPlainInt32s(page, valueStart, nonNull)
             else
-              forPlain(buffer, levels, allPresent, nonNull)(
+              forPlain(buffer, levels, rowCount, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt.toLong),
               )
           case typed: DateBuffer =>
             if allPresent then typed.addPlainInts(page, valueStart, nonNull)
             else
-              forPlain(buffer, levels, allPresent, nonNull)(
+              forPlain(buffer, levels, rowCount, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
               )
           case _ => addInt(where, buffer, 0)
@@ -843,31 +861,39 @@ private[parquet] final class ParquetFileReader(
         buffer match
           case typed: Int64Buffer =>
             if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
-            else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            else
+              forPlain(buffer, levels, rowCount, allPresent, nonNull)(
+                typed.add(cursor.littleEndian(8)),
+              )
           case typed: DecimalBuffer =>
             if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
-            else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            else
+              forPlain(buffer, levels, rowCount, allPresent, nonNull)(
+                typed.add(cursor.littleEndian(8)),
+              )
           case typed: TimestampBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
+              typed.add(cursor.littleEndian(8)),
+            )
           case _ => addLong(where, buffer, 0L)
       case ParquetFormat.TypeDouble =>
         buffer match
           case typed: Float64Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
               typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
             )
           case _ => addDouble(where, buffer, 0.0)
       case ParquetFormat.TypeFloat =>
         buffer match
           case typed: Float32Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
               typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
             )
           case _ => addFloat(where, buffer, 0.0f)
       case ParquetFormat.TypeByteArray =>
         buffer match
           case typed: BinaryBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull) {
+            forPlain(buffer, levels, rowCount, allPresent, nonNull) {
               val length = cursor.littleEndian(4).toInt
               val bytes =
                 java.util.Arrays.copyOfRange(
@@ -879,7 +905,7 @@ private[parquet] final class ParquetFileReader(
               typed.add(BinaryBytes.ofStored(bytes))
             }
           case typed: Utf8Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull) {
+            forPlain(buffer, levels, rowCount, allPresent, nonNull) {
               val length = cursor.littleEndian(4).toInt
               val value = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
               cursor.advance(length)
@@ -892,20 +918,20 @@ private[parquet] final class ParquetFileReader(
         )
         buffer match
           case typed: UuidBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull) {
+            forPlain(buffer, levels, rowCount, allPresent, nonNull) {
               val bytes = PlainCodecs.readFixedBytes(cursor, byteLength)
               typed.add(bigEndian(bytes, 0), bigEndian(bytes, 8))
             }
           case typed: Int64Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
               typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
             )
           case typed: DecimalBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
               typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
             )
           case typed: TimestampBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
+            forPlain(buffer, levels, rowCount, allPresent, nonNull)(
               typed.add(PlainCodecs.readFixedLong(cursor, byteLength)),
             )
           case _ => addLong(where, buffer, 0L)
@@ -918,12 +944,12 @@ private[parquet] final class ParquetFileReader(
    * Walks the definition levels: absent levels add null slots, present levels run `present` with
    * the present-value ordinal.
    */
-  private def walkLevels(buffer: ColumnBuffer, levels: Array[Int])(
+  private def walkLevels(buffer: ColumnBuffer, levels: Array[Int], rowCount: Int)(
       present: Int => Unit,
   ): Unit =
     var slot = 0
     var index = 0
-    while index < levels.length do
+    while index < rowCount do
       if levels(index) == 0 then buffer.addAbsent()
       else
         present(slot)
