@@ -22,7 +22,7 @@ class TestTableSource extends AnyFlatSpec with Matchers:
   )
 
   "a table source" should "match read for CSV and NDJSON" in {
-    val dir = Files.createTempDirectory("scarlet-table-source")
+    val dir = IoTestSupport.tempDir("scarlet-table-source")
     val csv = dir.resolve("rows.csv")
     val ndjson = dir.resolve("rows.ndjson")
     Files.writeString(csv, "a,b\n1,one\n2,two\n3,three\n4,four\n")
@@ -56,7 +56,7 @@ class TestTableSource extends AnyFlatSpec with Matchers:
   }
 
   it should "skip parsing unprojected columns in CSV and NDJSON sources" in {
-    val dir = Files.createTempDirectory("scarlet-table-source-projection")
+    val dir = IoTestSupport.tempDir("scarlet-table-source-projection")
     val csv = dir.resolve("rows.csv")
     val ndjson = dir.resolve("rows.ndjson")
     val wide = Vector(

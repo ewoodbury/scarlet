@@ -8,10 +8,9 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.internal.WideInput
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
@@ -112,12 +111,12 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     withTempDir { dir =>
       val csvPath = dir.resolve("boundary.csv")
       CsvWriter.write(boundaryTable, csvPath)
-      val csvRows = cellsOf(CsvReader.read(csvPath, boundarySchema))
+      val csvRows = IoTestSupport.cellsOf(CsvReader.read(csvPath, boundarySchema))
       sameRows(csvRows, boundaryExpected)
 
       val jsonPath = dir.resolve("boundary.ndjson")
       NdjsonWriter.write(boundaryTable, jsonPath)
-      val jsonRows = cellsOf(NdjsonReader.read(jsonPath, boundarySchema))
+      val jsonRows = IoTestSupport.cellsOf(NdjsonReader.read(jsonPath, boundarySchema))
       sameRows(jsonRows, boundaryExpected)
       sameRows(csvRows, jsonRows)
     }
@@ -179,14 +178,14 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     withTempDir { dir =>
       val csvPath = dir.resolve("nulls.csv")
       CsvWriter.write(nullTable, csvPath)
-      val csvRows = cellsOf(CsvReader.read(csvPath, nullSchema))
+      val csvRows = IoTestSupport.cellsOf(CsvReader.read(csvPath, nullSchema))
       sameRows(csvRows, nullExpected)
       csvRows.headOption.map(_.forall(cell => cell == Cell.Null)) shouldBe Some(true)
       csvRows.lastOption.map(_.forall(cell => cell == Cell.Null)) shouldBe Some(true)
 
       val jsonPath = dir.resolve("nulls.ndjson")
       NdjsonWriter.write(nullTable, jsonPath)
-      val jsonRows = cellsOf(NdjsonReader.read(jsonPath, nullSchema))
+      val jsonRows = IoTestSupport.cellsOf(NdjsonReader.read(jsonPath, nullSchema))
       sameRows(jsonRows, nullExpected)
       jsonRows.headOption.map(_.forall(cell => cell == Cell.Null)) shouldBe Some(true)
       jsonRows.lastOption.map(_.forall(cell => cell == Cell.Null)) shouldBe Some(true)
@@ -228,7 +227,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       val csvText = Files.readString(csvPath, StandardCharsets.UTF_8)
       csvText should include("8,\n")
       csvText should include("9,\n")
-      val csvRows = cellsOf(CsvReader.read(csvPath, awkwardSchema))
+      val csvRows = IoTestSupport.cellsOf(CsvReader.read(csvPath, awkwardSchema))
       val expectedCsv = awkwardValues.take(7).zipWithIndex.map { (value, index) =>
         Vector(Cell.Int32(index + 1), Cell.Utf8(value))
       } ++ Vector(
@@ -242,7 +241,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       val jsonText = Files.readString(jsonPath, StandardCharsets.UTF_8)
       jsonText should include("{\"id\":8,\"txt\":\"\"}")
       jsonText should include("{\"id\":9,\"txt\":null}")
-      val jsonRows = cellsOf(NdjsonReader.read(jsonPath, awkwardSchema))
+      val jsonRows = IoTestSupport.cellsOf(NdjsonReader.read(jsonPath, awkwardSchema))
       val expectedJson = awkwardValues.zipWithIndex.map { (value, index) =>
         Vector(Cell.Int32(index + 1), Cell.Utf8(value))
       } :+ Vector(Cell.Int32(9), Cell.Null)
@@ -278,24 +277,24 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     withTempDir { dir =>
       val headerCsv = dir.resolve("header.csv")
       CsvWriter.write(table, headerCsv, ',', includeHeader = true)
-      sameRows(cellsOf(CsvReader.read(headerCsv, schema, hasHeader = true)), expected)
+      sameRows(IoTestSupport.cellsOf(CsvReader.read(headerCsv, schema, hasHeader = true)), expected)
 
       val noHeaderCsv = dir.resolve("no-header.csv")
       CsvWriter.write(table, noHeaderCsv, ',', includeHeader = false)
-      sameRows(cellsOf(CsvReader.read(noHeaderCsv, schema, hasHeader = false)), expected)
+      sameRows(IoTestSupport.cellsOf(CsvReader.read(noHeaderCsv, schema, hasHeader = false)), expected)
 
       val semiCsv = dir.resolve("semi.csv")
       CsvWriter.write(table, semiCsv, ';', includeHeader = true)
       sameRows(
-        cellsOf(CsvReader.read(semiCsv, schema, delimiter = ';', hasHeader = true)),
+        IoTestSupport.cellsOf(CsvReader.read(semiCsv, schema, delimiter = ';', hasHeader = true)),
         expected,
       )
 
-      sameRows(cellsOf(CsvReader.readPartitioned(headerCsv, schema, 3)), expected)
+      sameRows(IoTestSupport.cellsOf(CsvReader.readPartitioned(headerCsv, schema, 3)), expected)
 
       val jsonPath = dir.resolve("options.ndjson")
       NdjsonWriter.write(table, jsonPath)
-      sameRows(cellsOf(NdjsonReader.readPartitioned(jsonPath, schema, 3)), expected)
+      sameRows(IoTestSupport.cellsOf(NdjsonReader.readPartitioned(jsonPath, schema, 3)), expected)
 
       val reordered = dir.resolve("reordered.ndjson")
       val content =
@@ -305,7 +304,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
           |{"clock":null,"txt":"d","id":4}
           |""".stripMargin
       Files.write(reordered, content.getBytes(StandardCharsets.UTF_8))
-      sameRows(cellsOf(NdjsonReader.read(reordered, schema)), expected)
+      sameRows(IoTestSupport.cellsOf(NdjsonReader.read(reordered, schema)), expected)
     }
   }
 
@@ -357,7 +356,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       val file = dir.resolve("bad.csv")
       val _ = Files.write(file, s"x\n$bad\n".getBytes(StandardCharsets.UTF_8))
       val thrown = the[IllegalArgumentException] thrownBy {
-        val _ = cellsOf(CsvReader.read(file, Vector(ColumnField("x", kind))))
+        val _ = IoTestSupport.cellsOf(CsvReader.read(file, Vector(ColumnField("x", kind))))
       }
       thrown.getMessage should include("line 2")
       thrown.getMessage should include("column x")
@@ -369,7 +368,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       val file = dir.resolve("bad.ndjson")
       val _ = Files.write(file, s"""{"x":$badJson}\n""".getBytes(StandardCharsets.UTF_8))
       val thrown = the[IllegalArgumentException] thrownBy {
-        val _ = cellsOf(NdjsonReader.read(file, Vector(ColumnField("x", kind))))
+        val _ = IoTestSupport.cellsOf(NdjsonReader.read(file, Vector(ColumnField("x", kind))))
       }
       thrown.getMessage should include("line 1")
       thrown.getMessage should include("column 'x'")
@@ -387,9 +386,6 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
       NdjsonWriter.write(table, new ByteArrayOutputStream())
     json.getMessage should include(kindName)
     json.getMessage should include("has no JSON form")
-
-  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
-    collection.collect().map(_.cells).toVector
 
   private def sameRows(actual: Vector[Vector[Cell]], expected: Vector[Vector[Cell]]): Unit =
     actual.length shouldBe expected.length
@@ -410,7 +406,7 @@ class TestIoRoundTripAllKinds extends AnyFlatSpec with Matchers with BeforeAndAf
     case (left, right) => left shouldBe right
 
   private def withTempDir(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-io-roundtrip")
+    val dir = IoTestSupport.tempDir("scarlet-io-roundtrip")
     try body(dir)
     finally
       val stream = Files.walk(dir)
