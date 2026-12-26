@@ -9,6 +9,7 @@ import java.util.Locale
 
 import jdk.jfr.{Configuration, Recording}
 
+import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
 import org.duckdb.{DuckDBAppender, DuckDBConnection}
@@ -68,7 +69,12 @@ object DuckDbProfile:
       ratio: String,
       hypothesis: String,
       status: String,
+      cores: String = "",
+      gcPct: String = "",
   )
+
+  /** Scarlet timing: steady median plus process CPU and GC shares over the timed rounds. */
+  final case class ScarletTiming(medianMs: Double, coresBusy: Double, gcShare: Double)
 
   def main(args: Array[String]): Unit =
     val settings = readSettings()
@@ -125,10 +131,14 @@ object DuckDbProfile:
     val heap = Runtime.getRuntime.maxMemory / (1024L * 1024L)
     val queryNote = if settings.query.isEmpty then "" else s" query=${settings.query}"
     val jfrNote = if settings.jfrDir.isEmpty then "" else s" jfr=${settings.jfrDir}"
+    val gcOpts = java.lang.management.ManagementFactory.getRuntimeMXBean.getInputArguments.asScala
+      .filter(arg => arg.startsWith("-Xmx") || arg.startsWith("-Xms") || arg.contains("GC"))
+      .mkString(",")
     s"PROFILE threads=${settings.threads} warmup=${settings.warmup} rounds=${settings.rounds} " +
       s"hits=${settings.hits} sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
       s"duckdb=$version jdk=${System.getProperty("java.version")} " +
       s"os=${System.getProperty("os.name")} ${System.getProperty("os.arch")} heapMiB=$heap " +
+      s"gcOpts=$gcOpts " +
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
   private def wanted(settings: Settings, name: String): Boolean =
@@ -420,7 +430,7 @@ object DuckDbProfile:
                   consume(Sql.run(query.sql, tables))
                   consumeDuck(connection, query.sql)
                 }
-                val scarletMs = timeScarlet(settings, query.name) { () =>
+                val scarlet = timeScarlet(settings, query.name) { () =>
                   consume(Sql.run(query.sql, tables))
                 }
                 val duckMs = time(0, settings.rounds) { () =>
@@ -428,11 +438,13 @@ object DuckDbProfile:
                 }
                 Timed(
                   query.name,
-                  ms(scarletMs),
+                  ms(scarlet.medianMs),
                   ms(duckMs),
-                  ms(ratio(scarletMs, duckMs)),
+                  ms(ratio(scarlet.medianMs, duckMs)),
                   hypothesis(query.sql),
                   status,
+                  java.lang.String.format(Locale.ROOT, "%.2f", Double.box(scarlet.coresBusy)),
+                  java.lang.String.format(Locale.ROOT, "%.1f%%", Double.box(scarlet.gcShare * 100.0)),
                 )
               } match
                 case scala.util.Success(line) =>
@@ -479,7 +491,7 @@ object DuckDbProfile:
       .foreach(row => println(show(row)))
 
   private def show(row: Timed): String =
-    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}"
+    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}\t${row.cores}\t${row.gcPct}"
 
   private def hypothesis(sql: String): String =
     val text = sql.toLowerCase(Locale.ROOT)
@@ -674,20 +686,47 @@ object DuckDbProfile:
       (parsedPrecision, parsedScale)
 
   /** Record the timed Scarlet rounds when this query was named and `PROFILE_JFR_DIR` is set. */
-  private def timeScarlet(settings: Settings, name: String)(action: () => Unit): Double =
+  private def timeScarlet(settings: Settings, name: String)(action: () => Unit): ScarletTiming =
     jfrDestination(settings, name) match
-      case None => time(0, settings.rounds)(action)
+      case None => measureScarlet(0, settings.rounds)(action)
       case Some(destination) =>
         val recording = new Recording(Configuration.getConfiguration("profile"))
         try
           recording.setName(name)
           recording.setDestination(destination)
+          // Deoptimization events flooded the recording and slowed the query itself.
+          recording.disable("jdk.Deoptimization")
           recording.start()
           System.err.println(s"JFR $name -> $destination")
-          val elapsed = time(0, settings.rounds)(action)
+          val timing = measureScarlet(0, settings.rounds)(action)
           recording.stop()
-          elapsed
+          timing
         finally recording.close()
+
+  /**
+   * Timed rounds with the steady (second-half) median, process cores busy over wall time, and
+   * GC collection time as a share of wall time.
+   */
+  private def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
+    val _ = Vector.fill(warmup)(action())
+    val cpuBefore = ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
+    val gcBefore = gcTimeMs()
+    val samples = Vector.fill(rounds) {
+      val start = System.nanoTime()
+      action()
+      (System.nanoTime() - start).toDouble / 1e6
+    }
+    val wallMs = samples.sum
+    val cpuAfter = ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
+    val gcAfter = gcTimeMs()
+    val cores = (cpuAfter - cpuBefore).toDouble / 1e6 / math.max(wallMs, 1e-9)
+    val gcShare = if wallMs > 0.0 then (gcAfter - gcBefore) / wallMs else 0.0
+    val steady = if samples.length >= 2 then samples.drop(samples.length / 2) else samples
+    ScarletTiming(median(steady), cores, gcShare)
+
+  private def gcTimeMs(): Double =
+    java.lang.management.ManagementFactory.getGarbageCollectorMXBeans.iterator().asScala
+      .map(_.getCollectionTime.toDouble).sum
 
   private def jfrDestination(settings: Settings, name: String): Option[Path] =
     if settings.jfrDir.isEmpty || !queryNames(settings).contains(name) then None
