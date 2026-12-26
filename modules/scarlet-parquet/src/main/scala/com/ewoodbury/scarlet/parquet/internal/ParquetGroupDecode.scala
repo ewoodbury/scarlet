@@ -184,6 +184,13 @@ private[parquet] object ParquetGroupDecode:
     decode(reader, group, indices, buffers, predicate)
     Some(buffers.map(_.input))
 
+  /**
+   * Predicate columns are decoded first and the pushed predicate keeps only rows it does not
+   * reject. With a runtime bloom, the bloom key is decoded first and the bloom drops rows before
+   * any predicate column is decoded or evaluated, so an expensive string or decimal predicate only
+   * sees rows the join can still match. A conjunction is evaluated one conjunct at a time over the
+   * rows still kept, so a later conjunct never sees a row an earlier one rejected.
+   */
   private def filteredBatch(
       reader: ParquetFileReader,
       group: Int,
@@ -200,75 +207,125 @@ private[parquet] object ParquetGroupDecode:
             bloomBatch(reader, group, schema, indices, Some(pushed), bloom.get, leaf)
           case _ => plainBatch(reader, group, schema, indices, Some(pushed))
       case Some(baseLeaves) =>
-        val leaves = bloomLeaf.fold(baseLeaves)(leaf =>
-          if baseLeaves.contains(leaf) then baseLeaves else baseLeaves :+ leaf,
-        )
         val schemaArray = schema.toArray
-        val predicateBuffers =
-          leaves.map(index =>
-            ColumnBuffer.of(
-              schemaArray(index),
-              reader.leafOf(index),
-              true,
-              expectedRows(reader, group),
-            ),
+        def bufferFor(index: Int, trackCodes: Boolean): ColumnBuffer =
+          ColumnBuffer.of(
+            schemaArray(index),
+            reader.leafOf(index),
+            trackCodes,
+            expectedRows(reader, group),
           )
-        decode(reader, group, leaves, predicateBuffers, Some(pushed))
-        val rows = predicateBuffers.headOption.map(_.rows).getOrElse(0)
-        val survivors = new Array[Int](rows)
-        val count = codedColumns(schema, leaves, predicateBuffers).flatMap(coded =>
-          ParquetPredicateEval.coded(pushed, coded),
-        ) match
-          case Some(fast) =>
+        val bloomFirst = (bloom, bloomLeaf) match
+          case (Some(found), Some(leaf)) => Some((found, leaf))
+          case _ => None
+        val earlyBloom: Option[(Int, ColumnBuffer, Array[Int], Int)] = bloomFirst.map {
+          (found, leaf) =>
+            val keyBuffer = bufferFor(leaf, baseLeaves.contains(leaf))
+            decode(reader, group, Vector(leaf), Vector(keyBuffer), Some(pushed))
+            val keyColumn = keyBuffer.input.toColumn
+            val rows = keyBuffer.rows
+            val survivors = new Array[Int](rows)
             @tailrec
-            def keep(row: Int, found: Int): Int =
-              if row >= rows then found
-              else if fast.eval(row) != ParquetPredicateEval.False then
-                survivors(found) = row
-                keep(row + 1, found + 1)
-              else keep(row + 1, found)
-            keep(0, 0)
-          case None =>
-            val columns: Map[String, WideColumn] =
-              leaves
-                .zip(predicateBuffers)
-                .map { (leaf, buffer) =>
-                  schemaArray(leaf).name -> buffer.input.toColumn
-                }
-                .toMap
-            ParquetPredicateEval.select(pushed, columns, survivors, rows)
-        val finalCount = (bloom, bloomLeaf) match
-          case (Some(found), Some(leaf)) =>
-            leaves.zip(predicateBuffers).collectFirst {
-              case (l, buffer) if l == leaf => buffer.input
-            } match
-              case Some(keyInput) =>
-                val keyColumn = keyInput.toColumn
-                @tailrec
-                def keep(position: Int, keptCount: Int): Int =
-                  if position >= count then keptCount
-                  else if bloomKeeps(found, keyColumn, survivors(position)) then
-                    survivors(keptCount) = survivors(position)
-                    keep(position + 1, keptCount + 1)
-                  else keep(position + 1, keptCount)
-                keep(0, 0)
-              case None => count
-          case _ => count
-        if finalCount == 0 then None
+            def collect(row: Int, kept: Int): Int =
+              if row >= rows then kept
+              else if bloomKeeps(found, keyColumn, row) then
+                survivors(kept) = row
+                collect(row + 1, kept + 1)
+              else collect(row + 1, kept)
+            (leaf, keyBuffer, survivors, collect(0, 0))
+        }
+        if earlyBloom.exists(_._4 == 0) then None
         else
-          val decoded = leaves.zip(predicateBuffers).toMap
-          val missing = indices.filterNot(decoded.contains)
-          val missingBuffers =
-            missing.map(index =>
-              ColumnBuffer.of(
-                schemaArray(index),
-                reader.leafOf(index),
-                expectedRows = expectedRows(reader, group),
-              ),
-            )
-          if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
-          val byLeaf = decoded ++ missing.zip(missingBuffers)
-          Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
+          val pending = earlyBloom match
+            case Some((leaf, _, _, _)) => baseLeaves.filterNot(_ == leaf)
+            case None => baseLeaves
+          val pendingBuffers = pending.map(bufferFor(_, true))
+          if pending.nonEmpty then decode(reader, group, pending, pendingBuffers, Some(pushed))
+          val decodedPredicates: Map[Int, ColumnBuffer] =
+            pending.zip(pendingBuffers).toMap ++
+              earlyBloom.filter((leaf, _, _, _) => baseLeaves.contains(leaf)).map {
+                (leaf, keyBuffer, _, _) => leaf -> keyBuffer
+              }
+          val predicateBuffers = baseLeaves.map(decodedPredicates)
+          val rows = earlyBloom
+            .map(_._2.rows)
+            .orElse(predicateBuffers.headOption.map(_.rows))
+            .getOrElse(0)
+          val (candidates, candidateCount) = earlyBloom match
+            case Some((_, _, survivors, count)) => (survivors, count)
+            case None =>
+              val all = new Array[Int](rows)
+              @tailrec
+              def fill(row: Int): Unit =
+                if row < rows then
+                  all(row) = row
+                  fill(row + 1)
+              fill(0)
+              (all, rows)
+          val coded = codedColumns(schema, baseLeaves, predicateBuffers)
+          // Built once: a buffer hands its arrays out through `input`.
+          lazy val columns: Map[String, WideColumn] =
+            baseLeaves
+              .zip(predicateBuffers)
+              .map { (leaf, buffer) =>
+                schemaArray(leaf).name -> buffer.input.toColumn
+              }
+              .toMap
+          def evaluator(part: TablePredicate): Int => Byte =
+            coded.flatMap(found => ParquetPredicateEval.coded(part, found)) match
+              case Some(fast) => fast.eval
+              case None => ParquetPredicateEval.compiled(part, columns).eval
+          val parts = conjuncts(pushed)
+          val (survivors, finalCount) =
+            if earlyBloom.isEmpty && parts.sizeIs == 1 && coded.isEmpty then
+              // One conjunct over every row keeps the direct range loops of `select`.
+              val out = new Array[Int](rows)
+              (out, ParquetPredicateEval.select(pushed, columns, out, rows))
+            else stagedSelect(pushed, evaluator, candidates, candidateCount)
+          if finalCount == 0 then None
+          else
+            val decoded = decodedPredicates ++ earlyBloom.map((leaf, b, _, _) => leaf -> b)
+            val missing = indices.filterNot(decoded.contains)
+            val missingBuffers = missing.map(bufferFor(_, false))
+            if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
+            val byLeaf = decoded ++ missing.zip(missingBuffers)
+            Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
+
+  /** The conjuncts of `predicate`, left to right. */
+  private def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match
+    case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)
+    case other => Vector(other)
+
+  /**
+   * Keeps the candidate rows that `pushed` does not reject. A conjunction runs one conjunct at a
+   * time, so each later conjunct only evaluates rows every earlier conjunct kept.
+   */
+  private def stagedSelect(
+      pushed: TablePredicate,
+      evaluator: TablePredicate => Int => Byte,
+      candidates: Array[Int],
+      count: Int,
+  ): (Array[Int], Int) =
+    @tailrec
+    def stage(
+        parts: List[TablePredicate],
+        current: Array[Int],
+        currentCount: Int,
+    ): (Array[Int], Int) =
+      parts match
+        case Nil => (current, currentCount)
+        case part :: rest =>
+          val eval = evaluator(part)
+          val out = new Array[Int](currentCount)
+          @tailrec
+          def keep(position: Int, kept: Int): Int =
+            if position >= currentCount then kept
+            else if eval(current(position)) != ParquetPredicateEval.False then
+              out(kept) = current(position)
+              keep(position + 1, kept + 1)
+            else keep(position + 1, kept)
+          stage(rest, out, keep(0, 0))
+    stage(conjuncts(pushed).toList, candidates, count)
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */
   private def codedColumns(
