@@ -28,8 +28,8 @@ private[execution] object LocalGroup:
   val MinShrink = 8
 
   /**
-   * Sampled repeats required per worker. Below this, the partial rows of every worker together
-   * are not enough smaller than the input to pay for the local fold.
+   * Sampled repeats required per worker. Below this, the partial rows of every worker together are
+   * not enough smaller than the input to pay for the local fold.
    */
   private val RepeatsPerWorker = 4
 
