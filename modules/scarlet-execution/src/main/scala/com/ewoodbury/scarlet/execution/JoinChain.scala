@@ -86,10 +86,14 @@ private[execution] object JoinChain:
         (0 until widths.lift(0).getOrElse(0)).map(column => (0, column)).toVector,
         Vector.empty,
       ).flatMap { case (written, edges) =>
-        val estimates = ops.map(op => JoinCost.estimatedRows(op))
+        val estimates = ops.map(op =>
+          JoinCost
+            .estimatedRows(op)
+            .map(rows => LeafEstimate(rows, JoinCost.knownRows(op).getOrElse(rows).max(rows))),
+        )
         if estimates.exists(_.isEmpty) then None
         else
-          val values = estimates.map(_.getOrElse(Long.MaxValue))
+          val values = estimates.map(_.getOrElse(LeafEstimate(Long.MaxValue, Long.MaxValue)))
           val writtenCost = orderCost(values, edges, ops.indices.toVector)
           bestOrder(values, edges)
             .filter { case (order, cost) =>
@@ -151,18 +155,45 @@ private[execution] object JoinChain:
           .toVector
     }
 
-  /** Estimated rows after joining two sides on a key: the unique-key bound, the larger side. */
-  private def joinOutput(left: Long, right: Long): Long = math.max(left, right)
+  /** A leaf's post-filter row estimate and its unfiltered key domain. */
+  private final case class LeafEstimate(rows: Long, domain: Long)
+
+  /**
+   * Estimated rows after joining two sides on a key: `left * right / max(domain)`, capped at the
+   * larger side. A filtered leaf's rows sit well below its domain, so joining it shrinks the
+   * intermediate instead of leaving it at the larger side; unfiltered sides keep the old bound.
+   * The joined set's domain is the larger domain seen so far.
+   */
+  private def joinOutput(left: LeafEstimate, right: LeafEstimate): LeafEstimate =
+    val domain = math.max(left.domain, right.domain)
+    val rows =
+      if domain <= 0 then math.max(left.rows, right.rows)
+      else
+        math
+          .min(
+            math.max(left.rows, right.rows),
+            math.max(1L, math.round(left.rows.toDouble * right.rows.toDouble / domain.toDouble)),
+          )
+    LeafEstimate(rows, domain)
 
   private def orderCost(
-      estimates: Vector[Long],
+      estimates: Vector[LeafEstimate],
       edges: Vector[JoinEdge],
       order: Vector[Int],
   ): Option[Long] =
     order
       .drop(1)
       .foldLeft(
-        Option((estimates.lift(order.headOption.getOrElse(0)).getOrElse(Long.MaxValue), 0L)),
+        Option(
+          (
+            estimates
+              .lift(order.headOption.getOrElse(0))
+              .getOrElse(
+                LeafEstimate(Long.MaxValue, Long.MaxValue),
+              ),
+            0L,
+          ),
+        ),
       ) {
         case (Some((current, cost)), candidate) =>
           val candidateEstimate = estimates.lift(candidate)
@@ -173,12 +204,8 @@ private[execution] object JoinChain:
             )
           then None
           else
-            Some(
-              (
-                joinOutput(current, candidateEstimate.get),
-                cost + joinOutput(current, candidateEstimate.get),
-              ),
-            )
+            val next = joinOutput(current, candidateEstimate.get)
+            Some((next, cost + next.rows))
         case (None, _) => None
       }
       .map(_._2)
@@ -189,12 +216,12 @@ private[execution] object JoinChain:
    * enumerated; ties keep the earliest found.
    */
   private def bestOrder(
-      estimates: Vector[Long],
+      estimates: Vector[LeafEstimate],
       edges: Vector[JoinEdge],
   ): Option[(Vector[Int], Long)] =
     def search(
         joined: Vector[Int],
-        current: Long,
+        current: LeafEstimate,
         cost: Long,
         best: Option[(Vector[Int], Long)],
     ): Option[(Vector[Int], Long)] =
@@ -211,15 +238,18 @@ private[execution] object JoinChain:
           else if joined.isEmpty then
             search(
               joined :+ candidate,
-              estimates.lift(candidate).getOrElse(Long.MaxValue),
+              estimates.lift(candidate).getOrElse(LeafEstimate(Long.MaxValue, Long.MaxValue)),
               cost,
               acc,
             )
           else
-            val next = joinOutput(current, estimates.lift(candidate).getOrElse(Long.MaxValue))
-            search(joined :+ candidate, next, cost + next, acc)
+            val next = joinOutput(
+              current,
+              estimates.lift(candidate).getOrElse(LeafEstimate(Long.MaxValue, Long.MaxValue)),
+            )
+            search(joined :+ candidate, next, cost + next.rows, acc)
         }
-    search(Vector.empty, 0L, 0L, None)
+    search(Vector.empty, LeafEstimate(0L, 0L), 0L, None)
 
   private def buildInOrder(
       ops: Vector[PhysicalOp],
