@@ -5,6 +5,9 @@ package com.ewoodbury.scarlet.columnar.internal
  * dropped. Output order is the first time each tuple appeared. Distinct INTERSECT keeps first-seen
  * left rows that appear on the right. Distinct EXCEPT keeps first-seen left rows that do not.
  * `all` keeps or subtracts copies by multiplicity, in left order.
+ *
+ * Each batch is resolved once into typed [[CellAccess]] values, so the hash-table loops read
+ * validity words and value arrays directly instead of re-matching column types per cell.
  */
 @SuppressWarnings(
   Array(
@@ -55,6 +58,7 @@ private[scarlet] object WideUnique:
     if total == 0 then Array.emptyIntArray
     else
       val member = members(rights)
+      val resolved = resolve(lefts)
       val starts = prefix(lefts)
       val cap = ColumnHash.tableSize(total)
       val table = Array.fill(cap)(-1)
@@ -63,10 +67,10 @@ private[scarlet] object WideUnique:
       var global = 0
       var batch = 0
       while batch < lefts.size do
-        val rows = atBatch(lefts, batch).length
+        val rows = resolved(batch).length
         var row = 0
         while row < rows do
-          val hash = hashRow(lefts, batch, row)
+          val hash = hashRow(resolved(batch), row)
           var slot = ColumnHash.mix(hash) & (cap - 1)
           var placed = false
           var novel = false
@@ -76,9 +80,9 @@ private[scarlet] object WideUnique:
               table(slot) = global
               novel = true
               placed = true
-            else if sameRow(lefts, starts, existing, batch, row) then placed = true
+            else if sameRow(resolved, starts, existing, batch, row) then placed = true
             else slot = (slot + 1) & (cap - 1)
-          if novel && member.contains(lefts, batch, row) == present then
+          if novel && member.contains(resolved, batch, row) == present then
             kept(count) = global
             count += 1
           global += 1
@@ -95,15 +99,16 @@ private[scarlet] object WideUnique:
     if total == 0 then Array.emptyIntArray
     else
       val bag = bags(rights)
+      val resolved = resolve(lefts)
       val kept = new Array[Int](total)
       var count = 0
       var global = 0
       var batch = 0
       while batch < lefts.size do
-        val rows = atBatch(lefts, batch).length
+        val rows = resolved(batch).length
         var row = 0
         while row < rows do
-          if bag.take(lefts, batch, row) == present then
+          if bag.take(resolved, batch, row) == present then
             kept(count) = global
             count += 1
           global += 1
@@ -115,6 +120,7 @@ private[scarlet] object WideUnique:
     val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
     if total == 0 then Bags.empty
     else
+      val resolved = resolve(batches)
       val starts = prefix(batches)
       val cap = ColumnHash.tableSize(total)
       val table = Array.fill(cap)(-1)
@@ -122,10 +128,10 @@ private[scarlet] object WideUnique:
       var global = 0
       var batch = 0
       while batch < batches.size do
-        val rows = atBatch(batches, batch).length
+        val rows = resolved(batch).length
         var row = 0
         while row < rows do
-          val hash = hashRow(batches, batch, row)
+          val hash = hashRow(resolved(batch), row)
           var slot = ColumnHash.mix(hash) & (cap - 1)
           var placed = false
           while !placed do
@@ -134,33 +140,33 @@ private[scarlet] object WideUnique:
               table(slot) = global
               counts(global) = 1
               placed = true
-            else if sameRow(batches, starts, existing, batch, row) then
+            else if sameRow(resolved, starts, existing, batch, row) then
               counts(existing) += 1
               placed = true
             else slot = (slot + 1) & (cap - 1)
           global += 1
           row += 1
         batch += 1
-      Bags(batches, starts, table, counts, cap)
+      Bags(resolved, starts, table, counts, cap)
 
   private final class Bags(
-      batches: IndexedSeq[ColumnBatch],
+      resolved: Array[ResolvedBatch],
       starts: Array[Int],
       table: Array[Int],
       counts: Array[Int],
       cap: Int,
   ):
-    def take(lefts: IndexedSeq[ColumnBatch], batch: Int, row: Int): Boolean =
+    def take(leftResolved: Array[ResolvedBatch], batch: Int, row: Int): Boolean =
       if table.isEmpty then false
       else
-        val hash = hashRow(lefts, batch, row)
+        val hash = hashRow(leftResolved(batch), row)
         var slot = ColumnHash.mix(hash) & (cap - 1)
         var found = false
         var done = false
         while !done do
           val existing = table(slot)
           if existing < 0 then done = true
-          else if sameAcross(batches, starts, existing, lefts, batch, row) then
+          else if sameAcross(resolved, starts, existing, leftResolved, batch, row) then
             if counts(existing) > 0 then
               counts(existing) -= 1
               found = true
@@ -170,22 +176,23 @@ private[scarlet] object WideUnique:
 
   private object Bags:
     val empty: Bags =
-      Bags(IndexedSeq.empty, Array.emptyIntArray, Array.emptyIntArray, Array.emptyIntArray, 1)
+      Bags(Array.empty, Array.emptyIntArray, Array.emptyIntArray, Array.emptyIntArray, 1)
 
   private def members(batches: IndexedSeq[ColumnBatch]): Members =
     val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
     if total == 0 then Members.empty
     else
+      val resolved = resolve(batches)
       val starts = prefix(batches)
       val cap = ColumnHash.tableSize(total)
       val table = Array.fill(cap)(-1)
       var global = 0
       var batch = 0
       while batch < batches.size do
-        val rows = atBatch(batches, batch).length
+        val rows = resolved(batch).length
         var row = 0
         while row < rows do
-          val hash = hashRow(batches, batch, row)
+          val hash = hashRow(resolved(batch), row)
           var slot = ColumnHash.mix(hash) & (cap - 1)
           var placed = false
           while !placed do
@@ -193,60 +200,54 @@ private[scarlet] object WideUnique:
             if existing < 0 then
               table(slot) = global
               placed = true
-            else if sameRow(batches, starts, existing, batch, row) then placed = true
+            else if sameRow(resolved, starts, existing, batch, row) then placed = true
             else slot = (slot + 1) & (cap - 1)
           global += 1
           row += 1
         batch += 1
-      Members(batches, starts, table, cap)
+      Members(resolved, starts, table, cap)
 
   private final class Members(
-      batches: IndexedSeq[ColumnBatch],
+      resolved: Array[ResolvedBatch],
       starts: Array[Int],
       table: Array[Int],
       cap: Int,
   ):
-    def contains(lefts: IndexedSeq[ColumnBatch], batch: Int, row: Int): Boolean =
+    def contains(leftResolved: Array[ResolvedBatch], batch: Int, row: Int): Boolean =
       if table.isEmpty then false
       else
-        val hash = hashRow(lefts, batch, row)
+        val hash = hashRow(leftResolved(batch), row)
         var slot = ColumnHash.mix(hash) & (cap - 1)
         var found = false
         var done = false
         while !done do
           val existing = table(slot)
           if existing < 0 then done = true
-          else if sameAcross(batches, starts, existing, lefts, batch, row) then
+          else if sameAcross(resolved, starts, existing, leftResolved, batch, row) then
             found = true
             done = true
           else slot = (slot + 1) & (cap - 1)
         found
 
   private object Members:
-    val empty: Members = Members(IndexedSeq.empty, Array.emptyIntArray, Array.emptyIntArray, 1)
+    val empty: Members = Members(Array.empty, Array.emptyIntArray, Array.emptyIntArray, 1)
 
   private def sameAcross(
-      rights: IndexedSeq[ColumnBatch],
+      resolved: Array[ResolvedBatch],
       starts: Array[Int],
       global: Int,
-      lefts: IndexedSeq[ColumnBatch],
+      leftResolved: Array[ResolvedBatch],
       leftBatch: Int,
       leftRow: Int,
   ): Boolean =
     val (rightBatch, rightRow) = locate(starts, global)
-    val left = atBatch(lefts, leftBatch)
-    val right = atBatch(rights, rightBatch)
-    var ordinal = 0
-    var same = left.columns.size == right.columns.size
-    while same && ordinal < left.columns.size do
-      same = sameCell(right, left, ordinal, rightRow, leftRow)
-      ordinal += 1
-    same
+    sameCells(resolved(rightBatch), rightRow, leftResolved(leftBatch), leftRow)
 
   private def firstSeen(batches: IndexedSeq[ColumnBatch]): Array[Int] =
     val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
     if total == 0 then Array.emptyIntArray
     else
+      val resolved = resolve(batches)
       val starts = prefix(batches)
       val cap = ColumnHash.tableSize(total)
       val table = Array.fill(cap)(-1)
@@ -255,10 +256,10 @@ private[scarlet] object WideUnique:
       var global = 0
       var batch = 0
       while batch < batches.size do
-        val rows = atBatch(batches, batch).length
+        val rows = resolved(batch).length
         var row = 0
         while row < rows do
-          val hash = hashRow(batches, batch, row)
+          val hash = hashRow(resolved(batch), row)
           var slot = ColumnHash.mix(hash) & (cap - 1)
           var placed = false
           while !placed do
@@ -268,7 +269,7 @@ private[scarlet] object WideUnique:
               kept(count) = global
               count += 1
               placed = true
-            else if sameRow(batches, starts, existing, batch, row) then placed = true
+            else if sameRow(resolved, starts, existing, batch, row) then placed = true
             else slot = (slot + 1) & (cap - 1)
           global += 1
           row += 1
@@ -285,111 +286,219 @@ private[scarlet] object WideUnique:
       batch += 1
     starts
 
+  /** The last batch whose start is `<= global`; empty batches share a start with the next. */
   private def locate(starts: Array[Int], global: Int): (Int, Int) =
-    var batch = 0
-    var found = 0
-    while batch < starts.length && starts(batch) <= global do
-      found = batch
-      batch += 1
+    var low = 0
+    var high = starts.length
+    while low < high do
+      val mid = (low + high) >>> 1
+      if starts(mid) <= global then low = mid + 1
+      else high = mid
+    val found = low - 1
     (found, global - starts(found))
 
   private def sameRow(
-      batches: IndexedSeq[ColumnBatch],
+      resolved: Array[ResolvedBatch],
       starts: Array[Int],
       global: Int,
       rightBatch: Int,
       rightRow: Int,
   ): Boolean =
     val (leftBatch, leftRow) = locate(starts, global)
-    val left = atBatch(batches, leftBatch)
-    val right = atBatch(batches, rightBatch)
+    sameCells(resolved(leftBatch), leftRow, resolved(rightBatch), rightRow)
+
+  private def sameCells(
+      left: ResolvedBatch,
+      leftRow: Int,
+      right: ResolvedBatch,
+      rightRow: Int,
+  ): Boolean =
     var ordinal = 0
-    var same = left.columns.size == right.columns.size
-    while same && ordinal < left.columns.size do
-      same = sameCell(left, right, ordinal, leftRow, rightRow)
+    var same = left.access.length == right.access.length
+    while same && ordinal < left.access.length do
+      same = left.access(ordinal).sameCell(right.access(ordinal), leftRow, rightRow)
       ordinal += 1
     same
 
-  private def hashRow(batches: IndexedSeq[ColumnBatch], batch: Int, row: Int): Int =
-    val table = atBatch(batches, batch)
+  private def hashRow(resolved: ResolvedBatch, row: Int): Int =
     var hash = 1
     var ordinal = 0
-    while ordinal < table.columns.size do
-      hash = 31 * hash + hashCell(table, ordinal, row)
+    while ordinal < resolved.access.length do
+      hash = 31 * hash + resolved.access(ordinal).hash(row)
       ordinal += 1
     hash
 
-  private def hashCell(batch: ColumnBatch, ordinal: Int, row: Int): Int =
-    val column = columnAt(batch, ordinal)
-    if !column.isValid(row) then 0 else hashTyped(column, row)
+  private def resolve(batches: IndexedSeq[ColumnBatch]): Array[ResolvedBatch] =
+    val resolved = new Array[ResolvedBatch](batches.size)
+    var batch = 0
+    while batch < batches.size do
+      val found = atBatch(batches, batch)
+      val access = new Array[CellAccess](found.columns.length)
+      var ordinal = 0
+      while ordinal < found.columns.length do
+        access(ordinal) = CellAccess.of(ColumnKernel.columnAt(found, ordinal))
+        ordinal += 1
+      resolved(batch) = ResolvedBatch(found.length, access)
+      batch += 1
+    resolved
 
-  private def hashTyped(column: Column, row: Int): Int = column match
-    case ints: Int32Column => ints.values(row)
-    case dates: DateColumn => dates.values(row)
-    case longs: Int64Column => java.lang.Long.hashCode(longs.values(row))
-    case stamps: TimestampColumn => java.lang.Long.hashCode(stamps.values(row))
-    case times: TimeColumn => java.lang.Long.hashCode(times.values(row))
-    case doubles: Float64Column =>
-      java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(doubles.values(row)))
-    case floats: Float32Column =>
-      java.lang.Integer.hashCode(java.lang.Float.floatToIntBits(floats.values(row)))
-    case bools: BoolColumn => bools.values(row).toInt
-    case text: DictUtf8Column => text.dictionary(text.codes(row)).hashCode
-    case decimals: DecimalColumn =>
-      31 * decimals.scale + java.lang.Long.hashCode(decimals.values(row))
-    case binary: BinaryColumn =>
-      BinaryKey.hashBinary(binary.bytes, binary.offsets(row), binary.offsets(row + 1))
-    case uuid: UuidColumn =>
-      BinaryKey.hashUuid(uuid.msbs(row), uuid.lssbs(row))
+  private final case class ResolvedBatch(length: Int, access: Array[CellAccess])
 
-  private def sameCell(
-      left: ColumnBatch,
-      right: ColumnBatch,
-      ordinal: Int,
-      leftRow: Int,
-      rightRow: Int,
-  ): Boolean =
-    val a = columnAt(left, ordinal)
-    val b = columnAt(right, ordinal)
-    val leftPresent = a.isValid(leftRow)
-    val rightPresent = b.isValid(rightRow)
-    if !leftPresent && !rightPresent then true
-    else if leftPresent != rightPresent then false
-    else
-      (a, b) match
-        case (l: Int32Column, r: Int32Column) => l.values(leftRow) == r.values(rightRow)
-        case (l: DateColumn, r: DateColumn) => l.values(leftRow) == r.values(rightRow)
-        case (l: Int64Column, r: Int64Column) => l.values(leftRow) == r.values(rightRow)
-        case (l: TimestampColumn, r: TimestampColumn) => l.values(leftRow) == r.values(rightRow)
-        case (l: TimeColumn, r: TimeColumn) => l.values(leftRow) == r.values(rightRow)
-        case (l: Float64Column, r: Float64Column) =>
-          java.lang.Double.doubleToLongBits(l.values(leftRow)) ==
-            java.lang.Double.doubleToLongBits(r.values(rightRow))
-        case (l: Float32Column, r: Float32Column) =>
-          java.lang.Float.floatToIntBits(l.values(leftRow)) ==
-            java.lang.Float.floatToIntBits(r.values(rightRow))
-        case (l: BoolColumn, r: BoolColumn) => l.values(leftRow) == r.values(rightRow)
-        case (l: DictUtf8Column, r: DictUtf8Column) =>
-          l.dictionary(l.codes(leftRow)) == r.dictionary(r.codes(rightRow))
-        case (l: DecimalColumn, r: DecimalColumn) =>
-          l.scale == r.scale && l.values(leftRow) == r.values(rightRow)
-        case (l: BinaryColumn, r: BinaryColumn) =>
-          java.util.Arrays.equals(
-            l.bytes,
-            l.offsets(leftRow),
-            l.offsets(leftRow + 1),
-            r.bytes,
-            r.offsets(rightRow),
-            r.offsets(rightRow + 1),
-          )
-        case (l: UuidColumn, r: UuidColumn) =>
-          l.msbs(leftRow) == r.msbs(rightRow) && l.lssbs(leftRow) == r.lssbs(rightRow)
+  /** One resolved column: validity words plus the typed value array. */
+  private sealed trait CellAccess:
+    def isValid(row: Int): Boolean
+
+    /** Hash of a present cell; a null cell hashes as 0. */
+    def hash(row: Int): Int
+
+    /** Cell equality, null equal to null, for two resolved columns of the same width. */
+    def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean
+
+  private object CellAccess:
+
+    def of(column: Column): CellAccess = column match
+      case ints: Int32Column => IntAccess(ints.validity.words, ints.values)
+      case dates: DateColumn => IntAccess(dates.validity.words, dates.values)
+      case longs: Int64Column => LongAccess(longs.validity.words, longs.values)
+      case stamps: TimestampColumn => LongAccess(stamps.validity.words, stamps.values)
+      case times: TimeColumn => LongAccess(times.validity.words, times.values)
+      case doubles: Float64Column => Float64Access(doubles.validity.words, doubles.values)
+      case floats: Float32Column => Float32Access(floats.validity.words, floats.values)
+      case bools: BoolColumn => BoolAccess(bools.validity.words, bools.values)
+      case text: DictUtf8Column => Utf8Access(text.validity.words, text.dictionary, text.codes)
+      case decimals: DecimalColumn =>
+        DecimalAccess(decimals.validity.words, decimals.values, decimals.scale)
+      case binary: BinaryColumn =>
+        BinaryAccess(binary.validity.words, binary.bytes, binary.offsets)
+      case uuid: UuidColumn => UuidAccess(uuid.validity.words, uuid.msbs, uuid.lssbs)
+
+    private final case class IntAccess(words: Array[Long], values: Array[Int]) extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int = if isValid(row) then values(row) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case IntAccess(_, otherValues) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else values(row) == otherValues(otherRow)
+        case _ => false
+
+    private final case class LongAccess(words: Array[Long], values: Array[Long])
+        extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int = if isValid(row) then java.lang.Long.hashCode(values(row)) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case LongAccess(_, otherValues) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else values(row) == otherValues(otherRow)
+        case _ => false
+
+    private final case class Float64Access(words: Array[Long], values: Array[Double])
+        extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int =
+        if isValid(row) then
+          java.lang.Long.hashCode(java.lang.Double.doubleToLongBits(values(row)))
+        else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case Float64Access(_, otherValues) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else
+            java.lang.Double.doubleToLongBits(values(row)) ==
+              java.lang.Double.doubleToLongBits(otherValues(otherRow))
+        case _ => false
+
+    private final case class Float32Access(words: Array[Long], values: Array[Float])
+        extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int =
+        if isValid(row) then java.lang.Float.floatToIntBits(values(row)) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case Float32Access(_, otherValues) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else
+            java.lang.Float.floatToIntBits(values(row)) ==
+              java.lang.Float.floatToIntBits(otherValues(otherRow))
+        case _ => false
+
+    private final case class BoolAccess(words: Array[Long], values: Array[Byte])
+        extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int = if isValid(row) then values(row).toInt else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case BoolAccess(_, otherValues) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else values(row) == otherValues(otherRow)
+        case _ => false
+
+    private final case class Utf8Access(
+        words: Array[Long],
+        dictionary: Array[String],
+        codes: Array[Int],
+    ) extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int = if isValid(row) then dictionary(codes(row)).hashCode else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case Utf8Access(_, otherDictionary, otherCodes) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else dictionary(codes(row)) == otherDictionary(otherCodes(otherRow))
+        case _ => false
+
+    private final case class DecimalAccess(words: Array[Long], values: Array[Long], scale: Int)
+        extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int =
+        if isValid(row) then 31 * scale + java.lang.Long.hashCode(values(row)) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case DecimalAccess(_, otherValues, otherScale) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else scale == otherScale && values(row) == otherValues(otherRow)
+        case _ => false
+
+    private final case class BinaryAccess(
+        words: Array[Long],
+        bytes: Array[Byte],
+        offsets: Array[Int],
+    ) extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int =
+        if isValid(row) then BinaryKey.hashBinary(bytes, offsets(row), offsets(row + 1)) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case BinaryAccess(_, otherBytes, otherOffsets) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else
+            java.util.Arrays.equals(
+              bytes,
+              offsets(row),
+              offsets(row + 1),
+              otherBytes,
+              otherOffsets(otherRow),
+              otherOffsets(otherRow + 1),
+            )
+        case _ => false
+
+    private final case class UuidAccess(
+        words: Array[Long],
+        msbs: Array[Long],
+        lssbs: Array[Long],
+    ) extends CellAccess:
+      def isValid(row: Int): Boolean = Validity.isSet(words, row)
+      def hash(row: Int): Int =
+        if isValid(row) then BinaryKey.hashUuid(msbs(row), lssbs(row)) else 0
+      def sameCell(other: CellAccess, row: Int, otherRow: Int): Boolean = other match
+        case UuidAccess(_, otherMsbs, otherLssbs) =>
+          if isValid(row) != other.isValid(otherRow) then false
+          else if !isValid(row) then true
+          else msbs(row) == otherMsbs(otherRow) && lssbs(row) == otherLssbs(otherRow)
         case _ => false
 
   private def atBatch(batches: IndexedSeq[ColumnBatch], index: Int): ColumnBatch =
-    batches.lift(index).getOrElse {
+    if index < 0 || index >= batches.size then
       throw new IllegalArgumentException(s"batch $index outside ${batches.size}")
-    }
-
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    ColumnKernel.columnAt(batch, ordinal)
+    batches(index)
