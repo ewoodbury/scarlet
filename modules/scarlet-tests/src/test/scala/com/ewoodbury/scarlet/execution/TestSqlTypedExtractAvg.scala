@@ -106,6 +106,7 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
       Vector(Cell.Timestamp(micros("1970-01-01 00:00:00")), Cell.Int64(1L)),
       Vector(Cell.Timestamp(micros("1995-09-15 13:45:00")), Cell.Int64(1L)),
       Vector(Cell.Timestamp(micros("1995-09-15 23:59:00")), Cell.Int64(1L)),
+      Vector(Cell.Null, Cell.Int64(1L)),
     )
   }
 

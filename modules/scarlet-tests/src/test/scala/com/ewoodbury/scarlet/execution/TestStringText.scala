@@ -93,7 +93,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     )
   }
 
-  it should "drop a null string key" in {
+  it should "keep a null string key" in {
     val planned = DatasetPlans
       .ofColumns(
         Vector(
@@ -104,7 +104,10 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       )
       .groupColumns(0, 1)
     cells(both(planned)) shouldBe cellsOf(
-      List(Vector(Cell.Utf8("k"), Cell.Int64(2L), Cell.Utf8("a"), Cell.Utf8("b"))),
+      List(
+        Vector(Cell.Null, Cell.Int64(1L), Cell.Utf8("z"), Cell.Utf8("z")),
+        Vector(Cell.Utf8("k"), Cell.Int64(2L), Cell.Utf8("a"), Cell.Utf8("b")),
+      ),
     )
   }
 

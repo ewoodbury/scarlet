@@ -77,8 +77,9 @@ stems get a numeric suffix (`sum2`, `min2`, …).
 
 ## Nulls and empty input
 
-- A null key drops the row and forms no group; with two keys, a null in either key drops it
-  (`DistCollection.scala:87-109`; `GroupList.scala:47-70`; `WideGroup.scala:14-15`). A group is
+- A null key component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and
+  `(NULL, NULL)` are distinct groups, and an all-null key emits one group
+  (`DistCollection.scala:87-109`; `GroupList.scala:50-79`; `WideGroup.scala:14-15`). A group is
   identified by its keys; decimal keys use the canonical scaled identity (`GroupList.scala:72-75`).
 - A null measure increments the group's `count` but is skipped by `Sum`, `Min`, `Max`,
   `Distinct`, and `Present` (`WideGroup.scala:14-17`; `GroupList.scala:8-16`). A group whose
@@ -98,7 +99,7 @@ stems get a numeric suffix (`sum2`, `min2`, …).
 
 | API | Kind | Behavior | Source |
 | --- | --- | --- | --- |
-| `groupDistinct(key, measure, distinct)` and `groupDistinct(key, key2, measure, distinct)` | Transformation | Appends `Measure.Distinct(distinct)` after the classic bundle; the distinct column may differ from the measure. Null key drops the row; null distinct values are skipped; an empty string counts; `distinct` must be `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` for this helper | `DistCollection.scala:133-154`; `GroupPlan.scala:20-32`, `:120-140`; `WideAggregate.scala:68-73` |
+| `groupDistinct(key, measure, distinct)` and `groupDistinct(key, key2, measure, distinct)` | Transformation | Appends `Measure.Distinct(distinct)` after the classic bundle; the distinct column may differ from the measure. A null key folds into its own group; null distinct values are skipped; an empty string counts; `distinct` must be `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` for this helper | `DistCollection.scala:133-154`; `GroupPlan.scala:20-32`, `:120-140`; `WideAggregate.scala:68-73` |
 | `groupSum(key, measure, sum2, distinct)` | Transformation | Emits the key, count, sum, min, and max of `measure`, then the sum of a second `Int32`/`Int64` column, then an exact distinct count of `distinct`; `sum2` must differ from `measure`, and the key, measure, and second sum must all be int or long | `DistCollection.scala:178-184`; `GroupPlan.scala:50-68` |
 | `groupStringMin(key, measure, textMin)` / `groupStringMin(key, measure, textMin, distinct)` | Transformation | Keeps count, min, and max for a string measure and appends the minimum of one other string (`min2`), optionally followed by an exact distinct count; a null string is skipped | `DistCollection.scala:156-176`; `GroupPlan.scala:34-48`; `WideAggregate.scala:41-54`, `:111-126` |
 | `countDistinctColumn(ordinal)` | Action returning `Long` | Exact distinct count of one `Int32`, `Int64`, `Utf8`, `Date`, or `Timestamp` column; nulls are skipped, an empty string counts, empty input and an all-null column return zero; this does not spill; any other kind fails with `distinct of <kind> is not supported` | `DistCollection.scala:116-129`; `WideDistinctCount.scala:7-20`; `DefaultExecutionService.scala:539-568` |

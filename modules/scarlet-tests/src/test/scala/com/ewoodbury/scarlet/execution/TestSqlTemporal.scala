@@ -261,13 +261,14 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       )
   }
 
-  "GROUP BY on a temporal column" should "group days and microseconds, a null key forming no group" in {
+  "GROUP BY on a temporal column" should "group days and microseconds, a null key forming its own group" in {
     samePaths("select d, count(*) as c from events group by d order by d", tables)._1 shouldBe
       List(
         Vector(Cell.Date(-2), Cell.Int64(1)),
         Vector(Cell.Date(4), Cell.Int64(1)),
         Vector(Cell.Date(5), Cell.Int64(1)),
         Vector(Cell.Date(7), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
       )
     samePaths("select ts, count(*) as c from events group by ts order by ts", tables)._1 shouldBe
       List(
@@ -275,6 +276,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Timestamp(2L), Cell.Int64(1)),
         Vector(Cell.Timestamp(8L), Cell.Int64(1)),
         Vector(Cell.Timestamp(1_500_000L), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
       )
     samePaths("select d, count(d) as c from events group by d order by d", tables)._1 shouldBe
       List(
@@ -282,6 +284,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Date(4), Cell.Int64(1)),
         Vector(Cell.Date(5), Cell.Int64(1)),
         Vector(Cell.Date(7), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(0)),
       )
   }
 
@@ -334,6 +337,7 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Date(4), Cell.Int64(1)),
         Vector(Cell.Date(5), Cell.Int64(1)),
         Vector(Cell.Date(7), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
       )
   }
 

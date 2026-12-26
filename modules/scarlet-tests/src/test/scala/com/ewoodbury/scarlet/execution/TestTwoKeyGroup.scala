@@ -33,7 +33,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     )
     ScarletRuntime.get.shuffle.clear()
 
-  "two int keys" should "drop a null second key and match a row fold" in {
+  "two int keys" should "keep a null second key and match a row fold" in {
     val count = 3000
     val left = Array.tabulate(count)(index => index % 40)
     val right = Array.tabulate(count)(index => index % 25)
@@ -54,7 +54,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     both(table) shouldBe expected
   }
 
-  it should "drop a null first key" in {
+  it should "keep a null first key" in {
     val table = ints(
       Array(1, 1, 2),
       Array(true, false, true),
@@ -64,6 +64,14 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Array(true, true, true),
     )
     both(table) shouldBe Vector(
+      Vector(
+        Cell.Null,
+        Cell.Int32(10),
+        Cell.Int64(1),
+        Cell.Int64(8),
+        Cell.Int32(8),
+        Cell.Int32(8),
+      ),
       Vector(
         Cell.Int32(1),
         Cell.Int32(10),
@@ -124,6 +132,14 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         Cell.Int64(5),
         Cell.Int32(5),
         Cell.Int32(5),
+      ),
+      Vector(
+        Cell.Int32(2),
+        Cell.Null,
+        Cell.Int64(1),
+        Cell.Int64(9),
+        Cell.Int32(9),
+        Cell.Int32(9),
       ),
     )
   }
@@ -217,10 +233,14 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
   private def before(left: Vector[Cell], right: Vector[Cell]): Boolean =
     (left.headOption, right.headOption) match
+      case (Some(Cell.Null), Some(_)) => true
+      case (Some(_), Some(Cell.Null)) => false
       case (Some(Cell.Int32(l)), Some(Cell.Int32(r))) if l != r => l < r
       case (Some(Cell.Int64(l)), Some(Cell.Int64(r))) if l != r => l < r
       case _ =>
         (left.lift(1), right.lift(1)) match
+          case (Some(Cell.Null), Some(_)) => true
+          case (Some(_), Some(Cell.Null)) => false
           case (Some(Cell.Int32(l)), Some(Cell.Int32(r))) => l < r
           case (Some(Cell.Int64(l)), Some(Cell.Int64(r))) => l < r
           case _ => false
@@ -233,45 +253,34 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       measure: Array[Int],
       measurePresent: Array[Boolean],
   ): Vector[Vector[Cell]] =
-    val groups = left.indices.foldLeft(Map.empty[(Int, Int), (Long, Long, Int, Int, Boolean)]) {
-      (acc, index) =>
-        if (leftPresent(index) && rightPresent(index)) then
-          val key = (left(index), right(index))
-          val (count, sum, min, max, seen) =
-            acc.getOrElse(key, (0L, 0L, 0, 0, false))
-          val next =
-            if (!measurePresent(index)) then (count + 1L, sum, min, max, seen)
-            else if (!seen) then
-              (count + 1L, measure(index).toLong, measure(index), measure(index), true)
-            else
-              (
-                count + 1L,
-                sum + measure(index).toLong,
-                math.min(min, measure(index)),
-                math.max(max, measure(index)),
-                true,
-              )
-          acc + (key -> next)
-        else acc
-    }
+    val groups =
+      left.indices.foldLeft(
+        Map.empty[(Option[Int], Option[Int]), (Long, Long, Int, Int, Boolean)],
+      ) { (acc, index) =>
+        val key =
+          (Option.when(leftPresent(index))(left(index)), Option.when(rightPresent(index))(right(index)))
+        val (count, sum, min, max, seen) = acc.getOrElse(key, (0L, 0L, 0, 0, false))
+        val next =
+          if (!measurePresent(index)) then (count + 1L, sum, min, max, seen)
+          else if (!seen) then
+            (count + 1L, measure(index).toLong, measure(index), measure(index), true)
+          else
+            (
+              count + 1L,
+              sum + measure(index).toLong,
+              math.min(min, measure(index)),
+              math.max(max, measure(index)),
+              true,
+            )
+        acc + (key -> next)
+      }
     groups.toVector.sortBy((key, _) => key).map {
       case ((key, key2), (count, sum, min, max, seen)) =>
+        val keyCells: Vector[Cell] = Vector(
+          key.fold[Cell](Cell.Null)(Cell.Int32(_)),
+          key2.fold[Cell](Cell.Null)(Cell.Int32(_)),
+        )
         if (seen) then
-          Vector(
-            Cell.Int32(key),
-            Cell.Int32(key2),
-            Cell.Int64(count),
-            Cell.Int64(sum),
-            Cell.Int32(min),
-            Cell.Int32(max),
-          )
-        else
-          Vector(
-            Cell.Int32(key),
-            Cell.Int32(key2),
-            Cell.Int64(count),
-            Cell.Null,
-            Cell.Null,
-            Cell.Null,
-          )
+          keyCells ++ Vector(Cell.Int64(count), Cell.Int64(sum), Cell.Int32(min), Cell.Int32(max))
+        else keyCells ++ Vector(Cell.Int64(count), Cell.Null, Cell.Null, Cell.Null)
     }

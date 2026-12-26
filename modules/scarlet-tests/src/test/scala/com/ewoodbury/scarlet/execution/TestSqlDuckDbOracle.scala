@@ -87,6 +87,37 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
         ),
         2,
       ),
+      "pairs" -> DatasetPlans.ofColumns(
+        Vector(
+          input(
+            "a",
+            ColumnKind.Int32,
+            Vector(Cell.Int32(1), Cell.Int32(1), Cell.Null, Cell.Int32(2), Cell.Null),
+          ),
+          input(
+            "b",
+            ColumnKind.Utf8,
+            Vector(Cell.Utf8("x"), Cell.Null, Cell.Utf8("y"), Cell.Utf8("x"), Cell.Null),
+          ),
+          input(
+            "v",
+            ColumnKind.Int64,
+            Vector(Cell.Int64(10), Cell.Int64(20), Cell.Int64(30), Cell.Int64(40), Cell.Int64(50)),
+          ),
+        ),
+        2,
+      ),
+      "allnull" -> DatasetPlans.ofColumns(
+        Vector(
+          input("k", ColumnKind.Int32, Vector(Cell.Null, Cell.Null, Cell.Null)),
+          input(
+            "v",
+            ColumnKind.Int64,
+            Vector(Cell.Int64(1), Cell.Int64(2), Cell.Int64(3)),
+          ),
+        ),
+        2,
+      ),
       "empty" -> DatasetPlans.ofColumns(
         Vector(
           input("id", ColumnKind.Int32, Vector.empty),
@@ -174,6 +205,25 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
       "select count(*) as n, sum(val) as s, avg(val) as a, min(val) as lo, max(val) as hi from edge",
     )
     agreeScalar("select sum(amount) as s, min(amount) as lo, max(amount) as hi from edge")
+  }
+
+  it should "keep a null-key group on a numeric key" in {
+    agree("select k, count(*) as c, sum(v) as s from keys group by k order by k")
+    agree("select k, count(*) as c, sum(v) as s from keys group by k order by c desc, k")
+  }
+
+  it should "keep a null-key group on a string key" in {
+    agree("select label, count(*) as c from edge group by label order by label")
+    agree("select label, count(*) as c, min(id) as lo from edge group by label order by c desc, label")
+  }
+
+  it should "keep null components on a composite key" in {
+    agree("select a, b, count(*) as c, sum(v) as s from pairs group by a, b order by a, b")
+    agree("select a, b, count(*) as c, sum(v) as s from pairs group by a, b order by s desc, a, b")
+  }
+
+  it should "emit one null-key group when every key is null" in {
+    agree("select k, count(*) as c, sum(v) as s from allnull group by k order by k")
   }
 
   it should "match DuckDB on ungrouped aggregates over an empty table" in {

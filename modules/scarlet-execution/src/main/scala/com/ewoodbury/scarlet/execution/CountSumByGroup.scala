@@ -222,7 +222,16 @@ private[execution] object CountSumByGroup:
   private def partialStrings(part: ColumnBatch): ColumnBatch =
     val dict = dictAt(part, 0)
     val codes = Int32Column.of(dict.codes, dict.validity, dict.length)
-    val table = new WideGroup.Keys(true, ColumnKind.Int32)
+    // Codes are keys here, so a null key must drop: a null slot would emit as code 0 and merge
+    // into whatever string the dictionary holds there.
+    val table = new WideGroup.Keys(
+      true,
+      Vector(ColumnKind.Int32),
+      false,
+      None,
+      minOnly = false,
+      keepNullKeys = false,
+    )
     table.absorb(
       Seq(
         new ColumnBatch(
