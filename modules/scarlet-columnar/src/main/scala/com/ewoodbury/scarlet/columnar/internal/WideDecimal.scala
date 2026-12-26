@@ -43,23 +43,89 @@ private[scarlet] object WideDecimal:
       .getOrElse(throw new IllegalArgumentException("decimal precision exceeds 18"))
     if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
     val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        present(row) = true
-        out(row) = DecimalRules.apply(
-          op,
-          leftColumn.values(row),
-          leftColumn.scale,
-          rightColumn.values(row),
-          rightColumn.scale,
-          precision,
-          scale,
-        )
-      row += 1
-    }
-    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+    if Validity.livePresent(leftColumn.validity, length) &&
+      Validity.livePresent(rightColumn.validity, length)
+    then
+      val leftValues = leftColumn.values
+      val rightValues = rightColumn.values
+      op match
+        case DecimalRules.Op.AddCapped | DecimalRules.Op.SubtractCapped
+            if DecimalRules.addFast(
+              leftColumn.precision,
+              leftColumn.scale,
+              rightColumn.precision,
+              rightColumn.scale,
+              precision,
+              scale,
+            ) =>
+          val leftFactor = DecimalRules.pow10(scale - leftColumn.scale)
+          val rightFactor = DecimalRules.pow10(scale - rightColumn.scale)
+          val subtract = op == DecimalRules.Op.SubtractCapped
+          var row = 0
+          while row < length do
+            val left = if leftFactor == 1L then leftValues(row) else leftValues(row) * leftFactor
+            val right =
+              if rightFactor == 1L then rightValues(row) else rightValues(row) * rightFactor
+            out(row) = if subtract then left - right else left + right
+            row += 1
+          DecimalColumn.trusted(
+            precision,
+            scale,
+            out,
+            Validity.prefixValid(length, length),
+            length,
+          )
+        case DecimalRules.Op.Multiply
+            if DecimalRules.mulFast(leftColumn.precision, rightColumn.precision) =>
+          var row = 0
+          while row < length do
+            out(row) = leftValues(row) * rightValues(row)
+            row += 1
+          DecimalColumn.trusted(
+            precision,
+            scale,
+            out,
+            Validity.prefixValid(length, length),
+            length,
+          )
+        case _ =>
+          var row = 0
+          while row < length do
+            out(row) = DecimalRules.apply(
+              op,
+              leftValues(row),
+              leftColumn.scale,
+              rightValues(row),
+              rightColumn.scale,
+              precision,
+              scale,
+            )
+            row += 1
+          DecimalColumn.trusted(
+            precision,
+            scale,
+            out,
+            Validity.prefixValid(length, length),
+            length,
+          )
+    else
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
+          present(row) = true
+          out(row) = DecimalRules.apply(
+            op,
+            leftColumn.values(row),
+            leftColumn.scale,
+            rightColumn.values(row),
+            rightColumn.scale,
+            precision,
+            scale,
+          )
+        row += 1
+      }
+      DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =

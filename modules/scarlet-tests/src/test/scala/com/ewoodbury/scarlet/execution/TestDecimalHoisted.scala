@@ -88,6 +88,30 @@ class TestDecimalHoisted extends AnyFlatSpec with Matchers:
     summed.isValid(1) shouldBe false
   }
 
+  "addFast and mulFast" should "accept only precision bounds that cannot overflow" in {
+    DecimalRules.addFast(17, 0, 17, 0, 18, 0) shouldBe true
+    DecimalRules.addFast(18, 0, 17, 0, 18, 0) shouldBe false
+    DecimalRules.addFast(16, 0, 16, 1, 18, 1) shouldBe true
+    DecimalRules.addFast(16, 0, 16, 1, 18, 0) shouldBe false
+    DecimalRules.addFast(17, 0, 17, 0, 17, 0) shouldBe false
+    DecimalRules.mulFast(9, 8) shouldBe true
+    DecimalRules.mulFast(9, 9) shouldBe false
+  }
+
+  "arithmetic" should "use the all-present fast paths at the precision boundary" in {
+    val left = decimals(17, 0, Array(99999999999999999L, -99999999999999999L))
+    val right = decimals(17, 0, Array(1L, 99999999999999999L))
+    val summed = run(DecimalRules.Op.AddCapped, left, right, ColumnKind.Decimal(18, 0))
+    summed.values.toVector shouldBe Vector(100000000000000000L, 0L)
+    val multiplied = run(
+      DecimalRules.Op.Multiply,
+      decimals(9, 0, Array(999999999L)),
+      decimals(8, 0, Array(99999999L)),
+      ColumnKind.Decimal(17, 0),
+    )
+    multiplied.values(0) shouldBe 99999998900000001L
+  }
+
   it should "refuse when the declared kind disagrees with the derived kind" in {
     val left = decimals(2, 1, Array(15L))
     val right = decimals(2, 1, Array(25L))
