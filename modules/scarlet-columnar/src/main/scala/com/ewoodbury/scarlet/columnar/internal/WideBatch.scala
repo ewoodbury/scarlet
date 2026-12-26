@@ -212,7 +212,15 @@ private[scarlet] object WideBatch:
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
       if hasAnyPresent(utf8.present, 0, utf8.length) then
-        DictCode.encode(utf8.values, utf8.present, utf8.length, utf8.fullyPresent)
+        if utf8.codes.nonEmpty && utf8.dictionary.nonEmpty then
+          DictUtf8Column.of(
+            utf8.dictionary,
+            utf8.codes,
+            if utf8.fullyPresent then Validity.allValid(utf8.length)
+            else Validity.packed(utf8.present),
+            utf8.length,
+          )
+        else DictCode.encode(utf8.values, utf8.present, utf8.length, utf8.fullyPresent)
       else emptyStrings(utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
