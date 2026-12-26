@@ -384,9 +384,26 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     // -Wconf wins, so this follows the E198 error rule.
     scalacOptions += "-Wconf:src=.*TestPhysicalPlan\\.scala&msg=unused import:s",
     libraryDependencies ++= Seq(
-      scalatest % Test,
+      // scala-xml_3 is dropped from resolution (assignment 445: Spark's scala-xml_2.13
+      // conflicts with it in scarlet-bench's update via the test->test edge) and fetched
+      // as an unmanaged jar below so ScalaTest's runner still finds scala.xml.
+      scalatest % Test
+        excludeAll (ExclusionRule(organization = "org.scala-lang.modules", name = "scala-xml_3")),
       "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
     ),
+    Test / unmanagedJars += {
+      val jar = baseDirectory.value / "lib" / "scala-xml_3-2.1.0.jar"
+      if (!jar.exists()) {
+        IO.createDirectory(jar.getParentFile)
+        val url = new java.net.URL(
+          "https://repo1.maven.org/maven2/org/scala-lang/modules/scala-xml_3/2.1.0/scala-xml_3-2.1.0.jar",
+        )
+        val in = url.openConnection().getInputStream
+        try java.nio.file.Files.copy(in, jar.toPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        finally in.close()
+      }
+      Attributed.blank(jar)
+    },
     // Two forked JVMs. Suites inside a JVM stay sequential: ScarletConf is process-global,
     // and testForkedParallel stays false. parallelExecution only schedules those JVMs.
     // Each JVM gets its own temp directory so the default spill directory does not collide.
@@ -453,11 +470,56 @@ lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
   .settings(
     name := "scarlet-bench",
     commonSettings,
-    libraryDependencies ++= Seq(scalatest % Test),
+    libraryDependencies ++= Seq(
+      // Assignment 445: Spark 4.x publishes Scala 2.13 artifacts only; keep them Test-scoped
+      // so no published module depends on Spark or Trino. scala-xml_3 (ScalaTest XML reporters
+      // only) and Spark's scala-xml_2.13 cannot coexist in one sbt configuration, so both
+      // cross suffixes are excluded here; the SQL/parquet path uses neither.
+      scalatest % Test
+        excludeAll (ExclusionRule(organization = "org.scala-lang.modules", name = "scala-xml_3")),
+      "org.apache.spark" % "spark-sql_2.13" % "4.0.0" % Test
+        exclude ("org.scala-lang", "scala-reflect")
+        excludeAll (ExclusionRule(organization = "org.scala-lang.modules", name = "scala-xml")),
+      "io.trino" % "trino-jdbc" % "478" % Test,
+    ),
+    // Spark 4.0.0 needs scala-reflect 2.13.16 at runtime, but a direct scala-reflect
+    // dependency in a Scala 3 project makes sbt also resolve scala-reflect at the build's
+    // Scala 3.9.0 (which does not exist). Fetch the 2.13.16 jars into lib/ and put them on
+    // the Test classpath as unmanaged jars instead. scala-library 2.13.16 must precede
+    // Scala 3's repackaged scala-library, or 2.13 reflection fails on missing members.
+    Test / unmanagedJars ++= Seq("scala-library", "scala-reflect").map { name =>
+      val jar = baseDirectory.value / "lib" / s"$name-2.13.16.jar"
+      if (!jar.exists()) {
+        IO.createDirectory(jar.getParentFile)
+        val url = new java.net.URL(
+          s"https://repo1.maven.org/maven2/org/scala-lang/$name/2.13.16/$name-2.13.16.jar",
+        )
+        val in = url.openConnection().getInputStream
+        try java.nio.file.Files.copy(in, jar.toPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        finally in.close()
+      }
+      Attributed.blank(jar)
+    },
     publish / skip := true,
-    // No suites live here; runMain stays in the sbt JVM, matching scarlet-tests.
+    // No suites live here. runMain forks so Spark gets its own JVM with the
+    // --add-opens Spark 4 needs on JDK 17+ (the sbt JVM cannot be re-opened).
     Test / test := {},
-    Test / fork := false,
+    Test / fork := true,
+    Test / javaOptions ++= Seq(
+      "-Xmx4g",
+      "--add-opens=java.base/java.lang=ALL-UNNAMED",
+      "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED",
+      "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+      "--add-opens=java.base/java.io=ALL-UNNAMED",
+      "--add-opens=java.base/java.net=ALL-UNNAMED",
+      "--add-opens=java.base/java.nio=ALL-UNNAMED",
+      "--add-opens=java.base/java.util=ALL-UNNAMED",
+      "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
+      "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+      "--add-opens=java.base/sun.nio.cs=ALL-UNNAMED",
+      "--add-opens=java.base/sun.security.action=ALL-UNNAMED",
+      "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+    ),
   )
   .dependsOn(`scarlet-tests` % "test->test")
 
