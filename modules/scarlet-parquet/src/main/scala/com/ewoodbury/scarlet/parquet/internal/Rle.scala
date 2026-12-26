@@ -98,7 +98,9 @@ private[parquet] object Rle:
       from: Int,
       count: Int,
       bitWidth: Int,
+      limit: Int = -1,
   ): Array[Int] =
+    val end = if limit < 0 then bytes.length else limit
     val out = new Array[Int](count)
     var pos = from
     var produced = 0
@@ -109,12 +111,16 @@ private[parquet] object Rle:
       var shift = 0
       var more = true
       while more do
+        if pos >= end then
+          throw new IllegalArgumentException("an RLE run header reads past the end of the page")
         val b = bytes(pos) & 0xff
         pos += 1
         header |= (b & 0x7f).toLong << shift
         if (b & 0x80) == 0 then more = false
         else shift += 7
       if (header & 1L) == 0L then
+        if pos + widthBytes > end then
+          throw new IllegalArgumentException("an RLE run value reads past the end of the page")
         val runLength = (header >>> 1).toInt
         var value = 0
         var b = 0
@@ -130,6 +136,8 @@ private[parquet] object Rle:
         val total = 8 * groups
         val emit = math.min(total, count - produced)
         val runEnd = pos + groups * bitWidth
+        if runEnd > end then
+          throw new IllegalArgumentException("a bit-packed run reads past the end of the page")
         var bitBuffer = 0L
         var bitsAvailable = 0
         var k = 0
@@ -177,7 +185,12 @@ private[parquet] object Rle:
 
 /** A cursor over one byte array for the RLE decoder. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[parquet] final class Cursor(val bytes: Array[Byte], val start: Int):
+private[parquet] final class Cursor(
+    val bytes: Array[Byte],
+    val start: Int,
+    limitArg: Int = -1,
+):
+  val limit: Int = if limitArg < 0 then bytes.length else limitArg
   private var pos = start
   private var bitBuffer = 0L
   private var bitsAvailable = 0
@@ -187,11 +200,16 @@ private[parquet] final class Cursor(val bytes: Array[Byte], val start: Int):
   /** Move the cursor forward without reading. */
   def advance(n: Int): Unit = pos += n
 
-  def byteAt(index: Int): Int = bytes(index) & 0xff
+  def byteAt(index: Int): Int =
+    if index >= limit then
+      throw new IllegalArgumentException("cursor reads past the end of the page")
+    bytes(index) & 0xff
 
   /** A little-endian value of `width` bytes, raw bits for widths up to 8. */
   def littleEndian(width: Int): Long =
     val start = pos
+    if start + width > limit then
+      throw new IllegalArgumentException("cursor reads past the end of the page")
     if width == 8 then
       pos = start + 8
       (bytes(start) & 0xff).toLong |

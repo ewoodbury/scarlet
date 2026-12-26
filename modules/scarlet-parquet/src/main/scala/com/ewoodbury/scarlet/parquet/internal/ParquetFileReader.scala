@@ -28,6 +28,12 @@ private[parquet] final class ParquetFileReader(
   private val chunkArrays: Array[Array[ParquetMeta.ColumnChunkMeta]] =
     meta.rowGroups.map(_.chunks.toArray).toArray
   private var cachedGroup: Int = -1
+
+  /** One decompression scratch for this reader's thread; pages are read synchronously. */
+  private val pageScratch = new PageScratch
+
+  /** Boolean plain-page values, reused across pages of this reader's thread. */
+  private var boolScratch: Array[Boolean] = Array.emptyBooleanArray
   private val cachedChunkInfo: Array[ChunkInfo] =
     Array.fill(leafArray.length)(ChunkInfo.Uninspected)
 
@@ -233,17 +239,17 @@ private[parquet] final class ParquetFileReader(
         case ParquetFormat.DictionaryPage =>
           dictionary = cachedDictionary(groupIndex, leafIndex).orElse {
             val compressed = readPagePayload(pageStart, header, where)
-            val page = ParquetCompressionCodecs.decompress(
+            val page = pageScratch.decompress(
               chunk.codec,
               compressed,
               header.uncompressedSize,
               where,
             )
-            Some(readDictionary(where, leaf, page, header.numValues))
+            Some(readDictionary(where, leaf, page, header.numValues, header.uncompressedSize))
           }
         case ParquetFormat.DataPage =>
           val compressed = readPagePayload(pageStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
+          val page = pageScratch.decompress(
             chunk.codec,
             compressed,
             header.uncompressedSize,
@@ -305,7 +311,7 @@ private[parquet] final class ParquetFileReader(
         then
           dictionary = dictionary.orElse(loadDictionary(groupIndex, leafIndex, chunk, leaf, where))
         val compressed = readPagePayload(location.offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
+        val page = pageScratch.decompress(
           chunk.codec,
           compressed,
           header.uncompressedSize,
@@ -357,13 +363,13 @@ private[parquet] final class ParquetFileReader(
             s"$where: the dictionary offset is not a dictionary page",
           )
         val compressed = readPagePayload(offset + header.headerBytes, header, where)
-        val page = ParquetCompressionCodecs.decompress(
+        val page = pageScratch.decompress(
           chunk.codec,
           compressed,
           header.uncompressedSize,
           where,
         )
-        readDictionary(where, leaf, page, header.numValues)
+        readDictionary(where, leaf, page, header.numValues, header.uncompressedSize)
       }
     }
 
@@ -471,13 +477,13 @@ private[parquet] final class ParquetFileReader(
       dictionaryHeader match
         case Some(header) if dictionaryStart >= 0L =>
           val compressed = readPagePayload(dictionaryStart, header, where)
-          val page = ParquetCompressionCodecs.decompress(
+          val page = pageScratch.decompress(
             chunk.codec,
             compressed,
             header.uncompressedSize,
             where,
           )
-          val found = readDictionary(where, leaf, page, header.numValues)
+          val found = readDictionary(where, leaf, page, header.numValues, header.uncompressedSize)
           ChunkInfo.HasDictionary(found, dictionaryOnly)
         case _ => ChunkInfo.NoDictionary
 
@@ -491,8 +497,9 @@ private[parquet] final class ParquetFileReader(
       leaf: LeafSchema,
       page: Array[Byte],
       entries: Int,
+      pageLength: Int,
   ): Dictionary =
-    val cursor = Cursor(page, 0)
+    val cursor = Cursor(page, 0, pageLength)
     leaf.physical match
       case ParquetFormat.TypeInt32 =>
         val values = new Array[Long](entries)
@@ -540,7 +547,7 @@ private[parquet] final class ParquetFileReader(
         val byteLength = leaf.typeLength.getOrElse(
           throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
         )
-        val available = cursor.bytes.length - cursor.position
+        val available = pageLength - cursor.position
         if available < entries * byteLength then
           throw new IllegalArgumentException(
             s"$where: the dictionary page holds $available bytes, not $entries FIXED values of " +
@@ -578,20 +585,22 @@ private[parquet] final class ParquetFileReader(
       dictionary: Option[Dictionary],
   ): Unit =
     val count = header.numValues
+    val pageLength = header.uncompressedSize
     if count > 0 then
       // A data page v1 length-prefixes its definition-level section: four little-endian bytes of
       // byte count, then the RLE/bit-packed runs at bit width one for a flat optional leaf.
       val defLength =
         if leaf.optional then
-          val length = Cursor(page, 0).littleEndian(4).toInt
-          if length < 0 || 4 + length > page.length then
+          val length = Cursor(page, 0, pageLength).littleEndian(4).toInt
+          if length < 0 || 4 + length > pageLength then
             throw new IllegalArgumentException(
               s"$where: the definition-level section claims $length bytes, past the end of the page",
             )
           length
         else 0
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if leaf.optional then Rle.decodeInts(page, 4, count, 1, pageLength)
+        else Array.emptyIntArray
       var nonNull = 0
       if leaf.optional then
         var index = 0
@@ -605,10 +614,11 @@ private[parquet] final class ParquetFileReader(
         case ParquetFormat.Plain =>
           leaf.physical match
             case ParquetFormat.TypeBoolean =>
-              // Boolean PLAIN packs bits; decode the run into its own array first.
-              val values = new Array[Boolean](nonNull)
+              // Boolean PLAIN packs bits; decode the run into a scratch array first.
+              if boolScratch.length < nonNull then boolScratch = new Array[Boolean](nonNull)
+              val values = boolScratch
               var at = 0
-              val cursor = Cursor(page, valueStart)
+              val cursor = Cursor(page, valueStart, pageLength)
               PlainCodecs.readBool(cursor, nonNull, v => { values(at) = v; at += 1 })
               if allPresent then
                 var row = 0
@@ -617,7 +627,17 @@ private[parquet] final class ParquetFileReader(
                   row += 1
               else walkLevels(buffer, levels)(slot => addBool(where, buffer, values(slot)))
             case _ =>
-              decodePlain(where, leaf, buffer, page, valueStart, levels, allPresent, nonNull)
+              decodePlain(
+                where,
+                leaf,
+                buffer,
+                page,
+                valueStart,
+                levels,
+                allPresent,
+                nonNull,
+                pageLength,
+              )
         case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
           val dict = dictionary.getOrElse(
             throw new IllegalArgumentException(
@@ -626,7 +646,7 @@ private[parquet] final class ParquetFileReader(
           )
           // Dictionary indices are RLE/bit-packed hybrid runs prefixed by one byte holding
           // their bit width; it is not derived from the dictionary size.
-          if nonNull > 0 && valueStart >= page.length then
+          if nonNull > 0 && valueStart >= pageLength then
             throw new IllegalArgumentException(
               s"$where: a dictionary-encoded page ends before its index bit-width byte",
             )
@@ -635,7 +655,7 @@ private[parquet] final class ParquetFileReader(
             throw new IllegalArgumentException(
               s"$where: dictionary index bit width $indexWidth is above 32",
             )
-          val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth)
+          val indices = Rle.decodeInts(page, valueStart + 1, nonNull, indexWidth, pageLength)
           writeDictionary(where, leaf, buffer, dict, indices, levels, allPresent, nonNull)
         case other =>
           throw new IllegalArgumentException(
@@ -815,8 +835,9 @@ private[parquet] final class ParquetFileReader(
       levels: Array[Int],
       allPresent: Boolean,
       nonNull: Int,
+      pageLength: Int,
   ): Unit =
-    val cursor = Cursor(page, valueStart)
+    val cursor = Cursor(page, valueStart, pageLength)
     leaf.physical match
       case ParquetFormat.TypeInt32 =>
         buffer match
