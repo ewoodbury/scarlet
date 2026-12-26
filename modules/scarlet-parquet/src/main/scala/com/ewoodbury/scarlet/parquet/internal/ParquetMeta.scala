@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import java.io.{ByteArrayOutputStream, RandomAccessFile}
+import java.io.RandomAccessFile
 
 /**
  * The Parquet metadata this module decodes: the footer's file metadata (schema leaves, row groups,
@@ -133,7 +133,7 @@ private[parquet] object ParquetMeta:
     FileMeta(numRows, leaves, groups, alignOrders(orders, leaves.length))
 
   /** Runs `body` as a nested struct, restoring this struct's delta state afterwards. */
-  private def nested[A](reader: ThriftReader)(body: ThriftReader => A): A =
+  private[parquet] def nested[A](reader: ThriftReader)(body: ThriftReader => A): A =
     val saved = reader.lastFieldId
     reader.beginStruct()
     val result = body(reader)
@@ -411,7 +411,7 @@ private[parquet] object ParquetMeta:
     (0 until size).foreach { _ => reader.skipElement(kind) }
 
   /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
-  private def structList[A](reader: ThriftReader, reason: String)(
+  private[parquet] def structList[A](reader: ThriftReader, reason: String)(
       element: ThriftReader => A,
   ): Vector[A] =
     val (size, kind) = listHeader(reader)
@@ -419,173 +419,23 @@ private[parquet] object ParquetMeta:
     (0 until size).map { _ => nested(reader)(element) }.toVector
 
   /** A compact list header: the size nibble (or a raw varint past 14) and the element kind. */
-  def listHeader(reader: ThriftReader): (Int, Int) =
-    val b = reader.fieldHeader()
-    require(b != 0, "a Parquet metadata list header is missing")
-    val nibble = (b >>> 4) & 0x0f
-    val size = if nibble == 15 then reader.varInt().toInt else nibble
-    (size, b & 0x0f)
+  def listHeader(reader: ThriftReader): (Int, Int) = ParquetPageIndex.listHeader(reader)
 
-  /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
   def parsePageHeader(reader: ThriftReader): PageHeaderInfo =
-    var pageType = -1
-    var compressedSize = 0
-    var uncompressedSize = 0
-    var numValues = 0
-    var encoding = ParquetFormat.Plain
-    reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 => pageType = reader.zigZagInt()
-        case 2 => uncompressedSize = reader.zigZagInt()
-        case 3 => compressedSize = reader.zigZagInt()
-        case 5 =>
-          val (values, enc) = nested(reader)(parseDataPageHeaderFields)
-          numValues = values
-          encoding = enc
-        case 7 =>
-          // DictionaryPageHeader: num_values; the dictionary itself is PLAIN.
-          numValues = nested(reader)(parseDataPageHeaderFields)._1
-        case other => reader.skip(other & 0x0f)
-    }
-    PageHeaderInfo(
-      pageType,
-      compressedSize,
-      uncompressedSize,
-      numValues,
-      encoding,
-      reader.position,
-    )
+    ParquetPageIndex.parsePageHeader(reader)
 
-  /** The num_values and encoding fields shared by the data and dictionary page headers. */
-  private def parseDataPageHeaderFields(reader: ThriftReader): (Int, Int) =
-    var numValues = 0
-    var encoding = ParquetFormat.Plain
-    reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 => numValues = reader.zigZagInt()
-        case 2 => encoding = reader.zigZagInt()
-        case other => reader.skip(other & 0x0f)
-    }
-    (numValues, encoding)
+  def statLong(physical: Int, bytes: Array[Byte]): Option[Long] =
+    ParquetPageIndex.statLong(physical, bytes)
 
-  /** The integer statistics bound, or none when the bytes are not that physical type. */
-  def statLong(physical: Int, bytes: Array[Byte]): Option[Long] = physical match
-    case ParquetFormat.TypeInt32 =>
-      if bytes.length < 4 then None
-      else Some(Cursor(bytes, 0).littleEndian(4).toInt.toLong)
-    case ParquetFormat.TypeInt64 =>
-      if bytes.isEmpty then None
-      else Some(Cursor(bytes, 0).littleEndian(math.min(bytes.length, 8)))
-    case ParquetFormat.TypeFixed =>
-      if bytes.isEmpty || bytes.length > 8 then None
-      else Some(PlainCodecs.readFixedLong(Cursor(bytes, 0), bytes.length))
-    case _ => None
-
-  /**
-   * ColumnIndex bytes. Boundary order is UNORDERED; null counts are written when every page has
-   * one.
-   */
   def columnIndexBytes(pages: Vector[PageStats]): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    val thrift = ThriftStruct(out)
-    thrift.listHeader(1, pages.length, Thrift.BooleanTrue)
-    pages.foreach(page => thrift.byteElement(if page.nullPage then 1 else 0))
-    thrift.listHeader(2, pages.length, Thrift.Binary)
-    pages.foreach(page => thrift.binaryElement(page.min))
-    thrift.listHeader(3, pages.length, Thrift.Binary)
-    pages.foreach(page => thrift.binaryElement(page.max))
-    thrift.intField(4, 0L)
-    val counts = pages.flatMap(_.nullCount)
-    if counts.length == pages.length then
-      thrift.listHeader(5, counts.length, Thrift.I64)
-      counts.foreach(count => thrift.intElement(count))
-    thrift.stop()
-    thrift.bytes
+    ParquetPageIndex.columnIndexBytes(pages)
 
-  /** OffsetIndex bytes. Each location's compressed size includes its page header. */
   def offsetIndexBytes(pages: Vector[PageLocation]): Array[Byte] =
-    val out = ByteArrayOutputStream()
-    val thrift = ThriftStruct(out)
-    thrift.listHeader(1, pages.length, Thrift.StructType)
-    pages.foreach { page =>
-      thrift.listStruct { location =>
-        location.longField(1, page.offset)
-        location.intField(2, page.compressedSize.toLong)
-        location.longField(3, page.firstRow)
-      }
-    }
-    thrift.stop()
-    thrift.bytes
+    ParquetPageIndex.offsetIndexBytes(pages)
 
   def parseColumnIndex(bytes: Array[Byte]): Vector[PageStats] =
-    val reader = ThriftReader(bytes)
-    var nullPages = Vector.empty[Boolean]
-    var mins = Vector.empty[Array[Byte]]
-    var maxs = Vector.empty[Array[Byte]]
-    var nullCounts = Option.empty[Vector[Long]]
-    reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 => nullPages = readBoolList(reader)
-        case 2 => mins = readBinaryList(reader)
-        case 3 => maxs = readBinaryList(reader)
-        case 4 => val _ = reader.zigZagInt()
-        case 5 => nullCounts = Some(readLongList(reader))
-        case _ => reader.skip(header & 0x0f)
-    }
-    if mins.length != nullPages.length || maxs.length != nullPages.length then
-      throw new IllegalArgumentException("the column index pages disagree on their length")
-    nullCounts.foreach { counts =>
-      if counts.length != nullPages.length then
-        throw new IllegalArgumentException("the column index null counts disagree on their length")
-    }
-    nullPages.zip(mins.zip(maxs)).zipWithIndex.map { case ((nullPage, (min, max)), index) =>
-      PageStats(nullPage, min, max, nullCounts.flatMap(_.lift(index)))
-    }
+    ParquetPageIndex.parseColumnIndex(bytes)
 
   def parseOffsetIndex(bytes: Array[Byte]): Vector[PageLocation] =
-    val reader = ThriftReader(bytes)
-    var pages = Vector.empty[PageLocation]
-    reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 => pages = readPageLocations(reader)
-        case _ => reader.skip(header & 0x0f)
-    }
-    pages
-
-  private def readBoolList(reader: ThriftReader): Vector[Boolean] =
-    val (size, kind) = listHeader(reader)
-    require(
-      kind == Thrift.BooleanTrue || kind == Thrift.BooleanFalse || kind == Thrift.ByteType,
-      "a column index boolean list has an unexpected element type",
-    )
-    (0 until size).map { _ => reader.unsignedByte() != 0 }.toVector
-
-  private def readBinaryList(reader: ThriftReader): Vector[Array[Byte]] =
-    val (size, kind) = listHeader(reader)
-    require(kind == Thrift.Binary, "a column index binary list has an unexpected element type")
-    (0 until size).map { _ => reader.binary() }.toVector
-
-  private def readLongList(reader: ThriftReader): Vector[Long] =
-    val (size, kind) = listHeader(reader)
-    require(
-      kind == Thrift.I64 || kind == Thrift.I32,
-      "a column index long list has an unexpected element type",
-    )
-    (0 until size).map { _ => reader.zigZagLong() }.toVector
-
-  private def readPageLocations(reader: ThriftReader): Vector[PageLocation] =
-    structList(reader, "an offset index is not a list of page locations")(parsePageLocation)
-
-  private def parsePageLocation(reader: ThriftReader): PageLocation =
-    var offset = 0L
-    var compressed = 0
-    var firstRow = 0L
-    reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 => offset = reader.zigZagLong()
-        case 2 => compressed = reader.zigZagInt()
-        case 3 => firstRow = reader.zigZagLong()
-        case _ => reader.skip(header & 0x0f)
-    }
-    PageLocation(offset, compressed, firstRow)
+    ParquetPageIndex.parseOffsetIndex(bytes)
 end ParquetMeta
