@@ -28,10 +28,16 @@ private[execution] object ColumnGroup:
       textMin: Option[Int],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(parts, Vector(key), query) { (batches, fields) =>
-      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
-      ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
-        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
+    val local =
+      if (key2.isEmpty && distinct.isEmpty && textMin.isEmpty) then
+        LocalWideGroup.fold(parts, key, measure, query)
+      else None
+    local.getOrElse {
+      run(parts, Vector(key), query) { (batches, fields) =>
+        val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
+        ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
+          WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
+        }
       }
     }
 
