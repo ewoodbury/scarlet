@@ -17,19 +17,21 @@ import com.ewoodbury.scarlet.sql.QueryResult
 /**
  * Structurally identical non-correlated subqueries in one statement run once. The first occurrence
  * converts and, when the statement rendering shows the subquery text at least twice, materializes
- * its rows; later identical occurrences read the cached rows. Derived tables do not see the outer
- * row, and a CTE body shared with a derived table converts through the same path. The cache lives
- * only inside one `dispatch` call, so a later execution sees current data, and `EXPLAIN` installs
- * no cache and executes nothing. Volatile-looking text skips sharing.
+ * its rows (or caches a scalar value); later identical occurrences read the cached result. The key
+ * also carries the resolved table bindings in scope, so identical text under a shadowing CTE does
+ * not share. Derived tables do not see the outer row, and a CTE body shared with a derived table
+ * converts through the same path. The cache lives only inside one `dispatch` call, so a later
+ * execution sees current data, and `EXPLAIN` installs no cache and executes nothing.
+ * Volatile-looking text skips sharing.
  */
 private[sql] object SqlShared:
 
   private[sql] final class Cache(val rendering: String):
-    private val rows = new java.util.LinkedHashMap[String, Dataset[Row]]()
+    private val rows = new java.util.LinkedHashMap[String, QueryResult]()
 
-    def get(key: String): Option[Dataset[Row]] = Option(rows.get(key))
+    def get(key: String): Option[QueryResult] = Option(rows.get(key))
 
-    def put(key: String, value: Dataset[Row]): Unit =
+    def put(key: String, value: QueryResult): Unit =
       val _ = rows.put(key, value)
 
     /** Non-overlapping occurrences of the subquery's rendering in the statement. */
@@ -71,25 +73,62 @@ private[sql] object SqlShared:
 
   def rows(
       select: Select,
+      tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
   )(convert: => QueryResult): QueryResult =
     cache.value match
       case Some(active) if !explainOnly =>
-        val key = select.toString
-        if volatileFragments.exists(fragment => key.toLowerCase(Locale.ENGLISH).contains(fragment))
+        val text = select.toString
+        if volatileFragments.exists(fragment =>
+            text.toLowerCase(Locale.ENGLISH).contains(fragment),
+          )
         then convert
         else
+          // Identical text can resolve to different relations when a CTE shadows a
+          // base table (or another CTE). Key on the resolved bindings too, by the
+          // identity of each dataset in scope, so only occurrences converted against
+          // the same bindings share a result.
+          val key = text + "|" + bindingOf(select, tables)
           active.get(key) match
-            case Some(cached) => QueryResult.Rows(cached)
+            case Some(cached) => cached
             case None =>
               val result = convert
               result match
-                case QueryResult.Rows(built) if active.occurrences(key) >= 2 =>
-                  val materialized = materialize(built)
+                case QueryResult.Rows(built) if active.occurrences(text) >= 2 =>
+                  val materialized = QueryResult.Rows(materialize(built))
                   active.put(key, materialized)
-                  QueryResult.Rows(materialized)
+                  materialized
+                case value: QueryResult.Value if active.occurrences(text) >= 2 =>
+                  // A scalar value is an immutable cell; a repeated identical scalar
+                  // subquery folds to the same value, so reuse it instead of re-running.
+                  active.put(key, value)
+                  value
                 case _ => result
       case _ => convert
+
+  /**
+   * The resolved bindings the select can reference, by dataset identity, sorted by name. Bindings
+   * whose name never appears in the select text cannot change its result, so excluding them keeps
+   * a CTE body and an identical derived table shareable.
+   */
+  private def bindingOf(select: Select, tables: Map[String, Dataset[Row]]): String =
+    val text = select.toString
+    tables
+      .filter { case (name, _) => referenced(text, name) }
+      .toVector
+      .sortBy { case (name, _) => name.toLowerCase(Locale.ENGLISH) }
+      .map { case (name, rows) =>
+        s"${name.toLowerCase(Locale.ENGLISH)}=${System.identityHashCode(rows)}"
+      }
+      .mkString(",")
+
+  private def referenced(text: String, name: String): Boolean =
+    java.util.regex.Pattern
+      .compile(
+        "(?i)(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(name) + "(?![A-Za-z0-9_])",
+      )
+      .matcher(text)
+      .find()
 
   private def materialize(rows: Dataset[Row]): Dataset[Row] =
     val collected = rows.collect().toVector

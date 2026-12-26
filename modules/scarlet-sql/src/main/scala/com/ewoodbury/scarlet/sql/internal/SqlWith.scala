@@ -141,17 +141,17 @@ private[sql] object SqlWith:
     val nested = select.getSelect
     val result =
       if inner != null then
-        SqlShared.rows(inner, SqlConvert.explaining.value) {
+        SqlShared.rows(inner, tables, SqlConvert.explaining.value) {
           SqlConvert.convert(inner, tables, explainOnly = SqlConvert.explaining.value)
         }
       else
         nested match
           case set: SetOperationList =>
-            SqlShared.rows(set, SqlConvert.explaining.value) {
+            SqlShared.rows(set, tables, SqlConvert.explaining.value) {
               SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
             }
           case plain: PlainSelect =>
-            SqlShared.rows(plain, SqlConvert.explaining.value) {
+            SqlShared.rows(plain, tables, SqlConvert.explaining.value) {
               SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
             }
           case other => SqlConvert.unsupported(other)
