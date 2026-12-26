@@ -217,7 +217,8 @@ private[execution] object TableScanStream:
       case ColumnKind.Utf8 =>
         WideInput.ownedNullableStrings(field.name, pool.strings, pool.present)
       case ColumnKind.Decimal(precision, scale) =>
-        WideInput.ownedNullableDecimals(
+        // Pool longs are zero-filled and every row is null, so no value can overflow precision.
+        WideInput.trustedNullableDecimals(
           field.name,
           precision,
           scale,
