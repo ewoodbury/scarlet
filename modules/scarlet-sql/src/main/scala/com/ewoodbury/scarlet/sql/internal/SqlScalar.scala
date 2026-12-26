@@ -63,7 +63,9 @@ private[sql] object SqlScalar:
     else if correlated(plain, outer) then
       throw ScarletFailure.unsupported("a correlated subquery is not supported")
     else
-      SqlConvert.convert(plain, outer.tables, explainOnly = SqlConvert.explaining.value) match
+      SqlShared.rows(select, SqlConvert.explaining.value) {
+        SqlConvert.convert(plain, outer.tables, explainOnly = SqlConvert.explaining.value)
+      } match
         case QueryResult.Value(result, _) => Found.Kept(SqlExpr.literalFor(result, kind))
         case QueryResult.Rows(rows) if SqlConvert.explaining.value => Found.Unknown
         case QueryResult.Rows(rows) => oneRow(rows, kind)
@@ -83,7 +85,9 @@ private[sql] object SqlScalar:
     else if correlated(plain, frame) then
       throw ScarletFailure.unsupported("a correlated subquery is not supported")
     else
-      SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value) match
+      SqlShared.rows(select, SqlConvert.explaining.value) {
+        SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
+      } match
         case QueryResult.Value(result, _) =>
           frame.bind(ColumnExpr.Lit(SqlExpr.literalFor(result, ColumnKind.Int64)))
         case QueryResult.Rows(rows) if SqlConvert.explaining.value =>

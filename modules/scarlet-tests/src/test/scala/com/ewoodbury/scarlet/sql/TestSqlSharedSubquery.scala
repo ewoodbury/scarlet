@@ -93,6 +93,36 @@ class TestSqlSharedSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     )
   }
 
+  "identical scalar subqueries in a predicate" should "scan the base table once for the scalar" in {
+    val (rows, scans) = runCounted(
+      "select k, v from t where v >= (select min(v) from t) and v <= (select min(v) from t) + 25 order by k, v",
+    )
+    rows.shouldBe(
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10)),
+        Vector(Cell.Int32(1), Cell.Int32(20)),
+        Vector(Cell.Int32(2), Cell.Int32(30)),
+      ),
+    )
+    // One scan for the shared scalar, one for the outer table.
+    scans.shouldBe(2)
+  }
+
+  "identical scalar subqueries in the select list" should "scan the base table once for the scalar" in {
+    val (rows, scans) = runCounted(
+      "select k, (select max(v) from t) as hi, (select max(v) from t) as hi2 from t order by k, v",
+    )
+    rows.shouldBe(
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(40), Cell.Int64(40)),
+        Vector(Cell.Int32(1), Cell.Int64(40), Cell.Int64(40)),
+        Vector(Cell.Int32(2), Cell.Int64(40), Cell.Int64(40)),
+        Vector(Cell.Int32(3), Cell.Int64(40), Cell.Int64(40)),
+      ),
+    )
+    scans.shouldBe(2)
+  }
+
   "EXPLAIN of identical subqueries" should "execute no scan" in {
     val source = new CountingSource(data)
     val _ = Sql.explain(

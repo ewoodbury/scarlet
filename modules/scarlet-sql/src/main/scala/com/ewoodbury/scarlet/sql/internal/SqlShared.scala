@@ -17,19 +17,19 @@ import com.ewoodbury.scarlet.sql.QueryResult
 /**
  * Structurally identical non-correlated subqueries in one statement run once. The first occurrence
  * converts and, when the statement rendering shows the subquery text at least twice, materializes
- * its rows; later identical occurrences read the cached rows. Derived tables do not see the outer
- * row, and a CTE body shared with a derived table converts through the same path. The cache lives
- * only inside one `dispatch` call, so a later execution sees current data, and `EXPLAIN` installs
- * no cache and executes nothing. Volatile-looking text skips sharing.
+ * its rows (or caches a scalar value); later identical occurrences read the cached result. Derived
+ * tables do not see the outer row, and a CTE body shared with a derived table converts through the
+ * same path. The cache lives only inside one `dispatch` call, so a later execution sees current
+ * data, and `EXPLAIN` installs no cache and executes nothing. Volatile-looking text skips sharing.
  */
 private[sql] object SqlShared:
 
   private[sql] final class Cache(val rendering: String):
-    private val rows = new java.util.LinkedHashMap[String, Dataset[Row]]()
+    private val rows = new java.util.LinkedHashMap[String, QueryResult]()
 
-    def get(key: String): Option[Dataset[Row]] = Option(rows.get(key))
+    def get(key: String): Option[QueryResult] = Option(rows.get(key))
 
-    def put(key: String, value: Dataset[Row]): Unit =
+    def put(key: String, value: QueryResult): Unit =
       val _ = rows.put(key, value)
 
     /** Non-overlapping occurrences of the subquery's rendering in the statement. */
@@ -80,14 +80,19 @@ private[sql] object SqlShared:
         then convert
         else
           active.get(key) match
-            case Some(cached) => QueryResult.Rows(cached)
+            case Some(cached) => cached
             case None =>
               val result = convert
               result match
                 case QueryResult.Rows(built) if active.occurrences(key) >= 2 =>
-                  val materialized = materialize(built)
+                  val materialized = QueryResult.Rows(materialize(built))
                   active.put(key, materialized)
-                  QueryResult.Rows(materialized)
+                  materialized
+                case value: QueryResult.Value if active.occurrences(key) >= 2 =>
+                  // A scalar value is an immutable cell; a repeated identical scalar
+                  // subquery folds to the same value, so reuse it instead of re-running.
+                  active.put(key, value)
+                  value
                 case _ => result
       case _ => convert
 
