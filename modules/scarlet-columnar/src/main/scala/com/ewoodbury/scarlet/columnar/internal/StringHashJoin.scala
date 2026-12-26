@@ -111,13 +111,12 @@ private[scarlet] object StringHashJoin:
       val built = buildBuckets.lift(part).getOrElse {
         throw new IllegalStateException(s"missing build partition $part")
       }
-      joinPartition(built, probeBatch)
+      joinBucket(built, probeBatch)
     }
 
   /**
-   * One already-exchanged bucket pair. Does not partition and does not spill.
-   * [[StringHashJoinSpill]] probes with this. A null key is not inserted and not probed. `""` is a
-   * present key. A clear value bit is copied with the matched row. It is not an absence bit.
+   * One already-exchanged bucket pair. No partitioning, no spill; [[StringHashJoinSpill]] probes
+   * with this.
    */
   private[scarlet] def joinBucket(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     joinPartition(build, probe)
@@ -184,7 +183,7 @@ private[scarlet] object StringHashJoin:
       val probeValueValues = probeValues.values
       val probeValueWords = probeValues.validity.words
       val probeCodes = probeKeys.codes
-      val probeId = DictCode.map(probeKeys, Int.MinValue)(lookup)
+      val probeId = DictCode.map(probeKeys, Int.MinValue)(text => idFor(text, insert = false))
       val probeKeyWords = probeKeys.validity.words
       var row = 0
       while (row < probeRows) {
@@ -226,7 +225,7 @@ private[scarlet] object StringHashJoin:
         )
 
     private def insert(): Unit =
-      val codeId = DictCode.map(buildKeys, Int.MinValue)(idOf)
+      val codeId = DictCode.map(buildKeys, Int.MinValue)(text => idFor(text, insert = true))
       val codes = buildKeys.codes
       val keyWords = buildKeys.validity.words
       var row = 0
@@ -238,21 +237,21 @@ private[scarlet] object StringHashJoin:
         row += 1
       }
 
-    /** One id per distinct build string. A later row with the same string reuses that id. */
-    private def idOf(text: String): Int =
+    /**
+     * One id per distinct build string. A later row with the same string reuses that id. With
+     * `insert` off, a string that was never built maps to `-1` and nothing is inserted.
+     */
+    private def idFor(text: String, insert: Boolean): Int =
       // `HashMap.get` returns a boxed `Integer`; `eq null` tests absence without unboxing.
       val existing = ids.get(text)
       if (existing eq null) then
-        val assigned = nextId
-        nextId += 1
-        ids.put(text, Integer.valueOf(assigned))
-        assigned
+        if (insert) then
+          val assigned = nextId
+          nextId += 1
+          ids.put(text, Integer.valueOf(assigned))
+          assigned
+        else -1
       else existing.intValue()
-
-    /** `-1` when the probe string was never built. One map lookup, and no insert. */
-    private def lookup(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then -1 else existing.intValue()
 
   private def publish(
       dictionary: Array[String],
