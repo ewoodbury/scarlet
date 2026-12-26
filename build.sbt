@@ -461,6 +461,32 @@ lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
   )
   .dependsOn(`scarlet-tests` % "test->test")
 
+// Spark/Trino TPC-H cross-engine harness (assignment 445/462). Not aggregated and not
+// depended on by anything: `sbt test` never resolves or compiles it. Java-only with the
+// Scala 2.13 version pinned, so Spark 4's 2.13 artifacts resolve in the normal way and
+// no jar is downloaded by hand. Run explicitly:
+// `sbt "scarlet-crossengine/Test/runMain com.ewoodbury.scarlet.execution.CrossEngineTpchProfile"`.
+lazy val `scarlet-crossengine` = (project in file("modules/scarlet-crossengine"))
+  .settings(
+    name := "scarlet-crossengine",
+    // No Scala sources: the version only feeds build-plugin resolution. Spark's 2.13.16
+    // scala-library arrives transitively from spark-sql_2.13.
+    scalaVersion := "3.9.0",
+    crossPaths := false,
+    autoScalaLibrary := false,
+    // Emit JDK 17 bytecode so the Spark child JVM (which prefers JDK 17) can load it.
+    Test / javacOptions ++= Seq("-source", "17", "-target", "17"),
+    publish / skip := true,
+    libraryDependencies ++= Seq(
+      "org.apache.spark" % "spark-sql_2.13" % "4.0.0" % Test,
+      "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
+      "io.trino" % "trino-jdbc" % "478" % Test,
+    ),
+    // No suites live here; runMain stays in the sbt JVM.
+    Test / test := {},
+    Test / fork := false,
+  )
+
 // Umbrella artifact: `"com.ewoodbury" %% "scarlet"` brings in the API, SQL, and execution modules.
 // It has no sources of its own; its POM depends on the three modules.
 lazy val scarlet = (project in file("modules/scarlet"))
