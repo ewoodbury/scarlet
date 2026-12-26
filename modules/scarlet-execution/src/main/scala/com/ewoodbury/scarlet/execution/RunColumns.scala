@@ -402,10 +402,30 @@ private[execution] object RunColumns:
           !query.memory.shouldSpill(measures.size.toLong * 32L + 1024L)
       yield
         val _ = foldedAffineSums.incrementAndGet()
-        val bySource = shape.affines.zipWithIndex
+        // Per-source measure plans, hoisted out of the row loop: each entry carries the
+        // measure, the affine constants, and the int32-wrap flag, so a row reads only the
+        // source value and one plan array.
+        final case class MeasurePlan(
+            measure: Int,
+            delta: Long,
+            deltaInt: Int,
+            int32Result: Boolean,
+            negate: Boolean,
+        )
+        val bySource: Map[Int, Array[MeasurePlan]] = shape.affines.zipWithIndex
           .groupBy(_._1.source)
           .view
-          .mapValues(_.map(_._2).toArray)
+          .mapValues { plans =>
+            plans.map { (affine, measure) =>
+              MeasurePlan(
+                measure,
+                affine.delta,
+                affine.delta.toInt,
+                affine.int32Result,
+                affine.negate,
+              )
+            }.toArray
+          }
           .toMap
         val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
           val sums = new Array[Long](measures.size)
@@ -420,40 +440,63 @@ private[execution] object RunColumns:
                 n: Int,
             ): Unit =
               count(0) += n.toLong
-              @tailrec def sumsLoop(
+              @tailrec def sumsLoopInt(
                   view: NarrowPipeline.AffineSource,
                   base: Int,
-                  ms: Array[Int],
+                  plans: Array[MeasurePlan],
                   mi: Int,
               ): Unit =
-                if mi < ms.length then
-                  val m = ms(mi)
-                  val a = shape.affines(m)
-                  sums(m) += (
-                    if view.ints != null then
-                      if a.negate then
-                        if a.int32Result then (a.delta.toInt - view.ints(base)).toLong
-                        else a.delta - view.ints(base).toLong
-                      else if a.int32Result then (view.ints(base) + a.delta.toInt).toLong
-                      else view.ints(base).toLong + a.delta
-                    else if a.negate then a.delta - view.longs(base)
-                    else view.longs(base) + a.delta
-                  )
-                  seen(m) = true
-                  sumsLoop(view, base, ms, mi + 1)
-              @tailrec def rowsLoop(
+                if mi < plans.length then
+                  val plan = plans(mi)
+                  sums(plan.measure) += {
+                    if plan.negate then
+                      if plan.int32Result then (plan.deltaInt - view.ints(base)).toLong
+                      else plan.delta - view.ints(base).toLong
+                    else if plan.int32Result then (view.ints(base) + plan.deltaInt).toLong
+                    else view.ints(base).toLong + plan.delta
+                  }
+                  seen(plan.measure) = true
+                  sumsLoopInt(view, base, plans, mi + 1)
+              @tailrec def sumsLoopLong(
                   view: NarrowPipeline.AffineSource,
-                  ms: Array[Int],
+                  base: Int,
+                  plans: Array[MeasurePlan],
+                  mi: Int,
+              ): Unit =
+                if mi < plans.length then
+                  val plan = plans(mi)
+                  sums(plan.measure) += {
+                    if plan.negate then plan.delta - view.longs(base)
+                    else view.longs(base) + plan.delta
+                  }
+                  seen(plan.measure) = true
+                  sumsLoopLong(view, base, plans, mi + 1)
+              @tailrec def rowsLoopInt(
+                  view: NarrowPipeline.AffineSource,
+                  plans: Array[MeasurePlan],
                   i: Int,
               ): Unit =
                 if i < n then
                   val r = if dense then i else sel(i)
-                  if view.pres == null || view.pres(r) then sumsLoop(view, view.off + r, ms, 0)
-                  rowsLoop(view, ms, i + 1)
+                  if view.pres == null || view.pres(r) then
+                    sumsLoopInt(view, view.off + r, plans, 0)
+                  rowsLoopInt(view, plans, i + 1)
+              @tailrec def rowsLoopLong(
+                  view: NarrowPipeline.AffineSource,
+                  plans: Array[MeasurePlan],
+                  i: Int,
+              ): Unit =
+                if i < n then
+                  val r = if dense then i else sel(i)
+                  if view.pres == null || view.pres(r) then
+                    sumsLoopLong(view, view.off + r, plans, 0)
+                  rowsLoopLong(view, plans, i + 1)
               @tailrec def viewsLoop(at: Int): Unit =
                 if at < views.length then
                   val view = views(at)
-                  rowsLoop(view, bySource.getOrElse(sources(at), Array.emptyIntArray), 0)
+                  val plans = bySource.getOrElse(sources(at), Array.empty[MeasurePlan])
+                  if view.ints != null then rowsLoopInt(view, plans, 0)
+                  else rowsLoopLong(view, plans, 0)
                   viewsLoop(at + 1)
               viewsLoop(0)
           if !NarrowPipeline.foldAffine(
