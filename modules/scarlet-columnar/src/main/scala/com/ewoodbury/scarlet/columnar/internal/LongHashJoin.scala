@@ -287,6 +287,16 @@ private[scarlet] object LongHashJoin:
         else writeIndicesInt(probeKeys)
       else writeIndicesLong(probeKeys)
 
+    private def finishIndices(
+        outBuild: Array[Int],
+        outProbe: Array[Int],
+        filled: Int,
+        outCapacity: Int,
+    ): (Array[Int], Array[Int], Int) =
+      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
+      else if (filled == outCapacity) then (outBuild, outProbe, filled)
+      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+
     private def writeIndicesDenseUnique(
         probeKeys: Int64Column,
     ): (Array[Int], Array[Int], Int) =
@@ -324,9 +334,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      finishIndices(outBuild, outProbe, filled, outCapacity)
 
     private def writeIndicesIntUnique(
         probeKeys: Int64Column,
@@ -368,9 +376,7 @@ private[scarlet] object LongHashJoin:
               outProbe(filled) = row
               filled += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      finishIndices(outBuild, outProbe, filled, outCapacity)
 
     private def writeIndicesDense(
         probeKeys: Int64Column,
@@ -421,9 +427,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 pos += 1
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      finishIndices(outBuild, outProbe, filled, outCapacity)
 
     private def writeIndicesInt(
         probeKeys: Int64Column,
@@ -483,9 +487,7 @@ private[scarlet] object LongHashJoin:
                   filled += 1
                   buildRow = next(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      finishIndices(outBuild, outProbe, filled, outCapacity)
 
     private def writeIndicesLong(
         probeKeys: Int64Column,
@@ -539,9 +541,7 @@ private[scarlet] object LongHashJoin:
                 filled += 1
                 buildRow = next(buildRow)
         row += 1
-      if (filled == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
-      else if (filled == outCapacity) then (outBuild, outProbe, filled)
-      else (Arrays.copyOf(outBuild, filled), Arrays.copyOf(outProbe, filled), filled)
+      finishIndices(outBuild, outProbe, filled, outCapacity)
 
     def write(
         buildValues: Int64Column,
