@@ -159,7 +159,9 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
   }
 
   it should "match DuckDB on grouped aggregates, HAVING, and COUNT(DISTINCT)" in {
-    agree("select label, count(*) as c from edge where label is not null group by label order by label")
+    agree(
+      "select label, count(*) as c from edge where label is not null group by label order by label",
+    )
     agree(
       "select val, count(*) as c from edge where val is not null group by val order by val",
     )
@@ -168,12 +170,16 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
     agreeScalar("select count(distinct val) as d from edge")
     agreeScalar("select count(distinct label) as d from edge")
-    agreeScalar("select count(*) as n, sum(val) as s, avg(val) as a, min(val) as lo, max(val) as hi from edge")
+    agreeScalar(
+      "select count(*) as n, sum(val) as s, avg(val) as a, min(val) as lo, max(val) as hi from edge",
+    )
     agreeScalar("select sum(amount) as s, min(amount) as lo, max(amount) as hi from edge")
   }
 
   it should "match DuckDB on ungrouped aggregates over an empty table" in {
-    agreeScalar("select count(*) as n, sum(val) as s, avg(val) as a, min(val) as lo, max(val) as hi from empty")
+    agreeScalar(
+      "select count(*) as n, sum(val) as s, avg(val) as a, min(val) as lo, max(val) as hi from empty",
+    )
     agreeScalar("select count(distinct val) as d from empty")
   }
 
@@ -189,19 +195,16 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
     )
   }
 
-  // Known Scarlet bug (documented in Results): `leftJoinColumns` drops null probe keys, so a
-  // LEFT JOIN loses left rows whose key is NULL instead of keeping them with null right columns.
-  // Minimal reproducer: `select keys.k, keys.v from keys left join edge on keys.k = edge.id`
-  // with a NULL in keys.k returns 4 rows in Scarlet, 5 in DuckDB.
   it should "match DuckDB on a left join from the keys side" in {
-    cancel("known bug: left join drops null probe keys (see Results)")
     agree(
       "select keys.k, keys.v from keys left join edge on keys.k = edge.id order by keys.v",
     )
   }
 
   it should "match DuckDB on EXISTS and NOT EXISTS" in {
-    agree("select id from edge where exists (select 1 from keys where keys.k = edge.id) order by id")
+    agree(
+      "select id from edge where exists (select 1 from keys where keys.k = edge.id) order by id",
+    )
     agree(
       "select id from edge where not exists (select 1 from keys where keys.k = edge.id) order by id",
     )
