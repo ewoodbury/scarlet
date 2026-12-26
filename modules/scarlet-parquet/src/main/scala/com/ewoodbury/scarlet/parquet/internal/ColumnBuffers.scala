@@ -196,9 +196,12 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     valuesRef(0) = java.util.Arrays.copyOf(valuesRef(0), next)
   protected def writeAbsent(slot: Int): Unit = valuesRef(0)(slot) = 0L
 
+  /** Stored form of a raw long; [[TimestampBuffer]] scales millis to micros here. */
+  protected def stored(value: Long): Long = value
+
   def add(value: Long): Unit =
     val slot = reserve()
-    valuesRef(0)(slot) = value
+    valuesRef(0)(slot) = stored(value)
     markPresent(slot)
 
   /** Appends `count` raw little-endian 64-bit values from `page` at `start`, all present. */
@@ -209,14 +212,16 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
       val end = slot + count
       @tailrec def loop(at: Int, p: Int): Unit =
         if at < end then
-          values(at) = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          values(at) = stored(
+            (page(p) & 0xffL) |
+              ((page(p + 1) & 0xffL) << 8) |
+              ((page(p + 2) & 0xffL) << 16) |
+              ((page(p + 3) & 0xffL) << 24) |
+              ((page(p + 4) & 0xffL) << 32) |
+              ((page(p + 5) & 0xffL) << 40) |
+              ((page(p + 6) & 0xffL) << 48) |
+              ((page(p + 7) & 0xffL) << 56),
+          )
           loop(at + 1, p + 8)
       loop(slot, start)
       java.util.Arrays.fill(presentRef(0), slot, end, true)
@@ -255,7 +260,7 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
             throw new IllegalArgumentException(
               s"$where: dictionary index $found is outside the $size-entry dictionary",
             )
-          values(slot + index) = dictionary(found)
+          values(slot + index) = stored(dictionary(found))
           loop(index + 1)
       loop(0)
       java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
@@ -310,8 +315,8 @@ private[parquet] final class DecimalBuffer(
 
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
-  override def add(value: Long): Unit =
-    super.add(if millis then scaledToMicros(value) else value)
+  override protected def stored(value: Long): Long =
+    if millis then scaledToMicros(value) else value
 
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableTimestamps(name, values, present)
@@ -342,6 +347,50 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
+
+  /** Appends `count` raw little-endian 64-bit doubles from `page` at `start`, all present. */
+  def addPlainDoubles(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          val bits = (page(p) & 0xffL) |
+            ((page(p + 1) & 0xffL) << 8) |
+            ((page(p + 2) & 0xffL) << 16) |
+            ((page(p + 3) & 0xffL) << 24) |
+            ((page(p + 4) & 0xffL) << 32) |
+            ((page(p + 5) & 0xffL) << 40) |
+            ((page(p + 6) & 0xffL) << 48) |
+            ((page(p + 7) & 0xffL) << 56)
+          values(at) = java.lang.Double.longBitsToDouble(bits)
+          loop(at + 1, p + 8)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
+  /** Appends dictionary-selected doubles, all present, validating each index. */
+  def addIndexedDoubles(
+      dictionary: Array[Double],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          values(slot + index) = dictionary(found)
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
   def input: WideInput =
     val n = rows
@@ -391,6 +440,46 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
     valuesRef(0)(slot) = value
     markPresent(slot)
 
+  /** Appends `count` raw little-endian 32-bit floats from `page` at `start`, all present. */
+  def addPlainFloats(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          val bits = (page(p) & 0xff) |
+            ((page(p + 1) & 0xff) << 8) |
+            ((page(p + 2) & 0xff) << 16) |
+            ((page(p + 3) & 0xff) << 24)
+          values(at) = java.lang.Float.intBitsToFloat(bits)
+          loop(at + 1, p + 4)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
+  /** Appends dictionary-selected floats, all present, validating each index. */
+  def addIndexedFloats(
+      dictionary: Array[Float],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          values(slot + index) = dictionary(found)
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+
   def input: WideInput =
     val n = rows
     val values = java.util.Arrays.copyOf(valuesRef(0), n)
@@ -438,6 +527,29 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
+
+  /** Appends dictionary-selected booleans, all present, validating each index. */
+  def addIndexedBools(
+      dictionary: Array[Boolean],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val size = dictionary.length
+      @tailrec def loop(index: Int): Unit =
+        if index < count then
+          val found = indices(index)
+          if java.lang.Integer.compareUnsigned(found, size) >= 0 then
+            throw new IllegalArgumentException(
+              s"$where: dictionary index $found is outside the $size-entry dictionary",
+            )
+          values(slot + index) = dictionary(found)
+          loop(index + 1)
+      loop(0)
+      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
   def input: WideInput =
     val n = rows

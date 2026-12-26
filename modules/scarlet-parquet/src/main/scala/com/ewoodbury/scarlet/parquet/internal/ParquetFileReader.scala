@@ -720,21 +720,29 @@ private[parquet] final class ParquetFileReader(
             typed.add(values(index)),
           )
       case (ParquetFormat.TypeInt64, Dictionary.Ints(values), typed: TimestampBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeDouble, Dictionary.Doubles(values), typed: Float64Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedDoubles(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeFloat, Dictionary.Floats(values), typed: Float32Buffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedFloats(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeBoolean, Dictionary.Bools(values), typed: BoolBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedBools(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeByteArray, Dictionary.Strings(values), typed: Utf8Buffer) =>
         if allPresent then typed.addIndexedStrings(values, indices, nonNull, where)
         else
@@ -762,9 +770,11 @@ private[parquet] final class ParquetFileReader(
             typed.add(values(index)),
           )
       case (ParquetFormat.TypeFixed, Dictionary.Ints(values), typed: TimestampBuffer) =>
-        emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
-          typed.add(values(index)),
-        )
+        if allPresent then typed.addIndexedLongs(values, indices, nonNull, where)
+        else
+          emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
+            typed.add(values(index)),
+          )
       case (ParquetFormat.TypeFixed, Dictionary.Uuids(msbs, lssbs), typed: UuidBuffer) =>
         emitDictionary(where, buffer, dict.size, indices, levels, allPresent, nonNull)(index =>
           typed.add(msbs(index), lssbs(index)),
@@ -848,21 +858,26 @@ private[parquet] final class ParquetFileReader(
             if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
             else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: TimestampBuffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
+            if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
+            else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case _ => addLong(where, buffer, 0L)
       case ParquetFormat.TypeDouble =>
         buffer match
           case typed: Float64Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
-              typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
-            )
+            if allPresent then typed.addPlainDoubles(page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
+              )
           case _ => addDouble(where, buffer, 0.0)
       case ParquetFormat.TypeFloat =>
         buffer match
           case typed: Float32Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
-              typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
-            )
+            if allPresent then typed.addPlainFloats(page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
+              )
           case _ => addFloat(where, buffer, 0.0f)
       case ParquetFormat.TypeByteArray =>
         buffer match
