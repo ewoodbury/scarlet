@@ -253,6 +253,31 @@ class TestParquetFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     rows.take(count).toVector shouldBe expected
   }
 
+  "a duplicated conjunct or disjunct" should "select the same rows as the single predicate" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.nullableLongs(
+          "id",
+          Array(1L, 5L, 10L, 15L, 20L, 0L),
+          Array(true, true, true, false, true, false),
+        ),
+      ),
+    )
+    val columns = table.columns.map(column => column.field.name -> column).toMap
+    val ge5 = TablePredicate.Compare("id", TableCompareOp.Ge, Cell.Int64(5L))
+    val lt20 = TablePredicate.Compare("id", TableCompareOp.Lt, Cell.Int64(20L))
+    def selected(predicate: TablePredicate): Vector[Int] =
+      val rows = new Array[Int](table.length)
+      val count = ParquetPredicateEval.select(predicate, columns, rows, table.length)
+      rows.take(count).toVector
+    selected(TablePredicate.And(ge5, ge5)) shouldBe selected(ge5)
+    selected(TablePredicate.Or(lt20, lt20)) shouldBe selected(lt20)
+    selected(TablePredicate.And(ge5, TablePredicate.And(ge5, lt20))) shouldBe
+      selected(TablePredicate.And(ge5, lt20))
+    selected(TablePredicate.And(ge5, ge5)) shouldBe Vector(1, 2, 4)
+
+  }
+
   private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
     collection.collect().map(_.cells).toVector
 

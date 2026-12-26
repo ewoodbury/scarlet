@@ -424,6 +424,25 @@ private[parquet] object ParquetPredicateEval:
       case TableCompareOp.Like | TableCompareOp.Unlike => Unknown
 
   def compiled(predicate: TablePredicate, columns: Map[String, WideColumn]): RowEval =
+    compiled(predicate, columns, new java.util.HashMap[TablePredicate, RowEval]())
+
+  private def compiled(
+      predicate: TablePredicate,
+      columns: Map[String, WideColumn],
+      shared: java.util.HashMap[TablePredicate, RowEval],
+  ): RowEval =
+    shared.get(predicate) match
+      case found if found != null => found
+      case _ =>
+        val built = buildCompiled(predicate, columns, shared)
+        shared.put(predicate, built)
+        built
+
+  private def buildCompiled(
+      predicate: TablePredicate,
+      columns: Map[String, WideColumn],
+      shared: java.util.HashMap[TablePredicate, RowEval],
+  ): RowEval =
     predicate match
       case TablePredicate.Compare(column, op, literal) =>
         columns.get(column).map(compareEval(_, op, literal)).getOrElse(UnknownEval)
@@ -442,27 +461,32 @@ private[parquet] object ParquetPredicateEval:
                 if found.isPresent(row) then True else False
           case None => UnknownEval
       case TablePredicate.And(left, right) =>
-        val leftEval = compiled(left, columns)
-        val rightEval = compiled(right, columns)
+        val leftEval = compiled(left, columns, shared)
+        val rightEval = compiled(right, columns, shared)
         new RowEval:
           def eval(row: Int): Byte =
-            val first = leftEval.eval(row)
-            val second = rightEval.eval(row)
-            if first == False || second == False then False
-            else if first == True && second == True then True
-            else Unknown
+            // Identical subtrees share one evaluator; one call decides both sides.
+            if leftEval eq rightEval then leftEval.eval(row)
+            else
+              val first = leftEval.eval(row)
+              val second = rightEval.eval(row)
+              if first == False || second == False then False
+              else if first == True && second == True then True
+              else Unknown
       case TablePredicate.Or(left, right) =>
-        val leftEval = compiled(left, columns)
-        val rightEval = compiled(right, columns)
+        val leftEval = compiled(left, columns, shared)
+        val rightEval = compiled(right, columns, shared)
         new RowEval:
           def eval(row: Int): Byte =
-            val first = leftEval.eval(row)
-            val second = rightEval.eval(row)
-            if first == True || second == True then True
-            else if first == False && second == False then False
-            else Unknown
+            if leftEval eq rightEval then leftEval.eval(row)
+            else
+              val first = leftEval.eval(row)
+              val second = rightEval.eval(row)
+              if first == True || second == True then True
+              else if first == False && second == False then False
+              else Unknown
       case TablePredicate.Not(input) =>
-        val inner = compiled(input, columns)
+        val inner = compiled(input, columns, shared)
         new RowEval:
           def eval(row: Int): Byte =
             inner.eval(row) match
