@@ -590,10 +590,15 @@ private[parquet] final class ParquetFileReader(
             )
           length
         else 0
+      // One RLE run of defined values covering the page needs no expansion: every row is
+      // present, and the allPresent branches below never read `levels`.
+      val allPresentLevels = leaf.optional && singleDefinedRun(page, defLength, count)
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if allPresentLevels || !leaf.optional then Array.emptyIntArray
+        else Rle.decodeInts(page, 4, count, 1)
       var nonNull = 0
-      if leaf.optional then
+      if allPresentLevels then nonNull = count
+      else if leaf.optional then
         var index = 0
         while index < count do
           if levels(index) == 1 then nonNull += 1
@@ -642,6 +647,27 @@ private[parquet] final class ParquetFileReader(
             s"$where: value encoding $other is not supported; this reader reads PLAIN and " +
               "RLE_DICTIONARY pages",
           )
+
+  /**
+   * Whether the definition-level section is a single RLE run of value 1 covering `count` rows. The
+   * varint header is read only inside the section; anything else falls back to expansion.
+   */
+  private def singleDefinedRun(page: Array[Byte], defLength: Int, count: Int): Boolean =
+    if defLength < 2 then false
+    else
+      val limit = 4 + defLength
+      var pos = 4
+      var header = 0L
+      var shift = 0
+      var terminated = false
+      while pos < limit && !terminated do
+        val b = page(pos) & 0xff
+        pos += 1
+        header |= (b & 0x7f).toLong << shift
+        if (b & 0x80) == 0 then terminated = true
+        else shift += 7
+      terminated && (header & 1L) == 0L && (header >>> 1).toInt >= count &&
+      pos < limit && page(pos) == 1
 
   /** Writes dictionary indices into the matching typed buffer, validating each index. */
   private inline def emitDictionary(
