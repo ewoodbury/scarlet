@@ -376,6 +376,45 @@ private[columnar] final class Measures(
       out
 
   /**
+   * Like [[reindex]], but only the old slots in `live` held a group; unused slots are skipped
+   * instead of scanned, so a grow moves each accumulator once per live slot.
+   */
+  def reindexLive(live: Array[Int], mapping: Array[Int], next: Int): Unit =
+    counts = remapLive(counts, live, mapping, next)
+    seen = remapLive(seen, live, mapping, next)
+    presents = remapLive(presents, live, mapping, next)
+    longSums = remapLive(longSums, live, mapping, next)
+    doubleSums = remapLive(doubleSums, live, mapping, next)
+    intMin = remapLive(intMin, live, mapping, next)
+    intMax = remapLive(intMax, live, mapping, next)
+    longMin = remapLive(longMin, live, mapping, next)
+    longMax = remapLive(longMax, live, mapping, next)
+    doubleMin = remapLive(doubleMin, live, mapping, next)
+    doubleMax = remapLive(doubleMax, live, mapping, next)
+    floatMin = remapLive(floatMin, live, mapping, next)
+    floatMax = remapLive(floatMax, live, mapping, next)
+    textMin = remapLive(textMin, live, mapping, next)
+    textMax = remapLive(textMax, live, mapping, next)
+    cap = next
+
+  private def remapLive[A: ClassTag](
+      source: Array[A],
+      live: Array[Int],
+      mapping: Array[Int],
+      next: Int,
+  ): Array[A] =
+    if source.isEmpty then source
+    else
+      val out = new Array[A](next)
+      var at = 0
+      while at < live.length do
+        val old = live(at)
+        val target = mapping(old)
+        if target >= 0 then out(target) = source(old)
+        at += 1
+      out
+
+  /**
    * Moves live accumulators into the grown key table; `mapping(old)` is the new slot or `-1`.
    */
   def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =

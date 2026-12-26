@@ -918,7 +918,8 @@ private[scarlet] object WideGroup:
         else cap
       if denseFit || next > cap then
         lastSlot = -1
-        sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
+        // No row has been absorbed yet, so no accumulator holds a value to move.
+        sides.foreach(_.reindexLive(Array.emptyIntArray, Array.emptyIntArray, next))
         cap = next
         mask = cap - 1
         limit = cap * 7 / 10
@@ -1040,15 +1041,21 @@ private[scarlet] object WideGroup:
       used = new Array[Boolean](cap)
       if hasDistinct then distinctSets = new Array[LongSet](cap)
       size = 0
+      val live = new Array[Int](oldCap)
+      var liveCount = 0
       var row = 0
       while (row < oldCap) {
         if (oldUsed(row)) then
           val mapped = place(oldKeys(row))
           mapping(row) = mapped
+          live(liveCount) = row
+          liveCount += 1
           if hasDistinct && oldDistinct(row) != null then distinctSets(mapped) = oldDistinct(row)
         row += 1
       }
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      val liveSlots =
+        if (liveCount == oldCap) then live else java.util.Arrays.copyOf(live, liveCount)
+      sides.foreach(_.reindexLive(liveSlots, mapping, cap))
 
   private[columnar] def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
     columnAt(batch, ordinal) match
