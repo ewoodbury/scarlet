@@ -227,7 +227,7 @@ private[execution] object TableScanStream:
       case ColumnKind.Bool =>
         WideInput.ownedNullableBools(field.name, pool.bools, pool.present)
       case ColumnKind.Utf8 =>
-        WideInput.ownedNullableStrings(field.name, pool.strings, pool.present)
+        WideInput.trustedAllNullStrings(field.name, pool.strings, pool.present)
       case ColumnKind.Decimal(precision, scale) =>
         // Pool longs are zero-filled and every row is null, so no value can overflow precision.
         WideInput.trustedNullableDecimals(
@@ -238,15 +238,15 @@ private[execution] object TableScanStream:
           pool.present,
         )
       case ColumnKind.Date =>
-        WideInput.nullableDates(field.name, pool.ints, pool.present)
+        WideInput.trustedAllNullDates(field.name, pool.ints, pool.present)
       case ColumnKind.Timestamp =>
-        WideInput.nullableTimestamps(field.name, pool.longs, pool.present)
+        WideInput.trustedAllNullTimestamps(field.name, pool.longs, pool.present)
       case ColumnKind.Time =>
-        WideInput.nullableTimes(field.name, pool.longs, pool.present)
+        WideInput.trustedAllNullTimes(field.name, pool.longs, pool.present)
       case ColumnKind.Binary =>
-        WideInput.nullableBinaries(field.name, pool.binaries, pool.present)
+        WideInput.trustedAllNullBinaries(field.name, pool.binaries, pool.present)
       case ColumnKind.Uuid =>
-        WideInput.nullableUuids(field.name, pool.longs, pool.longs, pool.present)
+        WideInput.trustedAllNullUuids(field.name, pool.longs, pool.longs, pool.present)
 
   private[execution] def columnField(fields: Vector[ColumnField], ordinal: Int): ColumnField =
     fields.lift(ordinal) match
