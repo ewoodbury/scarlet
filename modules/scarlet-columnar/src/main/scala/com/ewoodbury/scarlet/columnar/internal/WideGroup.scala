@@ -146,6 +146,65 @@ private[scarlet] object WideGroup:
       true
     case _ => false
 
+  /**
+   * One numeric key and one numeric measure folded into one key table. None for a string measure,
+   * a decimal or float measure, or a non-numeric key: those stay on the partition path.
+   */
+  def localClassicTable(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+  ): Option[Keys] =
+    val keyKind = fieldKind(fields, key)
+    val measureKind = fieldKind(fields, measure)
+    if (!numericKeyKind(keyKind) || !numericKeyKind(measureKind)) then None
+    else
+      val table = keysFor(Vector(measureKind), keyKind, present = false)
+      // One absorb for the whole group: window() sizes the table once, and a second call
+      // would reallocate it and drop the rows already folded.
+      table.absorb(batches, key, Vector(measure))
+      Some(table)
+
+  /** Merges per-worker tables folded by [[localClassicTable]] once and emits the groups. */
+  def mergeLocalTables(
+      tables: Vector[Keys],
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    if (tables.isEmpty) then None
+    else
+      val out = WideAggregate.output(fields, key, measure, None, None, None).getOrElse {
+        throw new IllegalArgumentException(
+          s"columns $key and $measure of ${fields.map(_.kind)} do not group",
+        )
+      }
+      val picks =
+        if (dateOrTimestamp(fields, measure)) then Vector((0, 2), (0, 3))
+        else Vector.empty[(Int, Int)]
+      val base = tables.headOption.getOrElse(throw new IllegalStateException("no local tables"))
+      tables.drop(1).foreach(part => base.merge(part))
+      Some((out, base.emit(picks)))
+
+  /**
+   * One numeric key and one numeric measure folded thread-locally, one key table per batch, merged
+   * once into the first. Skips the hash-exchange copy `ColumnGroup` would otherwise make before
+   * folding. None for a distinct count, a second key, a string measure, a decimal or float
+   * measure, or a non-numeric key: those stay on the partition path, which handles them.
+   */
+  def localClassic(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    if (batches.isEmpty) then None
+    else
+      val tables = batches.map(batch => localClassicTable(Seq(batch), fields, key, measure))
+      if (tables.exists(_.isEmpty)) then None
+      else mergeLocalTables(tables.flatten.toVector, fields, key, measure)
+
   /** One numeric key, one measure, and a numeric distinct count in a single slot pass. */
   private def tableWithDistinct(
       batches: Seq[ColumnBatch],
@@ -441,6 +500,9 @@ private[scarlet] object WideGroup:
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
+
+    /** Distinct keys folded so far. */
+    def distinct: Int = size
     private var dense = false
     private var base = 0L
     private var lastKey = 0L
