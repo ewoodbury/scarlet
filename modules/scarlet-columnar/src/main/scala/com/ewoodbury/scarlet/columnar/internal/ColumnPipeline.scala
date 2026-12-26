@@ -778,7 +778,12 @@ private[scarlet] object ColumnPipeline:
     val values = ColumnHash.int32At(selected.batch, 1)
     val words = values.validity.words
     val rows = selected.rows
-    (0 until selected.count).forall(slot => Validity.isSet(words, rows(slot)))
+    @scala.annotation.tailrec
+    def scan(slot: Int): Boolean =
+      if (slot >= selected.count) then true
+      else if (!Validity.isSet(words, rows(slot))) then false
+      else scan(slot + 1)
+    scan(0)
 
   /**
    * True when every live cell of a one-column int batch is present. A string-pair value projection
