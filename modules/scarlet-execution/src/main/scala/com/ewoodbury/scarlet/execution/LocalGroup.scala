@@ -17,13 +17,21 @@ import com.ewoodbury.scarlet.core.internal.Measure
  * present counts add, and min and max fold again. An average is a sum and a present count, so it
  * needs nothing extra.
  *
- * It runs only when a sample of the keys shows the input shrinking by [[MinShrink]] or more.
- * Otherwise a local table would grow about as large as the input and save the exchange nothing.
+ * It runs only when a sample of the keys shows the input shrinking by [[MinShrink]] or more, and
+ * by at least four times the worker count. Each worker emits its own partial row per group, so a
+ * smaller repeat factor leaves the exchange about as many rows as the input and pays for a second
+ * fold.
  */
 private[execution] object LocalGroup:
 
   /** Sampled rows per sampled group at or above which the local fold runs. */
   val MinShrink = 8
+
+  /**
+   * Sampled repeats required per worker. Below this, the partial rows of every worker together
+   * are not enough smaller than the input to pay for the local fold.
+   */
+  private val RepeatsPerWorker = 4
 
   /** Sampled first-key values per bucket at or above which a multi-key split uses it alone. */
   private val MinPerBucket = 8
@@ -70,8 +78,8 @@ private[execution] object LocalGroup:
     val eligible =
       rows > 0 && keys.distinct.size == keys.size && keys.forall(groups(fields, _)) &&
         measures.forall(mergeable(fields, _)) && !query.memory.shouldSpill(estimate)
-    Option.when(eligible && shrinks(batches, keys, rows)) {
-      val par = math.max(query.conf.threadPoolSize, 1)
+    val par = math.max(query.conf.threadPoolSize, 1)
+    Option.when(eligible && shrinks(batches, keys, rows, par)) {
       val runs = split(batches, rows, par)
       val folded = query.memory.withReservation(estimate) {
         query.mapMorsels(runs, par)((_, run) => fold(run, fields))
@@ -82,10 +90,14 @@ private[execution] object LocalGroup:
       Partials(folded.map(_._2), outFields, mergeOf(keys.size, measures))
     }
 
-  /** Whether the sampled keys repeat at least [[MinShrink]] times each on average. */
-  def shrinks(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Boolean =
+  /**
+   * Whether the sampled keys repeat enough for a local fold on `par` workers: at least
+   * [[MinShrink]] times each, and at least [[RepeatsPerWorker]] times each worker.
+   */
+  def shrinks(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int, par: Int): Boolean =
     val hashes = sample(batches, keys, rows)
-    distinct(hashes).toLong * MinShrink <= hashes.length.toLong
+    val need = math.max(MinShrink.toLong, par.toLong * RepeatsPerWorker)
+    distinct(hashes).toLong * need <= hashes.length.toLong
 
   /**
    * Whether the sampled values of `key` alone are numerous enough to fill `width` buckets evenly.
