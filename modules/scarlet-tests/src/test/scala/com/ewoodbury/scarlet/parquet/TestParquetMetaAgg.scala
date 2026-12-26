@@ -269,9 +269,11 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       )
       val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
+      // A leading-wildcard NOT LIKE is gated out of scan pushdown (519): the scan reads the
+      // pages and the post-scan filter drops every row, so the result is empty but pages decode.
       cellsOf(Sql.run("select s from t where s not like '%a%'", tables)) shouldBe
         Vector.empty[Vector[Cell]]
-      ParquetPages.count shouldBe 0
+      ParquetPages.count should be > 0
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s not like '%zzz%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("alpha")),

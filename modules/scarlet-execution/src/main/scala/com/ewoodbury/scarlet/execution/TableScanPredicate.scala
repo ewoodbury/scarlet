@@ -126,7 +126,14 @@ private[execution] object TableScanPredicate:
         val literal = compare.literal
         val absence = literal == ColumnLiteral.Bool(false) && compare.op == CompareOp.Ne &&
           field.kind != ColumnKind.Bool
-        if absence then None
+        // A `NOT LIKE` pattern with a leading `%` is a substring test that passes almost every
+        // row and cannot prune row groups or dictionaries by bounds, so evaluating it inside the
+        // scan costs more than the vectorized post-scan filter. Prefix and suffix patterns can
+        // still prune, so only the leading-wildcard form is gated.
+        val unprunableNotLike = compare.op == CompareOp.Unlike && (literal match
+          case ColumnLiteral.Utf8(pattern) => pattern.startsWith("%")
+          case _ => false)
+        if absence || unprunableNotLike then None
         else convertLiteral(literal).map(value => TablePredicate.Compare(field.name, op, value))
     }
 

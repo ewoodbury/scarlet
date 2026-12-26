@@ -40,6 +40,22 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
       include("projection: a, c")
   }
 
+  it should "not push a leading-wildcard NOT LIKE into the scan" in {
+    val seen = new AtomicReference[Option[Seq[String]]](None)
+    Sql.explain(
+      "select b from t where b not like '%v1%'",
+      Map("t" -> Dataset.fromSource(wideSource(seen))),
+    ) should include("predicates: none")
+  }
+
+  it should "push a prefix NOT LIKE into the scan" in {
+    val seen = new AtomicReference[Option[Seq[String]]](None)
+    Sql.explain(
+      "select b from t where b not like 'v1%'",
+      Map("t" -> Dataset.fromSource(wideSource(seen))),
+    ) should include("predicates: b NOT LIKE 'v1%'")
+  }
+
   it should "split join output columns back to each side and keep the keys" in {
     val left = new AtomicReference[Option[Seq[String]]](None)
     val right = new AtomicReference[Option[Seq[String]]](None)
