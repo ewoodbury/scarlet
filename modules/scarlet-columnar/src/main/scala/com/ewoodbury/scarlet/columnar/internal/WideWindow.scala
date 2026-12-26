@@ -550,77 +550,67 @@ private[scarlet] object WideWindow:
     val length = picked.length
     source match
       case ints: Int32Column =>
-        val fallback = intDefault(default)
-        val values = Array.tabulate[Option[Int]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then if ints.isValid(from) then Some(ints.values(from)) else None
-          else fallback
-        }
-        Int32Column.fromNullable(values.toSeq)
+        copyValues(
+          ints,
+          picked,
+          intDefault(default),
+          (column: Int32Column) => column.values,
+          (values, validity) => Int32Column.of(values, validity, length),
+        )
       case longs: Int64Column =>
-        val fallback = longDefault(default)
-        val values = Array.tabulate[Option[Long]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then if longs.isValid(from) then Some(longs.values(from)) else None
-          else fallback
-        }
-        Int64Column.fromNullable(values.toSeq)
+        copyValues(
+          longs,
+          picked,
+          longDefault(default),
+          (column: Int64Column) => column.values,
+          (values, validity) => Int64Column.of(values, validity, length),
+        )
       case reals: Float64Column =>
-        val fallback = doubleDefault(default)
-        val values = Array.tabulate[Option[Double]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then if reals.isValid(from) then Some(reals.values(from)) else None
-          else fallback
-        }
-        Float64Column.fromNullable(values.toSeq)
+        copyValues(
+          reals,
+          picked,
+          doubleDefault(default),
+          (column: Float64Column) => column.values,
+          (values, validity) => Float64Column.of(values, validity, length),
+        )
       case floats: Float32Column =>
-        val fallback = floatDefault(default)
-        val values = Array.tabulate[Option[Float]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then if floats.isValid(from) then Some(floats.values(from)) else None
-          else fallback
-        }
-        Float32Column.fromNullable(values.toSeq)
+        copyValues(
+          floats,
+          picked,
+          floatDefault(default),
+          (column: Float32Column) => column.values,
+          (values, validity) => Float32Column.of(values, validity, length),
+        )
       case bools: BoolColumn =>
-        val fallback = boolDefault(default)
-        val values = Array.tabulate[Option[Boolean]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then
-            if bools.isValid(from) then Some(bools.values(from) == 1.toByte) else None
-          else fallback
-        }
-        BoolColumn.fromNullable(values.toSeq)
-      case texts: DictUtf8Column =>
-        val fallback = utf8Default(default)
-        val values = Array.tabulate[Option[String]](length) { row =>
-          val from = picked(row)
-          if from >= 0 then
-            if texts.isValid(from) then Some(texts.dictionary(texts.codes(from))) else None
-          else fallback
-        }
-        DictUtf8Column.fromNullable(values.toSeq)
+        copyValues(
+          bools,
+          picked,
+          boolDefault(default).map(flag => if flag then 1.toByte else 0.toByte),
+          (column: BoolColumn) => column.values,
+          (values, validity) => BoolColumn.of(values, validity, length),
+        )
+      case texts: DictUtf8Column => copyTexts(texts, picked, utf8Default(default))
       case decimals: DecimalColumn =>
-        val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)
-        val present = new Array[Boolean](length)
+        val words = Validity.allocate(length)
         var row = 0
         while row < length do
           val from = picked(row)
           if from >= 0 then
-            if decimals.isValid(from) then
+            if Validity.isSet(decimals.validity.words, from) then
               values(row) = decimals.values(from)
-              present(row) = true
+              Validity.setBit(words, row)
           else
-            fallback.foreach { value =>
+            decimalDefault(default, decimals.precision, decimals.scale).foreach { value =>
               values(row) = value
-              present(row) = true
+              Validity.setBit(words, row)
             }
           row += 1
         DecimalColumn.of(
           decimals.precision,
           decimals.scale,
           values,
-          Validity.pack(length, row => present(row)),
+          Validity.fromWords(words, length),
           length,
         )
       case binary: BinaryColumn =>
@@ -629,6 +619,65 @@ private[scarlet] object WideWindow:
         copyUuid(uuid, picked, uuidDefault(default))
       case other =>
         throw new IllegalArgumentException(s"${other.logicalType} is not supported")
+
+  /** One primitive-array copy: picked source rows, or the default when the pick is out. */
+  private inline def copyValues[C <: Column, T: scala.reflect.ClassTag](
+      source: C,
+      picked: Array[Int],
+      fallback: Option[T],
+      inline valuesOf: C => Array[T],
+      inline make: (Array[T], Validity) => Column,
+  ): Column =
+    val values = new Array[T](picked.length)
+    val words = Validity.allocate(picked.length)
+    val sourceValues = valuesOf(source)
+    var row = 0
+    while (row < picked.length) {
+      val from = picked(row)
+      if (from >= 0) then
+        if (Validity.isSet(source.validity.words, from)) then
+          values(row) = sourceValues(from)
+          Validity.setBit(words, row)
+      else
+        fallback.foreach { value =>
+          values(row) = value
+          Validity.setBit(words, row)
+        }
+      row += 1
+    }
+    make(values, Validity.fromWords(words, picked.length))
+
+  private def copyTexts(
+      source: DictUtf8Column,
+      picked: Array[Int],
+      fallback: Option[String],
+  ): DictUtf8Column =
+    val length = picked.length
+    val texts = new Array[String](length)
+    val words = Validity.allocate(length)
+    var row = 0
+    while (row < length) {
+      val from = picked(row)
+      if (from >= 0) then
+        if (Validity.isSet(source.validity.words, from)) then
+          texts(row) = source.dictionary(source.codes(from))
+          Validity.setBit(words, row)
+      else
+        fallback.foreach { text =>
+          texts(row) = text
+          Validity.setBit(words, row)
+        }
+      row += 1
+    }
+    if (Validity.livePresent(words, length)) then DictUtf8Column.allValid(texts)
+    else
+      val values = Array.fill(length)(Option.empty[String])
+      row = 0
+      while (row < length) {
+        if (Validity.isSet(words, row)) then values(row) = Some(texts(row))
+        row += 1
+      }
+      DictUtf8Column.fromNullable(scala.collection.immutable.ArraySeq.unsafeWrapArray(values))
 
   private def scalarDefault[T](
       default: Option[ColumnLiteral],
@@ -665,18 +714,18 @@ private[scarlet] object WideWindow:
   ): BinaryColumn =
     val length = picked.length
     val offsets = new Array[Int](length + 1)
-    val present = new Array[Boolean](length)
+    val words = Validity.allocate(length)
     var total = 0
     var row = 0
     while row < length do
       val from = picked(row)
       if from >= 0 then
-        if source.isValid(from) then
-          present(row) = true
+        if Validity.isSet(source.validity.words, from) then
+          Validity.setBit(words, row)
           total += source.offsets(from + 1) - source.offsets(from)
       else
         fallback.foreach { bytes =>
-          present(row) = true
+          Validity.setBit(words, row)
           total += bytes.length
         }
       row += 1
@@ -685,7 +734,7 @@ private[scarlet] object WideWindow:
     var write = 0
     row = 0
     while row < length do
-      if present(row) then
+      if Validity.isSet(words, row) then
         val from = picked(row)
         val size = offsets(row + 1) - offsets(row)
         if from >= 0 then System.arraycopy(source.bytes, source.offsets(from), bytes, write, size)
@@ -695,7 +744,7 @@ private[scarlet] object WideWindow:
             case None => ()
         write += size
       row += 1
-    BinaryColumn.of(offsets, bytes, Validity.pack(length, row => present(row)), length)
+    BinaryColumn.of(offsets, bytes, Validity.fromWords(words, length), length)
 
   private def copyUuid(
       source: UuidColumn,
@@ -705,24 +754,24 @@ private[scarlet] object WideWindow:
     val length = picked.length
     val msbs = new Array[Long](length)
     val lssbs = new Array[Long](length)
-    val present = new Array[Boolean](length)
+    val words = Validity.allocate(length)
     var row = 0
     while row < length do
       val from = picked(row)
       if from >= 0 then
-        if source.isValid(from) then
-          present(row) = true
+        if Validity.isSet(source.validity.words, from) then
+          Validity.setBit(words, row)
           msbs(row) = source.msbs(from)
           lssbs(row) = source.lssbs(from)
       else
         fallback match
           case Some((msb, lsb)) =>
-            present(row) = true
+            Validity.setBit(words, row)
             msbs(row) = msb
             lssbs(row) = lsb
           case None => ()
       row += 1
-    UuidColumn.of(msbs, lssbs, Validity.pack(length, row => present(row)), length)
+    UuidColumn.of(msbs, lssbs, Validity.fromWords(words, length), length)
 
   private def binaryDefault(default: Option[ColumnLiteral]): Option[BinaryBytes] =
     scalarDefault(default, "binary") { case ColumnLiteral.Binary(value) => value }
@@ -763,37 +812,39 @@ private[scarlet] object WideWindow:
     column match
       case ints: Int32Column =>
         if average then
-          DoubleAvgWriter(
-            length,
-            row => if ints.isValid(row) then Some(ints.values(row).toDouble) else None,
-          )
-        else
-          LongSumWriter(
-            length,
-            row => if ints.isValid(row) then Some(ints.values(row).toLong) else None,
-          )
+          DoubleAvgWriter(length, ints.values, ints.validity.words, (value: Int) => value.toDouble)
+        else LongSumWriter(length, ints.values, ints.validity.words, (value: Int) => value.toLong)
       case longs: Int64Column =>
         if average then
           DoubleAvgWriter(
             length,
-            row => if longs.isValid(row) then Some(longs.values(row).toDouble) else None,
+            longs.values,
+            longs.validity.words,
+            (value: Long) => value.toDouble,
+          )
+        else LongSumWriter(length, longs.values, longs.validity.words, (value: Long) => value)
+      case reals: Float64Column =>
+        if average then DoubleAvgWriter(length, reals.values, reals.validity.words, identity)
+        else DoubleSumWriter(length, reals.values, reals.validity.words, identity)
+      case floats: Float32Column =>
+        if average then
+          DoubleAvgWriter(
+            length,
+            floats.values,
+            floats.validity.words,
+            (value: Float) => value.toDouble,
           )
         else
-          LongSumWriter(
+          DoubleSumWriter(
             length,
-            row => if longs.isValid(row) then Some(longs.values(row)) else None,
+            floats.values,
+            floats.validity.words,
+            (value: Float) => value.toDouble,
           )
-      case reals: Float64Column =>
-        val read = (row: Int) => if reals.isValid(row) then Some(reals.values(row)) else None
-        if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
-      case floats: Float32Column =>
-        val read = (row: Int) =>
-          if floats.isValid(row) then Some(floats.values(row).toDouble) else None
-        if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
       case decimals: DecimalColumn =>
-        val read = (row: Int) => if decimals.isValid(row) then Some(decimals.values(row)) else None
-        if average then DecimalAvgWriter(length, decimals.scale, read)
-        else DecimalWriter(length, decimals.scale, read)
+        if average then
+          DecimalAvgWriter(length, decimals.scale, decimals.values, decimals.validity.words)
+        else DecimalWriter(length, decimals.scale, decimals.values, decimals.validity.words)
       case other =>
         val name = if average then "avg" else "sum"
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
@@ -897,126 +948,145 @@ private[scarlet] object WideWindow:
 
   private final class CountWriter(length: Int, source: Option[Column]) extends Writer:
     private val values = new Array[Long](length)
+    private val words = source.map(_.validity.words)
     private var count = 0L
     def reset(): Unit = count = 0L
     def add(row: Int): Unit =
-      if source.forall(_.isValid(row)) then count += 1L
+      if words.forall(sourceWords => Validity.isSet(sourceWords, row)) then count += 1L
     def write(row: Int): Unit = values(row) = count
     def column: Option[Column] = Some(Int64Column.of(values, Validity.allValid(length), length))
 
-  private final class LongSumWriter(length: Int, read: Int => Option[Long]) extends Writer:
+  private final class LongSumWriter[T](
+      length: Int,
+      source: Array[T],
+      words: Array[Long],
+      convert: T => Long,
+  ) extends Writer:
     private val values = new Array[Long](length)
-    private val present = new Array[Boolean](length)
+    private val outWords = Validity.allocate(length)
     private var total = 0L
     private var seen = 0
     def reset(): Unit =
       total = 0L
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total += value
+      if Validity.isSet(words, row) then
+        total += convert(source(row))
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
         values(row) = total
-        present(row) = true
+        Validity.setBit(outWords, row)
     def column: Option[Column] =
-      Some(Int64Column.of(values, Validity.pack(length, row => present(row)), length))
+      Some(Int64Column.of(values, Validity.fromWords(outWords, length), length))
 
-  private final class DoubleSumWriter(length: Int, read: Int => Option[Double]) extends Writer:
+  private final class DoubleSumWriter[T](
+      length: Int,
+      source: Array[T],
+      words: Array[Long],
+      convert: T => Double,
+  ) extends Writer:
     private val values = new Array[Double](length)
-    private val present = new Array[Boolean](length)
+    private val outWords = Validity.allocate(length)
     private var total = 0.0
     private var seen = 0
     def reset(): Unit =
       total = 0.0
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total += value
+      if Validity.isSet(words, row) then
+        total += convert(source(row))
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
         values(row) = total
-        present(row) = true
+        Validity.setBit(outWords, row)
     def column: Option[Column] =
-      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+      Some(Float64Column.of(values, Validity.fromWords(outWords, length), length))
 
-  private final class DoubleAvgWriter(length: Int, read: Int => Option[Double]) extends Writer:
+  private final class DoubleAvgWriter[T](
+      length: Int,
+      source: Array[T],
+      words: Array[Long],
+      convert: T => Double,
+  ) extends Writer:
     private val values = new Array[Double](length)
-    private val present = new Array[Boolean](length)
+    private val outWords = Validity.allocate(length)
     private var total = 0.0
     private var seen = 0
     def reset(): Unit =
       total = 0.0
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total += value
+      if Validity.isSet(words, row) then
+        total += convert(source(row))
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
         values(row) = total / seen.toDouble
-        present(row) = true
+        Validity.setBit(outWords, row)
     def column: Option[Column] =
-      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+      Some(Float64Column.of(values, Validity.fromWords(outWords, length), length))
 
-  private final class DecimalWriter(length: Int, scale: Int, read: Int => Option[Long])
-      extends Writer:
+  private final class DecimalWriter(
+      length: Int,
+      scale: Int,
+      source: Array[Long],
+      words: Array[Long],
+  ) extends Writer:
     private val values = new Array[Long](length)
-    private val present = new Array[Boolean](length)
+    private val outWords = Validity.allocate(length)
     private var total = 0L
     private var seen = 0
     def reset(): Unit =
       total = 0L
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total = exactTotal(total, value)
+      if Validity.isSet(words, row) then
+        total = exactTotal(total, source(row))
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
         values(row) = total
-        present(row) = true
+        Validity.setBit(outWords, row)
     def column: Option[Column] =
       Some(
         DecimalColumn.of(
           DecimalRules.MaxPrecision,
           scale,
           values,
-          Validity.pack(length, row => present(row)),
+          Validity.fromWords(outWords, length),
           length,
         ),
       )
 
   /** Exact unscaled sum, then one double quotient. The 19th digit is still refused. */
-  private final class DecimalAvgWriter(length: Int, scale: Int, read: Int => Option[Long])
-      extends Writer:
+  private final class DecimalAvgWriter(
+      length: Int,
+      scale: Int,
+      source: Array[Long],
+      words: Array[Long],
+  ) extends Writer:
     private val values = new Array[Double](length)
-    private val present = new Array[Boolean](length)
+    private val outWords = Validity.allocate(length)
     private var total = 0L
     private var seen = 0
     def reset(): Unit =
       total = 0L
       seen = 0
     def add(row: Int): Unit =
-      read(row).foreach { value =>
-        total = exactTotal(total, value)
+      if Validity.isSet(words, row) then
+        total = exactTotal(total, source(row))
         seen += 1
-      }
     def write(row: Int): Unit =
       if seen > 0 then
         values(row) = java.math.BigDecimal
           .valueOf(total, scale)
           .divide(java.math.BigDecimal.valueOf(seen.toLong), java.math.MathContext.DECIMAL128)
           .doubleValue()
-        present(row) = true
+        Validity.setBit(outWords, row)
     def column: Option[Column] =
-      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+      Some(Float64Column.of(values, Validity.fromWords(outWords, length), length))
 
   private def exactTotal(total: Long, value: Long): Long =
     try Math.addExact(total, value)
