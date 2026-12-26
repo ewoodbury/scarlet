@@ -39,8 +39,7 @@ private[scarlet] object IntTopN:
   private[scarlet] def bestCallsForTest: Int = bestCalls.get
 
   def takeSelected(selected: Vector[Selected], limit: Int): ColumnBatch =
-    require(limit >= 0, s"top-N limit must be non-negative, got $limit")
-    ordered(selected.map(pairsOf), Some(limit))
+    takeBatches(selected.map(pairsOf), limit)
 
   def takeBatches(batches: Vector[ColumnBatch], limit: Int): ColumnBatch =
     require(limit >= 0, s"top-N limit must be non-negative, got $limit")
@@ -134,7 +133,7 @@ private[scarlet] object IntTopN:
   private val Earlier: (Int, Int) => Boolean = (left, right) => left < right
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
-    Vector(ordered(selected.map(pairsOf), None))
+    sortBatches(selected.map(pairsOf))
 
   def sortBatches(batches: Vector[ColumnBatch]): Vector[ColumnBatch] =
     Vector(ordered(batches.map(checked), None))
