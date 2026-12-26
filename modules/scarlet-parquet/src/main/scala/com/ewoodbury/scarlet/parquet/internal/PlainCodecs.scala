@@ -84,33 +84,75 @@ private[parquet] object PlainCodecs:
 
   // ----- decoding (reader side) -----
 
-  private def each[A](
-      cursor: Cursor,
-      count: Int,
-      read: Cursor => A,
-      sink: A => Unit,
-  ): Unit =
+  def readInt32(cursor: Cursor, count: Int, sink: Int => Unit): Unit =
+    val bytes = cursor.bytes
+    var pos = cursor.position
     var i = 0
     while i < count do
-      sink(read(cursor))
+      sink(
+        (bytes(pos) & 0xff) |
+          ((bytes(pos + 1) & 0xff) << 8) |
+          ((bytes(pos + 2) & 0xff) << 16) |
+          ((bytes(pos + 3) & 0xff) << 24),
+      )
+      pos += 4
       i += 1
-
-  def readInt32(cursor: Cursor, count: Int, sink: Int => Unit): Unit =
-    each(cursor, count, cursor => cursor.littleEndian(4).toInt, sink)
+    cursor.advance(4 * count)
 
   def readInt64(cursor: Cursor, count: Int, sink: Long => Unit): Unit =
-    each(cursor, count, cursor => cursor.littleEndian(8), sink)
+    val bytes = cursor.bytes
+    var pos = cursor.position
+    var i = 0
+    while i < count do
+      sink(
+        (bytes(pos) & 0xff).toLong |
+          ((bytes(pos + 1) & 0xff).toLong << 8) |
+          ((bytes(pos + 2) & 0xff).toLong << 16) |
+          ((bytes(pos + 3) & 0xff).toLong << 24) |
+          ((bytes(pos + 4) & 0xff).toLong << 32) |
+          ((bytes(pos + 5) & 0xff).toLong << 40) |
+          ((bytes(pos + 6) & 0xff).toLong << 48) |
+          ((bytes(pos + 7) & 0xff).toLong << 56),
+      )
+      pos += 8
+      i += 1
+    cursor.advance(8 * count)
 
   def readDouble(cursor: Cursor, count: Int, sink: Double => Unit): Unit =
-    each(cursor, count, cursor => java.lang.Double.longBitsToDouble(cursor.littleEndian(8)), sink)
+    val bytes = cursor.bytes
+    var pos = cursor.position
+    var i = 0
+    while i < count do
+      val bits =
+        (bytes(pos) & 0xff).toLong |
+          ((bytes(pos + 1) & 0xff).toLong << 8) |
+          ((bytes(pos + 2) & 0xff).toLong << 16) |
+          ((bytes(pos + 3) & 0xff).toLong << 24) |
+          ((bytes(pos + 4) & 0xff).toLong << 32) |
+          ((bytes(pos + 5) & 0xff).toLong << 40) |
+          ((bytes(pos + 6) & 0xff).toLong << 48) |
+          ((bytes(pos + 7) & 0xff).toLong << 56)
+      sink(java.lang.Double.longBitsToDouble(bits))
+      pos += 8
+      i += 1
+    cursor.advance(8 * count)
 
   def readFloat(cursor: Cursor, count: Int, sink: Float => Unit): Unit =
-    each(
-      cursor,
-      count,
-      cursor => java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt),
-      sink,
-    )
+    val bytes = cursor.bytes
+    var pos = cursor.position
+    var i = 0
+    while i < count do
+      sink(
+        java.lang.Float.intBitsToFloat(
+          (bytes(pos) & 0xff) |
+            ((bytes(pos + 1) & 0xff) << 8) |
+            ((bytes(pos + 2) & 0xff) << 16) |
+            ((bytes(pos + 3) & 0xff) << 24),
+        ),
+      )
+      pos += 4
+      i += 1
+    cursor.advance(4 * count)
 
   def readBool(cursor: Cursor, count: Int, sink: Boolean => Unit): Unit =
     (0 until count).foreach { i =>
@@ -147,7 +189,21 @@ private[parquet] object PlainCodecs:
    * that the page holds enough bytes (and names the column); this decodes them in order.
    */
   def readFixed(cursor: Cursor, byteLength: Int, count: Int, sink: Long => Unit): Unit =
-    each(cursor, count, _ => readFixedLong(cursor, byteLength), sink)
+    require(byteLength <= 8, s"a FIXED value of $byteLength bytes is outside the long range")
+    val bytes = cursor.bytes
+    var pos = cursor.position
+    val shift = 64 - 8 * byteLength
+    var i = 0
+    while i < count do
+      var value = 0L
+      var b = 0
+      while b < byteLength do
+        value = (value << 8) | (bytes(pos + b) & 0xff).toLong
+        b += 1
+      pos += byteLength
+      sink(if shift > 0 then (value << shift) >> shift else value)
+      i += 1
+    cursor.advance(byteLength * count)
 
   def readFixedBytes(cursor: Cursor, byteLength: Int): Array[Byte] =
     val value =
