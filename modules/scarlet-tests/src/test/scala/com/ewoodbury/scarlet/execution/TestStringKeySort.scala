@@ -277,7 +277,7 @@ class TestStringKeySort
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     sorted.plan match
-      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.StringKey)), _) =>
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.StringKey)), _, _) =>
         keys shouldBe empty
       case other => fail(s"expected a typed string sort, got $other")
     info.distribution shouldBe Distribution.Range(

@@ -59,7 +59,11 @@ class TestValueCountRoute
 
   "typed value count" should "store each filter as a named pair column" in {
     ints.filterValues((value: Int) => value >= 0).plan match
-      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)), Vector(_)) =>
+      case Plan.RelOp(
+            Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
+            Vector(_),
+            _,
+          ) =>
         ()
       case other => fail(s"expected a value-slot filter over an element scan, got $other")
     ints
@@ -69,8 +73,9 @@ class TestValueCountRoute
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
             Vector(
-              Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_)),
+              Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)), Vector(_), _),
             ),
+            _,
           ) =>
         ()
       case other => fail(s"expected key-then-value slot filters, got $other")

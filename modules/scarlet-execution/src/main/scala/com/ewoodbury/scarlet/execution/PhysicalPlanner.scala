@@ -451,7 +451,7 @@ private[scarlet] object PhysicalPlanner:
       lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     source match
-      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), Vector(_)) =>
+      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), Vector(_), _) =>
         lowerChild(source).flatMap {
           case group: PhysicalOp.WideGroup if CountByGroup.decodes(group) =>
             Some(PhysicalOp.Column(group, ordinal))
@@ -556,7 +556,7 @@ private[scarlet] object PhysicalPlanner:
   private def lowerPlanNode(plan: Plan[?]): Option[PhysicalOp] = plan match
     // A typed union stores the kindless node over two element scans, the shape SQL writes for
     // UNION ALL. A wide union keeps wide rel inputs and lowers through [[PhysicalPlanner]].
-    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
+    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right), _) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path. A join sum stores a column form
       // whose wide output is not the plan's element, so a union above it stays on the row path.
@@ -566,26 +566,31 @@ private[scarlet] object PhysicalPlanner:
         .filter(_ => setOpChildren(left, right))
     // A typed distinct stores the kindless node SQL writes for SELECT DISTINCT, over an element
     // scan. A wide distinct keeps wide rel inputs and lowers through [[PhysicalPlanner]].
-    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
+    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source), _) =>
       lowerChild(source).flatMap(PlanSort.apply)
     // A typed set op stores the kindless node over two element scans. A wide set op keeps wide
     // rel inputs and lowers through [[PhysicalPlanner]].
-    case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
+    case Plan.RelOp(
+          Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all),
+          Vector(left, right),
+          _,
+        ) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
           PlanSort.intersect(leftOp, rightOp, all)
         case _ => None
-    case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
+    case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right), _) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
           PlanSort.except(leftOp, rightOp, all)
         case _ => None
     case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
-    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source), _) =>
       PlanSort.lowerKind(kind, source, lowerPlan)
     case Plan.RelOp(
           Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
           Vector(source),
+          _,
         ) =>
       // A typed count, count-sum, min, or max is the kindless group SQL writes for count(*),
       // count(*), sum(v), or a grouped min or max. Over an int or long pair stack all of them
@@ -615,7 +620,7 @@ private[scarlet] object PhysicalPlanner:
               else None,
             )
             .orElse(if summed then None else PlanAggregate.planCount(source, lowerChild))
-    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source), _) =>
       kind match
         case AggKind.GroupByKey =>
           lowerChild(source).flatMap(PlanAggregate.group)
@@ -627,32 +632,34 @@ private[scarlet] object PhysicalPlanner:
         // only exists as the physical tag PlanAggregate and PlanJoin build for the string,
         // int-long, boxed, and join families.
         case _ => None
-    case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source), _) =>
       lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))
     case Plan.RelOp(
           Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Value)),
           Vector(source),
+          _,
         ) =>
       PlanNarrow.mapValuesPlan(source, lowerChild, fn)
     case Plan.RelOp(
           Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Key)),
           Vector(source),
+          _,
         ) =>
       PlanNarrow.mapIntKeyPlan(source, lowerChild, fn)
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped), _) =>
       grouped match
-        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source), _) =>
           PlanAggregate.groupKeys(source, lowerChild)
         case source =>
           PlanAggregate
             .project(source, 0, lowerChild)
             .orElse(countPickProjection(source, 0, lowerChild))
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source), _) =>
       PlanAggregate
         .project(source, 1, lowerChild)
         .orElse(countPickProjection(source, 1, lowerChild))
     case plan if JoinedSum.matches(plan) => JoinedSum.lower(plan, lowerPlan)
-    case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+    case Plan.RelOp(rel, sources, _) if sources.nonEmpty =>
       val (op, rest) = PhysicalPlanner.physical(rel, sources)
       if rest.nonEmpty then None else op
     case _: Plan.RelOp[?] => None
@@ -822,7 +829,7 @@ private[scarlet] object PhysicalPlanner:
     @tailrec
     def collect(current: Plan[?], steps: List[PairStep]): (Plan[?], List[PairStep]) =
       current match
-        case Plan.FilterOp(_, _) | Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), _) =>
+        case Plan.FilterOp(_, _) | Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), _, _) =>
           val (child, kept) = PredicatePlan.pairKeeps(current)
           collect(child, kept.toList ++ steps)
         case Plan.MapOp(source, mapper) =>
@@ -908,7 +915,8 @@ private[scarlet] object PhysicalPlanner:
    * every non-sort base return `None` or use [[lowerSteps]].
    */
   private def filterOverKeySort(base: Plan[?], predicate: AnyRef): Option[PhysicalOp] = base match
-    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source), _)
+        if keySortPresent(kind, source) =>
       PlanSort
         .lowerKind(kind, source, lowerPlan)
         .flatMap(PlanNarrow.fixedFilter(_, PhysicalOp.Slot.Row, predicate))
@@ -934,7 +942,7 @@ private[scarlet] object PhysicalPlanner:
       if (!PlanNarrow.classify(source).contains(kind)) then false
       else presentSourceKey(source, kind)
     case Plan.FilterOp(child, _) => presentSortKey(child, kind)
-    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(child)) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(child), _) =>
       presentSortKey(child, kind)
     case _ => false
 

@@ -507,19 +507,19 @@ trait ColumnarContractFixture extends Matchers:
     case _: Plan.TableScan => PlanNode.Source
     case Plan.MapOp(_, _) => PlanNode.Map
     // The typed key map shares the generic map label. The physical shape is MapKey.
-    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) if spec.nonEmpty =>
+    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _, _) if spec.nonEmpty =>
       PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
-    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) if spec.nonEmpty =>
+    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _, _) if spec.nonEmpty =>
       PlanNode.MapValues
-    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), _) => PlanNode.FilterKeys
-    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), _) => PlanNode.FilterValues
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), _, _) => PlanNode.FilterKeys
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), _, _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
 
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
-    case Plan.RelOp(rel, _) => relLabel(rel)
+    case Plan.RelOp(rel, _, _) => relLabel(rel)
 
   private def relLabel(rel: Rel): PlanNode = rel match
     case Rel.Scan(_, _) => PlanNode.Source
@@ -553,9 +553,9 @@ trait ColumnarContractFixture extends Matchers:
   protected def expectedGroupedPeel(plan: Plan[?]): Option[String] =
     def body(current: Plan[?]): Option[String] = current match
       case Plan.FilterOp(source, _) => body(source).map(inner => s"FilterRow($inner)")
-      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), Vector(source)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), Vector(source), _) =>
         body(source).map(inner => s"FilterKey($inner)")
-      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), Vector(source), _) =>
         body(source).map(inner => s"FilterValue($inner)")
       case Plan.MapOp(source, _) => body(source).map(inner => s"MapPair($inner)")
       case source: Plan.Source[_] if PhysicalPlanner.groupedPairSource(source) => Some("Scan")

@@ -378,12 +378,12 @@ private[scarlet] object StageBuilder:
 
       case Plan.FlatMapOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case distinct @ Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
+      case distinct @ Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source), _) =>
         DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
-      case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) => narrow(sourcePlan)
+      case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan), _) => narrow(sourcePlan)
 
-      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(sourcePlan)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(sourcePlan), _) =>
         narrow(sourcePlan)
 
       case Plan.FlatMapValuesOp(sourcePlan, _) => narrow(sourcePlan)
@@ -393,6 +393,7 @@ private[scarlet] object StageBuilder:
       case union @ Plan.RelOp(
             Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(left, right),
+            _,
           ) =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, right, builderMap, dependencies)
@@ -419,6 +420,7 @@ private[scarlet] object StageBuilder:
             Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
             Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
             _,
+            _,
           ) =>
         throw new IllegalStateException("set ops run through DefaultExecutionService")
 
@@ -426,6 +428,7 @@ private[scarlet] object StageBuilder:
       case agg @ Plan.RelOp(
             Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
             Vector(source),
+            _,
           ) =>
         // A typed count is the kindless group SQL writes for count(*), a typed
         // count-sum the group SQL writes for count(*), sum(v), and a typed min or
@@ -486,7 +489,7 @@ private[scarlet] object StageBuilder:
               builderMap,
               dependencies,
             )
-      case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+      case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source), _) =>
         kind match
           case AggKind.GroupByKey =>
             hashKeyed(
@@ -532,7 +535,7 @@ private[scarlet] object StageBuilder:
           dependencies,
         )
 
-      case sort @ Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+      case sort @ Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source), _) =>
         kind match
           case SortKind.IntKey =>
             val pairs = source.asInstanceOf[Plan[(Int, Int)]]
@@ -710,7 +713,7 @@ private[scarlet] object StageBuilder:
           (shuffleId, Some(coal))
         }
 
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right), _)
           if place != JoinPlace.Wide =>
         val (kind, wideOp) = joinShape(place)
         stageJoin(left, right, TypedJoin.strategy(hint), kind, wideOp)
@@ -735,7 +738,7 @@ private[scarlet] object StageBuilder:
         )
         (shuffleId, Some(cogroupOp))
 
-      case Plan.RelOp(rel, sources) if sources.nonEmpty && PhysicalPlanner.isElement(rel) =>
+      case Plan.RelOp(rel, sources, _) if sources.nonEmpty && PhysicalPlanner.isElement(rel) =>
         // The executor refuses an element pipeline. The closures are the row plan.
         buildStagesFromPlan(ctx, PhysicalPlanner.rowPlan(rel, sources), builderMap, dependencies)
 
@@ -744,7 +747,7 @@ private[scarlet] object StageBuilder:
         // witnessed row plan the move replaced.
         buildStagesFromPlan(ctx, JoinedSum.rowPlan(plan), builderMap, dependencies)
 
-      case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+      case Plan.RelOp(rel, sources, _) if sources.nonEmpty =>
         val parts = PhysicalPlanner.partitions(rel, sources, ctx.query)
         val stageId = ctx.freshId()
         putNewBuilder(

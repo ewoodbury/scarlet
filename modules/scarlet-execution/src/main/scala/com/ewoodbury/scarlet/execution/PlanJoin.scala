@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 )
 private[execution] object PlanJoin:
   private[execution] def isJoin(plan: Plan[?]): Boolean = plan match
-    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _, _) if place != JoinPlace.Wide => true
     case _ => false
 
   private[execution] def lower(

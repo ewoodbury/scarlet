@@ -65,7 +65,7 @@ class TestWideOptimizeParity extends AnyFlatSpec with Matchers with ConfLifecycl
 
   private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   "a Scala column plan" should "have the filter pushed below the project and keep the rows" in {

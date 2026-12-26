@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.util.IdentityHashMap
+
 import com.ewoodbury.scarlet.core.Row
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
@@ -13,7 +15,7 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
 private[scarlet] object WideRel:
 
   def of(plan: Plan[Row]): (Rel, Vector[Plan[?]]) = plan match
-    case Plan.RelOp(rel, sources) => (rel, sources)
+    case Plan.RelOp(rel, sources, _) => (rel, sources)
     case scan: Plan.TableScan =>
       (Rel.Scan(Schema(scan.source.schema), scan.source.estimatedRows), Vector(scan))
     case source: Plan.Source[Row] =>
@@ -34,16 +36,27 @@ private[scarlet] object WideRel:
           if size < 0 then None else total.map(_ + size.toLong)
         }
 
+  /** The simplify memo carried by a `RelOp` plan, or a fresh one for any other plan shape. */
+  def simplifyCacheOf(plan: Plan[?]): IdentityHashMap[Rel, Rel] = plan match
+    case op: Plan.RelOp[?] => op.simplifyCache
+    case _ => new IdentityHashMap[Rel, Rel]()
+
   def map(plan: Plan[Row])(wrap: Rel => Rel): Plan[Row] =
     val (rel, sources) = of(plan)
     val wrapped = wrap(rel)
     // Every Scala wide transformation is built here, so the rules run over the stored tree the
     // way the SQL binder runs them (SqlBind), under the same flag; with the flag off the plan
-    // stays exactly as the wrap produced it.
-    val simplified = if EngineConfig.get.optimize then Optimize.simplify(wrapped) else wrapped
-    Plan.RelOp(simplified, sources)
+    // stays exactly as the wrap produced it. The memo is shared with the input plan, so a step
+    // does not re-walk a subtree an earlier step already simplified.
+    val cache = simplifyCacheOf(plan)
+    val simplified =
+      if EngineConfig.get.optimize then Optimize.simplify(wrapped, cache) else wrapped
+    Plan.RelOp(simplified, sources, cache)
 
   def join(left: Plan[Row], right: Plan[Row])(wrap: (Rel, Rel) => Rel): Plan[Row] =
     val (leftRel, leftSources) = of(left)
     val (rightRel, rightSources) = of(right)
-    Plan.RelOp(wrap(leftRel, rightRel), leftSources ++ rightSources)
+    val cache = new IdentityHashMap[Rel, Rel]()
+    cache.putAll(simplifyCacheOf(left))
+    cache.putAll(simplifyCacheOf(right))
+    Plan.RelOp(wrap(leftRel, rightRel), leftSources ++ rightSources, cache)

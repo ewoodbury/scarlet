@@ -190,20 +190,22 @@ private[scarlet] object Operation {
     case Plan.RelOp(
           Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Key)),
           _,
+          _,
         ) =>
       MapIntKeyOp(f.asInstanceOf[Int => Int]).asInstanceOf[Operation[Any, Any]]
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _) =>
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _, _) =>
       KeysOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
     case Plan.RelOp(
           Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
           _,
+          _,
         ) =>
       MapValuesOp[Any, Any, Any](f.asInstanceOf[Any => Any]).asInstanceOf[Operation[Any, Any]]
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _) =>
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _, _) =>
       ValuesOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
-    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Key)), _) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Key)), _, _) =>
       FilterKeysOp[Any, Any](p.asInstanceOf[Any => Boolean]).asInstanceOf[Operation[Any, Any]]
-    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Value)), _) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Value)), _, _) =>
       FilterValuesOp[Any, Any](p.asInstanceOf[Any => Boolean]).asInstanceOf[Operation[Any, Any]]
     case Plan.FlatMapValuesOp(_, f) =>
       FlatMapValuesOp[Any, Any, Any](f.asInstanceOf[Any => IterableOnce[Any]])
@@ -225,11 +227,11 @@ private[scarlet] object Operation {
       conf: com.ewoodbury.scarlet.core.internal.EngineConfig,
   ): Boolean = {
     plan match {
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _, _) =>
         // Already hash-partitioned at the default shuffle width.
         upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultPartitions))
 
-      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), _) =>
+      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), _, _) =>
         // A kindless typed count is the group SQL writes for count(*): one key column over the
         // pair stack, so the same hash-partition bypass as the kinded aggregate above.
         upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultPartitions))

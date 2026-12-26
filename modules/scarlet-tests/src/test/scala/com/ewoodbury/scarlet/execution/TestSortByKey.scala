@@ -34,7 +34,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val generic = source.sortBy(_._1)
 
     sorted.plan match
-      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), Vector(child)) =>
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), Vector(child), _) =>
         keys shouldBe empty
         child shouldBe source.plan
       case other => fail(s"expected a typed int sort, got $other")
@@ -60,7 +60,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val sorted = source.sortByIntKey
 
     sorted.plan match
-      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), _) =>
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), _, _) =>
         keys shouldBe empty
       case other => fail(s"expected a typed int sort, got $other")
     collect(sorted) shouldBe Seq.empty[(Int, Int)]
@@ -76,7 +76,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val generic = source.sortBy(_._1)
 
     sorted.plan match
-      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), Vector(child)) =>
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), Vector(child), _) =>
         keys shouldBe empty
         child shouldBe source.plan
       case other => fail(s"expected a typed long sort, got $other")
@@ -100,7 +100,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val sorted = source.sortByLongKey
 
     sorted.plan match
-      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), _) =>
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), _, _) =>
         keys shouldBe empty
       case other => fail(s"expected a typed long sort, got $other")
     collect(sorted) shouldBe Seq.empty[(Long, Long)]
@@ -167,7 +167,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     counted.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, None), Vector(child))),
+            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, None), Vector(child), _)),
+            _,
           ) =>
         keys shouldBe empty
         child shouldBe source.plan
@@ -178,7 +179,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     distinct.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Distinct(_), Vector(child))),
+            Vector(Plan.RelOp(Rel.Distinct(_), Vector(child), _)),
+            _,
           ) =>
         child shouldBe source.plan
       case other => fail(s"expected a sort over a typed distinct, got $other")
@@ -189,7 +191,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     united.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Union(_, _), _)),
+            Vector(Plan.RelOp(Rel.Union(_, _), _, _)),
+            _,
           ) =>
         ()
       case other => fail(s"expected a sort over a typed union, got $other")

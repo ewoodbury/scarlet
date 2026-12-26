@@ -48,7 +48,7 @@ private[execution] object TableScanRun:
     case Plan.FlatMapValuesOp(source, _) => inMemoryRows(source)
     case Plan.SortByOp(source, _, _) => inMemoryRows(source)
     case Plan.CoGroupOp(left, right) => inMemoryRows(left) + inMemoryRows(right)
-    case Plan.RelOp(_, sources) => sources.iterator.map(inMemoryRows).sum
+    case Plan.RelOp(_, sources, _) => sources.iterator.map(inMemoryRows).sum
 
   /**
    * Distinct count of one column of a bare [[Plan.TableScan]], read from that column alone.
@@ -246,7 +246,7 @@ private[execution] object TableScanRun:
   /** The pushed hints for every table scan in `plan`, without scanning anything. */
   def pushdowns(plan: Plan[?]): Vector[ScanPushdown] = plan match
     case _: Plan.TableScan => Vector(ScanPushdown(0, None, None, None))
-    case Plan.RelOp(rel, sources) =>
+    case Plan.RelOp(rel, sources, _) =>
       val single = TableScanProjection.scanCount(rel) == 1
       val schema = sources.collectFirst { case scan: Plan.TableScan => scan.source.schema }
       val needed = TableScanProjection.sourceNeeds(rel, sources, None)

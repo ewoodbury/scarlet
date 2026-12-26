@@ -27,7 +27,7 @@ class TestUnionWideFields extends AnyFlatSpec with Matchers:
       val union = typedDistinct.union(typedDistinct)
       // The typed union stores the kindless node over two element placeholders.
       union.plan match
-        case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), _) => ()
+        case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), _, _) => ()
         case other => fail(s"expected a kindless typed union, got $other")
       WideFields.known(union.plan) shouldBe Some(fields)
       // sortColumn reads the same lookup; without the child walk it throws.

@@ -92,6 +92,7 @@ class TestFoundationLock extends FoundationPaths:
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
             Vector(source),
+            _,
           ) =>
         rowMapValues(source, f).isDefined shouldBe true
       case other => fail(s"expected mapValues, got $other")

@@ -91,7 +91,7 @@ private[execution] object RunAction:
         )
       case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
         plan match
-          case Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(_)) =>
+          case Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(_), _) =>
             Some(
               RunNarrow.decodePrefixFor(
                 Executor.Columns.Pairs(
@@ -291,7 +291,8 @@ private[execution] object RunAction:
       case (
             Plan.RelOp(
               Rel.Project(_, _, Some(ColumnPick.Value)),
-              Vector(Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_))),
+              Vector(Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_), _)),
+              _,
             ),
             PhysicalOp.Column(PhysicalOp.MapValue(child, mapper), 1),
           ) if spec.nonEmpty && (child.kind eq PhysicalOp.Kind.Pairs) =>
@@ -303,11 +304,11 @@ private[execution] object RunAction:
           ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(grouped)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(grouped), _),
             PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey, _), 0),
           ) if spec.isEmpty =>
         grouped match
-          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
+          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _, _) =>
             // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
             ColumnReduce.sumInt32(
               RunNarrow.batchesOf(RunColumns.interpret(op)),
@@ -315,12 +316,12 @@ private[execution] object RunAction:
           case _ =>
             sumPairColumn(agg, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(_)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(_), _),
             PhysicalOp.Column(child, 0),
           ) if spec.isEmpty =>
         sumPairColumn(child, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_), _),
             PhysicalOp.Column(child, 1),
           ) if spec.isEmpty && (child.kind ne PhysicalOp.Kind.StringPairs) =>
         sumPairColumn(child, ordinal = 1)

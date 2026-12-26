@@ -34,7 +34,7 @@ class TestPlanOf extends AnyFlatSpec with Matchers:
 
   private def roundTrip(plan: Plan[Row]): Unit =
     plan match
-      case Plan.RelOp(rel, _) => RelOf.fromWide(plan) shouldBe Some(rel)
+      case Plan.RelOp(rel, _, _) => RelOf.fromWide(plan) shouldBe Some(rel)
       case other => fail(s"expected Rel, found $other")
 
   private def source: Dataset[Row] =

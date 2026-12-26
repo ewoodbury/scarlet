@@ -251,16 +251,16 @@ private[execution] object PredicatePlan:
   private def pairStack(plan: Plan[?]): PhysicalOp = plan match
     case Plan.FilterOp(source, keep) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Row, keep)
-    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source), _) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Key, keep)
-    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source)) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source), _) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Value, keep)
     case _ => PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
 
   @tailrec
   private def filterBase(plan: Plan[?]): Plan[?] = plan match
     case Plan.FilterOp(source, _) => filterBase(source)
-    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source)) => filterBase(source)
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source), _) => filterBase(source)
     case _ => plan
 
   // Both are fallback signals: the planner catches ColumnarFallback and returns None, which

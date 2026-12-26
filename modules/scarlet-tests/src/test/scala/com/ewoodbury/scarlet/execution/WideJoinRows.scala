@@ -22,6 +22,7 @@ private[execution] object WideJoinRows:
     case Plan.RelOp(
           Rel.Join(left, right, leftKey, rightKey, _, false, JoinPlace.Wide, _),
           sources,
+          _,
         ) =>
       val (leftSources, rightSources) = sources.splitAt(scans(left))
       val (leftFields, leftRows) = materialize(Plan.RelOp(left, leftSources))

@@ -48,16 +48,17 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
               Some(ColumnPick.Key),
             ),
             Vector(source),
+            _,
           ) =>
         stored should be theSameInstanceAs remap
         source shouldBe pairs.plan
       case other => fail(s"expected an opaque key project, got $other")
     pairs.keys.plan match
-      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) =>
+      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _, _) =>
         spec shouldBe empty
       case other => fail(s"expected keys with an empty spec, got $other")
     DatasetPlans.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
-      case Plan.RelOp(Rel.Project(_, _, None), _) => ()
+      case Plan.RelOp(Rel.Project(_, _, None), _, _) => ()
       case other => fail(s"expected an element map without a pick, got $other")
   }
 

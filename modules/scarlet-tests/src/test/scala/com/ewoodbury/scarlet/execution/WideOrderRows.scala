@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.internal.*
 private[execution] object WideOrderRows:
 
   def sort(plan: Plan[Row]): Seq[Partition[Row]] = plan match
-    case Plan.RelOp(Rel.Sort(input, keys, None), sources) =>
+    case Plan.RelOp(Rel.Sort(input, keys, None), sources, _) =>
       val rows =
         ExecutionService.get
           .executePartitions(Plan.RelOp[Row](input, sources))
@@ -35,7 +35,7 @@ private[execution] object WideOrderRows:
       )
 
   def limit(plan: Plan[Row]): Seq[Partition[Row]] = plan match
-    case Plan.RelOp(Rel.Limit(input, count, skip), sources) =>
+    case Plan.RelOp(Rel.Limit(input, count, skip), sources, _) =>
       val rows = ExecutionService.get
         .executePartitions(Plan.RelOp[Row](input, sources))
         .iterator

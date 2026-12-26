@@ -43,7 +43,8 @@ private[scarlet] object ElemChain:
    * cannot run an element rel.
    */
   private def extend[A, B](base: Plan[A])(step: Rel => Rel): Option[Plan[B]] = base match
-    case Plan.RelOp(rel, sources) if isChain(rel) => Some(Plan.RelOp[B](step(rel), sources))
+    case Plan.RelOp(rel, sources, cache) if isChain(rel) =>
+      Some(Plan.RelOp[B](step(rel), sources, cache))
     case _: Plan.Source[?] => Some(Plan.RelOp[B](step(Rel.ElemScan()), Vector(base)))
     case _ => None
 

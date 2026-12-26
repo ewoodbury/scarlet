@@ -157,6 +157,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       case Plan.RelOp(
             _,
             Vector(Plan.Source(_, leftDescriptor), Plan.Source(_, rightDescriptor)),
+            _,
           ) =>
         leftDescriptor shouldBe Plan.SourceDescriptor.Unknown
         rightDescriptor shouldBe Plan.SourceDescriptor.Unknown

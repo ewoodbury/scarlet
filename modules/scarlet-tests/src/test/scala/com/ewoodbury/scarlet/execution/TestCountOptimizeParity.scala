@@ -56,13 +56,13 @@ class TestCountOptimizeParity
   "a typed countByKey" should "reach Optimize in the SQL count(*) group's shape" in {
     val counted = ints.countByKey
     val typedRel = counted.plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational plan, got $other")
     // The group is kindless, so the rules run over it; a plain count survives simplify unchanged.
     Optimize.simplify(typedRel) shouldBe typedRel
     // The SQL twin's optimized plan carries the same group: same keys, same measures, kind unset.
     val sqlRel = sqlPlan("select k, count(*) from t group by k").plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational SQL plan, got $other")
     groupShape(typedRel) shouldBe groupShape(sqlRel)
     groupShape(typedRel)._3 shouldBe Option.empty[AggKind]
@@ -80,7 +80,7 @@ class TestCountOptimizeParity
   "a typed value count" should "reach Optimize kindless like its SQL twin" in {
     val filtered = ints.filterValues((value: Int) => value >= 0)
     val typedRel = filtered.plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational plan, got $other")
     // The slot filter carries no kind, so no kind skip can fire; the rules run and leave the
     // shape unchanged, the way they leave the kindless SQL filter of the twin.

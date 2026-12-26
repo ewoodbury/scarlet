@@ -40,5 +40,6 @@ private[sql] object SqlBind:
   private def rebuild(plan: Plan[Row]): Plan[Row] =
     BatchFold.bind()
     val (bound, sources) = WideRel.of(plan)
-    val rel = if EngineConfig.get.optimize then Optimize.simplify(bound) else bound
-    Plan.RelOp(rel, sources)
+    val cache = WideRel.simplifyCacheOf(plan)
+    val rel = if EngineConfig.get.optimize then Optimize.simplify(bound, cache) else bound
+    Plan.RelOp(rel, sources, cache)

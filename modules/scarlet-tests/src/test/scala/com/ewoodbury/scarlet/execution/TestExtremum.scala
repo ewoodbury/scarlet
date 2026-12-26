@@ -81,7 +81,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
     onRows(data.minByKey.collect().toMap) shouldBe Map(1 -> 4, 5 -> 1)
     onRows(data.maxByKey.collect().toMap) shouldBe Map(1 -> 5, 5 -> 3)
     data.groupByKey.plan match
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) => succeed
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _, _) => succeed
       case other => fail(s"groupByKey became $other")
   }
 

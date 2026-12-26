@@ -12,7 +12,7 @@ private[execution] object TableScanFooter:
     if QueryOptions.current.maxInputRows.isDefined then None
     else
       plan match
-        case Plan.RelOp(rel, Vector(scan: Plan.TableScan)) =>
+        case Plan.RelOp(rel, Vector(scan: Plan.TableScan), _) =>
           aggregatePlan(rel, scan) match
             case FooterPlan.Use(fast) => Some(fast)
             case FooterPlan.Decline => None

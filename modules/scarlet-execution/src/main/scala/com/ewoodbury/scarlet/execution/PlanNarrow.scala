@@ -221,7 +221,7 @@ private[execution] object PlanNarrow:
    * pipeline, and the source the chain was built over is the scan those steps read.
    */
   def below(plan: Plan[?], count: Int): Plan[?] = plan match
-    case Plan.RelOp(_, sources) if count > 0 =>
+    case Plan.RelOp(_, sources, _) if count > 0 =>
       sources.headOption.getOrElse(elementSteps(plan, count)._1)
     case other => elementSteps(other, count)._1
 

@@ -25,13 +25,13 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, calls, _), Vector(source)) =>
+    case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, calls, _), Vector(source), _) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
-    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) => known(source)
+    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source), _) => known(source)
     // A typed union stores the kindless node over two element placeholders; the plan-level walk
     // reads the child plans, the way the kinded arm it replaces did. A wide SQL union keeps wide
     // rel inputs and falls through to knownRel.
-    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
+    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right), _) =>
       sameFields(left, right)
     // A typed set op stores the kindless node over two element placeholders; the plan-level walk
     // reads the child plans, the way the kinded arm it replaces did. The wide branch keeps wide
@@ -40,9 +40,10 @@ private[scarlet] object WideFields:
           Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
           Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
           Vector(left, right),
+          _,
         ) =>
       sameFields(left, right)
-    case Plan.RelOp(rel, _) => knownRel(rel)
+    case Plan.RelOp(rel, _, _) => knownRel(rel)
     case _ =>
       None
 
