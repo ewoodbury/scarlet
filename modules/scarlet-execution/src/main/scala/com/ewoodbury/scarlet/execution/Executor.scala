@@ -729,17 +729,24 @@ private[execution] object Executor:
               probeScan
                 .map(_._2.kind)
                 .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
+            // When the probe scan applied the bloom itself, re-filtering the drained batches
+            // repeats the same check; keep the second pass only for scans that did not.
+            val scanAppliedBloom = probeScan.exists { (parts, _) =>
+              TableScanRun.runtimeBloomApplied(parts)
+            }
             val filtered =
-              (built, probeKind) match
-                case (Some(found), Some(kind)) =>
-                  JoinRuntimePushdown.filterProbeParts(
-                    leftParts,
-                    leftKey,
-                    kind,
-                    found,
-                    math.max(query.conf.threadPoolSize, 1),
-                  )
-                case _ => leftParts
+              if scanAppliedBloom then leftParts
+              else
+                (built, probeKind) match
+                  case (Some(found), Some(kind)) =>
+                    JoinRuntimePushdown.filterProbeParts(
+                      leftParts,
+                      leftKey,
+                      kind,
+                      found,
+                      math.max(query.conf.threadPoolSize, 1),
+                    )
+                  case _ => leftParts
             (filtered, buildParts)
         query.memory.withReservation(liveBytes(probeParts) + liveBytes(buildParts)) {
           ColumnJoin.run(

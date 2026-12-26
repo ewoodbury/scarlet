@@ -408,6 +408,8 @@ final class TestRuntimeJoinFilter
       ) shouldBe
         Vector(Vector(Cell.Int32(150), Cell.Int32(1)), Vector(Cell.Int32(160), Cell.Int32(2)))
       RuntimeFilter.filtersBuiltForTest shouldBe 1
+      // The scan applied the bloom itself, so the post-scan filter pass drops nothing.
+      RuntimeFilter.rowsFilteredForTest shouldBe 0L
     }
   }
 

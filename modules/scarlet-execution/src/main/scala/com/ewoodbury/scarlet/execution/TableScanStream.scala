@@ -27,6 +27,7 @@ private[execution] object TableScanStream:
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
     private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
+    private val bloomApplied = new AtomicBoolean(false)
     private val nulls = new NullPool()
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
     def install(filter: JoinFilter, columnName: String): Boolean =
@@ -34,6 +35,15 @@ private[execution] object TableScanStream:
       else
         runtime.set(Some(TableScanRun.ScanRuntimeFilter(filter, columnName)))
         true
+
+    /**
+     * Whether the opened cursor already applied the installed runtime filter's bloom (and range)
+     * itself, so a second probe-batch pass would repeat work the scan did. Set only when the bloom
+     * overload was taken under the conditions the Parquet decode filters on every batch: the key
+     * kind is bloom-supported, the schema names the column at that kind, and no input-row cap
+     * disables the bloom path. Otherwise the caller keeps the post-scan filter.
+     */
+    def runtimeBloomApplied: Boolean = bloomApplied.get()
 
     override def close(): Unit =
       if closed.compareAndSet(false, true) then cursor.getAndSet(None).foreach(_.close())
@@ -48,6 +58,13 @@ private[execution] object TableScanStream:
               case Some(entry) =>
                 source match
                   case bloomSource: BloomTableSource =>
+                    val _ = bloomApplied.set(
+                      QueryOptions.current.maxInputRows.isEmpty &&
+                        bloomSupported(entry.filter.kind) &&
+                        schema.exists(field =>
+                          field.name == entry.columnName && field.kind == entry.filter.kind,
+                        ),
+                    )
                     bloomSource.scan(
                       projection,
                       limit,
@@ -145,6 +162,13 @@ private[execution] object TableScanStream:
             try close()
             catch case closing => error.addSuppressed(closing)
             throw error
+
+  /** The key kinds the Parquet decode filters by bloom; mirrors `ParquetGroupDecode`. */
+  private def bloomSupported(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
+        ColumnKind.Time | ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid =>
+      true
+    case _ => false
 
   private[execution] def align(
       schema: Vector[ColumnField],
