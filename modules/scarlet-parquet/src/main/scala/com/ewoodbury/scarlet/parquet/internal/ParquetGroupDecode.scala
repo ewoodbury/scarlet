@@ -120,9 +120,25 @@ private[parquet] object ParquetGroupDecode:
             expectedRows = expectedRows(reader, group),
           ),
         )
-      if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
-      val byLeaf = Map(leaf -> keyBuffer) ++ missing.zip(missingBuffers)
-      Some(indices.map(index => byLeaf(index).select(survivors, count)))
+      val payloadSelection = predicate.flatMap { pushed =>
+        (reader.pageMask(group, pushed), reader.pageRowCounts(group)) match
+          case (Some(keptMask), Some(spans)) => survivorMask(spans, keptMask, survivors, count)
+          case _ => None
+      }
+      payloadSelection match
+        case Some((mask, remapped)) =>
+          decodeMasked(reader, group, missing, missingBuffers, mask)
+          val byLeaf = Map(leaf -> keyBuffer) ++ missing.zip(missingBuffers)
+          Some(
+            indices.map { index =>
+              if index == leaf then byLeaf(index).select(survivors, count)
+              else byLeaf(index).select(remapped, count)
+            },
+          )
+        case None =>
+          if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
+          val byLeaf = Map(leaf -> keyBuffer) ++ missing.zip(missingBuffers)
+          Some(indices.map(index => byLeaf(index).select(survivors, count)))
 
   private def kept(
       reader: ParquetFileReader,
@@ -266,9 +282,25 @@ private[parquet] object ParquetGroupDecode:
                 expectedRows = expectedRows(reader, group),
               ),
             )
-          if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
-          val byLeaf = decoded ++ missing.zip(missingBuffers)
-          Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
+          val payloadSelection =
+            (reader.pageMask(group, pushed), reader.pageRowCounts(group)) match
+              case (Some(keptMask), Some(spans)) =>
+                survivorMask(spans, keptMask, survivors, finalCount)
+              case _ => None
+          payloadSelection match
+            case Some((mask, remapped)) =>
+              decodeMasked(reader, group, missing, missingBuffers, mask)
+              val byLeaf = decoded ++ missing.zip(missingBuffers)
+              Some(
+                indices.map { index =>
+                  if decoded.contains(index) then byLeaf(index).select(survivors, finalCount)
+                  else byLeaf(index).select(remapped, finalCount)
+                },
+              )
+            case None =>
+              if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
+              val byLeaf = decoded ++ missing.zip(missingBuffers)
+              Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */
   private def codedColumns(
@@ -283,6 +315,65 @@ private[parquet] object ParquetGroupDecode:
         case _ => None
     }
     if collected.forall(_.isDefined) then Some(collected.flatten.toMap) else None
+
+  /** Decode with an explicit page keep mask, bypassing the statistics mask. */
+  private def decodeMasked(
+      reader: ParquetFileReader,
+      group: Int,
+      leafIndices: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      keep: Vector[Boolean],
+  ): Unit =
+    reader.readRowGroupPages(group, leafIndices, buffers, keep)
+
+  /**
+   * A page mask that keeps only statistics-kept pages containing at least one survivor, plus the
+   * survivors remapped into the row space of that mask. `survivors` indexes the statistics-kept
+   * (compacted) row space and is ascending. `None` when the spans or mask do not line up, or when
+   * the mask would keep every page.
+   */
+  private def survivorMask(
+      spans: Vector[Int],
+      keptMask: Vector[Boolean],
+      survivors: Array[Int],
+      count: Int,
+  ): Option[(Vector[Boolean], Array[Int])] =
+    if spans.length != keptMask.length || count == 0 then None
+    else
+      val spanArray = spans.toArray
+      val keptArray = keptMask.toArray
+      val mask = new Array[Boolean](spanArray.length)
+      val skippedBefore = new Array[Int](spanArray.length)
+      @tailrec
+      def scan(page: Int, compact: Int, skipped: Int, cursor: Int): Unit =
+        if page < spanArray.length then
+          skippedBefore(page) = skipped
+          if keptArray(page) then
+            val end = compact + spanArray(page)
+            @tailrec
+            def consume(at: Int): Int =
+              if at < count && survivors(at) < end then consume(at + 1) else at
+            val next = consume(cursor)
+            if next > cursor then mask(page) = true
+            scan(page + 1, end, if next > cursor then skipped else skipped + spanArray(page), next)
+          else scan(page + 1, compact, skipped, cursor)
+      scan(0, 0, 0, 0)
+      if (!mask.contains(false)) then None
+      else
+        val remapped = new Array[Int](count)
+        @tailrec
+        def findPage(probe: Int, compactStart: Int, target: Int): Int =
+          if !keptArray(probe) then findPage(probe + 1, compactStart, target)
+          else if target < compactStart + spanArray(probe) then probe
+          else findPage(probe + 1, compactStart + spanArray(probe), target)
+        @tailrec
+        def remap(survivor: Int): Unit =
+          if survivor < count then
+            remapped(survivor) =
+              survivors(survivor) - skippedBefore(findPage(0, 0, survivors(survivor)))
+            remap(survivor + 1)
+        remap(0)
+        Some((mask.toVector, remapped))
 
   private def decode(
       reader: ParquetFileReader,
