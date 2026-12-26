@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.util
+
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -55,29 +57,50 @@ private[scarlet] object Expr:
     kind == ColumnKind.Float32 || kind == ColumnKind.Float64
 
   /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
-  def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
-    case Col(ordinal) => fields.lift(ordinal).map(_.kind)
-    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
-      leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
-    case Call(op, args) =>
-      val kinds = args.map(kind(_, fields))
-      if kinds.forall(_.isDefined) then
-        ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
-      else None
-    case Opaque(_, inputs, out, _) => Option.when(inputs.forall(kind(_, fields).isDefined))(out)
+  def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] =
+    kindCached(expr, fields, new util.HashMap[Expr, Option[ColumnKind]]())
+
+  /**
+   * [[kind]] sharing one memo across a whole top-level computation. The cache is local to the
+   * caller, so `Expr` stays immutable and thread-safe; repeated subtrees resolve in O(1).
+   */
+  private[scarlet] def kindCached(
+      expr: Expr,
+      fields: Vector[ColumnField],
+      cache: util.HashMap[Expr, Option[ColumnKind]],
+  ): Option[ColumnKind] =
+    val hit = cache.get(expr)
+    if hit != null then hit
+    else
+      val computed = expr match
+        case Col(ordinal) => fields.lift(ordinal).map(_.kind)
+        case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+          leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
+        case Call(op, args) =>
+          val kinds = args.map(kindCached(_, fields, cache))
+          if kinds.forall(_.isDefined) then
+            ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
+          else None
+        case Opaque(_, inputs, out, _) =>
+          Option.when(inputs.forall(kindCached(_, fields, cache).isDefined))(out)
+      cache.put(expr, computed)
+      computed
 
   /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
   def fields(
       input: Vector[ColumnField],
       spec: Vector[(Expr, String)],
   ): Option[Vector[ColumnField]] =
+    val cache = new util.HashMap[Expr, Option[ColumnKind]]()
     spec.foldLeft(Option(Vector.empty[ColumnField])) {
       case (Some(acc), (Col(at), name)) =>
         input.lift(at).map { field =>
           acc :+ (if field.name.equals(name) then field else field.copy(name = name))
         }
       case (Some(acc), (expr, name)) =>
-        kind(expr, input).filter(_ => name.nonEmpty).map(found => acc :+ ColumnField(name, found))
+        kindCached(expr, input, cache)
+          .filter(_ => name.nonEmpty)
+          .map(found => acc :+ ColumnField(name, found))
       case (None, _) => None
     }
 
