@@ -59,7 +59,7 @@ private[scarlet] object WideDecimal:
         )
       row += 1
     }
-    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+    DecimalColumn.trusted(precision, scale, out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =
@@ -462,7 +462,7 @@ private[scarlet] object WideDecimal:
             out(row) = DecimalRules.fromLong(source.values(row).toLong, precision, scale)
           row += 1
         }
-        DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+        DecimalColumn.trusted(precision, scale, out, Validity.packed(present), length)
       case source: Int64Column =>
         val present = new Array[Boolean](length)
         var row = 0
@@ -472,7 +472,7 @@ private[scarlet] object WideDecimal:
             out(row) = DecimalRules.fromLong(source.values(row), precision, scale)
           row += 1
         }
-        DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+        DecimalColumn.trusted(precision, scale, out, Validity.packed(present), length)
       case other =>
         throw new IllegalArgumentException(
           s"cannot cast ${other.logicalType} to decimal($precision, $scale)",
