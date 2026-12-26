@@ -139,6 +139,7 @@ private[execution] object ColumnJoin:
             rightFields,
             leftKey,
             rightKey,
+            buckets(query),
           )
         else
           WideJoin.broadcast(
@@ -148,6 +149,7 @@ private[execution] object ColumnJoin:
             rightFields,
             leftKey,
             rightKey,
+            buckets(query),
           )
       (fields, Vector(batch))
     else if outer then

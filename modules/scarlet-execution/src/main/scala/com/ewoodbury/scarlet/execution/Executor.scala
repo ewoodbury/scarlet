@@ -724,7 +724,13 @@ private[execution] object Executor:
             val filtered =
               (built, probeKind) match
                 case (Some(found), Some(kind)) =>
-                  JoinRuntimePushdown.filterProbeParts(leftParts, leftKey, kind, found)
+                  JoinRuntimePushdown.filterProbeParts(
+                    leftParts,
+                    leftKey,
+                    kind,
+                    found,
+                    math.max(query.conf.threadPoolSize, 1),
+                  )
                 case _ => leftParts
             (filtered, buildParts)
         query.memory.withReservation(liveBytes(probeParts) + liveBytes(buildParts)) {
@@ -952,12 +958,14 @@ private[execution] object Executor:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val limitAt = pieces.indexWhere(_.isInstanceOf[Piece.Limit])
     if limitAt < 0 then
-      val parts = stream.iterator
-        .map(part => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
-        .toVector
-      if parts.isEmpty then
+      val drained = stream.iterator.toVector
+      if drained.isEmpty then
         Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
-      else parts
+      else
+        query.mapMorsels(
+          drained,
+          math.max(query.conf.threadPoolSize, 1),
+        )((_, part) => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))

@@ -632,7 +632,7 @@ private[scarlet] object HashExchange:
   )(scatterOne: A => Vector[ColumnBatch]): Vector[ColumnBatch] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     val live = ownScattered(inputs, parallelism, scatterOne)
-    publishOwned(live, parts)
+    publishOwned(live, parts, parallelism)
 
   private def ownScattered[A](
       inputs: Vector[A],
@@ -647,7 +647,12 @@ private[scarlet] object HashExchange:
       row += 1
     live
 
-  private def publishOwned(live: Array[Array[ColumnBatch]], parts: Int): Vector[ColumnBatch] =
+  private def publishOwned(
+      live: Array[Array[ColumnBatch]],
+      parts: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     if parts == 0 || live.length == 0 then Vector.empty
     else
       val memo = new DictionaryMemo

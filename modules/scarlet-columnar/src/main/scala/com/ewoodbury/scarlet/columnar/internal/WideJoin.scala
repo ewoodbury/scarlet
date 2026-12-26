@@ -93,17 +93,20 @@ private[scarlet] object WideJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      eval: BucketEval = sequential,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
     val index = buildIndex(build, rightKey, kind)
-    val matched = left.iterator
-      .filter(_.length > 0)
-      .flatMap { probe =>
-        if (build.length == 0) then Seq.empty[ColumnBatch]
-        else Seq(matchWith(probe, index, build, leftKey, rightKey, kind))
-      }
-      .toSeq
+    val matched = eval(
+      left.indices.toVector,
+      probeAt =>
+        val probe =
+          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+        if (probe.length == 0 || build.length == 0) then
+          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+        else matchWith(probe, index, build, leftKey, rightKey, kind),
+    )
     (
       outputFields(leftFields, rightFields, rightKey),
       concat(matched, leftFields, rightFields, rightKey),
@@ -184,16 +187,26 @@ private[scarlet] object WideJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      eval: BucketEval = sequential,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val index = buildIndex(prototype, rightKey, kind)
-    val matched = left.iterator
-      .filter(_.length > 0)
-      .flatMap { probe =>
-        localLeftWith(probe, index, prototype, leftKey, rightKey, kind)
-      }
-      .toSeq
+    val matched = eval(
+      left.indices.toVector,
+      probeAt =>
+        val probe =
+          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+        if (probe.length == 0) then
+          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+        else
+          concat(
+            localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
+            leftFields,
+            rightFields,
+            rightKey,
+          ),
+    )
     (
       outputFields(leftFields, rightFields, rightKey),
       concat(matched, leftFields, rightFields, rightKey),
