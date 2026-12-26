@@ -16,11 +16,18 @@ private[core] object Pushable:
       expr: Expr,
       fields: Vector[ColumnField],
       literals: Option[Vector[Option[ColumnLiteral]]],
+  ): Boolean = safe(expr, fields, literals, new ExprKindMemo)
+
+  def safe(
+      expr: Expr,
+      fields: Vector[ColumnField],
+      literals: Option[Vector[Option[ColumnLiteral]]],
+      memo: ExprKindMemo,
   ): Boolean = expr match
     case Expr.Col(_) => true
     case _: Expr.Opaque => false
     case Expr.Call(op, args) =>
-      val kinds = args.map(Expr.kind(_, fields))
+      val kinds = args.map(Expr.kind(_, fields, memo))
       def plain(o: Int) = kinds.lift(o).flatten.exists(plainKinds.contains)
       def decimal(o: Int) = kinds.lift(o).flatten.forall(_.isInstanceOf[ColumnKind.Decimal])
       def nonzero(o: Int) = args
@@ -47,7 +54,7 @@ private[core] object Pushable:
             _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
           argFields.size == args.size && ColumnExpr.resultKind(op, argFields).isDefined
         case _ => false
-      node && args.forall(safe(_, fields, literals))
+      node && args.forall(safe(_, fields, literals, memo))
 
   private val plainKinds: Set[ColumnKind] =
     Set(ColumnKind.Int32, ColumnKind.Int64, ColumnKind.Float32, ColumnKind.Float64)
