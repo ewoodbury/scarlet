@@ -1,12 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{
-  ColumnBatch,
-  HashExchange,
-  WideGroup,
-  WideGroupList,
-  WideUngrouped,
-}
+import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{Measure, Partition}
 
@@ -28,9 +22,11 @@ private[execution] object ColumnGroup:
       textMin: Option[Int],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(parts, Vector(key), query) { (batches, fields) =>
-      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
-      ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
+    val keys = Vector(key) ++ key2.toVector
+    def measuresOf(fields: Vector[ColumnField]) =
+      ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
+    run(parts, keys, measuresOf, query) { (batches, fields) =>
+      ColumnSpill.group(batches, fields, keys, measuresOf(fields), query) {
         WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
       }
     }
@@ -41,7 +37,7 @@ private[execution] object ColumnGroup:
       measures: Vector[Measure],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(parts, keys, query) { (batches, fields) =>
+    run(parts, keys, _ => measures, query) { (batches, fields) =>
       ColumnSpill.group(batches, fields, keys, measures, query) {
         val ungrouped =
           if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
@@ -54,6 +50,7 @@ private[execution] object ColumnGroup:
   private def run(
       parts: Seq[Partition[?]],
       keys: Vector[Int],
+      measures: Vector[ColumnField] => Vector[Measure],
       query: QueryContext,
   )(
       fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
@@ -66,23 +63,52 @@ private[execution] object ColumnGroup:
         throw new IllegalStateException("wide group child has no schema"),
       )
     val batches = slices.map(_.batch)
-    keys.headOption match
-      case None =>
-        val (outFields, batch) = fold(batches, fields)
-        Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
-      case Some(ordinal) =>
-        val width = math.max(query.conf.defaultPartitions, 1)
-        val par = math.max(query.conf.threadPoolSize, 1)
-        if batches.exists(_.length > 0) then
-          val split = splitByKey(batches, fields, ordinal, width, par)
-          query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-            val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
-            val (outFields, batch) = fold(Seq(bucket), fields)
-            Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
-          }
-        else
-          val (outFields, empty) = fold(batches, fields)
-          Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
+    if keys.isEmpty then
+      val (outFields, batch) = fold(batches, fields)
+      Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
+    else
+      val width = math.max(query.conf.defaultPartitions, 1)
+      val par = math.max(query.conf.threadPoolSize, 1)
+      def exchange(input: Vector[ColumnBatch], inFields: Vector[ColumnField], by: Vector[Int])(
+          finish: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch),
+      ) =
+        val split = splitByKeys(input, inFields, by, width, par)
+        query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(inFields))
+          val (outFields, batch) = finish(Seq(bucket))
+          Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
+        }
+      if batches.exists(_.length > 0) then
+        LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
+          case Some(partials) =>
+            val merge = partials.merge
+            exchange(partials.batches, partials.fields, merge.keys) { bucket =>
+              ColumnSpill.group(bucket, partials.fields, merge.keys, merge.measures, query) {
+                partials.finish(bucket)
+              }
+            }
+          case None => exchange(batches, fields, keys)(fold(_, fields))
+      else
+        val (outFields, empty) = fold(batches, fields)
+        Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
+
+  /** One key splits on its own value; several split on a hash of all of them. */
+  private def splitByKeys(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      width: Int,
+      par: Int,
+  ): Vector[ColumnBatch] =
+    val kinds = keys.flatMap(at => fields.lift(at).map(_.kind))
+    val first = keys.headOption.getOrElse(
+      throw new IllegalStateException("a keyed group has no key"),
+    )
+    if keys.size > 1 && kinds.size == keys.size && kinds.forall(KeyHash.supports) then
+      val carry =
+        kinds.headOption.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
+      HashExchange.partitionAllKeys(batches, keys, width, par, carry)
+    else splitByKey(batches, fields, first, width, par)
 
   private[execution] def splitByKey(
       batches: Vector[ColumnBatch],
