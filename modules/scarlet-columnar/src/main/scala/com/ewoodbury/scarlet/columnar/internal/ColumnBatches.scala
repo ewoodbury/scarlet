@@ -488,68 +488,93 @@ private[scarlet] object ColumnBatches:
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendInt32(columns: Vector[Int32Column], total: Int): Int32Column =
+    val cols = columns.toArray
     val values = new Array[Int](total)
     val words = Validity.allocate(total)
-    val absentWords =
-      if (columns.exists(_.absence.isDefined)) then Some(Validity.allocate(total)) else None
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var hasAbsence = false
+    var index = 0
+    while index < cols.length do
+      if (cols(index).absence.isDefined) then hasAbsence = true
+      index += 1
+    val absentWords = if (hasAbsence) then Some(Validity.allocate(total)) else None
+    var offset = 0
+    index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
       absentWords.foreach { destination =>
         column.absence.foreach(source => copyBits(source, 0, destination, offset, length))
       }
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     val validity = Validity.fromWords(words, total)
     absentWords match
       case Some(bits) =>
         Int32Column.withAbsence(values, validity, Validity.fromWords(bits, total), total)
       case None => Int32Column.of(values, validity, total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendInt64(columns: Vector[Int64Column], total: Int): Int64Column =
+    val cols = columns.toArray
     val values = new Array[Long](total)
     val words = Validity.allocate(total)
-    val absentWords =
-      if (columns.exists(_.absence.isDefined)) then Some(Validity.allocate(total)) else None
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var hasAbsence = false
+    var index = 0
+    while index < cols.length do
+      if (cols(index).absence.isDefined) then hasAbsence = true
+      index += 1
+    val absentWords = if (hasAbsence) then Some(Validity.allocate(total)) else None
+    var offset = 0
+    index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
       absentWords.foreach { destination =>
         column.absence.foreach(source => copyBits(source, 0, destination, offset, length))
       }
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     val validity = Validity.fromWords(words, total)
     absentWords match
       case Some(bits) =>
         Int64Column.withAbsence(values, validity, Validity.fromWords(bits, total), total)
       case None => Int64Column.of(values, validity, total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendDecimal(
       columns: Vector[DecimalColumn],
       total: Int,
       first: DecimalColumn,
   ): DecimalColumn =
-    columns.foreach { column =>
+    val cols = columns.toArray
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       require(
         column.precision == first.precision && column.scale == first.scale,
         "cannot concatenate decimals with different precision or scale",
       )
-    }
+      index += 1
     val values = new Array[Long](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     DecimalColumn.trusted(
       first.precision,
       first.scale,
@@ -558,16 +583,21 @@ private[scarlet] object ColumnBatches:
       total,
     )
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendDate(columns: Vector[DateColumn], total: Int): DateColumn =
+    val cols = columns.toArray
     val values = new Array[Int](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     DateColumn.of(values, Validity.fromWords(words, total), total)
 
   private def appendTimestamp(columns: Vector[TimestampColumn], total: Int): TimestampColumn =
@@ -576,32 +606,41 @@ private[scarlet] object ColumnBatches:
   private def appendTime(columns: Vector[TimeColumn], total: Int): TimeColumn =
     appendLongs(columns, (column: TimeColumn) => column.values, total)(TimeColumn.of)
 
-  private def appendLongs[A <: Column, B <: Column](
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def appendLongs[A <: Column: scala.reflect.ClassTag, B <: Column](
       columns: Vector[A],
       valuesOf: A => Array[Long],
       total: Int,
   )(build: (Array[Long], Validity, Int) => B): B =
+    val cols = columns.toArray
     val values = new Array[Long](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(valuesOf(column), 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     build(values, Validity.fromWords(words, total), total)
 
   /* The append walks each column's offsets and bytes by index; while loops avoid iterator
    * allocations. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendBinary(columns: Vector[BinaryColumn], total: Int): BinaryColumn =
+    val cols = columns.toArray
     val byteTotal = columns.iterator.map(column => column.offsets(column.length)).sum
     val offsets = new Array[Int](total + 1)
     val bytes = new Array[Byte](byteTotal)
     val words = Validity.allocate(total)
     var byteOffset = 0
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       var row = 0
       while (row <= length) {
@@ -611,59 +650,79 @@ private[scarlet] object ColumnBatches:
       System.arraycopy(column.bytes, 0, bytes, byteOffset, column.offsets(length))
       byteOffset += column.offsets(length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     BinaryColumn.of(offsets, bytes, Validity.fromWords(words, total), total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendUuid(columns: Vector[UuidColumn], total: Int): UuidColumn =
+    val cols = columns.toArray
     val msbs = new Array[Long](total)
     val lssbs = new Array[Long](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.msbs, 0, msbs, offset, length)
       System.arraycopy(column.lssbs, 0, lssbs, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     UuidColumn.of(msbs, lssbs, Validity.fromWords(words, total), total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendFloat64(columns: Vector[Float64Column], total: Int): Float64Column =
+    val cols = columns.toArray
     val values = new Array[Double](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     Float64Column.of(values, Validity.fromWords(words, total), total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendFloat32(columns: Vector[Float32Column], total: Int): Float32Column =
+    val cols = columns.toArray
     val values = new Array[Float](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     Float32Column.of(values, Validity.fromWords(words, total), total)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def appendBool(columns: Vector[BoolColumn], total: Int): BoolColumn =
+    val cols = columns.toArray
     val values = new Array[Byte](total)
     val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
+    var offset = 0
+    var index = 0
+    while index < cols.length do
+      val column = cols(index)
       val length = column.length
       System.arraycopy(column.values, 0, values, offset, length)
       copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
+      offset += length
+      index += 1
+    require(offset == total, s"copied $offset rows into $total")
     BoolColumn.of(values, Validity.fromWords(words, total), total)
 
   private def appendUtf8(
@@ -677,13 +736,17 @@ private[scarlet] object ColumnBatches:
     val codes = new Array[Int](total)
     val words = Validity.allocate(total)
     if (columns.forall(column => sameDictionary(column.dictionary, head.dictionary, memo))) then
-      val written = columns.foldLeft(0) { (offset, column) =>
+      val cols = columns.toArray
+      var offset = 0
+      var index = 0
+      while index < cols.length do
+        val column = cols(index)
         val length = column.length
         System.arraycopy(column.codes, 0, codes, offset, length)
         copyBits(column.validity, 0, words, offset, length)
-        offset + length
-      }
-      require(written == total, s"copied $written rows into $total")
+        offset += length
+        index += 1
+      require(offset == total, s"copied $offset rows into $total")
       DictUtf8Column.of(head.dictionary, codes, Validity.fromWords(words, total), total)
     else remapUtf8(columns, codes, words, total)
 
