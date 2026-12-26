@@ -25,6 +25,9 @@ private[execution] object LocalGroup:
   /** Sampled rows per sampled group at or above which the local fold runs. */
   val MinShrink = 8
 
+  /** Sampled first-key values per bucket at or above which a multi-key split uses it alone. */
+  private val MinPerBucket = 8
+
   /** Keys are sampled in this many windows spread evenly over the input. */
   private val Windows = 8
 
@@ -82,9 +85,19 @@ private[execution] object LocalGroup:
   /** Whether the sampled keys repeat at least [[MinShrink]] times each on average. */
   def shrinks(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Boolean =
     val hashes = sample(batches, keys, rows)
+    distinct(hashes).toLong * MinShrink <= hashes.length.toLong
+
+  /**
+   * Whether the sampled values of `key` alone are numerous enough to fill `width` buckets evenly.
+   * A split on that key then needs no hash of the other keys.
+   */
+  def spreads(batches: Vector[ColumnBatch], key: Int, width: Int): Boolean =
+    val rows = batches.iterator.map(_.length).sum
+    distinct(sample(batches, Vector(key), rows)).toLong >= width.toLong * MinPerBucket
+
+  private def distinct(hashes: Array[Int]): Int =
     java.util.Arrays.sort(hashes)
-    val distinct = hashes.indices.count(at => at == 0 || hashes(at) != hashes(at - 1))
-    distinct.toLong * MinShrink <= hashes.length.toLong
+    hashes.indices.count(at => at == 0 || hashes(at) != hashes(at - 1))
 
   /**
    * The key hashes of every row of a small input, else of [[Windows]] evenly spaced windows of

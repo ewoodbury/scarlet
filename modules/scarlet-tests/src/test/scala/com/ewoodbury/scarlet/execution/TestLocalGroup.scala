@@ -174,3 +174,11 @@ final class TestLocalGroup extends AnyFlatSpec with Matchers:
     split.count(_.length > 500) shouldBe width
     check(rows, keys, measures, staysLocal = false)
   }
+
+  it should "split several keys on a first key that spreads on its own" in {
+    val rows = table(5000, 3, 100000)
+    val input = batches(rows, 700)
+    LocalGroup.spreads(input, 2, width) shouldBe true
+    LocalGroup.spreads(input, 0, width) shouldBe false
+    check(rows, Vector(2, 0), measures, staysLocal = false)
+  }

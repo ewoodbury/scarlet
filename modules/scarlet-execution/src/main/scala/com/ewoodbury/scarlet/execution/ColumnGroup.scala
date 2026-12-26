@@ -92,7 +92,10 @@ private[execution] object ColumnGroup:
         val (outFields, empty) = fold(batches, fields)
         Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
 
-  /** One key splits on its own value; several split on a hash of all of them. */
+  /**
+   * Rows split on the first key with its typed kernel. Several keys whose first one is too skewed
+   * to fill the buckets split on a hash of all of them instead.
+   */
   private def splitByKeys(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
@@ -104,7 +107,8 @@ private[execution] object ColumnGroup:
     val first = keys.headOption.getOrElse(
       throw new IllegalStateException("a keyed group has no key"),
     )
-    if keys.size > 1 && kinds.size == keys.size && kinds.forall(KeyHash.supports) then
+    val hashable = kinds.size == keys.size && kinds.forall(KeyHash.supports)
+    if keys.size > 1 && hashable && !LocalGroup.spreads(batches, first, width) then
       val carry =
         kinds.headOption.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
       HashExchange.partitionAllKeys(batches, keys, width, par, carry)
