@@ -198,6 +198,16 @@ private[parquet] final class ParquetFileReader(
 
   private val HeaderWindow = 1 << 16
 
+  /** Reused across pages of this reader: one reader is used by one thread at a time. */
+  private var headerBuffer: Array[Byte] = new Array[Byte](4096)
+
+  /** Reads up to `HeaderWindow` bytes at `offset` into the shared buffer; returns bytes read. */
+  private def readHeaderWindow(offset: Long, limit: Long): Int =
+    val wanted = math.min(HeaderWindow.toLong, limit - offset).toInt
+    if (wanted > headerBuffer.length) then headerBuffer = new Array[Byte](wanted)
+    file.seek(offset)
+    file.read(headerBuffer, 0, wanted)
+
   private def readChunk(
       groupIndex: Int,
       leafIndex: Int,
@@ -217,12 +227,11 @@ private[parquet] final class ParquetFileReader(
         throw new IllegalArgumentException(
           s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
         )
-      file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read < window.length then
+      val wanted = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val read = readHeaderWindow(offset, chunkEnd)
+      if read < wanted then
         throw new IllegalArgumentException(s"$where: the file ends inside a page header")
-      val header = ParquetMeta.parsePageHeader(ThriftReader(window))
+      val header = ParquetMeta.parsePageHeader(ThriftReader(headerBuffer))
       if header.headerBytes > read then
         throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
       val pageStart = offset + header.headerBytes
@@ -331,12 +340,11 @@ private[parquet] final class ParquetFileReader(
   private def readHeader(offset: Long, limit: Long, where: String): ParquetMeta.PageHeaderInfo =
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
-    file.seek(offset)
-    val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
-    val read = file.read(window)
-    if read < window.length then
+    val wanted = math.min(HeaderWindow.toLong, limit - offset).toInt
+    val read = readHeaderWindow(offset, limit)
+    if read < wanted then
       throw new IllegalArgumentException(s"$where: the file ends inside a page header")
-    val header = ParquetMeta.parsePageHeader(ThriftReader(window))
+    val header = ParquetMeta.parsePageHeader(ThriftReader(headerBuffer))
     if header.headerBytes > read then
       throw new IllegalArgumentException(s"$where: the page header exceeds the read window")
     ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
@@ -441,12 +449,11 @@ private[parquet] final class ParquetFileReader(
     var dictionaryStart = -1L
     var dictionaryHeader = Option.empty[ParquetMeta.PageHeaderInfo]
     while remaining > 0 && offset < chunkEnd do
-      file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read != window.length then remaining = -1L
+      val wanted = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val read = readHeaderWindow(offset, chunkEnd)
+      if read != wanted then remaining = -1L
       else
-        val header = ParquetMeta.parsePageHeader(ThriftReader(window))
+        val header = ParquetMeta.parsePageHeader(ThriftReader(headerBuffer))
         if header.headerBytes > read then remaining = -1L
         else
           val pageStart = offset + header.headerBytes
