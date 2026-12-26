@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.parquet.internal
 
 import scala.annotation.tailrec
-import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.internal.{Utf8Codes, WideInput}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
@@ -643,27 +642,49 @@ private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
     if !anyAbsent then buildDense(selectedValues, selectedPresent)
     else build(selectedValues, selectedPresent)
 
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:
-  private val msbs = ArrayBuffer.empty[Long]
-  private val lssbs = ArrayBuffer.empty[Long]
-  private val present = ArrayBuffer.empty[Boolean]
-  def rows: Int = present.size
+private[parquet] final class UuidBuffer(val name: String, initial: Int = 16) extends ColumnBuffer:
+  private val msbsRef = new Array[Array[Long]](1)
+  private val lssbsRef = new Array[Array[Long]](1)
+  private val presentRef = new Array[Array[Boolean]](1)
+  private val sizeRef = new Array[Int](1)
+  msbsRef(0) = new Array[Long](math.max(16, initial))
+  lssbsRef(0) = new Array[Long](math.max(16, initial))
+  presentRef(0) = new Array[Boolean](math.max(16, initial))
+
+  def rows: Int = sizeRef(0)
+
+  private def reserve(): Int =
+    val slot = sizeRef(0)
+    if slot == msbsRef(0).length then
+      val next = math.max(16, msbsRef(0).length * 2)
+      msbsRef(0) = java.util.Arrays.copyOf(msbsRef(0), next)
+      lssbsRef(0) = java.util.Arrays.copyOf(lssbsRef(0), next)
+      presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+    sizeRef(0) = slot + 1
+    slot
+
   def addAbsent(): Unit =
-    msbs += 0L
-    lssbs += 0L
-    present += false
+    val slot = reserve()
+    msbsRef(0)(slot) = 0L
+    lssbsRef(0)(slot) = 0L
+    presentRef(0)(slot) = false
   def add(msb: Long, lsb: Long): Unit =
-    msbs += msb
-    lssbs += lsb
-    present += true
+    val slot = reserve()
+    msbsRef(0)(slot) = msb
+    lssbsRef(0)(slot) = lsb
+    presentRef(0)(slot) = true
   def input: WideInput =
-    WideInput.ownedNullableUuids(name, msbs.toArray, lssbs.toArray, present.toArray)
+    WideInput.ownedNullableUuids(
+      name,
+      java.util.Arrays.copyOf(msbsRef(0), rows),
+      java.util.Arrays.copyOf(lssbsRef(0), rows),
+      java.util.Arrays.copyOf(presentRef(0), rows),
+    )
 
   def select(rows: Array[Int], count: Int): WideInput =
-    val sourceMsbs = msbs.toArray
-    val sourceLssbs = lssbs.toArray
-    val sourcePresent = present.toArray
+    val sourceMsbs = msbsRef(0)
+    val sourceLssbs = lssbsRef(0)
+    val sourcePresent = presentRef(0)
     val selectedMsbs = Array.tabulate(count) { index =>
       val row = rows(index)
       if sourcePresent(row) then sourceMsbs(row) else 0L
@@ -700,7 +721,7 @@ private[parquet] object ColumnBuffer:
       case ColumnKind.Date => DateBuffer(field.name, initial)
       case ColumnKind.Timestamp => TimestampBuffer(field.name, leaf.timestampMillis, initial)
       case ColumnKind.Binary => BinaryBuffer(field.name, initial)
-      case ColumnKind.Uuid => UuidBuffer(field.name)
+      case ColumnKind.Uuid => UuidBuffer(field.name, initial)
       case ColumnKind.Time =>
         throw new IllegalArgumentException(
           s"column '${field.name}' is a TIME, which this reader does not map",

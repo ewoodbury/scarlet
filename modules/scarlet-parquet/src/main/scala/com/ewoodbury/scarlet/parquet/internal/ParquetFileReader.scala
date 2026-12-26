@@ -30,6 +30,14 @@ private[parquet] final class ParquetFileReader(
   private var cachedGroup: Int = -1
   private val cachedChunkInfo: Array[ChunkInfo] =
     Array.fill(leafArray.length)(ChunkInfo.Uninspected)
+  // Header window, reused across pages. A reader is confined to one decode thread and every
+  // caller parses the header before the next page read, so the array never escapes into a batch.
+  // Page payloads stay exact-size: decompress uses the array's length as the page length.
+  private var headerScratch: Array[Byte] = Array.emptyByteArray
+
+  private def headerWindow(length: Int): Array[Byte] =
+    if headerScratch.length < length then headerScratch = new Array[Byte](length)
+    headerScratch
 
   def groupCount: Int = groupArray.length
 
@@ -218,9 +226,10 @@ private[parquet] final class ParquetFileReader(
           s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
         )
       file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read < window.length then
+      val length = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val window = headerWindow(length)
+      val read = file.read(window, 0, length)
+      if read < length then
         throw new IllegalArgumentException(s"$where: the file ends inside a page header")
       val header = ParquetMeta.parsePageHeader(ThriftReader(window))
       if header.headerBytes > read then
@@ -332,9 +341,10 @@ private[parquet] final class ParquetFileReader(
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
     file.seek(offset)
-    val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
-    val read = file.read(window)
-    if read < window.length then
+    val length = math.min(HeaderWindow.toLong, limit - offset).toInt
+    val window = headerWindow(length)
+    val read = file.read(window, 0, length)
+    if read < length then
       throw new IllegalArgumentException(s"$where: the file ends inside a page header")
     val header = ParquetMeta.parsePageHeader(ThriftReader(window))
     if header.headerBytes > read then
@@ -442,9 +452,10 @@ private[parquet] final class ParquetFileReader(
     var dictionaryHeader = Option.empty[ParquetMeta.PageHeaderInfo]
     while remaining > 0 && offset < chunkEnd do
       file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read != window.length then remaining = -1L
+      val length = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val window = headerWindow(length)
+      val read = file.read(window, 0, length)
+      if read != length then remaining = -1L
       else
         val header = ParquetMeta.parsePageHeader(ThriftReader(window))
         if header.headerBytes > read then remaining = -1L
