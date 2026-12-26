@@ -55,29 +55,51 @@ private[scarlet] object Expr:
     kind == ColumnKind.Float32 || kind == ColumnKind.Float64
 
   /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
-  def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
-    case Col(ordinal) => fields.lift(ordinal).map(_.kind)
-    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
-      leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
-    case Call(op, args) =>
-      val kinds = args.map(kind(_, fields))
-      if kinds.forall(_.isDefined) then
-        ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
-      else None
-    case Opaque(_, inputs, out, _) => Option.when(inputs.forall(kind(_, fields).isDefined))(out)
+  def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] =
+    kind(expr, fields, new ExprKindMemo)
+
+  /**
+   * Kind of `expr` over `fields`, memoized by node identity in `memo`. A traversal that asks for
+   * the kind of a subtree and then of its children (the `quiet` checks in [[Optimize]] and
+   * [[ExprFold]]) shares one memo, so each node is kinded once instead of once per level above it.
+   * Rebuilt nodes miss the memo, so a rewrite never reads a stale kind.
+   */
+  def kind(
+      expr: Expr,
+      fields: Vector[ColumnField],
+      memo: ExprKindMemo,
+  ): Option[ColumnKind] =
+    if memo.contains(expr) then memo.get(expr)
+    else
+      val found = expr match
+        case Col(ordinal) => fields.lift(ordinal).map(_.kind)
+        case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+          leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
+        case Call(op, args) =>
+          val kinds = args.map(kind(_, fields, memo))
+          if kinds.forall(_.isDefined) then
+            ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
+          else None
+        case Opaque(_, inputs, out, _) =>
+          Option.when(inputs.forall(kind(_, fields, memo).isDefined))(out)
+      memo.put(expr, found)
+      found
 
   /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
   def fields(
       input: Vector[ColumnField],
       spec: Vector[(Expr, String)],
   ): Option[Vector[ColumnField]] =
+    val memo = new ExprKindMemo
     spec.foldLeft(Option(Vector.empty[ColumnField])) {
       case (Some(acc), (Col(at), name)) =>
         input.lift(at).map { field =>
           acc :+ (if field.name.equals(name) then field else field.copy(name = name))
         }
       case (Some(acc), (expr, name)) =>
-        kind(expr, input).filter(_ => name.nonEmpty).map(found => acc :+ ColumnField(name, found))
+        kind(expr, input, memo)
+          .filter(_ => name.nonEmpty)
+          .map(found => acc :+ ColumnField(name, found))
       case (None, _) => None
     }
 
@@ -138,3 +160,19 @@ private[scarlet] object Expr:
           val at = width + done.size
           (done :+ ColumnExpr.mapOperands(op, ats), at, known + (call -> at))
     case _: Opaque => throw new IllegalArgumentException("an opaque closure has no column compute")
+
+/**
+ * Identity-keyed cache of [[Expr.kind]] results for one planning traversal. Keys are node
+ * references, so structurally equal but distinct nodes are kinded separately and a rebuilt subtree
+ * never inherits a kind computed for its predecessor. Single-threaded: one instance per top-level
+ * call, never shared between threads.
+ */
+private[scarlet] final class ExprKindMemo:
+
+  private val seen = java.util.IdentityHashMap[Expr, Option[ColumnKind]]()
+
+  def contains(expr: Expr): Boolean = seen.containsKey(expr)
+
+  def get(expr: Expr): Option[ColumnKind] = seen.get(expr)
+
+  def put(expr: Expr, kind: Option[ColumnKind]): Unit = { seen.put(expr, kind); () }

@@ -246,30 +246,35 @@ private[scarlet] object Optimize:
     case _ => false
 
   /** True when `expr` cannot raise; decimal compares are allowed only at equal scale. */
-  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean = expr match
-    case Expr.Col(_) => true
-    case _: Expr.Opaque => false
-    case Expr.Call(op, args) =>
-      def kindAt(index: Int): Option[ColumnKind] = args.lift(index).flatMap(Expr.kind(_, fields))
-      val safeCompare = op match
-        case ColumnExpr.Compare(cmp, left, right) =>
-          cmp != CompareOp.Like && cmp != CompareOp.Unlike &&
-          ((kindAt(left), kindAt(right)) match
-            case (Some(ColumnKind.Decimal(_, ls)), Some(ColumnKind.Decimal(_, rs))) => ls == rs
-            case (Some(ColumnKind.Decimal(_, ds)), Some(ColumnKind.Int32)) => ds <= 9
-            case (Some(ColumnKind.Int32), Some(ColumnKind.Decimal(_, ds))) => ds <= 9
-            case (Some(ColumnKind.Decimal(_, _)), _) | (_, Some(ColumnKind.Decimal(_, _))) =>
-              false
-            case _ => true)
-        case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
-            _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
-          true
-        case _ => false
-      val argFields = args.indices.toVector.flatMap(index =>
-        kindAt(index).map(kind => ColumnField(s"a$index", kind)),
-      )
-      safeCompare && args.forall(quiet(_, fields)) &&
-      ColumnExpr.resultKind(op, argFields).isDefined
+  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean =
+    quiet(expr, fields, new ExprKindMemo)
+
+  private def quiet(expr: Expr, fields: Vector[ColumnField], memo: ExprKindMemo): Boolean =
+    expr match
+      case Expr.Col(_) => true
+      case _: Expr.Opaque => false
+      case Expr.Call(op, args) =>
+        def kindAt(index: Int): Option[ColumnKind] =
+          args.lift(index).flatMap(Expr.kind(_, fields, memo))
+        val safeCompare = op match
+          case ColumnExpr.Compare(cmp, left, right) =>
+            cmp != CompareOp.Like && cmp != CompareOp.Unlike &&
+            ((kindAt(left), kindAt(right)) match
+              case (Some(ColumnKind.Decimal(_, ls)), Some(ColumnKind.Decimal(_, rs))) => ls == rs
+              case (Some(ColumnKind.Decimal(_, ds)), Some(ColumnKind.Int32)) => ds <= 9
+              case (Some(ColumnKind.Int32), Some(ColumnKind.Decimal(_, ds))) => ds <= 9
+              case (Some(ColumnKind.Decimal(_, _)), _) | (_, Some(ColumnKind.Decimal(_, _))) =>
+                false
+              case _ => true)
+          case _: ColumnExpr.Lit | _: ColumnExpr.And | _: ColumnExpr.Or | _: ColumnExpr.Not |
+              _: ColumnExpr.IsNull | _: ColumnExpr.IsTrue =>
+            true
+          case _ => false
+        val argFields = args.indices.toVector.flatMap(index =>
+          kindAt(index).map(kind => ColumnField(s"a$index", kind)),
+        )
+        safeCompare && args.forall(quiet(_, fields, memo)) &&
+        ColumnExpr.resultKind(op, argFields).isDefined
 
   /**
    * A necessary condition on the right side of an inner wide join for a quiet filter expression.
