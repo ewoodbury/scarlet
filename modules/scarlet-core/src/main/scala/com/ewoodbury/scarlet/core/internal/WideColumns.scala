@@ -146,17 +146,28 @@ private[scarlet] final class WideBool private[scarlet] (
     val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
     new WideBool(field, out, bits, all)
 
+/**
+ * The dictionary view a decoder already had for a UTF-8 column. Every present row satisfies
+ * `values(row) == dictionary(codes(row))`; an absent row's code carries no meaning. Entries may
+ * repeat or go unused. Both arrays are shared and never written.
+ */
+private[scarlet] final class Utf8Codes(
+    private[scarlet] val codes: Array[Int],
+    private[scarlet] val dictionary: Array[String],
+)
+
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[String],
     private[scarlet] val present: Array[Boolean],
     private[scarlet] val fullyPresent: Boolean,
+    private[scarlet] val coded: Option[Utf8Codes] = None,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
-    new WideUtf8(field.copy(name = name), values, present, fullyPresent)
+    new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[String](count)
