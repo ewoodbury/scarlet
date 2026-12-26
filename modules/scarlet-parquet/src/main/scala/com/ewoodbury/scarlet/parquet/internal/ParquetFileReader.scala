@@ -117,6 +117,23 @@ private[parquet] final class ParquetFileReader(
     alignedPages(groupIndex).flatMap(pages => ParquetPredicateEval.pageKeep(predicate, pages))
 
   /**
+   * Row count of each data page of one row group, in page order, when the page indexes line up.
+   * The last page ends at the row group's row count. `None` when the file has no usable page
+   * index, so callers fall back to decoding every page.
+   */
+  def pageRowCounts(groupIndex: Int): Option[Vector[Int]] =
+    alignedPages(groupIndex).map { pages =>
+      val firstRows = pages.locations.headOption
+        .getOrElse(Vector.empty[ParquetMeta.PageLocation])
+        .map(_.firstRow)
+      val total = groupArray(groupIndex).numRows
+      firstRows.zipWithIndex.map { (firstRow, index) =>
+        val end = firstRows.lift(index + 1).getOrElse(total)
+        (end - firstRow).toInt
+      }
+    }
+
+  /**
    * Reads one row group, skipping data pages the mask marks false. A group whose indexes do not
    * line up falls back to reading every page, so columns stay in the same row order.
    */
