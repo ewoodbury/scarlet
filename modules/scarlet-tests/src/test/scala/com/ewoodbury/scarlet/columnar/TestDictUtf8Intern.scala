@@ -3,46 +3,58 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.columnar.internal.DictUtf8Column
+import com.ewoodbury.scarlet.columnar.internal.{DictIntern, DictUtf8Column}
 
-/** First-seen dictionary codes stay stable across repeated and long-text interning. */
+/** Dictionary interning: first-seen code order, hash collisions, resizes, and null handling. */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestDictUtf8Intern extends AnyFlatSpec with Matchers:
 
-  "dictionary intern" should "reuse a code for the same text and keep first-seen order" in {
-    val words = DictUtf8Column.Words.empty
-    val alpha = words.intern("alpha")
-    words.intern("alpha") shouldBe alpha
-    words.intern(new String("alpha")) shouldBe alpha
-    val beta = words.intern("alpha-beta")
-    val marked = words.intern("alpha-beta!")
-    alpha shouldBe 0
-    beta shouldBe 1
-    marked shouldBe 2
-    words.toArray.toVector shouldBe Vector("alpha", "alpha-beta", "alpha-beta!")
+  private def fnvReference(text: String): Int =
+    var hash = 0x811c9dc5
+    var index = 0
+    while index < text.length do
+      hash ^= text.charAt(index).toInt
+      hash *= 0x01000193
+      index += 1
+    hash
+
+  "DictIntern" should "assign stable ids and preserve FNV-1a hashes" in {
+    val intern = new DictIntern
+    val first = intern.idOf("héllo")
+    intern.idOf("héllo") shouldBe first
+    intern.idOf("world") should not be first
+    intern.hashOf(first) shouldBe fnvReference("héllo")
+    intern.hashOf(intern.idOf("world")) shouldBe fnvReference("world")
+    intern.hashOf(intern.idOf("")) shouldBe fnvReference("")
   }
 
-  it should "tell apart long strings that differ in a single character" in {
-    val words = DictUtf8Column.Words.empty
-    val base = "0123456789abcdefghij"
-    val skipped = "0X23456789abcdefghij"
-    val tail = "0123456789abcdefghiZ"
-    base.length shouldBe 20
-    words.intern(base) shouldBe 0
-    words.intern(skipped) shouldBe 1
-    words.intern(tail) shouldBe 2
-    words.intern(new String(base)) shouldBe 0
-    words.toArray.toVector shouldBe Vector(base, skipped, tail)
+  "DictUtf8Column.fromIterable" should "keep first-seen order across resizes" in {
+    val values = (0 until 500).map(i => s"key-$i").toVector ++ Vector("key-7", "key-499", "")
+    val column = DictUtf8Column.fromIterable(values)
+    column.dictionary.length shouldBe 501
+    column.dictionary(0) shouldBe "key-0"
+    column.dictionary(500) shouldBe ""
+    column.codes(500) shouldBe 7
+    column.codes(501) shouldBe 499
+    column.codes(502) shouldBe 500
   }
 
-  it should "keep codes stable across a slot growth" in {
-    val words = DictUtf8Column.Words.empty
-    val texts = Array.tabulate(1000) { row =>
-      "row-" + row.toString + "-furiously regular packages sleep"
-    }
-    val codes = texts.map(words.intern)
-    codes.zipWithIndex.foreach { (code, row) =>
-      code shouldBe row
-      words.intern(new String(texts(row))) shouldBe code
-    }
-    words.toArray.length shouldBe texts.length
+  it should "keep empty string distinct from null" in {
+    val column = DictUtf8Column.fromNullable(
+      Vector(Some("a"), None, Some(""), Some("a"), None),
+    )
+    column.dictionary.toVector shouldBe Vector("a", "")
+    column.codes.toVector shouldBe Vector(0, 0, 1, 0, 0)
+    column.validity.isValid(0) shouldBe true
+    column.validity.isValid(1) shouldBe false
+    column.validity.isValid(2) shouldBe true
+    column.validity.isValid(4) shouldBe false
+  }
+
+  it should "intern multi-byte strings by exact value" in {
+    val column = DictUtf8Column.fromIterable(
+      Vector("é", "e\u0301", "é", "😀", "😀", "€"),
+    )
+    column.dictionary.toVector shouldBe Vector("é", "e\u0301", "😀", "€")
+    column.codes.toVector shouldBe Vector(0, 1, 0, 2, 2, 3)
   }

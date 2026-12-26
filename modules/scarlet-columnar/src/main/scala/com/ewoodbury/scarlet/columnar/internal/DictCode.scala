@@ -179,12 +179,24 @@ private[columnar] final class DictIntern:
 
   def hashOf(id: Int): Int = hashes(id)
 
+  /** FNV-1a over UTF-16 code units, four at a time; the result is unchanged. */
   private def fnv(text: String): Int =
     if text eq null then 0
     else
       var hash = 0x811c9dc5
       var index = 0
-      while index < text.length do
+      val length = text.length
+      while index + 3 < length do
+        hash ^= text.charAt(index).toInt
+        hash *= 0x01000193
+        hash ^= text.charAt(index + 1).toInt
+        hash *= 0x01000193
+        hash ^= text.charAt(index + 2).toInt
+        hash *= 0x01000193
+        hash ^= text.charAt(index + 3).toInt
+        hash *= 0x01000193
+        index += 4
+      while index < length do
         hash ^= text.charAt(index).toInt
         hash *= 0x01000193
         index += 1

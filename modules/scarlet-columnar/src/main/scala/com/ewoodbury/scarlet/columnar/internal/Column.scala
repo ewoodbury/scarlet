@@ -367,14 +367,17 @@ private[scarlet] object DictUtf8Column:
 
     def intern(text: String): Int =
       val hash = mix(text)
+      val slotTable = slots
+      val stored = strings
+      val storedHashes = hashes
       var slot = hash & mask
-      var code = slots(slot) - 1
+      var code = slotTable(slot) - 1
       while (
         code >= 0 &&
-        (hashes(code) != hash || ((strings(code) ne text) && strings(code) != text))
+        (storedHashes(code) != hash || ((stored(code) ne text) && stored(code) != text))
       )
         slot = (slot + 1) & mask
-        code = slots(slot) - 1
+        code = slotTable(slot) - 1
       if (code >= 0) then code
       else
         if (size == strings.length) then
