@@ -43,14 +43,20 @@ private[execution] object TableScanPredicate:
     case Cell.Decimal(_, scale, value) => s"$value scale $scale"
     case Cell.Null => "NULL"
 
+  /**
+   * The predicate pushable into leaf `leaf` (counted over `Rel.Scan` leaves in tree order). Binary
+   * nodes descend to the side holding the leaf; a filter above a binary node can only contribute
+   * through its input, since `pathClear` is false across the node.
+   */
   private[execution] def pushedPredicate(
       rel: Rel,
+      leaf: Int,
       fields: Vector[ColumnField],
   ): Option[TablePredicate] =
     rel match
       case _: Rel.Scan => None
       case Rel.Filter(input, column, compare) =>
-        val below = pushedPredicate(input, fields)
+        val below = pushedPredicate(input, leaf, fields)
         val own =
           if pathClear(input) then
             originOf(input, column, fields.size)
@@ -61,10 +67,22 @@ private[execution] object TableScanPredicate:
           case (Some(one), None) => Some(one)
           case (None, Some(one)) => Some(one)
           case (None, None) => None
-      case Rel.Project(input, _, None) => pushedPredicate(input, fields)
-      case Rel.Limit(input, _, _) => pushedPredicate(input, fields)
-      case Rel.Sort(input, _, None) => pushedPredicate(input, fields)
-      case Rel.Distinct(input) => pushedPredicate(input, fields)
+      case Rel.Project(input, _, None) => pushedPredicate(input, leaf, fields)
+      case Rel.Limit(input, _, _) => pushedPredicate(input, leaf, fields)
+      case Rel.Sort(input, _, None) => pushedPredicate(input, leaf, fields)
+      case Rel.Distinct(input) => pushedPredicate(input, leaf, fields)
+      case Rel.Join(left, right, _, _, _, _, _, _) =>
+        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
+        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Union(left, right) =>
+        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
+        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Intersect(left, right, _) =>
+        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
+        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Except(left, right, _) =>
+        if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
+        else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
       case _ => None
 
   /** True when a filter's input reads the scan's columns without crossing a row barrier. */

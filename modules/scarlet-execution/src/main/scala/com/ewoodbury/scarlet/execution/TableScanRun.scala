@@ -184,6 +184,7 @@ private[execution] object TableScanRun:
   private def replaceSources(op: Plan.RelOp[?], sources: Vector[Plan[?]]): Plan[?] =
     op.copy(sources = sources)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def rewriteSources(
       rel: Rel,
       sources: Vector[Plan[?]],
@@ -192,19 +193,21 @@ private[execution] object TableScanRun:
       neededOutput: Option[Set[Int]],
   ): Vector[Plan[?]] =
     val single = TableScanProjection.scanCount(rel) == 1
-    val schema = sources.collectFirst { case scan: Plan.TableScan =>
-      scan.source.schema
-    }
     val needed = TableScanProjection.sourceNeeds(rel, sources, neededOutput)
     val limit = if single then TableScanProjection.pushedLimit(rel, takeRows) else None
-    val predicate =
-      if single then schema.flatMap(fields => TableScanPredicate.pushedPredicate(rel, fields))
-      else None
+    // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
+    // recursive rewrite below binds each scan under its own Rel.
+    val allScans = sources.forall(_.isInstanceOf[Plan.TableScan])
+    var leaf = 0
     sources.zipWithIndex.map { (source, index) =>
       source match
         case scan: Plan.TableScan =>
           val projection =
             TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
+          val predicate =
+            if allScans then TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema)
+            else None
+          leaf += 1
           readSource(scan, projection, limit, predicate, input)
         case other => rewrite(other, None, input, None)
     }
@@ -244,24 +247,24 @@ private[execution] object TableScanRun:
   private[execution] final case class ScanRuntimeFilter(filter: JoinFilter, columnName: String)
 
   /** The pushed hints for every table scan in `plan`, without scanning anything. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def pushdowns(plan: Plan[?]): Vector[ScanPushdown] = plan match
     case _: Plan.TableScan => Vector(ScanPushdown(0, None, None, None))
     case Plan.RelOp(rel, sources) =>
       val single = TableScanProjection.scanCount(rel) == 1
-      val schema = sources.collectFirst { case scan: Plan.TableScan => scan.source.schema }
       val needed = TableScanProjection.sourceNeeds(rel, sources, None)
       val limit = if single then TableScanProjection.pushedLimit(rel, None) else None
-      val predicate =
-        if single then schema.flatMap(fields => TableScanPredicate.pushedPredicate(rel, fields))
-        else None
-      val scans = sources.zipWithIndex.collect { case (scan: Plan.TableScan, sourceIndex) =>
-        (scan, sourceIndex)
-      }
-      scans.zipWithIndex.map { case ((scan, sourceIndex), index) =>
+      val allScans = sources.forall(_.isInstanceOf[Plan.TableScan])
+      var leaf = 0
+      sources.zipWithIndex.collect { case (scan: Plan.TableScan, sourceIndex) =>
         val projection =
           TableScanProjection.projectionFor(scan.source.schema, needed.lift(sourceIndex).flatten)
-        if single then ScanPushdown(index, projection, predicate, limit)
-        else ScanPushdown(index, projection, None, None)
+        val predicate =
+          if allScans then TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema)
+          else None
+        val pushdown = ScanPushdown(leaf, projection, predicate, limit)
+        leaf += 1
+        pushdown
       }
     case Plan.MapOp(source, _) => pushdowns(source)
     case Plan.FilterOp(source, _) => pushdowns(source)
