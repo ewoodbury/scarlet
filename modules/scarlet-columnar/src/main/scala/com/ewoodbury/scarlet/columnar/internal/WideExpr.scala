@@ -178,22 +178,36 @@ private[scarlet] object WideExpr:
   ): Column =
     val lv = floats(left, length)
     val rv = floats(right, length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
     val out = new Array[Float](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
+    val leftAll = Validity.livePresent(left.validity, length)
+    val rightAll = Validity.livePresent(right.validity, length)
+    if (leftAll && rightAll) then
+      var row = 0
+      while (row < length) {
         out(row) =
           if (add) then lv(row) + rv(row)
           else if (sub) then lv(row) - rv(row)
           else if (div) then divFloat(lv(row), rv(row))
           else lv(row) * rv(row)
-      row += 1
-    }
-    Float32Column.of(out, Validity.packed(present), length)
+        row += 1
+      }
+      Float32Column.of(out, Validity.allValid(length), length)
+    else
+      val lw = left.validity.words
+      val rw = right.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if ((leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row))) then
+          present(row) = true
+          out(row) =
+            if (add) then lv(row) + rv(row)
+            else if (sub) then lv(row) - rv(row)
+            else if (div) then divFloat(lv(row), rv(row))
+            else lv(row) * rv(row)
+        row += 1
+      }
+      Float32Column.of(out, Validity.packed(present), length)
 
   private def divFloat(left: Float, right: Float): Float =
     if (right == 0.0f) then refuseZero() else left / right
@@ -250,7 +264,12 @@ private[scarlet] object WideExpr:
       case ColumnLiteral.Binary(value) =>
         val bytes = value.toArray
         val size = bytes.length
-        val offsets = Array.tabulate(length + 1)(row => row * size)
+        val offsets = new Array[Int](length + 1)
+        var offsetRow = 0
+        while (offsetRow <= length) {
+          offsets(offsetRow) = offsetRow * size
+          offsetRow += 1
+        }
         val flat = new Array[Byte](length * size)
         var row = 0
         while (row < length) {
@@ -259,12 +278,11 @@ private[scarlet] object WideExpr:
         }
         BinaryColumn.of(offsets, flat, present, length)
       case ColumnLiteral.Uuid(msb, lsb) =>
-        UuidColumn.of(
-          Array.tabulate(length)(_ => msb),
-          Array.tabulate(length)(_ => lsb),
-          present,
-          length,
-        )
+        val msbs = new Array[Long](length)
+        java.util.Arrays.fill(msbs, msb)
+        val lssbs = new Array[Long](length)
+        java.util.Arrays.fill(lssbs, lsb)
+        UuidColumn.of(msbs, lssbs, present, length)
       case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
           ColumnLiteral.Float32s(_) | ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) |
           ColumnLiteral.Dates(_) | ColumnLiteral.Timestamps(_) | ColumnLiteral.Times(_) |
@@ -314,19 +332,29 @@ private[scarlet] object WideExpr:
     if (!kind.contains(ColumnKind.Float32)) then
       throw new IllegalArgumentException(s"compare result $kind")
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(leftColumn, length)
-    val rp = presence(rightColumn, length)
     val lv = floats(leftColumn, length)
     val rv = floats(rightColumn, length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
+    val leftAll = Validity.livePresent(leftColumn.validity, length)
+    val rightAll = Validity.livePresent(rightColumn.validity, length)
+    if (leftAll && rightAll) then
+      var row = 0
+      while (row < length) {
         if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+        row += 1
+      }
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val lw = leftColumn.validity.words
+      val rw = rightColumn.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if ((leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row))) then
+          present(row) = true
+          if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.packed(present), length)
 
   /**
    * A date compares with a date and a timestamp with a timestamp, in storage units. A null on
@@ -423,26 +451,36 @@ private[scarlet] object WideExpr:
     if op != CompareOp.Eq && op != CompareOp.Ne then
       throw ScarletFailure.unsupported(s"$op on Binary is not supported")
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
+    val leftAll = Validity.livePresent(left.validity, length)
+    val rightAll = Validity.livePresent(right.validity, length)
     val equality = op == CompareOp.Eq
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        val same = java.util.Arrays.equals(
-          left.bytes,
-          left.offsets(row),
-          left.offsets(row + 1),
-          right.bytes,
-          right.offsets(row),
-          right.offsets(row + 1),
-        )
-        if (if equality then same else !same) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+    def sameAt(row: Int): Boolean = java.util.Arrays.equals(
+      left.bytes,
+      left.offsets(row),
+      left.offsets(row + 1),
+      right.bytes,
+      right.offsets(row),
+      right.offsets(row + 1),
+    )
+    if (leftAll && rightAll) then
+      var row = 0
+      while (row < length) {
+        if (if equality then sameAt(row) else !sameAt(row)) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val lw = left.validity.words
+      val rw = right.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if ((leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row))) then
+          present(row) = true
+          if (if equality then sameAt(row) else !sameAt(row)) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.packed(present), length)
 
   // The compare fills the bool bytes by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -455,19 +493,30 @@ private[scarlet] object WideExpr:
     if op != CompareOp.Eq && op != CompareOp.Ne then
       throw ScarletFailure.unsupported(s"$op on Uuid is not supported")
     val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
+    val leftAll = Validity.livePresent(left.validity, length)
+    val rightAll = Validity.livePresent(right.validity, length)
     val equality = op == CompareOp.Eq
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        val same = left.msbs(row) == right.msbs(row) && left.lssbs(row) == right.lssbs(row)
-        if (if equality then same else !same) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
+    def sameAt(row: Int): Boolean =
+      left.msbs(row) == right.msbs(row) && left.lssbs(row) == right.lssbs(row)
+    if (leftAll && rightAll) then
+      var row = 0
+      while (row < length) {
+        if (if equality then sameAt(row) else !sameAt(row)) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val lw = left.validity.words
+      val rw = right.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if ((leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row))) then
+          present(row) = true
+          if (if equality then sameAt(row) else !sameAt(row)) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.packed(present), length)
 
   /** A NaN on either side does not pass, including inequality. */
   private def relate(op: CompareOp, left: Float, right: Float): Boolean =
@@ -485,22 +534,30 @@ private[scarlet] object WideExpr:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def cast(column: Column, to: ColumnKind, length: Int): Column =
-    val live = presence(column, length)
     to match
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
-        var row = 0
-        while (row < length) {
-          if (live(row)) then out(row) = castFloat(column, row)
-          row += 1
-        }
-        Float32Column.of(out, Validity.packed(live), length)
+        if (Validity.livePresent(column.validity, length)) then
+          var row = 0
+          while (row < length) {
+            out(row) = castFloat(column, row)
+            row += 1
+          }
+          Float32Column.of(out, Validity.allValid(length), length)
+        else
+          val words = column.validity.words
+          val present = new Array[Boolean](length)
+          var row = 0
+          while (row < length) {
+            if (Validity.isSet(words, row)) then
+              present(row) = true
+              out(row) = castFloat(column, row)
+            row += 1
+          }
+          Float32Column.of(out, Validity.packed(present), length)
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
-      case ColumnKind.Utf8 =>
-        DictUtf8Column.fromNullable(
-          (0 until length).map(row => if live(row) then Some(castText(column, row)) else None),
-        )
+      case ColumnKind.Utf8 => castUtf8(column, length)
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
@@ -517,6 +574,26 @@ private[scarlet] object WideExpr:
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def castUtf8(column: Column, length: Int): Column =
+    if (Validity.livePresent(column.validity, length)) then
+      val texts = new Array[String](length)
+      var row = 0
+      while (row < length) {
+        texts(row) = castText(column, row)
+        row += 1
+      }
+      DictUtf8Column.allValid(texts)
+    else
+      val words = column.validity.words
+      val values = Array.fill(length)(Option.empty[String])
+      var row = 0
+      while (row < length) {
+        if (Validity.isSet(words, row)) then values(row) = Some(castText(column, row))
+        row += 1
+      }
+      DictUtf8Column.fromNullable(scala.collection.immutable.ArraySeq.unsafeWrapArray(values))
+
   /**
    * A DATE target reads a DATE column's days and a TIMESTAMP column's microseconds, flooring
    * toward the day before the epoch, and parses a string column as `YYYY-MM-DD`. A null slot stays
@@ -524,14 +601,20 @@ private[scarlet] object WideExpr:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def dateTarget(column: Column, length: Int): Column =
-    val live = presence(column, length)
     val out = new Array[Int](length)
-    var row = 0
-    while (row < length) {
-      if (live(row)) then out(row) = dayOf(column, row)
-      row += 1
-    }
-    DateColumn.of(out, Validity.packed(live), length)
+    if (Validity.livePresent(column.validity, length)) then
+      var row = 0
+      while (row < length) { out(row) = dayOf(column, row); row += 1 }
+      DateColumn.of(out, Validity.allValid(length), length)
+    else
+      val words = column.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if (Validity.isSet(words, row)) then present(row) = true; out(row) = dayOf(column, row)
+        row += 1
+      }
+      DateColumn.of(out, Validity.packed(present), length)
 
   private def dayOf(column: Column, row: Int): Int = column match
     case values: DateColumn => values.values(row)
@@ -552,14 +635,20 @@ private[scarlet] object WideExpr:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def timestampTarget(column: Column, length: Int): Column =
-    val live = presence(column, length)
     val out = new Array[Long](length)
-    var row = 0
-    while (row < length) {
-      if (live(row)) then out(row) = microsOf(column, row)
-      row += 1
-    }
-    TimestampColumn.of(out, Validity.packed(live), length)
+    if (Validity.livePresent(column.validity, length)) then
+      var row = 0
+      while (row < length) { out(row) = microsOf(column, row); row += 1 }
+      TimestampColumn.of(out, Validity.allValid(length), length)
+    else
+      val words = column.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if (Validity.isSet(words, row)) then present(row) = true; out(row) = microsOf(column, row)
+        row += 1
+      }
+      TimestampColumn.of(out, Validity.packed(present), length)
 
   private def microsOf(column: Column, row: Int): Long = column match
     case values: TimestampColumn => values.values(row)
@@ -587,14 +676,20 @@ private[scarlet] object WideExpr:
   // The cast fills the target array by index; a while loop avoids an iterator allocation.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def timeTarget(column: Column, length: Int): Column =
-    val live = presence(column, length)
     val out = new Array[Long](length)
-    var row = 0
-    while (row < length) {
-      if (live(row)) then out(row) = timeOf(column, row)
-      row += 1
-    }
-    TimeColumn.of(out, Validity.packed(live), length)
+    if (Validity.livePresent(column.validity, length)) then
+      var row = 0
+      while (row < length) { out(row) = timeOf(column, row); row += 1 }
+      TimeColumn.of(out, Validity.allValid(length), length)
+    else
+      val words = column.validity.words
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        if (Validity.isSet(words, row)) then present(row) = true; out(row) = timeOf(column, row)
+        row += 1
+      }
+      TimeColumn.of(out, Validity.packed(present), length)
 
   private def timeOf(column: Column, row: Int): Long = column match
     case values: TimeColumn => values.values(row)
@@ -682,11 +777,7 @@ private[scarlet] object WideExpr:
   private def floats(column: Column, length: Int): Array[Float] = column match
     case values: Float32Column =>
       val out = new Array[Float](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
+      System.arraycopy(values.values, 0, out, 0, length)
       out
     case values: Int32Column =>
       val out = new Array[Float](length)
@@ -709,14 +800,17 @@ private[scarlet] object WideExpr:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isNull(column: Column, length: Int): Column =
-    val live = presence(column, length)
     val out = new Array[Byte](length)
-    var row = 0
-    while (row < length) {
-      if (!live(row)) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.allValid(length), length)
+    if (Validity.livePresent(column.validity, length)) then
+      BoolColumn.of(out, Validity.allValid(length), length)
+    else
+      val words = column.validity.words
+      var row = 0
+      while (row < length) {
+        if (!Validity.isSet(words, row)) then out(row) = 1.toByte
+        row += 1
+      }
+      BoolColumn.of(out, Validity.allValid(length), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isTrue(column: Column, length: Int): Column = column match
@@ -729,16 +823,6 @@ private[scarlet] object WideExpr:
       BoolColumn.of(out, Validity.allValid(length), length)
     case _ =>
       throw new IllegalArgumentException(s"expected a bool, found ${column.logicalType}")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def presence(column: Column, length: Int): Array[Boolean] =
-    val bits = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      bits(row) = column.isValid(row)
-      row += 1
-    }
-    bits
 
   private def at(batch: ColumnBatch, ordinal: Int): Column =
     batch.columns
