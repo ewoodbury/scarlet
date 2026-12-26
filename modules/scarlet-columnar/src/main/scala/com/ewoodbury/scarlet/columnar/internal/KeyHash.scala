@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -24,17 +26,14 @@ private[scarlet] object KeyHash:
   /** A non-negative hash of the key columns `keys` at each row of `batch`. */
   def of(batch: ColumnBatch, keys: Vector[Int]): Int => Int =
     val parts = keys.map(at => part(WideGroup.columnAt(batch, at))).toArray
-    row => finish(combine(parts, row))
+    row => finish(combine(parts, row, 0, Seed))
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def combine(parts: Array[Int => Int], row: Int): Int =
-    var hash = Seed
-    var at = 0
-    while (at < parts.length) {
-      hash = Integer.rotateLeft(hash * 0x9e3779b1, 13) ^ parts(at)(row)
-      at += 1
-    }
-    hash
+  @tailrec
+  private def combine(parts: Array[Int => Int], row: Int, at: Int, hash: Int): Int =
+    if at >= parts.length then hash
+    else
+      val next = Integer.rotateLeft(hash * 0x9e3779b1, 13) ^ parts(at)(row)
+      combine(parts, row, at + 1, next)
 
   /** The MurmurHash3 finalizer, shifted to drop the sign. */
   private def finish(hash: Int): Int =
@@ -53,20 +52,13 @@ private[scarlet] object KeyHash:
       case c: DecimalColumn => row => java.lang.Long.hashCode(c.values(row))
       // String caches its hash code, so a repeated code costs one array read.
       case c: DictUtf8Column => row => c.dictionary(c.codes(row)).hashCode
-      case c: BinaryColumn => row => bytesHash(c, row)
+      case c: BinaryColumn => row => bytesHash(c.bytes, c.offsets(row), c.offsets(row + 1), 1)
       case c: UuidColumn =>
         row => java.lang.Long.hashCode(c.msbs(row) * 31L + c.lssbs(row))
       case other =>
         throw new IllegalStateException(s"group key ${other.logicalType} cannot be hashed")
     row => if Validity.isSet(words, row) then value(row) else NullPart
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def bytesHash(column: BinaryColumn, row: Int): Int =
-    var hash = 1
-    var at = column.offsets(row)
-    val end = column.offsets(row + 1)
-    while (at < end) {
-      hash = 31 * hash + column.bytes(at)
-      at += 1
-    }
-    hash
+  @tailrec
+  private def bytesHash(bytes: Array[Byte], at: Int, end: Int, hash: Int): Int =
+    if at >= end then hash else bytesHash(bytes, at + 1, end, 31 * hash + bytes(at))
