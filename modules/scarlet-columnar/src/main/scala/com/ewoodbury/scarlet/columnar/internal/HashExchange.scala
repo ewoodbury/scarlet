@@ -599,7 +599,15 @@ private[scarlet] object HashExchange:
   )(inline partOf: Int => Int): Vector[ColumnBatch] =
     val dest = new Array[Int](batch.length)
     val counts = new Array[Int](parts)
-    assignSlots(batch.length, keyWords, dest, counts, carryNullKeys)(row => row, partOf)
+    if Validity.livePresent(keyWords, batch.length) then
+      // Every key is present, so no row is dropped or carried: hash each row once.
+      var row = 0
+      while row < batch.length do
+        val part = partOf(row)
+        dest(row) = part
+        counts(part) += 1
+        row += 1
+    else assignSlots(batch.length, keyWords, dest, counts, carryNullKeys)(row => row, partOf)
     scatterToBuckets(batch, dest, counts)
 
   private def scatterToBuckets(
