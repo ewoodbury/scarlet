@@ -100,6 +100,22 @@ private[parquet] object Rle:
       bitWidth: Int,
   ): Array[Int] =
     val out = new Array[Int](count)
+    decodeIntsInto(bytes, from, count, bitWidth, out)
+    out
+
+  /**
+   * Decodes `count` values from `bytes` starting at `from` into the first `count` slots of `out`,
+   * which the caller reuses across pages. `out` must hold at least `count` entries; entries past
+   * `count` are left untouched. Same errors as [[decodeInts]].
+   */
+  def decodeIntsInto(
+      bytes: Array[Byte],
+      from: Int,
+      count: Int,
+      bitWidth: Int,
+      out: Array[Int],
+  ): Unit =
+    require(out.length >= count, s"decode target holds ${out.length}, needs $count")
     var pos = from
     var produced = 0
     val widthBytes = (bitWidth + 7) / 8
@@ -164,7 +180,6 @@ private[parquet] object Rle:
           bitsAvailable -= bitWidth
           k += 1
         produced += total
-    out
 
   /** The bit width a dictionary of `size` entries needs for its indices. */
   def widthFor(size: Int): Int =
