@@ -209,8 +209,7 @@ private[parquet] object ParquetGroupDecode:
             ColumnBuffer.of(
               schemaArray(index),
               reader.leafOf(index),
-              true,
-              expectedRows(reader, group),
+              expectedRows = expectedRows(reader, group),
             ),
           )
         decode(reader, group, leaves, predicateBuffers, Some(pushed))
