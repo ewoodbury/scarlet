@@ -28,36 +28,97 @@ private[scarlet] object WideMembers:
   def filter(batch: ColumnBatch, ordinal: Int, literal: ColumnLiteral): ColumnBatch =
     literal match
       case ColumnLiteral.Int32s(values) =>
-        ColumnKernel.filterInt32(batch, ordinal, value => values.contains(value))
+        ColumnKernel.filterInt32(batch, ordinal, value => intMember(values)(value))
       case ColumnLiteral.Int64s(values) =>
-        ColumnKernel.filterInt64(batch, ordinal, value => values.contains(value))
+        ColumnKernel.filterInt64(batch, ordinal, value => longMember(values)(value))
       case ColumnLiteral.Float64s(values) =>
-        ColumnKernel.filterFloat64(batch, ordinal, value => values.contains(value))
+        ColumnKernel.filterFloat64(batch, ordinal, value => doubleMember(values)(value))
       case ColumnLiteral.Float32s(_) =>
         val compare = ColumnCompare(CompareOp.Eq, literal)
         filterFloat(batch, ordinal, value => compare.keep(Cell.Float32(value)))
       case ColumnLiteral.Bools(values) =>
-        ColumnKernel.filterBool(batch, ordinal, value => values.contains(value))
+        ColumnKernel.filterBool(batch, ordinal, value => boolMember(values)(value))
       case ColumnLiteral.Utf8s(values) =>
         ColumnKernel.filterUtf8ByValues(batch, ordinal, values)
       case ColumnLiteral.Decimals(precision, scale, values) =>
         WideDecimal.oneOf(batch, ordinal, precision, scale, values)
       case ColumnLiteral.Dates(values) =>
-        filterDate(batch, ordinal, value => values.contains(value))
+        filterDate(batch, ordinal, intMember(values))
       case ColumnLiteral.Timestamps(values) =>
-        filterTimestamp(batch, ordinal, value => values.contains(value))
+        filterTimestamp(batch, ordinal, longMember(values))
       case ColumnLiteral.Times(values) =>
-        filterTime(batch, ordinal, value => values.contains(value))
+        filterTime(batch, ordinal, longMember(values))
       case ColumnLiteral.Binaries(values) =>
-        filterBinary(batch, ordinal, value => values.contains(value))
+        filterBinary(batch, ordinal, binaryMember(values))
       case ColumnLiteral.Uuids(msbs, lssbs) =>
-        val pairs = msbs.zip(lssbs)
-        filterUuid(batch, ordinal, (msb, lsb) => pairs.contains((msb, lsb)))
+        filterUuid(batch, ordinal, uuidMember(msbs, lssbs))
       case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
           ColumnLiteral.Float32(_) | ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) |
           ColumnLiteral.Date(_) | ColumnLiteral.Timestamp(_) | ColumnLiteral.Time(_) |
           ColumnLiteral.Binary(_) | ColumnLiteral.Uuid(_, _) | ColumnLiteral.Decimal(_, _, _) =>
         throw new IllegalArgumentException("a list is not a filter")
+
+  /** Lists of four or fewer keep the linear scan; longer lists resolve into a set once. */
+  private val setThreshold = 4
+
+  private def intMember(values: Seq[Int]): Int => Boolean =
+    if values.length <= setThreshold then value => values.contains(value)
+    else
+      val set = values.toSet
+      value => set.contains(value)
+
+  private def longMember(values: Seq[Long]): Long => Boolean =
+    if values.length <= setThreshold then value => values.contains(value)
+    else
+      val set = values.toSet
+      value => set.contains(value)
+
+  private def boolMember(values: Seq[Boolean]): Boolean => Boolean =
+    if values.length <= setThreshold then value => values.contains(value)
+    else
+      val set = values.toSet
+      value => set.contains(value)
+
+  /** `Seq.contains` uses primitive `==`: NaN never matches, and -0.0 matches 0.0. */
+  private def doubleMember(values: Seq[Double]): Double => Boolean =
+    if values.length <= setThreshold then value => values.contains(value)
+    else
+      val set = new java.util.HashSet[java.lang.Long]()
+      values.foreach { value =>
+        if !java.lang.Double.isNaN(value) then
+          val _ = set.add(java.lang.Long.valueOf(canonicalBits(value)))
+      }
+      value =>
+        !java.lang.Double.isNaN(value) && set.contains(
+          java.lang.Long.valueOf(canonicalBits(value)),
+        )
+
+  private def canonicalBits(value: Double): Long =
+    if value == 0.0 then 0L else java.lang.Double.doubleToLongBits(value)
+
+  private def binaryMember(values: Seq[BinaryBytes]): BinaryBytes => Boolean =
+    if values.length <= setThreshold then value => values.contains(value)
+    else
+      val set = values.toSet
+      value => set.contains(value)
+
+  private def uuidMember(msbs: Seq[Long], lssbs: Seq[Long]): (Long, Long) => Boolean =
+    if msbs.length <= setThreshold then (msb, lsb) => msbs.zip(lssbs).contains((msb, lsb))
+    else
+      val byMsb = new java.util.HashMap[java.lang.Long, java.util.HashSet[java.lang.Long]]()
+      msbs.zip(lssbs).foreach { (msb, lsb) =>
+        val key = java.lang.Long.valueOf(msb)
+        val bucket = byMsb.get(key)
+        if bucket == null then
+          val fresh = new java.util.HashSet[java.lang.Long]()
+          val _ = fresh.add(java.lang.Long.valueOf(lsb))
+          val _ = byMsb.put(key, fresh)
+        else
+          val _ = bucket.add(java.lang.Long.valueOf(lsb))
+      }
+      (msb, lsb) =>
+        val bucket = byMsb.get(java.lang.Long.valueOf(msb))
+        bucket != null && bucket.contains(java.lang.Long.valueOf(lsb))
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
