@@ -682,15 +682,6 @@ private[scarlet] object WideInput:
     requireLength(name, values.length, present.length)
     new TimestampInput(name, values, present, fullyPresent = allSet(present))
 
-  /** Owned nullable `Time` column. Takes both arrays without copying. */
-  private[scarlet] def ownedNullableTimes(
-      name: String,
-      values: Array[Long],
-      present: Array[Boolean],
-  ): WideInput =
-    requireLength(name, values.length, present.length)
-    new TimeInput(name, values, present, fullyPresent = allSet(present))
-
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableBinaries(
       name: String,
