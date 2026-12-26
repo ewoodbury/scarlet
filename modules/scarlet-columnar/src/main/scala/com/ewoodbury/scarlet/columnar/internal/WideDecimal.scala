@@ -44,21 +44,20 @@ private[scarlet] object WideDecimal:
     if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
     val out = new Array[Long](length)
     val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        present(row) = true
-        out(row) = DecimalRules.apply(
-          op,
-          leftColumn.values(row),
-          leftColumn.scale,
-          rightColumn.values(row),
-          rightColumn.scale,
-          precision,
-          scale,
-        )
-      row += 1
-    }
+    DecimalRules.batch(
+      op,
+      leftColumn.values,
+      leftColumn.scale,
+      leftColumn.validity.words,
+      rightColumn.values,
+      rightColumn.scale,
+      rightColumn.validity.words,
+      precision,
+      scale,
+      length,
+      out,
+      present,
+    )
     DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
