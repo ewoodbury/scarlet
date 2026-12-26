@@ -357,7 +357,7 @@ private[execution] object RunColumns:
         val par = math.max(query.conf.threadPoolSize, 1)
         val split =
           if batch.length == 0 then Vector.empty[ColumnBatch]
-          else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
+          else ColumnGroup.splitByKeys(Vector(batch), out, Vector(0), width, par)
         (0 until width).map { index =>
           val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
           Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))

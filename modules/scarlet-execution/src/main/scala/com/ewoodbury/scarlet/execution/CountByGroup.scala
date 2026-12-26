@@ -211,7 +211,7 @@ private[execution] object CountByGroup:
     )
     val split =
       if narrowed.length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
+      else ColumnGroup.splitByKeys(Vector(narrowed), out, Vector(0), width, workers)
     (0 until width)
       .map(index => split.lift(index).getOrElse(emptyCounts(intArm)))
       .toVector

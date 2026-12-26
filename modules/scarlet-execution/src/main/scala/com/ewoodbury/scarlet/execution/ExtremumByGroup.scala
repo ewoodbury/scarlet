@@ -101,7 +101,7 @@ private[execution] object ExtremumByGroup:
             folded.length,
           )
         else compact(keys, measure, folded.length - dropped)
-      val split = ColumnGroup.splitByKey(Vector(pairs), pairFieldsOut, 0, width, par)
+      val split = ColumnGroup.splitByKeys(Vector(pairs), pairFieldsOut, Vector(0), width, par)
       (0 until width)
         .map(index => split.lift(index).getOrElse(ColumnBatches.emptyIntPairs))
         .toVector
