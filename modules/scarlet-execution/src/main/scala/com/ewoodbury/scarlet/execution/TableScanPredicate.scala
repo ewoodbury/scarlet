@@ -67,6 +67,115 @@ private[execution] object TableScanPredicate:
       case Rel.Distinct(input) => pushedPredicate(input, fields)
       case _ => None
 
+  /**
+   * One pushed predicate per scan leaf of `rel`, in leaf order, for a `RelOp` whose sources are
+   * all table scans. A filter above an inner join or a union is offered to every scan it reads
+   * through, so a multi-scan query still prunes each scan; outer joins and row barriers stop the
+   * trace. Each predicate is only a hint: the engine still evaluates the full residual filter.
+   */
+  private[execution] def pushedPredicates(
+      rel: Rel,
+      leafSchemas: Vector[Vector[ColumnField]],
+  ): Vector[Option[TablePredicate]] =
+    collect(rel, leafSchemas, 0)
+
+  private def collect(
+      rel: Rel,
+      leafSchemas: Vector[Vector[ColumnField]],
+      offset: Int,
+  ): Vector[Option[TablePredicate]] = rel match
+    case _: Rel.Scan => Vector(None)
+    case _: Rel.ElemScan => Vector(None)
+    case Rel.Filter(input, column, compare) =>
+      val below = collect(input, leafSchemas, offset)
+      origins(input, column)
+        .flatMap { (leaf, ordinal) =>
+          leafSchemas
+            .lift(offset + leaf)
+            .flatMap(fields => convertPredicate(fields, ordinal, compare))
+            .map(predicate => (leaf, predicate))
+        }
+        .foldLeft(below) { (acc, found) =>
+          val (leaf, predicate) = found
+          acc.zipWithIndex.map { (entry, index) =>
+            if index == leaf then
+              entry match
+                case Some(existing) => Some(TablePredicate.And(existing, predicate))
+                case None => Some(predicate)
+            else entry
+          }
+        }
+    case Rel.Project(input, _, None) => collect(input, leafSchemas, offset)
+    case Rel.Project(_, _, Some(_)) => Vector.fill(leafCount(rel))(None)
+    case Rel.Sort(input, _, None) => collect(input, leafSchemas, offset)
+    case Rel.Sort(_, _, Some(_)) => Vector.fill(leafCount(rel))(None)
+    case Rel.Limit(input, _, _) => collect(input, leafSchemas, offset)
+    case Rel.Distinct(input) => collect(input, leafSchemas, offset)
+    case Rel.Join(left, right, _, _, _, _, _, _) =>
+      collect(left, leafSchemas, offset) ++ collect(right, leafSchemas, offset + leafCount(left))
+    case Rel.Union(left, right) =>
+      collect(left, leafSchemas, offset) ++ collect(right, leafSchemas, offset + leafCount(left))
+    case Rel.Intersect(left, right, _) =>
+      collect(left, leafSchemas, offset) ++ collect(right, leafSchemas, offset + leafCount(left))
+    case Rel.Except(left, right, _) =>
+      collect(left, leafSchemas, offset) ++ collect(right, leafSchemas, offset + leafCount(left))
+    case Rel.Aggregate(input, _, _, None) => collect(input, leafSchemas, offset)
+    case Rel.Aggregate(_, _, _, Some(_)) => Vector.fill(leafCount(rel))(None)
+    case Rel.Window(input, _, _, _, _) => collect(input, leafSchemas, offset)
+    case Rel.FilterOpaque(input, _, _) => collect(input, leafSchemas, offset)
+
+  private def leafCount(rel: Rel): Int = rel match
+    case _: Rel.Scan | _: Rel.ElemScan => 1
+    case Rel.Filter(input, _, _) => leafCount(input)
+    case Rel.Project(input, _, _) => leafCount(input)
+    case Rel.Join(left, right, _, _, _, _, _, _) => leafCount(left) + leafCount(right)
+    case Rel.Union(left, right) => leafCount(left) + leafCount(right)
+    case Rel.Intersect(left, right, _) => leafCount(left) + leafCount(right)
+    case Rel.Except(left, right, _) => leafCount(left) + leafCount(right)
+    case Rel.Aggregate(input, _, _, _) => leafCount(input)
+    case Rel.Sort(input, _, _) => leafCount(input)
+    case Rel.Limit(input, _, _) => leafCount(input)
+    case Rel.Distinct(input) => leafCount(input)
+    case Rel.Window(input, _, _, _, _) => leafCount(input)
+    case Rel.FilterOpaque(input, _, _) => leafCount(input)
+
+  /**
+   * Every `(scan leaf, scan ordinal)` a column of `rel` reads, tracing through joins and unions.
+   */
+  private def origins(rel: Rel, ordinal: Int): Vector[(Int, Int)] = rel match
+    case _: Rel.Scan => if ordinal >= 0 then Vector((0, ordinal)) else Vector.empty[(Int, Int)]
+    case _: Rel.ElemScan => Vector.empty[(Int, Int)]
+    case Rel.Filter(input, _, _) => origins(input, ordinal)
+    case Rel.Project(input, spec, None) =>
+      spec.lift(ordinal) match
+        case Some((Expr.Col(source), _)) => origins(input, source)
+        case _ => Vector.empty[(Int, Int)]
+    case Rel.Project(_, _, Some(_)) => Vector.empty[(Int, Int)]
+    case Rel.Sort(input, _, None) => origins(input, ordinal)
+    case Rel.Sort(_, _, Some(_)) => Vector.empty[(Int, Int)]
+    case Rel.Limit(input, _, _) => origins(input, ordinal)
+    case Rel.Distinct(input) => origins(input, ordinal)
+    case join: Rel.Join if !join.outer && join.place == JoinPlace.Wide =>
+      (WideFields.knownRel(join.left), WideFields.knownRel(join.right)) match
+        case (Some(leftFields), Some(rightFields))
+            if join.rightKey.ordinal >= 0 && join.rightKey.ordinal < rightFields.size =>
+          if ordinal >= 0 && ordinal < leftFields.size then origins(join.left, ordinal)
+          else
+            val slot = ordinal - leftFields.size
+            if slot >= 0 && slot < rightFields.size - 1 then
+              val scanOrdinal = if slot < join.rightKey.ordinal then slot else slot + 1
+              origins(join.right, scanOrdinal).map { (leaf, scan) =>
+                (leaf + leafCount(join.left), scan)
+              }
+            else Vector.empty[(Int, Int)]
+        case _ => Vector.empty[(Int, Int)]
+    case _: Rel.Join => Vector.empty[(Int, Int)]
+    case Rel.Union(left, right) =>
+      origins(left, ordinal) ++ origins(right, ordinal).map { (leaf, scan) =>
+        (leaf + leafCount(left), scan)
+      }
+    case _ => Vector.empty[(Int, Int)]
+
   /** True when a filter's input reads the scan's columns without crossing a row barrier. */
   private def pathClear(rel: Rel): Boolean = rel match
     case _: Rel.Scan => true

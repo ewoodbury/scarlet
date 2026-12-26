@@ -963,6 +963,7 @@ private[parquet] object ParquetPredicateEval:
     case (ColumnKind.Int64, Cell.Int64(v)) => Some(v)
     case (ColumnKind.Date, Cell.Date(days)) => Some(days.toLong)
     case (ColumnKind.Timestamp, Cell.Timestamp(micros)) => Some(micros)
+    case (ColumnKind.Time, Cell.Time(micros)) => Some(micros)
     case (ColumnKind.Decimal(_, scale), Cell.Decimal(_, cellScale, v)) if scale == cellScale =>
       Some(v)
     case _ => None
