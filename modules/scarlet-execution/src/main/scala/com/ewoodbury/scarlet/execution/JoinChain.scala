@@ -10,8 +10,10 @@ private[execution] object JoinChain:
    * written order, so each scan takes its own source; the lowered leaves then rebuild in the order
    * minimizing total estimated intermediate rows, projected back to the written output.
    * `Rel.Filter` nodes between joins are flattened through and their predicates re-applied once
-   * every leaf under them is joined. Any hint, outer join, unknown estimate, or order no cheaper
-   * than written falls back to the written-order build below.
+   * every leaf under them is joined. A `Rel.Project` between joins that only reorders, renames, or
+   * drops columns is flattened through as well, composing its ordinals into the visible output.
+   * Any hint, outer join, unknown estimate, or order no cheaper than written falls back to the
+   * written-order build below.
    */
   private[execution] def chainJoin(
       rel: Rel.Join,
@@ -19,10 +21,10 @@ private[execution] object JoinChain:
       physical: (Rel, Vector[Plan[?]]) => (Option[PhysicalOp], Vector[Plan[?]]),
   ): Option[(Option[PhysicalOp], Vector[Plan[?]])] =
     flattenJoin(rel)
-      .filter { case (leaves, _, _) => leaves.size >= 3 }
-      .flatMap { case (leaves, rawEdges, residuals) =>
+      .filter { case (leaves, _, _, _) => leaves.size >= 3 }
+      .flatMap { case (leaves, rawEdges, residuals, stages) =>
         lowerLeaves(leaves, sources, physical).flatMap { case (ops, rest) =>
-          buildChain(ops, rawEdges, residuals).map(joined => (Some(joined), rest))
+          buildChain(ops, rawEdges, residuals, stages).map(joined => (Some(joined), rest))
         }
       }
 
@@ -32,23 +34,58 @@ private[execution] object JoinChain:
    */
   private final case class Residual(end: Int, column: Int, compare: ColumnCompare)
 
+  /** The ordinals of a column-only project, or `None` when it computes, picks, or is not one. */
+  private def columnOnlyOrdinals(rel: Rel): Option[Vector[Int]] = rel match
+    case Rel.Project(_, spec, None) =>
+      val ordinals = spec.map(_._1).collect { case Expr.Col(ordinal) if ordinal >= 0 => ordinal }
+      Option.when(ordinals.size == spec.size)(ordinals)
+    case _ => None
+
+  /**
+   * A project flattened through: its ordinals and output names, applied to the accumulated output
+   * of `leafCount` leaves. Stages apply innermost first.
+   */
+  private type Stage = (Int, Vector[Int], Vector[String])
+
   private def flattenJoin(
       rel: Rel,
-  ): Option[(Vector[Rel], Vector[(Int, Int)], Vector[Residual])] = rel match
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, place, hint)
-        if !outer && place == JoinPlace.Wide && broadcast.isEmpty && hint.isEmpty =>
-      if right.isInstanceOf[Rel.Join] then None
-      else
-        flattenJoin(left).map { case (leaves, edges, residuals) =>
-          (leaves :+ right, edges :+ ((leftKey.ordinal, rightKey.ordinal)), residuals)
+  ): Option[(Vector[Rel], Vector[(Int, Int)], Vector[Residual], Vector[Stage])] =
+    rel match
+      case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, place, hint)
+          if !outer && place == JoinPlace.Wide && broadcast.isEmpty && hint.isEmpty =>
+        if right.isInstanceOf[Rel.Join] then None
+        else
+          flattenJoin(left).map { case (leaves, edges, residuals, stages) =>
+            (leaves :+ right, edges :+ ((leftKey.ordinal, rightKey.ordinal)), residuals, stages)
+          }
+      case Rel.Filter(input, column, compare)
+          if input.isInstanceOf[Rel.Join] || columnOnlyOrdinals(input).isDefined =>
+        flattenJoin(input).map { case (leaves, edges, residuals, stages) =>
+          (leaves, edges, residuals :+ Residual(leaves.size - 1, column, compare), stages)
         }
-    case Rel.Filter(input, column, compare) if input.isInstanceOf[Rel.Join] =>
-      flattenJoin(input).map { case (leaves, edges, residuals) =>
-        (leaves, edges, residuals :+ Residual(leaves.size - 1, column, compare))
-      }
-    case leaf if !leaf.isInstanceOf[Rel.Join] =>
-      Some(Vector(leaf), Vector.empty[(Int, Int)], Vector.empty[Residual])
-    case _ => None
+      case project: Rel.Project if project.input.isInstanceOf[Rel.Join] =>
+        columnOnlyOrdinals(project) match
+          case Some(ordinals) =>
+            flattenJoin(project.input).map { case (leaves, edges, residuals, stages) =>
+              (
+                leaves,
+                edges,
+                residuals,
+                stages :+ ((leaves.size, ordinals, project.spec.map(_._2))),
+              )
+            }
+          case None =>
+            Some(
+              (
+                Vector(project),
+                Vector.empty[(Int, Int)],
+                Vector.empty[Residual],
+                Vector.empty[Stage],
+              ),
+            )
+      case leaf if !leaf.isInstanceOf[Rel.Join] =>
+        Some((Vector(leaf), Vector.empty[(Int, Int)], Vector.empty[Residual], Vector.empty[Stage]))
+      case _ => None
 
   private def lowerLeaves(
       leaves: Vector[Rel],
@@ -74,48 +111,73 @@ private[execution] object JoinChain:
       ops: Vector[PhysicalOp],
       rawEdges: Vector[(Int, Int)],
       residuals: Vector[Residual],
+      stages: Vector[Stage],
   ): Option[PhysicalOp] =
     val fields = ops.map(op => WideLowering.fieldsOf(op))
     if fields.exists(_.isEmpty) then None
     else
       val widths = fields.map(_.map(_.size).getOrElse(0))
-      replayEdges(
-        rawEdges,
-        widths,
+      val names = fields.map(_.getOrElse(Vector.empty[ColumnField]).map(_.name))
+      applyStages(
+        (0 until widths.lift(0).getOrElse(0))
+          .map(column => (0, column, names.lift(0).flatMap(_.lift(column)).getOrElse("")))
+          .toVector,
         1,
-        (0 until widths.lift(0).getOrElse(0)).map(column => (0, column)).toVector,
-        Vector.empty,
-      ).flatMap { case (written, edges) =>
-        val estimates = ops.map(op => JoinCost.estimatedRows(op))
-        if estimates.exists(_.isEmpty) then None
-        else
-          val values = estimates.map(_.getOrElse(Long.MaxValue))
-          val writtenCost = orderCost(values, edges, ops.indices.toVector)
-          bestOrder(values, edges)
-            .filter { case (order, cost) =>
-              cost < writtenCost.getOrElse(Long.MaxValue) && order != ops.indices.toVector
-            }
-            .flatMap { case (order, _) =>
-              buildInOrder(ops, widths, edges, residuals, order).flatMap {
-                case (rebuilt, mapping) =>
-                  restoreChain(rebuilt, mapping, edges, written, fields)
-                    .orElse(
-                      buildInOrder(ops, widths, edges, residuals, ops.indices.toVector).map(_._1),
-                    )
-              }
-            }
-            .orElse(
-              buildInOrder(ops, widths, edges, residuals, ops.indices.toVector).map(_._1),
-            )
+        stages,
+      ).flatMap { initial =>
+        replayEdges(rawEdges, widths, names, stages, 1, initial, Vector.empty).flatMap {
+          case (written, edges) =>
+            val estimates = ops.map(op => JoinCost.estimatedRows(op))
+            if estimates.exists(_.isEmpty) then None
+            else
+              val values = estimates.map(_.getOrElse(Long.MaxValue))
+              val writtenCost = orderCost(values, edges, ops.indices.toVector)
+              bestOrder(values, edges)
+                .filter { case (order, cost) =>
+                  cost < writtenCost.getOrElse(Long.MaxValue) && order != ops.indices.toVector
+                }
+                .flatMap { case (order, _) =>
+                  buildInOrder(ops, widths, edges, residuals, names, stages, order).flatMap {
+                    case (rebuilt, mapping) => restoreChain(rebuilt, mapping, edges, written)
+                  }
+                }
+                .orElse(
+                  buildInOrder(ops, widths, edges, residuals, names, stages, ops.indices.toVector)
+                    .flatMap { case (rebuilt, mapping) =>
+                      restoreChain(rebuilt, mapping, edges, written)
+                    },
+                )
+        }
       }
+
+  /** A visible output column: its leaf and column, with the written output name. */
+  private type WrittenColumn = (Int, Int, String)
+
+  /** Applies every stage wrapping `leafCount` leaves to an accumulated output. */
+  private def applyStages(
+      accumulated: Vector[WrittenColumn],
+      leafCount: Int,
+      stages: Vector[Stage],
+  ): Option[Vector[WrittenColumn]] =
+    stages.filter(_._1 == leafCount).foldLeft(Option(accumulated)) {
+      case (Some(current), (_, ordinals, stageNames)) =>
+        (ordinals zip stageNames).foldLeft(Option(Vector.empty[WrittenColumn])) {
+          case (Some(out), (ordinal, name)) =>
+            current.lift(ordinal).map { case (leaf, column, _) => out :+ ((leaf, column, name)) }
+          case (None, _) => None
+        }
+      case (None, _) => None
+    }
 
   private def replayEdges(
       rawEdges: Vector[(Int, Int)],
       widths: Vector[Int],
+      names: Vector[Vector[String]],
+      stages: Vector[Stage],
       inputIndex: Int,
-      accumulated: Vector[(Int, Int)],
+      accumulated: Vector[WrittenColumn],
       edges: Vector[JoinEdge],
-  ): Option[(Vector[(Int, Int)], Vector[JoinEdge])] =
+  ): Option[(Vector[WrittenColumn], Vector[JoinEdge])] =
     if inputIndex >= widths.size then Some((accumulated, edges))
     else
       for
@@ -123,13 +185,25 @@ private[execution] object JoinChain:
         width <- widths.lift(inputIndex)
         (leftKey, rightKey) = raw
         if leftKey >= 0 && leftKey < accumulated.size && rightKey >= 0 && rightKey < width
-        (leftInput, leftColumn) <- accumulated.lift(leftKey)
+        (leftInput, leftColumn, _) <- accumulated.lift(leftKey)
+        joined <- applyStages(
+          accumulated ++
+            (0 until width)
+              .filter(_ != rightKey)
+              .map(column =>
+                (inputIndex, column, names.lift(inputIndex).flatMap(_.lift(column)).getOrElse("")),
+              )
+              .toVector,
+          inputIndex + 1,
+          stages,
+        )
         next <- replayEdges(
           rawEdges,
           widths,
+          names,
+          stages,
           inputIndex + 1,
-          accumulated ++
-            (0 until width).filter(_ != rightKey).map(column => (inputIndex, column)).toVector,
+          joined,
           edges :+ JoinEdge(leftInput, leftColumn, inputIndex, rightKey),
         )
       yield next
@@ -138,17 +212,37 @@ private[execution] object JoinChain:
   private def prefixAccumulated(
       edges: Vector[JoinEdge],
       widths: Vector[Int],
+      names: Vector[Vector[String]],
+      stages: Vector[Stage],
       end: Int,
-  ): Vector[(Int, Int)] =
-    (1 to end).foldLeft(
-      (0 until widths.lift(0).getOrElse(0)).map(column => (0, column)).toVector,
-    ) { case (accumulated, inputIndex) =>
-      val edge = edges.lift(inputIndex - 1)
-      accumulated ++
-        (0 until widths.lift(inputIndex).getOrElse(0))
-          .filter(column => edge.forall(_.rightColumn != column))
-          .map(column => (inputIndex, column))
-          .toVector
+  ): Option[Vector[WrittenColumn]] =
+    applyStages(
+      (0 until widths.lift(0).getOrElse(0))
+        .map(column => (0, column, names.lift(0).flatMap(_.lift(column)).getOrElse("")))
+        .toVector,
+      1,
+      stages,
+    ).flatMap { initial =>
+      (1 to end).foldLeft(Option(initial)) {
+        case (Some(accumulated), inputIndex) =>
+          val edge = edges.lift(inputIndex - 1)
+          applyStages(
+            accumulated ++
+              (0 until widths.lift(inputIndex).getOrElse(0))
+                .filter(column => edge.forall(_.rightColumn != column))
+                .map(column =>
+                  (
+                    inputIndex,
+                    column,
+                    names.lift(inputIndex).flatMap(_.lift(column)).getOrElse(""),
+                  ),
+                )
+                .toVector,
+            inputIndex + 1,
+            stages,
+          )
+        case (None, _) => None
+      }
     }
 
   /** Estimated rows after joining two sides on a key: the unique-key bound, the larger side. */
@@ -226,6 +320,8 @@ private[execution] object JoinChain:
       widths: Vector[Int],
       edges: Vector[JoinEdge],
       residuals: Vector[Residual],
+      names: Vector[Vector[String]],
+      stages: Vector[Stage],
       order: Vector[Int],
   ): Option[(PhysicalOp, Vector[(Int, Int)])] =
     val first = order.headOption.flatMap(ops.lift)
@@ -274,10 +370,11 @@ private[execution] object JoinChain:
                   if applied.contains(index) || !(0 to residual.end).forall(nextJoined.contains)
                   then Some(op)
                   else
-                    applyResidual(op, nextMapping, residual, edges, widths).map { filtered =>
-                      // Mark applied by re-folding: applied set is tracked in the outer fold
-                      // through `applied`, extended below via the returned marker.
-                      filtered
+                    applyResidual(op, nextMapping, residual, edges, widths, names, stages).map {
+                      filtered =>
+                        // Mark applied by re-folding: applied set is tracked in the outer fold
+                        // through `applied`, extended below via the returned marker.
+                        filtered
                     }
                 case (None, _) => None
               }
@@ -299,9 +396,12 @@ private[execution] object JoinChain:
       residual: Residual,
       edges: Vector[JoinEdge],
       widths: Vector[Int],
+      names: Vector[Vector[String]],
+      stages: Vector[Stage],
   ): Option[PhysicalOp] =
-    val prefix = prefixAccumulated(edges, widths, residual.end)
-    val (leaf, column) = prefix.lift(residual.column).getOrElse((-1, -1))
+    val prefix = prefixAccumulated(edges, widths, names, stages, residual.end)
+    val (leaf, column) =
+      prefix.flatMap(_.lift(residual.column)).map { case (l, c, _) => (l, c) }.getOrElse((-1, -1))
     val at = mapping.indexOf((leaf, column))
     WideLowering.fieldsOf(current).flatMap { fields =>
       Option.when(
@@ -313,49 +413,43 @@ private[execution] object JoinChain:
       rebuilt: PhysicalOp,
       mapping: Vector[(Int, Int)],
       edges: Vector[JoinEdge],
-      written: Vector[(Int, Int)],
-      fields: Vector[Option[Vector[ColumnField]]],
+      written: Vector[WrittenColumn],
   ): Option[PhysicalOp] =
-    val writtenFields = written.flatMap { case (input, column) =>
-      fields.lift(input).flatten.flatMap(_.lift(column))
-    }
-    if writtenFields.size != written.size then None
-    else
-      val spec = written.zip(writtenFields).map { case ((input, column), field) =>
-        val at = mapping.indexOf((input, column))
-        if at >= 0 then Some(Expr.Col(at) -> field.name)
-        else
-          edges
-            .find(edge =>
-              (edge.leftInput == input && edge.leftColumn == column) ||
-                (edge.rightInput == input && edge.rightColumn == column),
-            )
-            .flatMap { edge =>
-              val partner =
-                if edge.leftInput == input then (edge.rightInput, edge.rightColumn)
-                else (edge.leftInput, edge.leftColumn)
-              val partnerAt = mapping.indexOf(partner)
-              Option.when(partnerAt >= 0)(Expr.Col(partnerAt) -> field.name)
-            }
-      }
-      if spec.exists(_.isEmpty) then None
+    val spec = written.map { case (input, column, name) =>
+      val at = mapping.indexOf((input, column))
+      if at >= 0 then Some(Expr.Col(at) -> name)
       else
-        WideLowering.fieldsOf(rebuilt).flatMap { joined =>
-          val entries = spec.flatten.collect { case (Expr.Col(ordinal), name) => (ordinal, name) }
-          if entries.size != spec.size then None
+        edges
+          .find(edge =>
+            (edge.leftInput == input && edge.leftColumn == column) ||
+              (edge.rightInput == input && edge.rightColumn == column),
+          )
+          .flatMap { edge =>
+            val partner =
+              if edge.leftInput == input then (edge.rightInput, edge.rightColumn)
+              else (edge.leftInput, edge.leftColumn)
+            val partnerAt = mapping.indexOf(partner)
+            Option.when(partnerAt >= 0)(Expr.Col(partnerAt) -> name)
+          }
+    }
+    if spec.exists(_.isEmpty) then None
+    else
+      WideLowering.fieldsOf(rebuilt).flatMap { joined =>
+        val entries = spec.flatten.collect { case (Expr.Col(ordinal), name) => (ordinal, name) }
+        if entries.size != spec.size then None
+        else
+          val restored = entries.map { case (ordinal, name) =>
+            joined.lift(ordinal).map(field => field.copy(name = name))
+          }
+          if restored.exists(_.isEmpty) then None
           else
-            val restored = entries.map { case (ordinal, name) =>
-              joined.lift(ordinal).map(field => field.copy(name = name))
-            }
-            if restored.exists(_.isEmpty) then None
-            else
-              Some(
-                PhysicalOp.WideProject(
-                  rebuilt,
-                  Vector(
-                    com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step.Project(entries),
-                  ),
-                  restored.flatten,
+            Some(
+              PhysicalOp.WideProject(
+                rebuilt,
+                Vector(
+                  com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step.Project(entries),
                 ),
-              )
-        }
+                restored.flatten,
+              ),
+            )
+      }
