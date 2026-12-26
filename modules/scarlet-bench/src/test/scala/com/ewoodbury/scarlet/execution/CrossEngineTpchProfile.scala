@@ -4,6 +4,7 @@ import java.nio.file.{Files, Path, Paths}
 import java.sql.{Connection, DriverManager}
 import java.time.LocalDate
 
+import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
 import org.apache.spark.sql.SparkSession
@@ -56,10 +57,129 @@ object CrossEngineTpchProfile:
     if !Files.exists(dir.resolve("lineitem.parquet")) then
       System.err.println(s"missing TPC-H Parquet files in $dir; run DuckDbProfile first")
       sys.exit(2)
-    val (queries, oracle) = duckQueries(settings)
-    val sparkResults = runSpark(settings, dir, queries, oracle)
-    val trinoResults = runTrino(settings, queries, oracle)
-    printTable(queries, sparkResults, trinoResults)
+    if sys.env.get("CROSS_ENGINE_SPARK_CHILD").contains("1") then
+      val (queries, oracle) = duckQueries(settings)
+      val results = runSpark(settings, dir, queries, oracle)
+      writeSparkResults(sys.env.getOrElse("CROSS_ENGINE_SPARK_OUT", "spark-results.tsv"), results)
+    else
+      val (queries, oracle) = duckQueries(settings)
+      val sparkResults = runSparkInChildJvm(settings, queries)
+      if settings.trinoUrl.isEmpty then println("trino: skipped (TRINO_JDBC_URL not set)")
+      val trinoResults = runTrino(settings, queries, oracle)
+      printTable(queries, sparkResults, trinoResults)
+
+  /**
+   * Spark 4 needs `--add-opens` that the (unforked) sbt JVM cannot gain, so the Spark comparison
+   * runs in a child `java` process with the same classpath; results come back through a TSV file.
+   * `Test / fork` stays false, so `DuckDbProfile` is unaffected.
+   */
+  private def runSparkInChildJvm(
+      settings: Settings,
+      queries: Vector[NamedSql],
+  ): Vector[EngineResult] =
+    val outFile = settings.dir.resolve("spark-results.tsv").toAbsolutePath
+    val javaBin = childJavaBinary
+    val addOpens = Vector(
+      "java.base/java.lang",
+      "java.base/java.lang.invoke",
+      "java.base/java.lang.reflect",
+      "java.base/java.io",
+      "java.base/java.net",
+      "java.base/java.nio",
+      "java.base/java.util",
+      "java.base/java.util.concurrent",
+      "java.base/java.security.auth",
+      "java.base/sun.nio.ch",
+      "java.base/sun.nio.cs",
+      "java.base/sun.security.action",
+      "java.base/sun.util.calendar",
+    ).map(module => s"--add-opens=$module=ALL-UNNAMED")
+    val command = Vector(javaBin, "-Xmx4g") ++ addOpens ++ Vector(
+      "-cp",
+      childClasspath,
+      "com.ewoodbury.scarlet.execution.CrossEngineTpchProfile",
+    )
+    val processBuilder = new ProcessBuilder(command.asJava)
+    processBuilder.environment().put("CROSS_ENGINE_SPARK_CHILD", "1")
+    processBuilder.environment().put("CROSS_ENGINE_SPARK_OUT", outFile.toString)
+    processBuilder.inheritIO()
+    val exitCode = processBuilder.start().waitFor()
+    if exitCode != 0 then
+      queries.map(query =>
+        EngineResult(query.name, Double.NaN, s"mismatch spark child JVM exit $exitCode"),
+      )
+    else readSparkResults(outFile, queries)
+
+  /**
+   * `java.class.path` under sbt holds only the launcher jar, so rebuild the classpath from the
+   * URLClassLoader chain that loaded this class.
+   */
+  private def childClasspath: String =
+    def urlsOf(loader: ClassLoader): Vector[String] =
+      if loader == null then Vector.empty
+      else
+        loader match
+          case urlLoader: java.net.URLClassLoader =>
+            urlLoader.getURLs.toVector.map(_.getPath) ++ urlsOf(loader.getParent)
+          case _ => urlsOf(loader.getParent)
+    urlsOf(Thread.currentThread().getContextClassLoader).distinct
+      .mkString(java.io.File.pathSeparator)
+
+  /**
+   * Prefer a JDK 17 `java` when one is discoverable: Hadoop's `UserGroupInformation` calls
+   * `Subject.getSubject()`, which JDK 24+ rejects, so Spark 4 cannot start on the sbt JVM's JDK.
+   * Falls back to the current JVM's `java`.
+   */
+  private def childJavaBinary: String =
+    def candidate(home: String): Option[String] =
+      val bin = Paths.get(home, "bin", "java")
+      if Files.isExecutable(bin) then Some(bin.toString) else None
+    sys.env
+      .get("CROSS_ENGINE_JAVA_HOME")
+      .flatMap(candidate)
+      .orElse {
+        scala.util
+          .Try(
+            new ProcessBuilder("/usr/libexec/java_home", "-v", "17")
+              .start()
+              .inputReader()
+              .readLine(),
+          )
+          .toOption
+          .flatMap(candidate)
+      }
+      .getOrElse(Paths.get(System.getProperty("java.home"), "bin", "java").toString)
+
+  private def writeSparkResults(path: String, results: Vector[EngineResult]): Unit =
+    val lines = results.map(result =>
+      s"${result.name}\t${java.lang.String.valueOf(result.p50Ms)}\t${result.status}",
+    )
+    Files.write(Paths.get(path), lines.asJava, java.nio.charset.StandardCharsets.UTF_8)
+
+  private def readSparkResults(path: Path, queries: Vector[NamedSql]): Vector[EngineResult] =
+    val parsed: Map[String, EngineResult] =
+      scala.util
+        .Try(Files.readAllLines(path, java.nio.charset.StandardCharsets.UTF_8))
+        .toOption
+        .map(_.asScala.toVector)
+        .getOrElse(Vector.empty[String])
+        .flatMap { line =>
+          line.split("\t", -1).toVector match
+            case Vector(name, ms, status) =>
+              scala.util
+                .Try(ms.toDouble)
+                .toOption
+                .map(_ => EngineResult(name, ms.toDouble, status))
+            case _ => None
+        }
+        .map(result => result.name -> result)
+        .toMap
+    queries.map(query =>
+      parsed.getOrElse(
+        query.name,
+        EngineResult(query.name, Double.NaN, "unsupported spark child output"),
+      ),
+    )
 
   private def readSettings(): Settings =
     def envInt(name: String, default: Int): Int =
@@ -125,14 +245,13 @@ object CrossEngineTpchProfile:
       loop(Vector.empty)
     finally statement.close()
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.ToString"))
-  private def jdbcText(value: Any): String =
+  private def jdbcText(value: Object): String =
     Option(value) match
       case None => "null"
       case Some(decimal: java.math.BigDecimal) => decimal.toPlainString
       case Some(date: java.sql.Date) => LocalDate.ofEpochDay(date.getTime / 86400000L).toString
       case Some(timestamp: java.sql.Timestamp) => timestamp.toString
-      case Some(other) => other.toString
+      case Some(other) => java.lang.String.valueOf(other)
 
   private def runJdbc(connection: Connection, sql: String): Try[Vector[Vector[String]]] =
     Try(duckRows(connection, sql))
@@ -148,6 +267,7 @@ object CrossEngineTpchProfile:
       .master(s"local[${settings.sparkThreads}]")
       .appName("scarlet-445-cross-engine-tpch")
       .config("spark.ui.enabled", "false")
+      .config("spark.hadoop.hadoop.security.authentication", "simple")
       .getOrCreate()
     try
       val start = System.nanoTime()
@@ -176,10 +296,9 @@ object CrossEngineTpchProfile:
     finally spark.stop()
 
   private def sparkRows(rows: Vector[org.apache.spark.sql.Row]): Vector[Vector[String]] =
-    rows.map(row => Vector.tabulate(row.length)(index => sparkText(row.get(index))))
+    rows.map(row => Vector.tabulate(row.length)(index => sparkText(row.getAs[Object](index))))
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.ToString"))
-  private def sparkText(value: Any): String =
+  private def sparkText(value: Object): String =
     Option(value) match
       case None => "null"
       case Some(decimal: java.math.BigDecimal) => decimal.toPlainString
@@ -187,7 +306,7 @@ object CrossEngineTpchProfile:
       case Some(date: java.sql.Date) => LocalDate.ofEpochDay(date.getTime / 86400000L).toString
       case Some(timestamp: java.sql.Timestamp) => timestamp.toString
       case Some(_: Array[Byte]) => "binary"
-      case Some(other) => other.toString
+      case Some(other) => java.lang.String.valueOf(other)
 
   private def runTrino(
       settings: Settings,
@@ -197,29 +316,37 @@ object CrossEngineTpchProfile:
     settings.trinoUrl match
       case None =>
         queries.map(query =>
-          EngineResult(
-            query.name,
-            Double.NaN,
-            "unsupported no Trino server configured (set TRINO_JDBC_URL)",
-          ),
+          EngineResult(query.name, Double.NaN, "skipped (TRINO_JDBC_URL not set)"),
         )
       case Some(url) =>
-        Class.forName("io.trino.jdbc.TrinoDriver")
-        val connection = DriverManager.getConnection(url, "sa", "")
-        try
-          queries.map { query =>
-            Try {
-              val timed = timeRounds(settings, () => duckRows(connection, query.sql))
-              EngineResult(query.name, timed._1, statusOf(Try(timed._2), oracle.get(query.name)))
-            }.recover { case error =>
-              EngineResult(
-                query.name,
-                Double.NaN,
-                s"mismatch ${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("")}",
-              )
-            }.get
-          }
-        finally connection.close()
+        Try {
+          Class.forName("io.trino.jdbc.TrinoDriver")
+          DriverManager.getConnection(url, "sa", "")
+        } match
+          case scala.util.Failure(error) =>
+            println(s"trino: unavailable (${error.getClass.getSimpleName})")
+            queries.map(query =>
+              EngineResult(query.name, Double.NaN, "skipped (trino unavailable)"),
+            )
+          case scala.util.Success(connection) =>
+            try
+              queries.map { query =>
+                Try {
+                  val timed = timeRounds(settings, () => duckRows(connection, query.sql))
+                  EngineResult(
+                    query.name,
+                    timed._1,
+                    statusOf(Try(timed._2), oracle.get(query.name)),
+                  )
+                }.recover { case error =>
+                  EngineResult(
+                    query.name,
+                    Double.NaN,
+                    s"mismatch ${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("")}",
+                  )
+                }.get
+              }
+            finally connection.close()
 
   private def timeRounds[A](settings: Settings, run: () => A): (Double, A) =
     def warmup(remaining: Int): Unit =
@@ -237,13 +364,45 @@ object CrossEngineTpchProfile:
     val sorted = samples.sorted
     (sorted.drop(sorted.length / 2).headOption.getOrElse(0L).toDouble, last)
 
+  /**
+   * Decimal cells are normalized to the coarsest fractional scale seen in either result for that
+   * column: DuckDB renders `avg` at full double precision while Spark returns a decimal at scale
+   * 6, so both sides are rounded half-up to the coarser scale before comparing. Integer and
+   * non-numeric cells compare as strings.
+   */
+  private def decimalScale(cell: String): Option[Int] =
+    if cell.matches("-?\\d+\\.\\d+") then Some(cell.length - cell.indexOf('.') - 1) else None
+
+  private def normalizeDecimal(cell: String, scale: Int): String =
+    scala.util
+      .Try(new java.math.BigDecimal(cell).setScale(scale, java.math.RoundingMode.HALF_UP))
+      .toOption
+      .map(_.toPlainString)
+      .getOrElse(cell)
+
   private def statusOf(
       actual: Try[Vector[Vector[String]]],
       expected: Option[Try[Vector[Vector[String]]]],
   ): String =
     (actual, expected) match
       case (scala.util.Success(rows), Some(scala.util.Success(reference))) =>
-        if rows.sortBy(_.mkString("\u0001")) == reference.sortBy(_.mkString("\u0001")) then "match"
+        val width =
+          rows.headOption.map(_.length).orElse(reference.headOption.map(_.length)).getOrElse(0)
+        val columnScales: Vector[Int] = (0 until width).toVector.map { column =>
+          (rows ++ reference)
+            .flatMap(row => row.lift(column).flatMap(decimalScale))
+            .minOption
+            .getOrElse(0)
+        }
+        def normalized(row: Vector[String]): Vector[String] =
+          row.zipWithIndex.map { case (cell, column) =>
+            if decimalScale(cell).isDefined then
+              normalizeDecimal(cell, columnScales.lift(column).getOrElse(0))
+            else cell
+          }
+        val actualRows = rows.map(normalized).sortBy(_.mkString("\u0001"))
+        val expectedRows = reference.map(normalized).sortBy(_.mkString("\u0001"))
+        if actualRows == expectedRows then "match"
         else s"mismatch rows=${rows.length} expected=${reference.length}"
       case (scala.util.Failure(error), _) =>
         s"mismatch ${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("")}"
