@@ -356,7 +356,7 @@ private[execution] object CountSumByGroup:
     )
     val split =
       if length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(trimmed), out, 0, width, workers)
+      else ColumnGroup.splitByKeys(Vector(trimmed), out, Vector(0), width, workers)
     val empty =
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
     (0 until width)

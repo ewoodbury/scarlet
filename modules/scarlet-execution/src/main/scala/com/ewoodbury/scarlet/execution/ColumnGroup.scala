@@ -70,11 +70,11 @@ private[execution] object ColumnGroup:
       case None =>
         val (outFields, batch) = fold(batches, fields)
         Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
-      case Some(ordinal) =>
+      case Some(_) =>
         val width = math.max(query.conf.defaultPartitions, 1)
         val par = math.max(query.conf.threadPoolSize, 1)
         if batches.exists(_.length > 0) then
-          val split = splitByKey(batches, fields, ordinal, width, par)
+          val split = splitByKeys(batches, fields, keys, width, par)
           query.mapMorsels((0 until width).toVector, par) { (_, index) =>
             val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
             val (outFields, batch) = fold(Seq(bucket), fields)
@@ -84,29 +84,43 @@ private[execution] object ColumnGroup:
           val (outFields, empty) = fold(batches, fields)
           Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
 
-  private[execution] def splitByKey(
+  private[execution] def splitByKeys(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
-      key: Int,
+      keys: Vector[Int],
       width: Int,
       par: Int,
   ): Vector[ColumnBatch] =
-    fields
-      .lift(key)
-      .map(_.kind)
-      .getOrElse(
-        throw new IllegalStateException(s"wide group key $key is outside the row"),
-      ) match
-      case ColumnKind.Int32 => HashExchange.partitionAll(batches, key, width, par)
-      case ColumnKind.Int64 => HashExchange.partitionAllInt64(batches, key, width, par)
-      case ColumnKind.Utf8 => HashExchange.partitionAllUtf8(batches, key, width, par)
-      case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
-      case ColumnKind.Date => HashExchange.partitionAllDate(batches, key, width, par)
-      case ColumnKind.Timestamp => HashExchange.partitionAllTimestamp(batches, key, width, par)
-      case ColumnKind.Time => HashExchange.partitionAllTime(batches, key, width, par)
-      case ColumnKind.Binary =>
-        HashExchange.partitionAllBinary(batches, key, width, par, carryNullKeys = true)
-      case ColumnKind.Uuid =>
-        HashExchange.partitionAllUuid(batches, key, width, par, carryNullKeys = true)
-      case other =>
-        throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
+    if keys.length == 1 then
+      val key = keys.headOption.getOrElse(
+        throw new IllegalStateException("splitByKeys needs at least one key"),
+      )
+      fields
+        .lift(key)
+        .map(_.kind)
+        .getOrElse(
+          throw new IllegalStateException(s"wide group key $key is outside the row"),
+        ) match
+        case ColumnKind.Int32 => HashExchange.partitionAll(batches, key, width, par)
+        case ColumnKind.Int64 => HashExchange.partitionAllInt64(batches, key, width, par)
+        case ColumnKind.Utf8 => HashExchange.partitionAllUtf8(batches, key, width, par)
+        case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
+        case ColumnKind.Date => HashExchange.partitionAllDate(batches, key, width, par)
+        case ColumnKind.Timestamp => HashExchange.partitionAllTimestamp(batches, key, width, par)
+        case ColumnKind.Time => HashExchange.partitionAllTime(batches, key, width, par)
+        case ColumnKind.Binary =>
+          HashExchange.partitionAllBinary(batches, key, width, par, carryNullKeys = true)
+        case ColumnKind.Uuid =>
+          HashExchange.partitionAllUuid(batches, key, width, par, carryNullKeys = true)
+        case other =>
+          throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
+    else
+      val kinds = keys.map { key =>
+        fields
+          .lift(key)
+          .map(_.kind)
+          .getOrElse(
+            throw new IllegalStateException(s"wide group key $key is outside the row"),
+          )
+      }
+      HashExchange.partitionAllKeys(batches, keys, kinds, width, par)

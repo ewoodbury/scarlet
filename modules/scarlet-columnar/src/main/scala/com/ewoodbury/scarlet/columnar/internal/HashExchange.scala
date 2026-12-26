@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
+import com.ewoodbury.scarlet.core.ColumnKind
 import com.ewoodbury.scarlet.core.internal.DecimalRules
 
 /**
@@ -386,6 +387,89 @@ private[scarlet] object HashExchange:
     partitionAllWith(batches, "partitionAllDecimal", numPartitions, parallelism, carryNullKeys) {
       (batch, parts, carry) => partitionDecimal(batch, keyOrdinal, parts, carry)
     }
+
+  /**
+   * Partition on the hash of every key in `keys`, so a low-cardinality first key no longer
+   * confines all rows to a few buckets. The bucket is `floorMod(combinedHash, numPartitions)`,
+   * combining each key's own hash with `h = 31 * h + hash`. Null handling follows the first key,
+   * as in the single-key paths: a clear first-key bit is dropped unless the first key is binary or
+   * uuid, in which case it goes to partition 0.
+   */
+  def partitionAllKeys(
+      batches: Vector[ColumnBatch],
+      keys: Vector[Int],
+      kinds: Vector[ColumnKind],
+      numPartitions: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    require(batches.nonEmpty, "partitionAllKeys needs at least one batch")
+    require(keys.nonEmpty, "partitionAllKeys needs at least one key")
+    val carryNullKeys = kinds.headOption match
+      case Some(ColumnKind.Binary | ColumnKind.Uuid) => true
+      case _ => false
+    scatterThenPublish(batches, numPartitions, parallelism) { batch =>
+      partitionKeys(batch, keys, kinds, numPartitions, carryNullKeys)
+    }
+
+  private def partitionKeys(
+      batch: ColumnBatch,
+      keys: Vector[Int],
+      kinds: Vector[ColumnKind],
+      numPartitions: Int,
+      carryNullKeys: Boolean,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val firstOrdinal = keys.headOption.getOrElse(
+      throw new IllegalStateException("partitionKeys needs at least one key"),
+    )
+    val first = ColumnKernel.columnAt(batch, firstOrdinal)
+    if (shareWhole(first, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val extractors = keys
+        .zip(kinds)
+        .map { (ordinal, kind) =>
+          kind match
+            case ColumnKind.Int32 =>
+              val values = ColumnHash.int32At(batch, ordinal).values
+              (row: Int) => values(row)
+            case ColumnKind.Date =>
+              val values = dateAt(batch, ordinal).values
+              (row: Int) => values(row)
+            case ColumnKind.Int64 =>
+              val values = ColumnHash.int64At(batch, ordinal).values
+              (row: Int) => java.lang.Long.hashCode(values(row))
+            case ColumnKind.Timestamp =>
+              val values = timestampAt(batch, ordinal).values
+              (row: Int) => java.lang.Long.hashCode(values(row))
+            case ColumnKind.Time =>
+              val values = timeAt(batch, ordinal).values
+              (row: Int) => java.lang.Long.hashCode(values(row))
+            case ColumnKind.Decimal(_, _) =>
+              val column = ColumnHash.decimalAt(batch, ordinal)
+              (row: Int) => DecimalRules.hash(column.values(row), column.scale)
+            case ColumnKind.Utf8 =>
+              val column = utf8At(batch, ordinal)
+              val hashes = StringHash.hashDictionary(column.dictionary)
+              (row: Int) => hashes(column.codes(row))
+            case ColumnKind.Binary =>
+              val column = binaryAt(batch, ordinal)
+              (row: Int) =>
+                BinaryKey.hashBinary(column.bytes, column.offsets(row), column.offsets(row + 1))
+            case ColumnKind.Uuid =>
+              val column = uuidAt(batch, ordinal)
+              (row: Int) => BinaryKey.hashUuid(column.msbs(row), column.lssbs(row))
+            case other =>
+              throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
+        }
+        .toArray
+      assignParts(batch, first.validity.words, numPartitions, carryNullKeys) { row =>
+        var combined = 0
+        var index = 0
+        while index < extractors.length do
+          combined = 31 * combined + extractors(index)(row)
+          index += 1
+        Math.floorMod(combined, numPartitions)
+      }
 
   private def partitionAllWith(
       batches: Vector[ColumnBatch],
