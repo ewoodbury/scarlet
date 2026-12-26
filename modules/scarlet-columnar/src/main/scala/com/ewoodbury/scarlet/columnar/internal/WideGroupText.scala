@@ -34,8 +34,6 @@ private[scarlet] object WideGroupText:
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
 
-  private final class TextSide(val column: DictUtf8Column, val ids: Array[Int])
-
   private final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val intern = new DictIntern
@@ -113,16 +111,20 @@ private[scarlet] object WideGroupText:
       val kindAt = kinds.toArray
       val rowHash = new Array[Int](rows)
       val absent = new Array[Boolean](rows)
-      val textSides = Array.fill(width)(Option.empty[TextSide])
-      val others = Array.fill(width)(Option.empty[WideGroupPair.KeyLongs])
+      val textColumns = new Array[DictUtf8Column](width)
+      val textIds = new Array[Array[Int]](width)
+      val textWords = new Array[Array[Long]](width)
+      val otherKeys = new Array[WideGroupPair.KeyLongs](width)
       var k = 0
       while k < width do
         if text(k) then
           val column = textColumn(batch, keyOrds(k))
-          val ids = DictCode.map(column, 0)(intern.idOf)
-          textSides(k) = Some(new TextSide(column, ids))
+          textColumns(k) = column
+          textIds(k) = internIds(column)
+          textWords(k) = column.validity.words
           val codes = column.codes
-          val words = column.validity.words
+          val words = textWords(k)
+          val ids = textIds(k)
           var row = 0
           while row < rows do
             val one =
@@ -137,11 +139,12 @@ private[scarlet] object WideGroupText:
             row += 1
         else
           val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
-          others(k) = Some(side)
+          otherKeys(k) = side
+          val present = side.present
           var row = 0
           while row < rows do
             val one =
-              if !side.present(row) then
+              if !present(row) then
                 absent(row) = true
                 ColumnHash.mixLong(0L)
               else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
@@ -153,8 +156,28 @@ private[scarlet] object WideGroupText:
         k += 1
       rowSlots.feed(batch, ordinals) { row =>
         if absent(row) && !keepNull then -1
-        else slotOfMixed(textSides, others, row, rowHash(row))
+        else slotOfMixed(textColumns, textIds, textWords, otherKeys, row, rowHash(row))
       }
+
+    /** Intern ids for every dictionary entry a valid row uses, without a per-entry closure. */
+    private def internIds(column: DictUtf8Column): Array[Int] =
+      val dictionary = column.dictionary
+      val out = new Array[Int](dictionary.length)
+      if dictionary.length <= column.length then
+        var code = 0
+        while code < dictionary.length do
+          out(code) = intern.idOf(dictionary(code))
+          code += 1
+      else
+        val codes = column.codes
+        val words = column.validity.words
+        var row = 0
+        while row < column.length do
+          if Validity.isSet(words, row) then
+            val code = codes(row)
+            if out(code) == 0 then out(code) = intern.idOf(dictionary(code))
+          row += 1
+      out
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val slots = WideGroup.liveSlots(used, size)
@@ -183,78 +206,84 @@ private[scarlet] object WideGroupText:
       index
 
     private def slotOfMixed(
-        textSides: Array[Option[TextSide]],
-        others: Array[Option[WideGroupPair.KeyLongs]],
+        textColumns: Array[DictUtf8Column],
+        textIds: Array[Array[Int]],
+        textWords: Array[Array[Long]],
+        otherKeys: Array[WideGroupPair.KeyLongs],
         row: Int,
         hash: Int,
     ): Int =
       if (size + 1) * 10 > cap * 7 then grow()
       var index = hash & (cap - 1)
-      while used(index) && !(hashes(index) == hash && sameMixed(index, textSides, others, row)) do
-        index = (index + 1) & (cap - 1)
+      while used(index) && !(hashes(index) == hash && sameMixed(
+          index,
+          textColumns,
+          textIds,
+          textWords,
+          otherKeys,
+          row,
+        ))
+      do index = (index + 1) & (cap - 1)
       if !used(index) then
         used(index) = true
         hashes(index) = hash
         var k = 0
         while k < width do
-          textSides(k) match
-            case Some(side) =>
-              val presentRow = side.column.isValid(row)
-              presents(k)(index) = presentRow
-              if !presentRow then texts(k)(index) = ""
-              else
-                val code = side.column.codes(row)
-                texts(k)(index) = side.column.dictionary(code)
-                nums(k)(index) = side.ids(code).toLong
-            case None =>
-              val read = others(k).getOrElse {
-                throw new IllegalStateException(s"key $k was not read")
-              }
-              val presentRow = read.present(row)
-              presents(k)(index) = presentRow
-              if !presentRow then
-                if binary(k) then bins(k)(index) = BinaryBytes.empty
-                else if uuid(k) then
-                  nums(k)(index) = 0L
-                  seconds(k)(index) = 0L
-                else nums(k)(index) = 0L
-              else if binary(k) then bins(k)(index) = read.binaries(row)
+          if text(k) then
+            val column = textColumns(k)
+            val presentRow = Validity.isSet(textWords(k), row)
+            presents(k)(index) = presentRow
+            if !presentRow then texts(k)(index) = ""
+            else
+              val code = column.codes(row)
+              texts(k)(index) = column.dictionary(code)
+              nums(k)(index) = textIds(k)(code).toLong
+          else
+            val read = otherKeys(k)
+            val presentRow = read.present(row)
+            presents(k)(index) = presentRow
+            if !presentRow then
+              if binary(k) then bins(k)(index) = BinaryBytes.empty
               else if uuid(k) then
-                nums(k)(index) = read.values(row)
-                seconds(k)(index) = read.seconds(row)
-              else nums(k)(index) = read.values(row)
+                nums(k)(index) = 0L
+                seconds(k)(index) = 0L
+              else nums(k)(index) = 0L
+            else if binary(k) then bins(k)(index) = read.binaries(row)
+            else if uuid(k) then
+              nums(k)(index) = read.values(row)
+              seconds(k)(index) = read.seconds(row)
+            else nums(k)(index) = read.values(row)
           k += 1
         size += 1
       index
 
     private def sameMixed(
         index: Int,
-        textSides: Array[Option[TextSide]],
-        others: Array[Option[WideGroupPair.KeyLongs]],
+        textColumns: Array[DictUtf8Column],
+        textIds: Array[Array[Int]],
+        textWords: Array[Array[Long]],
+        otherKeys: Array[WideGroupPair.KeyLongs],
         row: Int,
     ): Boolean =
       var equal = true
       var k = 0
       while equal && k < width do
-        textSides(k) match
-          case Some(side) =>
-            val presentRow = side.column.isValid(row)
-            equal =
-              if keepNull && presents(k)(index) != presentRow then false
-              else if !presents(k)(index) then true
-              else nums(k)(index) == side.ids(side.column.codes(row)).toLong
-          case None =>
-            val read = others(k).getOrElse {
-              throw new IllegalStateException(s"key $k was not read")
-            }
-            equal =
-              if keepNull && presents(k)(index) != read.present(row) then false
-              else if !presents(k)(index) then true
-              else if binary(k) then bins(k)(index).equals(read.binaries(row))
-              else if uuid(k) then
-                nums(k)(index) == read.values(row) &&
-                seconds(k)(index) == read.seconds(row)
-              else nums(k)(index) == read.values(row)
+        if text(k) then
+          val presentRow = Validity.isSet(textWords(k), row)
+          equal =
+            if keepNull && presents(k)(index) != presentRow then false
+            else if !presents(k)(index) then true
+            else nums(k)(index) == textIds(k)(textColumns(k).codes(row)).toLong
+        else
+          val read = otherKeys(k)
+          equal =
+            if keepNull && presents(k)(index) != read.present(row) then false
+            else if !presents(k)(index) then true
+            else if binary(k) then bins(k)(index).equals(read.binaries(row))
+            else if uuid(k) then
+              nums(k)(index) == read.values(row) &&
+              seconds(k)(index) == read.seconds(row)
+            else nums(k)(index) == read.values(row)
         k += 1
       equal
 
