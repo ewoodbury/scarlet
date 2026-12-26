@@ -880,7 +880,7 @@ private[sql] object SqlFrom:
   ): (Option[Int], Option[Int]) =
     val outerHit = owned(outer, column)
     val innerHit = owned(inner, column)
-    qualifierOf(column) match
+    qualifier(column) match
       case Some(name) if inFrame(inner, name) => (None, innerHit)
       case Some(name) if inFrame(outer, name) => (outerHit, None)
       case _ =>
@@ -893,9 +893,6 @@ private[sql] object SqlFrom:
   private def inSchema(frame: SqlConvert.Frame, name: String): Boolean =
     name != null &&
       SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
-
-  private def qualifierOf(column: Column): Option[String] =
-    Option(column.getTable).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
 
   private def inFrame(frame: SqlConvert.Frame, name: String): Boolean =
     frame.names.exists(known => known.equalsIgnoreCase(name))
@@ -994,7 +991,7 @@ private[sql] object SqlFrom:
       ordinals.find { ordinal =>
         fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
       }
-    qualifierOf(column) match
+    qualifier(column) match
       case Some(qualifier) =>
         frame.scopes.find((side, _) => side.equalsIgnoreCase(qualifier)) match
           case Some((_, ordinals)) => at(ordinals).orElse(keptHit(frame, column, name))
@@ -1014,7 +1011,7 @@ private[sql] object SqlFrom:
       column: Column,
       name: String,
   ): Option[Int] =
-    val wanted = qualifierOf(column)
+    val wanted = qualifier(column)
     val hits = frame.keptKeys.flatMap { (side, columnName, ordinal) =>
       val named = columnName.equalsIgnoreCase(name)
       val sided = wanted.forall(label => side.equalsIgnoreCase(label))
