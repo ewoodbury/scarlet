@@ -10,7 +10,7 @@ import scala.annotation.tailrec
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{WideInput, WorkerLocals}
+import com.ewoodbury.scarlet.core.internal.{ScanBloom, WideInput, WorkerLocals}
 
 /**
  * The parallel chunked Parquet read: row groups decoded by worker threads, each with its own file
@@ -29,6 +29,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
     predicate: Option[TablePredicate],
     workers: Int,
     onDecode: (Int, Int) => Unit = (_, _) => (),
+    bloom: Option[ScanBloom] = None,
+    bloomColumn: Option[String] = None,
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
@@ -219,7 +221,8 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   private def decodeOne(reader: ParquetFileReader, group: Int): Unit =
     try
-      val batch = ParquetGroupDecode.batchFor(reader, group, schema, indices, predicate)
+      val batch =
+        ParquetGroupDecode.batchFor(reader, group, schema, indices, predicate, bloom, bloomColumn)
       lock.lock()
       try
         arrived.put(group, batch)
