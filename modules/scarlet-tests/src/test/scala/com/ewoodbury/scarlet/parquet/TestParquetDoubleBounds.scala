@@ -101,7 +101,7 @@ class TestParquetDoubleBounds extends AnyFlatSpec with Matchers:
         .array(),
       8,
     )
-    ParquetMeta.statDouble(ParquetFormat.TypeDouble, nanBytes) shouldBe None
+    ParquetMeta.statDouble(ParquetFormat.TypeDouble, nanBytes) shouldBe Option.empty[Double]
     val floatBytes = java.util.Arrays.copyOf(
       java.nio.ByteBuffer
         .allocate(4)
@@ -111,6 +111,8 @@ class TestParquetDoubleBounds extends AnyFlatSpec with Matchers:
       4,
     )
     ParquetMeta.statDouble(ParquetFormat.TypeFloat, floatBytes) shouldBe Some(2.5)
-    ParquetMeta.statDouble(ParquetFormat.TypeInt32, Array[Byte](1, 2, 3, 4)) shouldBe None
-    ParquetMeta.statDouble(ParquetFormat.TypeDouble, Array[Byte](1, 2)) shouldBe None
+    ParquetMeta.statDouble(ParquetFormat.TypeInt32, Array[Byte](1, 2, 3, 4)) shouldBe
+      Option.empty[Double]
+    ParquetMeta.statDouble(ParquetFormat.TypeDouble, Array[Byte](1, 2)) shouldBe
+      Option.empty[Double]
   }
