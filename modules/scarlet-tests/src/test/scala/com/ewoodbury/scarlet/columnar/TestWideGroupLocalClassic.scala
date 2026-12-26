@@ -82,3 +82,28 @@ final class TestWideGroupLocalClassic extends AnyFlatSpec with Matchers:
   it should "decline empty input" in {
     WideGroup.localClassic(Seq.empty, fields(false, false), 0, 1) shouldBe empty
   }
+
+  it should "match the aggregate fold when slices fold into three tables and merge once" in {
+    val input = batches(longKey = false, longMeasure = false)
+    val expected = WideGroup.aggregate(input, fields(false, false), 0, 1)
+    val groups = Vector(input.slice(0, 2), input.slice(2, 3), input.slice(3, input.length))
+    val tables = groups.map(group => WideGroup.localClassicTable(group, fields(false, false), 0, 1))
+    tables.forall(_.isDefined) shouldBe true
+    val merged = WideGroup.mergeLocalTables(tables.flatten, fields(false, false), 0, 1)
+    merged shouldBe defined
+    merged.map((foundFields, found) => (foundFields, rows(found))) shouldBe Some(
+      (expected._1, rows(expected._2)),
+    )
+  }
+
+  it should "match the aggregate fold with an empty slice among the groups" in {
+    val input = batches(longKey = true, longMeasure = true)
+    val expected = WideGroup.aggregate(input, fields(true, true), 0, 1)
+    val groups = Vector(input.slice(0, 1), Seq.empty[ColumnBatch], input.slice(1, input.length))
+    val tables = groups.map(group => WideGroup.localClassicTable(group, fields(true, true), 0, 1))
+    tables.forall(_.isDefined) shouldBe true
+    val merged = WideGroup.mergeLocalTables(tables.flatten, fields(true, true), 0, 1)
+    merged.map((foundFields, found) => (foundFields, rows(found))) shouldBe Some(
+      (expected._1, rows(expected._2)),
+    )
+  }

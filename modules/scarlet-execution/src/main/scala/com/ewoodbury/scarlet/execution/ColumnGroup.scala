@@ -36,9 +36,26 @@ private[execution] object ColumnGroup:
             val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
             if (query.memory.shouldSpill(estimate)) then None
             else
-              query.memory.withReservation(estimate)(
-                WideGroup.localClassic(slices.map(_.batch), fields, key, measure),
-              )
+              query.memory.withReservation(estimate) {
+                // One reusable key table per worker group, folded in parallel, merged once.
+                val par = math.max(query.conf.threadPoolSize, 1)
+                val groups =
+                  (0 until par).toVector.map(group =>
+                    slices.zipWithIndex.collect {
+                      case (slice, index) if index % par == group => slice.batch
+                    },
+                  )
+                val tables = query.mapMorsels((0 until par).toVector, par) { (_, group) =>
+                  WideGroup.localClassicTable(
+                    groups.lift(group).getOrElse(Vector.empty[ColumnBatch]),
+                    fields,
+                    key,
+                    measure,
+                  )
+                }
+                if (tables.exists(_.isEmpty)) then None
+                else WideGroup.mergeLocalTables(tables.flatten, fields, key, measure)
+              }
           }
       else None
     local match
