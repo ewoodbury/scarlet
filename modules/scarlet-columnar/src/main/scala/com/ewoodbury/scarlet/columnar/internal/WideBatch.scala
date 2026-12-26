@@ -140,12 +140,8 @@ private[scarlet] object WideBatch:
           (ColumnKind.Float64, _: ColumnLiteral.Float64) |
           (ColumnKind.Bool, _: ColumnLiteral.Bool) =>
         fused
-      case (ColumnKind.Utf8, _: ColumnLiteral.Utf8)
-          if compare.op == CompareOp.Eq || compare.op == CompareOp.Ne =>
-        fused
+      case (ColumnKind.Utf8, _: ColumnLiteral.Utf8) => fused
       case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s) => fused
-      case (ColumnKind.Utf8, ColumnLiteral.Utf8(constant)) =>
-        ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
       case (ColumnKind.Float32, _: ColumnLiteral.Float32) |
           (ColumnKind.Float32, _: ColumnLiteral.Float32s) =>
         fused
@@ -402,19 +398,3 @@ private[scarlet] object WideBatch:
     case 1 => true
     case 0 => false
     case other => throw new IllegalArgumentException(s"bool byte $other is not 0 or 1")
-
-  /**
-   * A null string from an empty cell does not pass. The predicate is how [[filterUtf8]] reports
-   * it.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
-  private def textPredicate(op: CompareOp, constant: String): ColumnKernel.Utf8Predicate =
-    op match
-      case CompareOp.Like =>
-        val matcher = LikeMatch.matcher(constant)
-        (value: String) => value != null && matcher(value)
-      case CompareOp.Unlike =>
-        val matcher = LikeMatch.matcher(constant)
-        (value: String) => value != null && !matcher(value)
-      case _ =>
-        (value: String) => if value eq null then false else CompareOp.text(op, value, constant)
