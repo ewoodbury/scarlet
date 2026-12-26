@@ -661,7 +661,7 @@ private[scarlet] object WideInput:
       scale,
       values,
       present,
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** Owned dense `Date` column. Takes `values` without copying. */
