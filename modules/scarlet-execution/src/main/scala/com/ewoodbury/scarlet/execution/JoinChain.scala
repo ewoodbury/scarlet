@@ -158,23 +158,34 @@ private[execution] object JoinChain:
   /** A leaf's post-filter row estimate and its unfiltered key domain. */
   private final case class LeafEstimate(rows: Long, domain: Long)
 
+  private def selective(estimate: LeafEstimate): Boolean =
+    estimate.domain > 0 && estimate.rows < estimate.domain / 4
+
   /**
-   * Estimated rows after joining two sides on a key: `left * right / max(domain)`, capped at the
-   * larger side. A filtered leaf's rows sit well below its domain, so joining it shrinks the
-   * intermediate instead of leaving it at the larger side; unfiltered sides keep the old bound.
-   * The joined set's domain is the larger domain seen so far.
+   * Estimated rows after joining the accumulated set with a candidate leaf on a key. Shrinkage is
+   * credited only when one side is selective (rows well below its unfiltered domain), dividing by
+   * that selective side's own domain: `joined * candidate / divisor`, capped at the larger side.
+   * When neither side is selective the old unique-key bound, the larger side, applies: dividing by
+   * an unfiltered side's domain (just its row count) would estimate a many-to-many edge between
+   * two unfiltered leaves on a low-cardinality key as shrinking to the smaller side. The divisor
+   * is per edge, from the selective side, never the joined set's accumulated maximum domain.
    */
-  private def joinOutput(left: LeafEstimate, right: LeafEstimate): LeafEstimate =
-    val domain = math.max(left.domain, right.domain)
-    val rows =
-      if domain <= 0 then math.max(left.rows, right.rows)
-      else
-        math
-          .min(
-            math.max(left.rows, right.rows),
-            math.max(1L, math.round(left.rows.toDouble * right.rows.toDouble / domain.toDouble)),
-          )
-    LeafEstimate(rows, domain)
+  private def joinOutput(joined: LeafEstimate, candidate: LeafEstimate): LeafEstimate =
+    val divisor =
+      if selective(candidate) then Some(candidate.domain)
+      else if selective(joined) then Some(joined.domain)
+      else None
+    val rows = divisor match
+      case Some(domain) =>
+        math.min(
+          math.max(joined.rows, candidate.rows),
+          math.max(
+            1L,
+            math.round(joined.rows.toDouble * candidate.rows.toDouble / domain.toDouble),
+          ),
+        )
+      case None => math.max(joined.rows, candidate.rows)
+    LeafEstimate(rows, math.max(joined.domain, candidate.domain))
 
   private def orderCost(
       estimates: Vector[LeafEstimate],
