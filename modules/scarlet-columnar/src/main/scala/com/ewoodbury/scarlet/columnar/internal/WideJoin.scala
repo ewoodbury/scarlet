@@ -44,10 +44,8 @@ private[scarlet] object WideJoin:
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val build = concat(right, rightFields, Vector.empty, -1)
       val index = buildIndex(build, rightKey, kind)
-      val probed = eval(
-        left.indices.toVector,
-        probeAt =>
-          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+      val batches = probePadded(left, eval, partitions, leftFields, rightFields, rightKey) {
+        probe =>
           if (probe.length == 0 || build.length == 0) then
             concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
           else
@@ -56,34 +54,23 @@ private[scarlet] object WideJoin:
               leftFields,
               rightFields,
               rightKey,
-            ),
-      )
-      // Keep the hash-mode contract: one output batch per partition, empty ones included.
-      val width = math.max(partitions, 1)
-      val batches =
-        if (probed.length >= width) then probed
-        else
-          probed ++ Vector.fill(width - probed.length)(
-            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
-          )
+            )
+      }
       (fields, batches)
     else
-      val longKey = hashedLong(kind)
-      val width = math.max(partitions, 1)
-      val leftParts =
-        WideExchange.hold(split(left, leftKey, kind, width, carryNulls = false), longKey, conf)
-      val rightParts =
-        WideExchange.hold(split(right, rightKey, kind, width, carryNulls = false), longKey, conf)
-      val batches = eval(
-        (0 until width).toVector,
-        part =>
-          concat(
-            local(leftParts(part), rightParts(part), leftKey, rightKey, kind),
-            leftFields,
-            rightFields,
-            rightKey,
-          ),
-      )
+      val batches = spilled(
+        left,
+        right,
+        leftKey,
+        rightKey,
+        kind,
+        partitions,
+        conf,
+        carryLeftNulls = false,
+        leftFields,
+        rightFields,
+        eval,
+      )((leftPart, rightPart) => local(leftPart, rightPart, leftKey, rightKey, kind))
       (fields, batches)
 
   def broadcast(
@@ -98,15 +85,11 @@ private[scarlet] object WideJoin:
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
     val index = buildIndex(build, rightKey, kind)
-    val matched = eval(
-      left.indices.toVector,
-      probeAt =>
-        val probe =
-          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-        if (probe.length == 0 || build.length == 0) then
-          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
-        else matchWith(probe, index, build, leftKey, rightKey, kind),
-    )
+    val matched = probeAll(left, eval) { probe =>
+      if (probe.length == 0 || build.length == 0) then
+        concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+      else matchWith(probe, index, build, leftKey, rightKey, kind)
+    }
     (
       outputFields(leftFields, rightFields, rightKey),
       concat(matched, leftFields, rightFields, rightKey),
@@ -134,48 +117,33 @@ private[scarlet] object WideJoin:
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val index = buildIndex(prototype, rightKey, kind)
-      val probed = eval(
-        left.indices.toVector,
-        probeAt =>
-          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+      val batches = probePadded(left, eval, partitions, leftFields, rightFields, rightKey) {
+        probe =>
           concat(
             localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
             leftFields,
             rightFields,
             rightKey,
-          ),
-      )
-      // Keep the hash-mode contract: one output batch per partition, empty ones included.
-      val width = math.max(partitions, 1)
-      val batches =
-        if (probed.length >= width) then probed
-        else
-          probed ++ Vector.fill(width - probed.length)(
-            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
           )
+      }
       (fields, batches)
     else
-      val longKey = hashedLong(kind)
-      val width = math.max(partitions, 1)
       // All-valid left keys take the plain split, exactly as an inner join; null keys are
       // carried to part 0 only when the probe actually has one.
-      val leftParts =
-        WideExchange.hold(
-          split(left, leftKey, kind, width, carryNulls = !allValid(left, leftKey)),
-          longKey,
-          conf,
-        )
-      val rightParts =
-        WideExchange.hold(split(right, rightKey, kind, width, carryNulls = false), longKey, conf)
-      val batches = eval(
-        (0 until width).toVector,
-        part =>
-          concat(
-            localLeft(leftParts(part), rightParts(part), prototype, leftKey, rightKey, kind),
-            leftFields,
-            rightFields,
-            rightKey,
-          ),
+      val batches = spilled(
+        left,
+        right,
+        leftKey,
+        rightKey,
+        kind,
+        partitions,
+        conf,
+        carryLeftNulls = !allValid(left, leftKey),
+        leftFields,
+        rightFields,
+        eval,
+      )((leftPart, rightPart) =>
+        localLeft(leftPart, rightPart, prototype, leftKey, rightKey, kind),
       )
       (fields, batches)
 
@@ -192,21 +160,16 @@ private[scarlet] object WideJoin:
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val index = buildIndex(prototype, rightKey, kind)
-    val matched = eval(
-      left.indices.toVector,
-      probeAt =>
-        val probe =
-          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-        if (probe.length == 0) then
-          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
-        else
-          concat(
-            localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
-            leftFields,
-            rightFields,
-            rightKey,
-          ),
-    )
+    val matched = probeAll(left, eval) { probe =>
+      if (probe.length == 0) then concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+      else
+        concat(
+          localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
+          leftFields,
+          rightFields,
+          rightKey,
+        )
+    }
     (
       outputFields(leftFields, rightFields, rightKey),
       concat(matched, leftFields, rightFields, rightKey),
@@ -219,6 +182,64 @@ private[scarlet] object WideJoin:
       rightKey: Int,
   ): Vector[ColumnField] =
     left ++ right.zipWithIndex.collect { case (field, ordinal) if ordinal != rightKey => field }
+
+  /** Run `probe` for each left batch, in `eval` order. */
+  private def probeAll(
+      left: Seq[ColumnBatch],
+      eval: BucketEval,
+  )(probe: ColumnBatch => ColumnBatch): Vector[ColumnBatch] =
+    eval(
+      left.indices.toVector,
+      probeAt => probe(left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))),
+    )
+
+  /** [[probeAll]] padded to one output batch per partition, empty ones included. */
+  private def probePadded(
+      left: Seq[ColumnBatch],
+      eval: BucketEval,
+      partitions: Int,
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      rightKey: Int,
+  )(probe: ColumnBatch => ColumnBatch): Vector[ColumnBatch] =
+    val probed = probeAll(left, eval)(probe)
+    val width = math.max(partitions, 1)
+    if (probed.length >= width) then probed
+    else
+      probed ++ Vector.fill(width - probed.length)(
+        concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
+      )
+
+  /** Spill path: split both sides into hash buckets, hold them, and join each bucket pair. */
+  private def spilled(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftKey: Int,
+      rightKey: Int,
+      kind: ColumnKind,
+      partitions: Int,
+      conf: EngineConfig,
+      carryLeftNulls: Boolean,
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      eval: BucketEval,
+  )(joinPart: (Seq[ColumnBatch], Seq[ColumnBatch]) => Seq[ColumnBatch]): Vector[ColumnBatch] =
+    val width = math.max(partitions, 1)
+    val longKey = hashedLong(kind)
+    val leftParts =
+      WideExchange.hold(split(left, leftKey, kind, width, carryLeftNulls), longKey, conf)
+    val rightParts =
+      WideExchange.hold(split(right, rightKey, kind, width, carryNulls = false), longKey, conf)
+    eval(
+      (0 until width).toVector,
+      part =>
+        concat(
+          joinPart(leftParts(part), rightParts(part)),
+          leftFields,
+          rightFields,
+          rightKey,
+        ),
+    )
 
   private def local(
       left: Seq[ColumnBatch],
@@ -248,8 +269,7 @@ private[scarlet] object WideJoin:
       val matched =
         if (build.length == 0) then None
         else Some(matchRows(probe, build, probeKey, buildKey, kind, Some(hits)))
-      val extra = preserve(probe, prototype, buildKey, hits)
-      matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
+      unmatched(probe, prototype, buildKey, hits, matched)
 
   private def localLeftWith(
       probe: ColumnBatch,
@@ -265,8 +285,18 @@ private[scarlet] object WideJoin:
       val matched =
         if (prototype.length == 0) then None
         else Some(matchWith(probe, index, prototype, probeKey, buildKey, kind, Some(hits)))
-      val extra = preserve(probe, prototype, buildKey, hits)
-      matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
+      unmatched(probe, prototype, buildKey, hits, matched)
+
+  /** Matched rows, then the unmatched probe rows kept with invalid right columns. */
+  private def unmatched(
+      probe: ColumnBatch,
+      prototype: ColumnBatch,
+      buildKey: Int,
+      hits: Array[Boolean],
+      matched: Option[ColumnBatch],
+  ): Seq[ColumnBatch] =
+    val extra = preserve(probe, prototype, buildKey, hits)
+    matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
 
   /** A build side hashed once and probed from many probe batches. */
   private sealed trait BuildIndex
@@ -303,15 +333,19 @@ private[scarlet] object WideJoin:
         table.writeIndices(longHashKey(probe, probeKey, kind))
       case IntIndex(table) =>
         val side = indexed(probe, probeKey, kind)
+        val joined = table.write(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1))
         joinedIndices(
-          table.write(ColumnHash.int32At(side, 0), ColumnHash.int32At(side, 1)),
-          decimal = false,
+          joined,
+          ColumnHash.int32At(joined, 1).values,
+          ColumnHash.int32At(joined, 2).values,
         )
       case DecimalIndex(table) =>
         val side = indexed(probe, probeKey, kind)
+        val joined = table.write(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1))
         joinedIndices(
-          table.write(ColumnHash.decimalAt(side, 0), ColumnHash.int64At(side, 1)),
-          decimal = true,
+          joined,
+          narrowIndices(ColumnHash.int64At(joined, 1).values),
+          narrowIndices(ColumnHash.int64At(joined, 2).values),
         )
       case FallbackIndex =>
         kind match
@@ -324,29 +358,32 @@ private[scarlet] object WideJoin:
             )
     gather(probe, build, buildAt, probeAt, rows, buildKey, hit)
 
-  private def joinedIndices(joined: ColumnBatch, decimal: Boolean): (Array[Int], Array[Int], Int) =
+  /** Copy the `(build row, probe row)` index columns out of a written join, as int arrays. */
+  private def joinedIndices(
+      joined: ColumnBatch,
+      buildValues: Array[Int],
+      probeValues: Array[Int],
+  ): (Array[Int], Array[Int], Int) =
     val matched = joined.length
     val buildRows = new Array[Int](matched)
     val probeRows = new Array[Int](matched)
-    if (decimal) then
-      val foundBuild = ColumnHash.int64At(joined, 1).values
-      val foundProbe = ColumnHash.int64At(joined, 2).values
-      var row = 0
-      while (row < matched) {
-        buildRows(row) = foundBuild(row).toInt
-        probeRows(row) = foundProbe(row).toInt
-        row += 1
-      }
-    else
-      val foundBuild = ColumnHash.int32At(joined, 1).values
-      val foundProbe = ColumnHash.int32At(joined, 2).values
-      var row = 0
-      while (row < matched) {
-        buildRows(row) = foundBuild(row)
-        probeRows(row) = foundProbe(row)
-        row += 1
-      }
+    var row = 0
+    while (row < matched) {
+      buildRows(row) = buildValues(row)
+      probeRows(row) = probeValues(row)
+      row += 1
+    }
     (buildRows, probeRows, matched)
+
+  /** Decimal join indices are stored as longs; narrow them to the int row arrays. */
+  private def narrowIndices(values: Array[Long]): Array[Int] =
+    val rows = new Array[Int](values.length)
+    var row = 0
+    while (row < values.length) {
+      rows(row) = values(row).toInt
+      row += 1
+    }
+    rows
 
   private def matchRows(
       probe: ColumnBatch,
@@ -374,420 +411,39 @@ private[scarlet] object WideJoin:
         mark += 1
       }
     }
-    val placeholders = new AbsentColumns(rows)
     val probeColumns =
       if identity(probeAt, rows, probe.length) then probe.columns
-      else
-        probe.columns.map { column =>
-          if placeholders.isAllAbsent(column) then placeholders.column(column, rows)
-          else ColumnBatches.gather(column, probeAt, rows, rows)
-        }
+      else gatherColumns(probe.columns, probeAt, rows)
+    val buildKept = build.columns.zipWithIndex.collect {
+      case (column, ordinal) if ordinal != buildKey => column
+    }
     val buildColumns =
-      if identity(buildAt, rows, build.length) then
-        build.columns.zipWithIndex.collect {
-          case (column, ordinal) if ordinal != buildKey => column
-        }
-      else
-        build.columns.zipWithIndex.collect {
-          case (column, ordinal) if ordinal != buildKey =>
-            if placeholders.isAllAbsent(column) then placeholders.column(column, rows)
-            else ColumnBatches.gather(column, buildAt, rows, rows)
-        }
+      if identity(buildAt, rows, build.length) then buildKept
+      else gatherColumns(buildKept, buildAt, rows)
     val out = probeColumns ++ buildColumns
     new ColumnBatch(out.map(_.logicalType), out, rows)
 
-  private def sourcesOf[A <: Column](
-      batches: Vector[ColumnBatch],
-      ordinal: Int,
-      kind: String,
-  )(extract: PartialFunction[Column, A]): Vector[A] =
-    val found = batches.map(batch => ColumnKernel.columnAt(batch, ordinal)).collect(extract)
-    if found.length != batches.length then
-      throw new IllegalArgumentException(s"column $ordinal is not $kind")
-    found
-
-  /**
-   * Copy `rows` into the output starting at `atStart`. A fully present source writes every row. A
-   * hole still takes an output slot and leaves that bit clear. Returns the next output index.
-   */
-  private inline def scatterSpan(
-      rows: Array[Int],
-      count: Int,
-      atStart: Int,
-      whole: Boolean,
-      live: Boolean,
-      sourceWords: Array[Long],
-  )(inline write: (Int, Int) => Unit, inline mark: Int => Unit): Int =
-    if whole then
-      var index = 0
-      var at = atStart
-      while index < count do
-        write(at, rows(index))
-        at += 1
-        index += 1
-      at
-    else if live then
-      var index = 0
-      var at = atStart
-      while index < count do
-        write(at, rows(index))
-        mark(at)
-        at += 1
-        index += 1
-      at
-    else
-      var index = 0
-      var at = atStart
-      while index < count do
-        val row = rows(index)
-        if Validity.isSet(sourceWords, row) then
-          write(at, row)
-          mark(at)
-        at += 1
-        index += 1
-      at
-
-  private inline def scatterValues[C <: Column, A](
-      sources: Vector[C],
-      owned: Array[Array[Array[Int]]],
-      totals: Array[Int],
-      absent: AbsentColumns,
-      inline valuesOf: C => Array[A],
-      inline validityOf: C => Validity,
-      inline mapValue: A => A,
-      inline absentValues: AbsentColumns => Array[A],
-  )(
-      inline build: (Array[A], Validity, Int) => Column,
-  )(using ClassTag[C], ClassTag[A]): Vector[Column] =
-    if sources.forall(source => !Validity.anySet(validityOf(source).words, source.length)) then
-      val values = absentValues(absent)
-      val validity = absent.validity
-      Vector.tabulate(totals.length) { part =>
-        val total = totals(part)
-        build(values, validity, total)
-      }
-    else scatterPresent(sources, owned, totals, valuesOf, validityOf, mapValue)(build)
-
-  private inline def scatterPresent[C <: Column, A](
-      sources: Vector[C],
-      owned: Array[Array[Array[Int]]],
-      totals: Array[Int],
-      inline valuesOf: C => Array[A],
-      inline validityOf: C => Validity,
-      inline mapValue: A => A,
-  )(
-      inline build: (Array[A], Validity, Int) => Column,
-  )(using ClassTag[C], ClassTag[A]): Vector[Column] =
-    val width = totals.length
-    val sourceArray = sources.toArray
-    val live = new Array[Boolean](sourceArray.length)
-    var liveIndex = 0
-    while liveIndex < sourceArray.length do
-      val source = sourceArray(liveIndex)
-      live(liveIndex) = Validity.livePresent(validityOf(source), source.length)
-      liveIndex += 1
-    var whole = true
-    var liveSlot = 0
-    while liveSlot < live.length do
-      if !live(liveSlot) then whole = false
-      liveSlot += 1
-    val outputs = totals.map(total => new Array[A](total))
-    val bitWords =
-      if whole then Array.empty[Array[Long]]
-      else totals.map(total => Validity.allocate(total))
-    var part = 0
-    while part < width do
-      val out = outputs(part)
-      val words = if whole then Array.emptyLongArray else bitWords(part)
-      var at = 0
-      var batchIndex = 0
-      while batchIndex < sourceArray.length do
-        val rows = owned(batchIndex)(part)
-        val count = rows.length
-        if count > 0 then
-          val source = sourceArray(batchIndex)
-          val values = valuesOf(source)
-          val sourceWords = validityOf(source).words
-          at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-            (output, row) => out(output) = mapValue(values(row)),
-            output => Validity.setBit(words, output),
-          )
-        batchIndex += 1
-      part += 1
-    Vector.tabulate(width) { part =>
-      val validity =
-        if whole then Validity.prefixValid(totals(part), totals(part))
-        else Validity.fromWords(bitWords(part), totals(part))
-      build(outputs(part), validity, totals(part))
-    }
-
-  private def scatterColumn(
-      ordinal: Int,
-      batches: Vector[ColumnBatch],
-      owned: Array[Array[Array[Int]]],
-      totals: Array[Int],
-      absent: AbsentColumns,
-  ): Vector[Column] =
-    ColumnKernel.columnAt(
-      batches.headOption.getOrElse(throw new IllegalArgumentException("scatter needs a batch")),
-      ordinal,
-    ) match
-      case _: Int32Column =>
-        val sources = sourcesOf[Int32Column](batches, ordinal, "Int32") {
-          case column: Int32Column => column
-        }
-        scatterValues[Int32Column, Int](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.ints,
-        )((values, validity, length) => Int32Column.of(values, validity, length))
-      case _: Int64Column =>
-        val sources = sourcesOf[Int64Column](batches, ordinal, "Int64") {
-          case column: Int64Column => column
-        }
-        scatterValues[Int64Column, Long](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.longs,
-        )((values, validity, length) => Int64Column.of(values, validity, length))
-      case _: Float64Column =>
-        val sources = sourcesOf[Float64Column](batches, ordinal, "Float64") {
-          case column: Float64Column => column
-        }
-        scatterValues[Float64Column, Double](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.doubles,
-        )((values, validity, length) => Float64Column.of(values, validity, length))
-      case _: Float32Column =>
-        val sources = sourcesOf[Float32Column](batches, ordinal, "Float32") {
-          case column: Float32Column => column
-        }
-        scatterValues[Float32Column, Float](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.floats,
-        )((values, validity, length) => Float32Column.of(values, validity, length))
-      case _: BoolColumn =>
-        val sources = sourcesOf[BoolColumn](batches, ordinal, "Bool") { case column: BoolColumn =>
-          column
-        }
-        scatterValues[BoolColumn, Byte](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          value =>
-            val v = value.toInt
-            ((v | -v) >>> 31).toByte
-          ,
-          a => a.bytes,
-        )((values, validity, length) => BoolColumn.of(values, validity, length))
-      case _: DictUtf8Column =>
-        val sources = sourcesOf[DictUtf8Column](batches, ordinal, "Utf8") {
-          case column: DictUtf8Column => column
-        }
-        scatterUtf8(sources, owned, totals, absent)
-      case _: DecimalColumn =>
-        val sources = sourcesOf[DecimalColumn](batches, ordinal, "Decimal") {
-          case column: DecimalColumn => column
-        }
-        val first = sources.headOption.getOrElse {
-          throw new IllegalArgumentException("decimal scatter needs a column")
-        }
-        sources.foreach { source =>
-          require(
-            source.precision == first.precision && source.scale == first.scale,
-            "cannot scatter decimals with different precision or scale",
-          )
-        }
-        scatterValues[DecimalColumn, Long](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.longs,
-        )((values, validity, length) =>
-          DecimalColumn.trusted(first.precision, first.scale, values, validity, length),
-        )
-      case _: DateColumn =>
-        val sources = sourcesOf[DateColumn](batches, ordinal, "Date") { case column: DateColumn =>
-          column
-        }
-        scatterValues[DateColumn, Int](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.ints,
-        )((values, validity, length) => DateColumn.of(values, validity, length))
-      case _: TimestampColumn =>
-        val sources = sourcesOf[TimestampColumn](batches, ordinal, "Timestamp") {
-          case column: TimestampColumn => column
-        }
-        scatterValues[TimestampColumn, Long](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.longs,
-        )((values, validity, length) => TimestampColumn.of(values, validity, length))
-      case _: TimeColumn =>
-        val sources = sourcesOf[TimeColumn](batches, ordinal, "Time") { case column: TimeColumn =>
-          column
-        }
-        scatterValues[TimeColumn, Long](
-          sources,
-          owned,
-          totals,
-          absent,
-          _.values,
-          _.validity,
-          v => v,
-          a => a.longs,
-        )((values, validity, length) => TimeColumn.of(values, validity, length))
-      case other =>
-        throw new IllegalArgumentException(s"unsupported join column ${other.logicalType}")
-
-  private def scatterUtf8(
-      sources: Vector[DictUtf8Column],
-      owned: Array[Array[Array[Int]]],
-      totals: Array[Int],
-      absent: AbsentColumns,
-  ): Vector[DictUtf8Column] =
-    if sources.forall(source => !Validity.anySet(source.validity.words, source.length)) then
-      val empty = Array.empty[String]
-      val codes = absent.ints
-      val validity = absent.validity
-      Vector.tabulate(totals.length) { part =>
-        val total = totals(part)
-        DictUtf8Column.of(empty, codes, validity, total)
-      }
-    else scatterPresentUtf8(sources, owned, totals)
-
-  private def scatterPresentUtf8(
-      sources: Vector[DictUtf8Column],
-      owned: Array[Array[Array[Int]]],
-      totals: Array[Int],
-  ): Vector[DictUtf8Column] =
-    val width = totals.length
-    val sourceArray = sources.toArray
-    val live = new Array[Boolean](sourceArray.length)
-    var liveIndex = 0
-    while liveIndex < sourceArray.length do
-      val source = sourceArray(liveIndex)
-      live(liveIndex) = Validity.livePresent(source.validity, source.length)
-      liveIndex += 1
-    var whole = true
-    var liveSlot = 0
-    while liveSlot < live.length do
-      if !live(liveSlot) then whole = false
-      liveSlot += 1
-    val outputs = totals.map(total => new Array[Int](total))
-    val bitWords =
-      if whole then Array.empty[Array[Long]]
-      else totals.map(total => Validity.allocate(total))
-    val head = sourceArray.headOption
-      .getOrElse(throw new IllegalArgumentException("utf8 scatter needs a column"))
-      .dictionary
-    val same = sources.forall(source => ColumnBatches.sameDictionary(source.dictionary, head))
-    val dictionaries = new Array[Array[String]](width)
-    var part = 0
-    while part < width do
-      val out = outputs(part)
-      val words = if whole then Array.emptyLongArray else bitWords(part)
-      val builder = DictUtf8Column.Words.empty
-      var at = 0
-      var batchIndex = 0
-      while batchIndex < sourceArray.length do
-        val rows = owned(batchIndex)(part)
-        val count = rows.length
-        if count > 0 then
-          val source = sourceArray(batchIndex)
-          val codes = source.codes
-          val sourceWords = source.validity.words
-          if same then
-            at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-              (output, row) => out(output) = codes(row),
-              output => Validity.setBit(words, output),
-            )
-          else
-            val dictionary = source.dictionary
-            val remap = new Array[Int](dictionary.length)
-            // Intern only codes this part writes; the source dictionary is the whole batch.
-            at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
-              (output, row) => {
-                val old = codes(row)
-                var mapped = remap(old)
-                if mapped == 0 then
-                  mapped = builder.intern(dictionary(old)) + 1
-                  remap(old) = mapped
-                out(output) = mapped - 1
-              },
-              output => Validity.setBit(words, output),
-            )
-        batchIndex += 1
-      dictionaries(part) = if same then head else builder.toArray
-      part += 1
-    Vector.tabulate(width) { part =>
-      val validity =
-        if whole then Validity.prefixValid(totals(part), totals(part))
-        else Validity.fromWords(bitWords(part), totals(part))
-      DictUtf8Column.of(dictionaries(part), outputs(part), validity, totals(part))
-    }
+  /** Gather `columns` at `rows`, substituting an all-absent column where every pick is absent. */
+  private def gatherColumns(columns: Seq[Column], rows: Array[Int], count: Int): Vector[Column] =
+    val placeholders = new AbsentColumns(count)
+    columns.map { column =>
+      if placeholders.isAllAbsent(column) then placeholders.column(column, count)
+      else ColumnBatches.gather(column, rows, count, count)
+    }.toVector
 
   private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
     kind match
-      case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+      case ColumnKind.Decimal(_, _) | ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
+        val key = kind match
+          case ColumnKind.Decimal(_, _) => ColumnHash.decimalAt(batch, keyOrdinal)
+          case _ => longHashKey(batch, keyOrdinal, kind)
         val ids = new Array[Long](rows)
         var row = 0
         while (row < rows) {
           ids(row) = row.toLong
           row += 1
         }
-        val key = longHashKey(batch, keyOrdinal, kind)
-        val index = Int64Column.of(ids, Validity.allValid(rows), rows)
-        new ColumnBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(key, index), rows)
-      case ColumnKind.Decimal(_, _) =>
-        val ids = new Array[Long](rows)
-        var row = 0
-        while (row < rows) {
-          ids(row) = row.toLong
-          row += 1
-        }
-        val key = ColumnHash.decimalAt(batch, keyOrdinal)
         val index = Int64Column.of(ids, Validity.allValid(rows), rows)
         new ColumnBatch(Vector(key.logicalType, LogicalType.Int64), Vector(key, index), rows)
       case _ =>
@@ -799,7 +455,7 @@ private[scarlet] object WideJoin:
         }
         val key = intHashKey(batch, keyOrdinal, kind)
         val index = Int32Column.of(ids, Validity.allValid(rows), rows)
-        new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(key, index), rows)
+        new ColumnBatch(Vector(key.logicalType, LogicalType.Int32), Vector(key, index), rows)
 
   /** True when every row of the key column in every batch is valid (one word scan per batch). */
   private def allValid(batches: Seq[ColumnBatch], keyOrdinal: Int): Boolean =
@@ -844,7 +500,7 @@ private[scarlet] object WideJoin:
   ): Array[Array[Int]] =
     val rows = batch.length
     val of = new Array[Int](rows)
-    val allPresent = kind match
+    val _ = kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val key = longHashKey(batch, keyOrdinal, kind)
         fillBuckets(rows, key.validity.words, width, mask, of, counts, true, carryNulls) { row =>
@@ -874,20 +530,35 @@ private[scarlet] object WideJoin:
     val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
     val filled = new Array[Int](width)
     var row = 0
-    if allPresent then
-      while row < rows do
-        val part = of(row)
+    // A dense fill sets every part; a sparse fill leaves dropped rows at -1.
+    while row < rows do
+      val part = of(row)
+      if part >= 0 then
         owned(part)(filled(part)) = row
         filled(part) += 1
-        row += 1
-    else
-      while row < rows do
-        val part = of(row)
-        if part >= 0 then
-          owned(part)(filled(part)) = row
-          filled(part) += 1
-        row += 1
+      row += 1
     owned
+
+  /** Per-batch owned row lists and per-batch part counts, for every input batch. */
+  private def partitionAll(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      kind: ColumnKind,
+      width: Int,
+      carryNulls: Boolean,
+  ): (Array[Array[Array[Int]]], Array[Array[Int]]) =
+    val mask = bucketMask(width)
+    val batchArray = batches.toArray
+    val ownedByBatch = new Array[Array[Array[Int]]](batchArray.length)
+    val countsByBatch = new Array[Array[Int]](batchArray.length)
+    var batchIndex = 0
+    while batchIndex < batchArray.length do
+      val counts = new Array[Int](width)
+      ownedByBatch(batchIndex) =
+        partitionRows(batchArray(batchIndex), keyOrdinal, kind, width, mask, counts, carryNulls)
+      countsByBatch(batchIndex) = counts
+      batchIndex += 1
+    (ownedByBatch, countsByBatch)
 
   private def splitLegacy(
       batches: Vector[ColumnBatch],
@@ -897,15 +568,18 @@ private[scarlet] object WideJoin:
       carryNulls: Boolean,
   ): Array[Seq[ColumnBatch]] =
     val parts = Array.fill(width)(Seq.empty[ColumnBatch])
-    val mask = if (width & (width - 1)) == 0 then width - 1 else -1
-    batches.foreach { batch =>
-      val counts = new Array[Int](width)
-      val owned = partitionRows(batch, keyOrdinal, kind, width, mask, counts, carryNulls)
+    val batchArray = batches.toArray
+    val (ownedByBatch, countsByBatch) = partitionAll(batches, keyOrdinal, kind, width, carryNulls)
+    var batchIndex = 0
+    while batchIndex < batchArray.length do
+      val counts = countsByBatch(batchIndex)
+      val owned = ownedByBatch(batchIndex)
       var part = 0
       while part < width do
-        if counts(part) > 0 then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
+        if counts(part) > 0 then
+          parts(part) = parts(part) :+ gatherRows(batchArray(batchIndex), owned(part))
         part += 1
-    }
+      batchIndex += 1
     parts
 
   /**
@@ -924,15 +598,12 @@ private[scarlet] object WideJoin:
       throw new IllegalArgumentException("split needs a batch")
     }
     val schema = head.schema
-    val mask = if (width & (width - 1)) == 0 then width - 1 else -1
+    val (ownedByBatch, countsByBatch) =
+      partitionAll(batches, keyOrdinal, kind, width, carryNulls)
     val totals = new Array[Int](width)
-    val ownedByBatch = new Array[Array[Array[Int]]](batchArray.length)
     var batchIndex = 0
-    while batchIndex < batchArray.length do
-      val batch = batchArray(batchIndex)
-      val counts = new Array[Int](width)
-      val owned = partitionRows(batch, keyOrdinal, kind, width, mask, counts, carryNulls)
-      ownedByBatch(batchIndex) = owned
+    while batchIndex < countsByBatch.length do
+      val counts = countsByBatch(batchIndex)
       var part = 0
       while part < width do
         totals(part) += counts(part)
@@ -941,7 +612,7 @@ private[scarlet] object WideJoin:
     val maxTotal = totals.foldLeft(0)((high, total) => if total > high then total else high)
     val absent = new AbsentColumns(maxTotal)
     val columns = Array.tabulate(schema.size)(ordinal =>
-      scatterColumn(ordinal, batches, ownedByBatch, totals, absent).toArray,
+      WideJoinScatter.scatterColumn(ordinal, batches, ownedByBatch, totals, absent).toArray,
     )
     val parts = new Array[Seq[ColumnBatch]](width)
     var part = 0
@@ -952,6 +623,9 @@ private[scarlet] object WideJoin:
         parts(part) = Seq(new ColumnBatch(schema, selected, totals(part)))
       part += 1
     parts
+  private def bucketMask(width: Int): Int =
+    if (width & (width - 1)) == 0 then width - 1 else -1
+
   private inline def bucketOf(hash: Int, width: Int, mask: Int): Int =
     if mask >= 0 then hash & mask else Math.floorMod(hash, width)
 
@@ -976,43 +650,25 @@ private[scarlet] object WideJoin:
           row += 1
         counts(0) = rows - ones
         counts(1) = ones
-      else if mask >= 0 then
-        while row < rows do
-          val part = hashAt(row) & mask
-          of(row) = part
-          counts(part) += 1
-          row += 1
       else
         while row < rows do
-          val part = Math.floorMod(hashAt(row), width)
+          val part = bucketOf(hashAt(row), width, mask)
           of(row) = part
           counts(part) += 1
           row += 1
       true
     else
       var row = 0
-      if mask >= 0 then
-        while row < rows do
-          if Validity.isSet(words, row) then
-            val part = hashAt(row) & mask
-            of(row) = part
-            counts(part) += 1
-          else if carryNulls then
-            of(row) = 0
-            counts(0) += 1
-          else of(row) = -1
-          row += 1
-      else
-        while row < rows do
-          if Validity.isSet(words, row) then
-            val part = Math.floorMod(hashAt(row), width)
-            of(row) = part
-            counts(part) += 1
-          else if carryNulls then
-            of(row) = 0
-            counts(0) += 1
-          else of(row) = -1
-          row += 1
+      while row < rows do
+        if Validity.isSet(words, row) then
+          val part = bucketOf(hashAt(row), width, mask)
+          of(row) = part
+          counts(part) += 1
+        else if carryNulls then
+          of(row) = 0
+          counts(0) += 1
+        else of(row) = -1
+        row += 1
       false
 
   /**
@@ -1039,10 +695,7 @@ private[scarlet] object WideJoin:
     if (length == 0) then new ColumnBatch(Vector.empty, Vector.empty, 0)
     else
       val placeholders = new AbsentColumns(length)
-      val out = probe.columns.map { column =>
-        if placeholders.isAllAbsent(column) then placeholders.column(column, length)
-        else ColumnBatches.gather(column, chosen, length, length)
-      } ++
+      val out = gatherColumns(probe.columns, chosen, length) ++
         prototype.columns.zipWithIndex.collect {
           case (column, ordinal) if ordinal != buildKey =>
             placeholders.column(column, length)
@@ -1052,12 +705,7 @@ private[scarlet] object WideJoin:
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
     if identity(rows, rows.length, batch.length) then batch
     else
-      val placeholders = new AbsentColumns(rows.length)
-      val columns =
-        batch.columns.map { column =>
-          if placeholders.isAllAbsent(column) then placeholders.column(column, rows.length)
-          else ColumnBatches.gather(column, rows, rows.length, rows.length)
-        }
+      val columns = gatherColumns(batch.columns, rows, rows.length)
       new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
 
   private def identity(rows: Array[Int], count: Int, sourceLength: Int): Boolean =
@@ -1128,15 +776,10 @@ private[scarlet] object WideJoin:
     )
     val kind = WideGroup.fieldKind(leftFields, leftKey)
     val other = WideGroup.fieldKind(rightFields, rightKey)
+    // Decimals match on family alone; every other kind must be identical.
     (kind, other) match
-      case (ColumnKind.Int32, ColumnKind.Int32) => kind
-      case (ColumnKind.Int64, ColumnKind.Int64) => kind
       case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
-      case (ColumnKind.Date, ColumnKind.Date) => kind
-      case (ColumnKind.Timestamp, ColumnKind.Timestamp) => kind
-      case (ColumnKind.Time, ColumnKind.Time) => kind
-      case (ColumnKind.Binary, ColumnKind.Binary) => kind
-      case (ColumnKind.Uuid, ColumnKind.Uuid) => kind
+      case _ if kind == other => kind
       case _ =>
         throw new IllegalArgumentException(
           "wide join key must be int, long, decimal, date, timestamp, time, binary, " +

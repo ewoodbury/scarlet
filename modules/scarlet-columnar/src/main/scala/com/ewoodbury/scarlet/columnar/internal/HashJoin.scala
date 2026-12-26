@@ -65,12 +65,8 @@ private[scarlet] object HashJoin:
 
   def innerInt32(build: JoinSide, probe: JoinSide): ColumnBatch =
     noteKernel()
-    val buildKeys = ColumnHash.int32At(build.batch, build.key)
-    val buildValues = ColumnHash.int32At(build.batch, build.value)
-    val probeKeys = ColumnHash.int32At(probe.batch, probe.key)
-    val probeValues = ColumnHash.int32At(probe.batch, probe.value)
-    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
-    require(probeKeys.length == probeValues.length, "probe key and value columns differ in length")
+    val (buildKeys, buildValues) = sideColumns(build)
+    val (probeKeys, probeValues) = sideColumns(probe)
     if (buildKeys.length == 0 || probeKeys.length == 0) then ColumnBatches.emptyIntJoin
     else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
 
@@ -79,12 +75,8 @@ private[scarlet] object HashJoin:
    * column is allocated.
    */
   private[scarlet] def countInner(build: JoinSide, probe: JoinSide): Int =
-    val buildKeys = ColumnHash.int32At(build.batch, build.key)
-    val buildValues = ColumnHash.int32At(build.batch, build.value)
-    val probeKeys = ColumnHash.int32At(probe.batch, probe.key)
-    val probeValues = ColumnHash.int32At(probe.batch, probe.value)
-    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
-    require(probeKeys.length == probeValues.length, "probe key and value columns differ in length")
+    val (buildKeys, buildValues) = sideColumns(build)
+    val (probeKeys, _) = sideColumns(probe)
     if (buildKeys.length == 0 || probeKeys.length == 0) then 0
     else indexed(buildKeys, buildValues).countMatches(probeKeys)
 
@@ -94,12 +86,8 @@ private[scarlet] object HashJoin:
    * not call [[JoinWrite.writeGrouped]], [[JoinWrite.writeDense]], or the per-row writer.
    */
   private[scarlet] def sumValuePair(build: JoinSide, probe: JoinSide): Long =
-    val buildKeys = ColumnHash.int32At(build.batch, build.key)
-    val buildValues = ColumnHash.int32At(build.batch, build.value)
-    val probeKeys = ColumnHash.int32At(probe.batch, probe.key)
-    val probeValues = ColumnHash.int32At(probe.batch, probe.value)
-    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
-    require(probeKeys.length == probeValues.length, "probe key and value columns differ in length")
+    val (buildKeys, buildValues) = sideColumns(build)
+    val (probeKeys, probeValues) = sideColumns(probe)
     if (buildKeys.length == 0 || probeKeys.length == 0) then 0L
     else indexed(buildKeys, buildValues).foldValuePair(probeKeys, probeValues)
 
@@ -204,10 +192,15 @@ private[scarlet] object HashJoin:
       s"broadcast build table retains about $estimate bytes for $rows rows, above the budget of $budget bytes",
     )
 
-  private def checkedSide(side: JoinSide): CheckedSide =
+  /** Key and value columns of one side, checked for equal length. */
+  private def sideColumns(side: JoinSide): (Int32Column, Int32Column) =
     val keys = ColumnHash.int32At(side.batch, side.key)
     val values = ColumnHash.int32At(side.batch, side.value)
     require(keys.length == values.length, "build key and value columns differ in length")
+    (keys, values)
+
+  private def checkedSide(side: JoinSide): CheckedSide =
+    val (keys, values) = sideColumns(side)
     CheckedSide(keys, values)
 
   private def copyBuild(sides: Vector[CheckedSide], total: Int): FlatBuild =
@@ -262,9 +255,7 @@ private[scarlet] object HashJoin:
 
   /** Slot count of one shuffle-hash build. An empty side reports zero. */
   private[scarlet] def innerSlotCount(build: JoinSide): Int =
-    val keys = ColumnHash.int32At(build.batch, build.key)
-    val values = ColumnHash.int32At(build.batch, build.value)
-    require(keys.length == values.length, "build key and value columns differ in length")
+    val (keys, values) = sideColumns(build)
     if (keys.length == 0) then 0 else indexed(keys, values).slotCount
 
   private[scarlet] final class BuildTable(buildKeys: Int32Column, buildValues: Int32Column):
@@ -275,20 +266,11 @@ private[scarlet] object HashJoin:
 
     def insert(): Unit =
       // An all-valid key column has nothing to skip. The bit test stays when a null is possible.
-      if (Validity.livePresent(keyWords, rows)) then insertPresent()
-      else insertSparse()
-
-    private def insertPresent(): Unit =
+      val allPresent = Validity.livePresent(keyWords, rows)
       var row = 0
       while (row < rows) {
-        slots.insert(buildKeyValues(row), row)
-        row += 1
-      }
-
-    private def insertSparse(): Unit =
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then slots.insert(buildKeyValues(row), row)
+        if (allPresent || Validity.isSet(keyWords, row)) then
+          slots.insert(buildKeyValues(row), row)
         row += 1
       }
 
