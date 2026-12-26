@@ -223,10 +223,13 @@ private[execution] object RunAction:
     val workers = math.max(parallelism, 1)
     // The piece policy of [[Executor.inPieces]] and [[RunColumns.foldPairGroup]]: a partition is
     // cut when it is longer than the span, into pieces of about `rows / workers` rows, at least
-    // [[Executor.PieceRows]]. The cap keeps the span an `Int` cut size; no partition is longer
+    /* [[ExecutorBounded.PieceRows]]. The cap keeps the span an `Int` cut size; no partition is
+     * longer */
     // than an `Int`, so a capped span still cuts nothing.
     val span =
-      math.min(math.max(Executor.PieceRows.toLong, rows / workers + 1), Int.MaxValue.toLong).toInt
+      math
+        .min(math.max(ExecutorBounded.PieceRows.toLong, rows / workers + 1), Int.MaxValue.toLong)
+        .toInt
     pairFold(partitions, span, parallelism) { (partition, keys, values, start, length) =>
       PairFoldTrace.record(partition, start, length)
       PairSourceCount.count(keys, values, start, length, steps)
