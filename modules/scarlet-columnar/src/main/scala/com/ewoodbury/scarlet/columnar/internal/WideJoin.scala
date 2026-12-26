@@ -38,22 +38,51 @@ private[scarlet] object WideJoin:
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = hashedLong(kind)
-    val width = math.max(partitions, 1)
-    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
-    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
     val fields = outputFields(leftFields, rightFields, rightKey)
-    val batches = eval(
-      (0 until width).toVector,
-      part =>
-        concat(
-          local(leftParts(part), rightParts(part), leftKey, rightKey, kind),
-          leftFields,
-          rightFields,
-          rightKey,
-        ),
-    )
-    (fields, batches)
+    if (!conf.spillEnabled) then
+      // Single node: hash the build side once and probe each left batch in place, instead of
+      // scattering both sides into hash buckets first. The bucket split stays for spill.
+      val build = concat(right, rightFields, Vector.empty, -1)
+      val index = buildIndex(build, rightKey, kind)
+      val probed = eval(
+        left.indices.toVector,
+        probeAt =>
+          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+          if (probe.length == 0 || build.length == 0) then
+            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+          else
+            concat(
+              Seq(matchWith(probe, index, build, leftKey, rightKey, kind)),
+              leftFields,
+              rightFields,
+              rightKey,
+            ),
+      )
+      // Keep the hash-mode contract: one output batch per partition, empty ones included.
+      val width = math.max(partitions, 1)
+      val batches =
+        if (probed.length >= width) then probed
+        else
+          probed ++ Vector.fill(width - probed.length)(
+            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
+          )
+      (fields, batches)
+    else
+      val longKey = hashedLong(kind)
+      val width = math.max(partitions, 1)
+      val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
+      val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
+      val batches = eval(
+        (0 until width).toVector,
+        part =>
+          concat(
+            local(leftParts(part), rightParts(part), leftKey, rightKey, kind),
+            leftFields,
+            rightFields,
+            rightKey,
+          ),
+      )
+      (fields, batches)
 
   def broadcast(
       left: Seq[ColumnBatch],
@@ -94,23 +123,48 @@ private[scarlet] object WideJoin:
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = hashedLong(kind)
-    val width = math.max(partitions, 1)
     val prototype = concat(right, rightFields, Vector.empty, -1)
-    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
-    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
     val fields = outputFields(leftFields, rightFields, rightKey)
-    val batches = eval(
-      (0 until width).toVector,
-      part =>
-        concat(
-          localLeft(leftParts(part), rightParts(part), prototype, leftKey, rightKey, kind),
-          leftFields,
-          rightFields,
-          rightKey,
-        ),
-    )
-    (fields, batches)
+    if (!conf.spillEnabled) then
+      // Single node: hash the build side once and probe each left batch in place, instead of
+      // scattering both sides into hash buckets first. The bucket split stays for spill.
+      val index = buildIndex(prototype, rightKey, kind)
+      val probed = eval(
+        left.indices.toVector,
+        probeAt =>
+          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+          concat(
+            localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
+            leftFields,
+            rightFields,
+            rightKey,
+          ),
+      )
+      // Keep the hash-mode contract: one output batch per partition, empty ones included.
+      val width = math.max(partitions, 1)
+      val batches =
+        if (probed.length >= width) then probed
+        else
+          probed ++ Vector.fill(width - probed.length)(
+            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
+          )
+      (fields, batches)
+    else
+      val longKey = hashedLong(kind)
+      val width = math.max(partitions, 1)
+      val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
+      val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
+      val batches = eval(
+        (0 until width).toVector,
+        part =>
+          concat(
+            localLeft(leftParts(part), rightParts(part), prototype, leftKey, rightKey, kind),
+            leftFields,
+            rightFields,
+            rightKey,
+          ),
+      )
+      (fields, batches)
 
   /** Left outer broadcast join. The build is hashed once and probed from every left batch. */
   def broadcastLeft(
