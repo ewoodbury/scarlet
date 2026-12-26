@@ -29,6 +29,8 @@ package com.ewoodbury.scarlet.columnar.internal
  * place. [[countByGroups]] intersects one mask per literal group and counts the same way. Neither
  * builds a selection or publishes a column.
  */
+import com.ewoodbury.scarlet.core.internal.CompareOp
+
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object ColumnKernel:
 
@@ -171,6 +173,29 @@ private[scarlet] object ColumnKernel:
       val selection = new Array[Int](length)
       val scanned =
         scanUtf8(column, start, length, predicate, record = true, selection = selection)
+      assemble(batch, ordinal, scanned.column, selection, scanned.count, batch.length)
+
+  /**
+   * Ordering comparison of a string column against one constant. The comparison is resolved
+   * against the dictionary once per distinct value into a mask; rows then test their code, so no
+   * per-row `String` comparison runs. A null row is dropped, as in [[filterUtf8]].
+   */
+  def filterUtf8TextCompare(
+      batch: ColumnBatch,
+      ordinal: Int,
+      op: CompareOp,
+      constant: String,
+  ): ColumnBatch =
+    val column = asUtf8(columnAt(batch, ordinal), ordinal)
+    val mask = column.dictionary.map(value => CompareOp.text(op, value, constant))
+    if (batch.columns.length == 1) then
+      val scanned =
+        scanUtf8Mask(column, 0, batch.length, mask, record = false, selection = noSelection)
+      publish(batch, scanned.column, scanned.count)
+    else
+      val selection = new Array[Int](batch.length)
+      val scanned =
+        scanUtf8Mask(column, 0, batch.length, mask, record = true, selection = selection)
       assemble(batch, ordinal, scanned.column, selection, scanned.count, batch.length)
 
   /**
@@ -608,6 +633,37 @@ private[scarlet] object ColumnKernel:
         if (Validity.isSet(words, row)) then
           out(written) = in(row)
           Validity.setBit(dstWords, written)
+        written += 1
+      row += 1
+    }
+    val built = DictUtf8Column.of(
+      column.dictionary,
+      out,
+      Validity.fromWords(dstWords, length),
+      written,
+    )
+    Scanned(built, written)
+
+  private inline def scanUtf8Mask(
+      column: DictUtf8Column,
+      start: Int,
+      length: Int,
+      mask: Array[Boolean],
+      inline record: Boolean,
+      selection: Array[Int],
+  ): Scanned =
+    val in = column.codes
+    val words = column.validity.words
+    val out = new Array[Int](length)
+    val dstWords = Validity.allocate(length)
+    val end = start + length
+    var written = 0
+    var row = start
+    while (row < end) {
+      if (Validity.isSet(words, row) && mask(in(row))) then
+        inline if (record) then selection(written) = row
+        out(written) = in(row)
+        Validity.setBit(dstWords, written)
         written += 1
       row += 1
     }
