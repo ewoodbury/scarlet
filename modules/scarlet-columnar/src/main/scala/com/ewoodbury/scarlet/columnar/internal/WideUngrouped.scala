@@ -21,25 +21,30 @@ private[scarlet] object WideUngrouped:
     val out = GroupShape.output(fields, Vector.empty, measures)
     out.flatMap(outFields => run(batches, fields, measures, outFields))
 
+  private def isDecimal(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  private def isDistinct(measure: Measure): Boolean = measure match
+    case Measure.Distinct(_) => true
+    case _ => false
+
+  private def numeric(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+        ColumnKind.Decimal(_, _) =>
+      true
+    case _ => false
+
   private def run(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       measures: Vector[Measure],
       out: Vector[ColumnField],
   ): Option[(Vector[ColumnField], ColumnBatch)] =
-    val distincts = measures.collect { case Measure.Distinct(at) => at }
-    if distincts.exists(at =>
-        fields.lift(at).exists {
-          case ColumnField(_, ColumnKind.Decimal(_, _)) => true
-          case _ => false
-        },
-      )
-    then None
+    val distincts = measures.collect { case measure if isDistinct(measure) => measure.source }
+    if distincts.exists(at => fields.lift(at).exists(field => isDecimal(field.kind))) then None
     else
-      val body = measures.filter {
-        case Measure.Distinct(_) => false
-        case _ => true
-      }
+      val body = measures.filterNot(isDistinct)
       val sources = body.map(_.source).distinct
       val kinds = sources.map(at => fields.lift(at).map(_.kind))
       val distinctKinds = distincts.map(at => fields.lift(at).map(_.kind))
@@ -63,14 +68,8 @@ private[scarlet] object WideUngrouped:
               ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
               ColumnKind.Time =>
             measure match
-              case Measure.Sum(_) =>
-                field.kind match
-                  case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
-                      ColumnKind.Float64 | ColumnKind.Decimal(_, _) =>
-                    true
-                  case _ => false
-              case Measure.Min(_) | Measure.Max(_) => true
-              case Measure.Present(_) => true
+              case Measure.Sum(_) => numeric(field.kind)
+              case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => true
               case Measure.Distinct(_) => false
           case _ => false
       }
@@ -85,32 +84,16 @@ private[scarlet] object WideUngrouped:
   ): Vector[Column] =
     if body.isEmpty then Vector(Int64Column.of(Array(count), Validity.allValid(1), 1))
     else
+      val presentSources = body.collect { case Measure.Present(at) => at }.toSet
+      val sumSources = body.collect { case Measure.Sum(at) => at }.toSet
       val sides = kinds.zip(sources).map { (kind, source) =>
-        val side = new Measures(
-          kind,
-          body.exists {
-            case Measure.Present(at) => at == source
-            case _ => false
-          },
-        )
-        val decimal = kind match
-          case ColumnKind.Decimal(_, _) => true
-          case _ => false
-        if decimal && !body.exists {
-            case Measure.Sum(at) => at == source
-            case _ => false
-          }
-        then side.skipSum()
+        val side = new Measures(kind, presentSources.contains(source))
+        if isDecimal(kind) && !sumSources.contains(source) then side.skipSum()
         side
       }
       val sumsOnly =
-        body.forall {
-          case Measure.Sum(_) => true
-          case _ => false
-        } && !kinds.exists {
-          case ColumnKind.Decimal(_, _) => true
-          case _ => false
-        }
+        body.forall { case Measure.Sum(_) => true; case _ => false } &&
+          !kinds.exists(isDecimal)
       batches.foreach { batch =>
         if sumsOnly then
           sides.lazyZip(sources).foreach((side, col) => side.sumIntoZero(batch, col))
