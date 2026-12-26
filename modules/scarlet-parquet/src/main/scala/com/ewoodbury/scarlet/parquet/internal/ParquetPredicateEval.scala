@@ -718,6 +718,9 @@ private[parquet] object ParquetPredicateEval:
    */
   final case class TextBound(name: String, min: Option[Array[Byte]], max: Option[Array[Byte]])
 
+  /** A Double/Float32 chunk's min/max, in type order. A `NaN` side is absent. */
+  final case class DoubleBound(name: String, min: Option[Double], max: Option[Double])
+
   /**
    * One row group's page indexes, already checked to share one first-row sequence. `orders` is
    * empty when the file did not name a column order.
@@ -753,9 +756,10 @@ private[parquet] object ParquetPredicateEval:
       schema: Vector[ColumnField],
       stats: Vector[ColumnStatistics],
       text: Vector[TextBound],
+      doubles: Vector[DoubleBound] = Vector.empty,
   ): Boolean = predicate match
     case TablePredicate.Compare(column, op, value) =>
-      compareGroup(column, op, value, schema, stats, text)
+      compareGroup(column, op, value, schema, stats, text, doubles)
     case TablePredicate.IsNull(column) =>
       stats.find(_.name == column) match
         case Some(found) => !found.nullCount.contains(0L)
@@ -765,9 +769,21 @@ private[parquet] object ParquetPredicateEval:
         case Some(found) => !found.allNull
         case None => true
     case TablePredicate.And(left, right) =>
-      groupMayMatch(left, schema, stats, text) && groupMayMatch(right, schema, stats, text)
+      groupMayMatch(left, schema, stats, text, doubles) && groupMayMatch(
+        right,
+        schema,
+        stats,
+        text,
+        doubles,
+      )
     case TablePredicate.Or(left, right) =>
-      groupMayMatch(left, schema, stats, text) || groupMayMatch(right, schema, stats, text)
+      groupMayMatch(left, schema, stats, text, doubles) || groupMayMatch(
+        right,
+        schema,
+        stats,
+        text,
+        doubles,
+      )
     case TablePredicate.Not(_) => true
 
   /**
@@ -784,6 +800,7 @@ private[parquet] object ParquetPredicateEval:
       schema: Vector[ColumnField],
       stats: Vector[ColumnStatistics],
       text: Vector[TextBound],
+      doubles: Vector[DoubleBound],
   ): Boolean =
     val decided =
       for
@@ -792,20 +809,51 @@ private[parquet] object ParquetPredicateEval:
       yield numericBound(field.kind, value) match
         case Some(bound) => compareLong(op, bound, found.min, found.max, found.allNull)
         case None =>
-          text.find(_.name == column) match
+          doubleBound(field.kind, value) match
             case Some(bound) =>
-              value match
-                case Cell.Utf8(constant) =>
-                  compareUnsigned(
-                    op,
-                    constant.getBytes(StandardCharsets.UTF_8),
-                    bound.min,
-                    bound.max,
-                    found.allNull,
-                  )
-                case _ => keepWithoutBound(op, found.allNull)
-            case None => keepWithoutBound(op, found.allNull)
+              doubles.find(_.name == column) match
+                case Some(foundBound) =>
+                  compareDouble(op, bound, foundBound.min, foundBound.max, found.allNull)
+                case None => keepWithoutBound(op, found.allNull)
+            case None =>
+              text.find(_.name == column) match
+                case Some(bound) =>
+                  value match
+                    case Cell.Utf8(constant) =>
+                      compareUnsigned(
+                        op,
+                        constant.getBytes(StandardCharsets.UTF_8),
+                        bound.min,
+                        bound.max,
+                        found.allNull,
+                      )
+                    case _ => keepWithoutBound(op, found.allNull)
+                case None => keepWithoutBound(op, found.allNull)
     decided.getOrElse(true)
+
+  private def doubleBound(kind: ColumnKind, value: Cell): Option[Double] = (kind, value) match
+    case (ColumnKind.Float64, Cell.Float64(v)) => Some(v)
+    case (ColumnKind.Float32, Cell.Float32(v)) => Some(v.toDouble)
+    case _ => None
+
+  private def compareDouble(
+      op: TableCompareOp,
+      bound: Double,
+      min: Option[Double],
+      max: Option[Double],
+      allNull: Boolean,
+  ): Boolean =
+    if allNull then false
+    else if min.exists(java.lang.Double.isNaN) || max.exists(java.lang.Double.isNaN) then true
+    else
+      op match
+        case TableCompareOp.Gt => max.forall(_ > bound)
+        case TableCompareOp.Ge => max.forall(_ >= bound)
+        case TableCompareOp.Lt => min.forall(_ < bound)
+        case TableCompareOp.Le => min.forall(_ <= bound)
+        case TableCompareOp.Eq => min.forall(_ <= bound) && max.forall(_ >= bound)
+        case TableCompareOp.Ne => !(min.contains(bound) && max.contains(bound))
+        case TableCompareOp.Like | TableCompareOp.Unlike => true
 
   private def keepWithoutBound(op: TableCompareOp, allNull: Boolean): Boolean =
     op match

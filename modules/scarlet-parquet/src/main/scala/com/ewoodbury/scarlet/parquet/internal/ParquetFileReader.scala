@@ -109,6 +109,25 @@ private[parquet] final class ParquetFileReader(
       }
       .toVector
 
+  /** Double/Float32 min/max bounds a predicate may use. A `NaN` side is omitted. */
+  def doubleBounds(groupIndex: Int): Vector[ParquetPredicateEval.DoubleBound] =
+    chunkArrays(groupIndex)
+      .zip(leafArray)
+      .map { (chunk, leaf) =>
+        val (min, max) =
+          if leaf.kind == ColumnKind.Float64 || leaf.kind == ColumnKind.Float32 then
+            chunk.statistics match
+              case Some(stats) =>
+                (
+                  stats.minBytes.flatMap(bytes => ParquetMeta.statDouble(leaf.physical, bytes)),
+                  stats.maxBytes.flatMap(bytes => ParquetMeta.statDouble(leaf.physical, bytes)),
+                )
+              case None => (None, None)
+          else (None, None)
+        ParquetPredicateEval.DoubleBound(leaf.name, min, max)
+      }
+      .toVector
+
   /**
    * Pages to skip, or none when the group has no aligned page index or the predicate cannot drop a
    * page. The mask is one bit per data page, shared by every column.
