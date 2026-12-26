@@ -20,5 +20,12 @@ private[execution] object WideSum:
           Executor
             .sumLong(op, ordinal, query)
             .orElse(Some(ColumnReduce.sumInt64(Executor.batches(op, query).toVector, ordinal)))
+        case ColumnKind.Int32 =>
+          Some(
+            Executor
+              .batches(op, query)
+              .toVector
+              .foldLeft(0L)((total, batch) => total + ColumnReduce.sumInt32At(batch, ordinal)),
+          )
         case _ => None
     }
