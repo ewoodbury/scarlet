@@ -49,7 +49,7 @@ private[scarlet] object LikeMatch:
       anchoredStart: Boolean,
       anchoredEnd: Boolean,
   ): Boolean =
-    if parts.isEmpty then hasPercent
+    if parts.isEmpty then hasPercent || text.isEmpty
     else if !hasPercent then text == parts(0)
     else
       var textAt = 0
@@ -118,12 +118,17 @@ private[scarlet] object LikeMatch:
       val end = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent
       val length = end - at
       if length > 0 then
+        // Only positions whose first char matches can start the segment, so jump between
+        // first-char hits instead of testing every offset.
+        val firstChar = pattern.charAt(at)
         var from = textAt
         val last = limit - length
         var found = -1
         while found < 0 && from <= last do
-          if text.regionMatches(from, pattern, at, length) then found = from
-          else from += 1
+          val candidate = text.indexOf(firstChar, from)
+          if candidate < 0 || candidate > last then from = last + 1
+          else if text.regionMatches(candidate, pattern, at, length) then found = candidate
+          else from = candidate + 1
         if found < 0 then return false
         textAt = found + length
       at = if nextPercent < 0 || nextPercent > middleEnd then middleEnd else nextPercent + 1
