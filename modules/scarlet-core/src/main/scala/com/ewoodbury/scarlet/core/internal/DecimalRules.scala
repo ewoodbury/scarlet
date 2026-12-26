@@ -183,6 +183,31 @@ private[scarlet] object DecimalRules:
     case Op.Divide =>
       divideAt(left, leftScale, right, rightScale, resultPrecision, resultScale)
 
+  /**
+   * True when an add or subtract at the given result kind can use plain `Long` arithmetic: each
+   * scaled operand has at most 17 digits, so the scaled values stay below `10^17` and their sum
+   * stays below `2 * 10^17`, inside precision 18 and inside `Long`. Stored values fit their
+   * declared precision, as [[DecimalColumn]] construction enforces.
+   */
+  def addFast(
+      leftPrecision: Int,
+      leftScale: Int,
+      rightPrecision: Int,
+      rightScale: Int,
+      resultPrecision: Int,
+      resultScale: Int,
+  ): Boolean =
+    resultPrecision == MaxPrecision && resultScale >= leftScale && resultScale >= rightScale &&
+      leftPrecision + (resultScale - leftScale) <= 17 &&
+      rightPrecision + (resultScale - rightScale) <= 17
+
+  /**
+   * True when a multiply can use plain `Long` multiplication: the product has at most 17 digits,
+   * so it fits the result precision (`min(18, p1 + p2)`) and cannot overflow `Long`.
+   */
+  def mulFast(leftPrecision: Int, rightPrecision: Int): Boolean =
+    leftPrecision + rightPrecision <= 17
+
   private def addAt(
       left: Long,
       leftScale: Int,
