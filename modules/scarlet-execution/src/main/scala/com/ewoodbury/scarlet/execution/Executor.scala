@@ -482,7 +482,8 @@ private[execution] object Executor:
 
   /**
    * A group reads only its key and measure columns. When the tree already ends in a narrow pass,
-   * that pass also drops the other columns, so the exchange scatters only what the group reads.
+   * or the tree is a bare scan, a project drops the other columns before the group, so the
+   * exchange scatters only what the group reads.
    */
   private def narrowed(
       child: PhysicalOp,
@@ -491,18 +492,25 @@ private[execution] object Executor:
   ): Option[(Tree, Int => Int)] =
     tree match
       case Tree.Chain(_, pieces) if pieces.lastOption.exists(_.isInstanceOf[Piece.Narrow]) =>
-        WideLowering.fieldsOf(child) match
-          case Some(fields) =>
-            val kept = used.distinct.sorted
-            val chosen = kept.flatMap(o => fields.lift(o).map(o -> _.name))
-            val names = chosen.map(_._2)
-            if chosen.size != kept.size || kept.size == fields.size || names.distinct.size != names.size
-            then None
-            else
-              val at = kept.zipWithIndex.toMap
-              Some((addStep(tree, Step.Project(chosen)), at))
-          case _ => None
+        prune(child, used).map((chosen, at) => (addStep(tree, Step.Project(chosen)), at))
+      case Tree.Scan(_) if child.isInstanceOf[PhysicalOp.Scan] =>
+        prune(child, used).map((chosen, at) => (addStep(tree, Step.Project(chosen)), at))
       case _ => None
+
+  /** The kept `(ordinal, name)` pairs and the old-to-new ordinal map, or `None` to keep all. */
+  private def prune(
+      child: PhysicalOp,
+      used: Vector[Int],
+  ): Option[(Vector[(Int, String)], Int => Int)] =
+    WideLowering.fieldsOf(child).flatMap { fields =>
+      val kept = used.distinct.sorted
+      val chosen = kept.flatMap(o => fields.lift(o).map(o -> _.name))
+      val names = chosen.map(_._2)
+      if kept.isEmpty || chosen.size != kept.size || kept.size == fields.size ||
+        names.distinct.size != names.size
+      then None
+      else Some((chosen, kept.zipWithIndex.toMap))
+    }
 
   /**
    * The narrow steps of a project: each distinct compute of `spec`'s trees once, then a select. A
