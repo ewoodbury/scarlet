@@ -165,7 +165,8 @@ private[scarlet] object WideInput:
       case ColumnKind.Bool => nullableBools(field.name, Array.ofDim[Boolean](length), present)
       case ColumnKind.Utf8 => nullableStrings(field.name, Array.fill(length)(""), present)
       case ColumnKind.Decimal(precision, scale) =>
-        nullableDecimals(field.name, precision, scale, Array.ofDim[Long](length), present)
+        // Fresh zero-filled array with every row null: no value can overflow precision.
+        trustedNullableDecimals(field.name, precision, scale, Array.ofDim[Long](length), present)
       case ColumnKind.Date => nullableDates(field.name, Array.ofDim[Int](length), present)
       case ColumnKind.Timestamp =>
         nullableTimestamps(field.name, Array.ofDim[Long](length), present)
@@ -638,6 +639,30 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     ownedNullableDecimals(name, precision, scale, values, present)
+
+  /**
+   * Owned nullable `Decimal` column whose values were already validated against `precision` when
+   * they entered the engine (a decoded scan batch re-wrapped by the scan handoff, or an all-null
+   * pool of zeros). Skips the per-value precision rescan; the caller must guarantee every present
+   * value fits. Untrusted inputs keep [[ownedNullableDecimals]].
+   */
+  private[scarlet] def trustedNullableDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    DecimalRules.check(precision, scale)
+    new DecimalInput(
+      name,
+      precision,
+      scale,
+      values,
+      present,
+      fullyPresent = present.forall(flag => flag),
+    )
 
   /** Owned dense `Date` column. Takes `values` without copying. */
   def ownedDates(name: String, values: Array[Int]): WideInput =
