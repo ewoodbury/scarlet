@@ -966,14 +966,26 @@ private[execution] object Executor:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val limitAt = pieces.indexWhere(_.isInstanceOf[Piece.Limit])
     if limitAt < 0 then
-      val drained = stream.iterator.toVector
-      if drained.isEmpty then
-        Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
-      else
-        query.mapMorsels(
-          drained,
-          math.max(query.conf.threadPoolSize, 1),
-        )((_, part) => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
+      // Apply the pieces chunk by chunk as the stream is pulled, so filter and projection run
+      // on each decoded batch while it is fresh instead of after the whole scan is drained.
+      // Pieces are per-batch Narrow steps, so chunking preserves order and results.
+      val parallelism = math.max(query.conf.threadPoolSize, 1)
+      val iterator = stream.iterator
+      @scala.annotation.tailrec
+      def drain(
+          applied: Vector[Partition[WideColumnExchange.ColumnSlice]],
+      ): Vector[Partition[WideColumnExchange.ColumnSlice]] =
+        val chunk = iterator.take(parallelism).toVector
+        if chunk.isEmpty then applied
+        else
+          drain(
+            applied ++ query.mapMorsels(chunk, parallelism)((_, part) =>
+              Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))),
+            ),
+          )
+      drain(Vector.empty) match
+        case Vector() => Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
+        case done => done
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
