@@ -412,7 +412,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(1), Cell.Int64(4L)))
   }
 
-  "a group by ordinal" should "stay on the two-key kernel" in {
+  "a group by ordinal" should "drop the constant key from the grouping" in {
     val sql = "select 1, URL, count(*) as c from hits group by 1, URL"
     val tables = Map(
       "hits" -> DatasetPlans.ofColumns(
@@ -422,7 +422,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideCompute(WideGroup(WideCompute(Scan)))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     // group output order is not a contract (WideGroup); the rows are
     columnar.map(_.cells).toSet shouldBe Set(
