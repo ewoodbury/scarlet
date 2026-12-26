@@ -544,9 +544,22 @@ private[scarlet] object WideInput:
       values: Array[String],
       present: Array[Boolean],
   ): WideInput =
+    ownedCodedStrings(name, values, present, None)
+
+  /**
+   * [[ownedNullableStrings]] that also keeps the decoder's dictionary view, when it has one, so
+   * the engine need not rediscover each row's code. `coded` follows the [[Utf8Codes]] contract.
+   */
+  def ownedCodedStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+      coded: Option[Utf8Codes],
+  ): WideInput =
     requireLength(name, values.length, present.length)
+    coded.foreach(view => requireLength(name, values.length, view.codes.length))
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent = allSet(present))
+    new StringInput(name, values, present, fullyPresent = allSet(present), coded)
 
   /** Alias for [[ownedNullableStrings]]. */
   def ownedStrings(
@@ -834,10 +847,11 @@ private[scarlet] object WideInput:
       values: Array[String],
       present: Array[Boolean],
       val fullyPresent: Boolean = false,
+      coded: Option[Utf8Codes] = None,
   ) extends WideInput:
     def length: Int = values.length
     private[scarlet] def toColumn: WideColumn =
-      new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent)
+      new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent, coded)
 
   private final class FloatInput(
       val name: String,

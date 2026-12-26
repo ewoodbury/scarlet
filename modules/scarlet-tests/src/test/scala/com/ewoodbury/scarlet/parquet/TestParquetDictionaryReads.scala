@@ -10,7 +10,12 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.columnar.internal.{BatchCodec, StringHashJoin, WideBatch}
+import com.ewoodbury.scarlet.columnar.internal.{
+  BatchCodec,
+  DictUtf8Column,
+  StringHashJoin,
+  WideBatch,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{WideColumns, WideInput, WideUtf8}
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
@@ -438,6 +443,110 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
     }
   }
 
+  "coded string columns" should "reach the engine with their codes and encode as their text" in {
+    withTempPath { path =>
+      val entries = Vector("b", "unused", "a", "b")
+      val long = Array.tabulate(70)(row =>
+        if row % 7 == 0 then -1 else Vector(2, 0, 3).lift(row % 3).getOrElse(0),
+      )
+      writeParquet(
+        path,
+        Vector(
+          Vector(
+            int32Chunk("id", Array.tabulate(70)(identity)),
+            dictUtf8Chunk("s", entries, long),
+          ),
+          Vector(int32Chunk("id", Array(70, 71)), dictUtf8Chunk("s", entries, Array(-1, -1))),
+          Vector(int32Chunk("id", Array(72)), plainUtf8Chunk("s", Array(Some("z")))),
+          Vector(
+            int32Chunk("id", Array(73, 74)),
+            dictUtf8Chunk("s", entries, Array(0)).copy(
+              dataPages = Vector(
+                utf8DictDataPage(Array(0), entries.length),
+                utf8PlainDataPage(Array(Some("y"))),
+              ),
+              numValues = 2,
+            ),
+          ),
+        ),
+      )
+      def columns(predicate: Option[TablePredicate]): Vector[WideUtf8] =
+        val batches = ParquetReaderInternal.openBatches(path, pairSchema, None, predicate)
+        try
+          batches.toVector.flatMap(inputs =>
+            WideColumns(inputs).columns.collect { case column: WideUtf8 => column },
+          )
+        finally batches.close()
+      def checked(column: WideUtf8): Unit =
+        column.coded.foreach { view =>
+          (0 until column.length).filter(column.present(_)).foreach { row =>
+            column.values(row) shouldBe view.dictionary(view.codes(row))
+          }
+        }
+        def described(wide: WideInput) =
+          WideBatch.encode(WideColumns(Vector(wide))).columns.collect {
+            case found: DictUtf8Column =>
+              (
+                found.dictionary.toVector,
+                found.codes.toVector,
+                Vector.tabulate(found.length)(found.validity.isValid),
+              )
+          }
+        val coded =
+          WideInput.ownedCodedStrings("s", column.values, column.present, column.coded)
+        val text = WideInput.ownedNullableStrings("s", column.values, column.present)
+        described(coded) shouldBe described(text)
+
+      val all = columns(None)
+      all.map(_.coded.isDefined) shouldBe Vector(true, false, false, false)
+      all.foreach(checked)
+      val filtered = columns(Some(TablePredicate.Compare("id", TableCompareOp.Gt, Cell.Int32(9))))
+      filtered.headOption.map(column => (column.length, column.coded.isDefined)) shouldBe
+        Some((60, true))
+      filtered.foreach(checked)
+    }
+  }
+
+  it should "answer every operator like a PLAIN copy of the same rows" in {
+    withTempPath { codedPath =>
+      withTempPath { plainPath =>
+        writeParquet(codedPath, operatorGroups(coded = true))
+        writeParquet(plainPath, operatorGroups(coded = false))
+        def tables(path: Path): Map[String, Dataset[Row]] =
+          Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
+        Vector(
+          "select id, s, n from t order by id",
+          "select id, s from t where s <> 'beta' order by id",
+          "select id, s from t where n > 20 order by s, id",
+          "select s, count(*) as c, sum(n) as total from t group by s order by s",
+          "select s, count(*) as c from t where n > 10 group by s order by s",
+          "select distinct s from t order by s",
+          "select count(distinct s) as c from t",
+          "select id, row_number() over (partition by s order by id) as r from t order by id",
+          "select id, s from t order by id limit 5",
+        ).foreach { sql =>
+          withClue(sql) {
+            comparable(Sql.run(sql, tables(codedPath))) shouldBe
+              comparable(Sql.run(sql, tables(plainPath)))
+          }
+        }
+      }
+    }
+  }
+
+  private def operatorGroups(coded: Boolean): Vector[Vector[RawChunk]] =
+    Vector(
+      (Vector("beta", "alpha", "beta", "unused"), Array(2, 1, 0, -1, 1, 0)),
+      (Vector("alpha", "gamma"), Array(-1, -1, -1)),
+      (Vector("", "gamma", "beta"), Array(1, 0, 2, 2, 1)),
+    ).zipWithIndex.map { case ((entries, indices), group) =>
+      val ids = Array.tabulate(indices.length)(row => group * 10 + row)
+      val text =
+        if coded then dictUtf8Chunk("s", entries, indices)
+        else plainUtf8Chunk("s", indices.map(entries.lift))
+      Vector(int32Chunk("id", ids), text, int32Chunk("n", ids.map(_ * 3 + 1)))
+    }
+
   private def textGroups(): Vector[Vector[RawChunk]] =
     Vector(
       Vector(
@@ -527,7 +636,7 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
 
   private def comparable(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(value, _) => Vector(Vector(Cell.Int64(value)))
 
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-dict-reads")
