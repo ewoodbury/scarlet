@@ -671,33 +671,102 @@ private[scarlet] object WideText:
             word = 0L
           row += 1
         if (count & 63) != 0 then words(count >>> 6) = word
-    else if bothWhole then
-      while row < count do
-        if CompareOp.text(
-            op,
-            leftDict(leftCodes(row)),
-            rightDict(rightCodes(row)),
-          )
-        then values(row) = 1.toByte
-        row += 1
+    else if op == CompareOp.Like || op == CompareOp.Unlike then
+      if bothWhole then
+        while row < count do
+          if CompareOp.text(op, leftDict(leftCodes(row)), rightDict(rightCodes(row))) then
+            values(row) = 1.toByte
+          row += 1
+      else
+        var word = 0L
+        while row < count do
+          if (leftWhole || Validity.isSet(leftWords, row)) &&
+            (rightWhole || Validity.isSet(rightWords, row))
+          then
+            word |= 1L << (row & 63)
+            if CompareOp.text(op, leftDict(leftCodes(row)), rightDict(rightCodes(row))) then
+              values(row) = 1.toByte
+          if (row & 63) == 63 then
+            words(row >>> 6) = word
+            word = 0L
+          row += 1
+        if (count & 63) != 0 then words(count >>> 6) = word
     else
-      var word = 0L
-      while row < count do
-        if (leftWhole || Validity.isSet(leftWords, row)) &&
-          (rightWhole || Validity.isSet(rightWords, row))
-        then
-          word |= 1L << (row & 63)
-          if CompareOp.text(
-              op,
-              leftDict(leftCodes(row)),
-              rightDict(rightCodes(row)),
-            )
-          then values(row) = 1.toByte
-        if (row & 63) == 63 then
-          words(row >>> 6) = word
-          word = 0L
-        row += 1
-      if (count & 63) != 0 then words(count >>> 6) = word
+      // Large dictionaries: resolve once per distinct string, then compare ints per row.
+      // Ordered ops rank the distinct strings by TextRule.compare; Eq/Ne map each right code
+      // onto the left dictionary code of the same string, or -1 when there is none.
+      val leftRank = new Array[Int](leftDict.length)
+      val rightRank = new Array[Int](rightSize)
+      val rightMapped = new Array[Int](rightSize)
+      if op == CompareOp.Eq || op == CompareOp.Ne then
+        val byString = new java.util.HashMap[String, Int](leftDict.length * 2)
+        var code = 0
+        while code < leftDict.length do
+          byString.put(leftDict(code), code)
+          code += 1
+        var rightCode = 0
+        while rightCode < rightSize do
+          rightMapped(rightCode) = byString.getOrDefault(rightDict(rightCode), -1)
+          rightCode += 1
+      else
+        val seen = new java.util.HashSet[String](leftDict.length + rightSize)
+        val distinct = new java.util.ArrayList[String](leftDict.length + rightSize)
+        var entry = 0
+        while entry < leftDict.length do
+          if seen.add(leftDict(entry)) then { val _ = distinct.add(leftDict(entry)) }
+          entry += 1
+        var other = 0
+        while other < rightSize do
+          if seen.add(rightDict(other)) then { val _ = distinct.add(rightDict(other)) }
+          other += 1
+        val sorted = distinct.toArray(new Array[String](0))
+        java.util.Arrays.sort(sorted, (a: String, b: String) => TextRule.compare(a, b))
+        val rankOf = new java.util.HashMap[String, Int](sorted.length * 2)
+        var rank = 0
+        while rank < sorted.length do
+          rankOf.put(sorted(rank), rank)
+          rank += 1
+        var code = 0
+        while code < leftDict.length do
+          leftRank(code) = rankOf.getOrDefault(leftDict(code), -1)
+          code += 1
+        var rightCode = 0
+        while rightCode < rightSize do
+          rightRank(rightCode) = rankOf.getOrDefault(rightDict(rightCode), -1)
+          rightCode += 1
+      if bothWhole then
+        while row < count do
+          val keep =
+            if op == CompareOp.Eq then rightMapped(rightCodes(row)) == leftCodes(row)
+            else if op == CompareOp.Ne then rightMapped(rightCodes(row)) != leftCodes(row)
+            else
+              CompareOp.signed(
+                op,
+                Integer.compare(leftRank(leftCodes(row)), rightRank(rightCodes(row))),
+              )
+          if keep then values(row) = 1.toByte
+          row += 1
+      else
+        var word = 0L
+        while row < count do
+          if (leftWhole || Validity.isSet(leftWords, row)) &&
+            (rightWhole || Validity.isSet(rightWords, row))
+          then
+            word |= 1L << (row & 63)
+            val keep =
+              if op == CompareOp.Eq then rightMapped(rightCodes(row)) == leftCodes(row)
+              else if op == CompareOp.Ne then rightMapped(rightCodes(row)) != leftCodes(row)
+              else
+                CompareOp.signed(
+                  op,
+                  Integer.compare(leftRank(leftCodes(row)), rightRank(rightCodes(row))),
+                )
+            if keep then values(row) = 1.toByte
+          if (row & 63) == 63 then
+            words(row >>> 6) = word
+            word = 0L
+          row += 1
+        if (count & 63) != 0 then words(count >>> 6) = word
     val validity =
       if bothWhole then Validity.prefixValid(count, count)
       else Validity.fromWords(words, count)
