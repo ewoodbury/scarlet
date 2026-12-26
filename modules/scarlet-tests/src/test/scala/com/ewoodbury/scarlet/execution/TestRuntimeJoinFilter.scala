@@ -11,8 +11,9 @@ import com.ewoodbury.scarlet.api.internal.{ColumnPlans, DatasetPlans}
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{EngineConfig, WideInput}
-import com.ewoodbury.scarlet.parquet.{ParquetCountingSource, ParquetWriter}
+import com.ewoodbury.scarlet.core.internal.{EngineConfig, ScanBloom, WideInput}
+import com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal
+import com.ewoodbury.scarlet.parquet.{ParquetCountingSource, ParquetReader, ParquetWriter}
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
@@ -320,6 +321,92 @@ final class TestRuntimeJoinFilter
       ) shouldBe
         Vector(Vector(Cell.Int32(150), Cell.Int32(1)), Vector(Cell.Int32(160), Cell.Int32(2)))
       seen.get().map(_._1).distinct shouldBe Vector(1)
+      RuntimeFilter.filtersBuiltForTest shouldBe 1
+    }
+  }
+
+  "a scan-side bloom" should "drop absent keys before payload decode and keep null keys" in {
+    withTempPath { path =>
+      val ids = (1 to 300).toArray
+      val present = Array.fill(300)(true)
+      present(4) = false
+      val data = DatasetPlans.ofColumns(
+        Vector(
+          WideInput.nullableInts("k", ids, present),
+          WideInput.strings("payload", ids.map(id => s"p$id")),
+        ),
+        1,
+      )
+      ParquetWriter.write(data, path, rowGroupRows = 100)
+      val schema = Vector(
+        ColumnField("k", ColumnKind.Int32),
+        ColumnField("payload", ColumnKind.Utf8),
+      )
+      val blocks = new Array[Long](8192)
+      Vector(150, 160).foreach { key =>
+        val hash = ScanBloom.mix64(key.toLong)
+        val block = ScanBloom.blockIndex(hash, blocks.length - 1)
+        blocks(block) = blocks(block) | ScanBloom.bitMask(hash)
+      }
+      val batches =
+        ParquetReaderInternal
+          .openBatches(
+            path,
+            schema,
+            None,
+            None,
+            bloom = Some(new ScanBloom(ColumnKind.Int32, blocks)),
+            bloomColumn = Some("k"),
+          )
+          .toVector
+      val keys = batches.flatMap { batch =>
+        batch
+          .lift(0)
+          .map(input => (0 until input.length).map(row => input.toColumn.cell(row)))
+          .getOrElse(Vector.empty[Cell])
+      }
+      keys should contain theSameElementsAs Vector(Cell.Null, Cell.Int32(150), Cell.Int32(160))
+      val payloads = batches.flatMap { batch =>
+        batch
+          .lift(1)
+          .map(input => (0 until input.length).map(row => input.toColumn.cell(row)))
+          .getOrElse(Vector.empty[Cell])
+      }
+      payloads should contain theSameElementsAs Vector(
+        Cell.Utf8("p5"),
+        Cell.Utf8("p150"),
+        Cell.Utf8("p160"),
+      )
+    }
+  }
+
+  "a Parquet probe through the real source" should "use the installed bloom and keep exact results" in {
+    withTempPath { path =>
+      val ids = (1 to 300).toArray
+      val data = DatasetPlans.ofColumns(
+        Vector(
+          WideInput.ints("k", ids),
+          WideInput.strings("payload", ids.map(id => s"p$id")),
+        ),
+        1,
+      )
+      ParquetWriter.write(data, path, rowGroupRows = 100)
+      val probeSchema = Vector(
+        ColumnField("k", ColumnKind.Int32),
+        ColumnField("payload", ColumnKind.Utf8),
+      )
+      val build = recordingSource(buildSchema, intPairs((150, 1), (160, 2)))
+      val sql = "select p.k, b.bv from p join b on p.k = b.bk order by p.k, b.bv"
+      rowsOf(
+        Sql.run(
+          sql,
+          Map[String, Dataset[Row]](
+            "p" -> Dataset.fromSource(ParquetReader.source(path, probeSchema)),
+            "b" -> Dataset.fromSource(build.source),
+          ),
+        ),
+      ) shouldBe
+        Vector(Vector(Cell.Int32(150), Cell.Int32(1)), Vector(Cell.Int32(160), Cell.Int32(2)))
       RuntimeFilter.filtersBuiltForTest shouldBe 1
     }
   }

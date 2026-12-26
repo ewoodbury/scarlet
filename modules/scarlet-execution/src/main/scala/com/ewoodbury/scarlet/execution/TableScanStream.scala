@@ -44,7 +44,16 @@ private[execution] object TableScanStream:
         case None =>
           if closed.get() then None
           else
-            val opened = source.scan(projection, limit, combinedPredicate())
+            val opened = runtime.get() match
+              case Some(entry) =>
+                source.scan(
+                  projection,
+                  limit,
+                  combinedPredicate(),
+                  Some(entry.filter.scanBloom),
+                  Some(entry.columnName),
+                )
+              case None => source.scan(projection, limit, combinedPredicate())
             cursor.set(Some(opened))
             if closed.get() then
               cursor.getAndSet(None).foreach(_.close())
