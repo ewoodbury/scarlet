@@ -245,6 +245,11 @@ private[execution] object TableScanRun:
   ): Boolean = parts match
     case stream: TableScanStream.ScanPartitions => stream.install(filter, columnName)
     case _ => false
+
+  /** Whether a streamed scan already applied the installed runtime filter's bloom itself. */
+  private[execution] def runtimeBloomApplied(parts: Seq[Partition[?]]): Boolean = parts match
+    case stream: TableScanStream.ScanPartitions => stream.runtimeBloomApplied
+    case _ => false
   private[execution] def streamedRows(parts: Seq[Partition[?]]): Option[Long] =
     parts match {
       case stream: TableScanStream.ScanPartitions => stream.footerRows; case _ => None
