@@ -1080,6 +1080,7 @@ private[scarlet] object WideGroup:
               used(free) = true
               keys(free) = 0L
               keyIsNull(free) = true
+              size += 1
               nullSlot = free
               free
             else place(oldKeys(row))
