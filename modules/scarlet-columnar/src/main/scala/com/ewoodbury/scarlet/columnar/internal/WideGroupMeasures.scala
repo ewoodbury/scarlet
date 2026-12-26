@@ -497,22 +497,16 @@ private[columnar] final class Measures(
         )
 
   private def presentColumn(slots: Array[Int]): Column =
-    Int64Column.of(
-      WideGroup.picked(slots, presents),
-      Validity.allValid(slots.length),
-      slots.length,
-    )
+    // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
+    // stack, which HotSpot cannot OSR-compile, so it runs interpreted.
+    val values = WideGroup.picked(slots, presents)
+    Int64Column.of(values, Validity.allValid(slots.length), slots.length)
 
   private def sumColumn(slots: Array[Int], validity: Validity): Column =
     val rows = slots.length
     if (decimal) then
-      DecimalColumn.of(
-        DecimalRules.MaxPrecision,
-        decimalScale,
-        WideGroup.picked(slots, longSums),
-        validity,
-        rows,
-      )
+      val values = WideGroup.picked(slots, longSums)
+      DecimalColumn.of(DecimalRules.MaxPrecision, decimalScale, values, validity, rows)
     else
       familyKind match
         case Family.Ints | Family.Longs =>

@@ -20,6 +20,12 @@ private[parquet] trait ColumnBuffer:
   /** The column compacted to `rows` (the first `count` entries), in that order. */
   def select(rows: Array[Int], count: Int): WideInput
 
+/** A primitive fill: the generic Array.fill writes each flag through a boxed closure. */
+private def allPresent(count: Int): Array[Boolean] =
+  val flags = new Array[Boolean](count)
+  java.util.Arrays.fill(flags, true)
+  flags
+
 private[parquet] abstract class ValueBuffer(val name: String, initial: Int) extends ColumnBuffer:
   protected val presentRef = new Array[Array[Boolean]](1)
   protected val absentRef = new Array[Boolean](1)
@@ -151,7 +157,7 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     val selectedValues = new Array[Int](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -272,7 +278,7 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     val selectedValues = new Array[Long](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -348,7 +354,7 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
     val selectedValues = new Array[Double](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -396,7 +402,7 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
     val selectedValues = new Array[Float](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -444,7 +450,7 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
     val selectedValues = new Array[Boolean](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -574,7 +580,7 @@ private[parquet] final class Utf8Buffer(
     val selectedValues = new Array[String](count)
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      buildDense(selectedValues, Array.fill(count)(true))
+      buildDense(selectedValues, allPresent(count))
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
