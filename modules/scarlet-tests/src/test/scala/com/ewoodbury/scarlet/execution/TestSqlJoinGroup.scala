@@ -87,5 +87,5 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "count rows beside a present count" in {
     same("count(*), count(s.w), count(t.v)")
-    rows("select k, count(*), count(v) from t group by k").size shouldBe 23
+    rows("select k, count(*), count(v) from t group by k").size shouldBe 24
   }

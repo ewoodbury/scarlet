@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 /**
  * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
- * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
- * zero for a key whose values are all null. A list with no key is one group on the same
+ * key folds into one null group, a null measure counts but leaves sum, min, and max alone, and a
+ * present count is zero for a key whose values are all null. A list with no key is one group on the
+ * same
  * accumulators. A list on one string key, or on two keys, uses the string, pair, or mixed key
  * table. One int or long key with no measures is a count-only list on the same table. Other lists
  * stay on [[WideGroupList]].
@@ -153,7 +154,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "count several int and string keys in first-seen order, dropping a null part" in {
+  it should "count several int and string keys in first-seen order, keeping null parts" in {
     val firstKeys = Int32Column.fromNullable(Seq(Some(1), None, Some(1), Some(2), Some(2)))
     val firstLongs =
       Int64Column.fromNullable(Seq(Some(10L), Some(10L), Some(11L), None, Some(10L)))
@@ -249,7 +250,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "group a list on one string key like the list fold, a null key dropped" in {
+  it should "group a list on one string key like the list fold, keeping a null key group" in {
     val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
     val text = DictUtf8Column.fromNullable(
       (0 until n).map(i =>

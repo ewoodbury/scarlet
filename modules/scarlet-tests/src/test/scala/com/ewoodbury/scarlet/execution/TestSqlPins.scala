@@ -152,9 +152,9 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.urls()),
     )
     shape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
-    val counts = textCounts(ClickBenchSlice.urls().collect(), 3)
-    sameGroups(rows, counts, textAt)
-    sameGroups(rowPath, counts, textAt)
+    val counts = textCountsWithNull(ClickBenchSlice.urls().collect(), 3)
+    sameGroups(rows, counts, textKeyAt)
+    sameGroups(rowPath, counts, textKeyAt)
     descending(rows.map(row => longAt(row, 1))) shouldBe true
     descending(rowPath.map(row => longAt(row, 1))) shouldBe true
   }
@@ -541,6 +541,21 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
           acc.updated(key, acc.getOrElse(key, 0L) + 1L)
         case _ => acc
     }
+
+  private def textCountsWithNull(rows: Iterable[Row], ordinal: Int): Map[Option[String], Long] =
+    rows.foldLeft(Map.empty[Option[String], Long]) { (acc, row) =>
+      row.cells.lift(ordinal) match
+        case Some(Cell.Utf8(text)) =>
+          acc.updated(Some(text), acc.getOrElse(Some(text), 0L) + 1L)
+        case Some(Cell.Null) =>
+          acc.updated(None, acc.getOrElse(None, 0L) + 1L)
+        case _ => acc
+    }
+
+  private def textKeyAt(row: Row, ordinal: Int): Option[String] = row.cells.lift(ordinal) match
+    case Some(Cell.Utf8(value)) => Some(value)
+    case Some(Cell.Null) => None
+    case _ => fail(s"missing text at $ordinal")
 
   private def textCounts(rows: Iterable[Row], ordinal: Int): Map[String, Long] =
     rows.foldLeft(Map.empty[String, Long]) { (acc, row) =>

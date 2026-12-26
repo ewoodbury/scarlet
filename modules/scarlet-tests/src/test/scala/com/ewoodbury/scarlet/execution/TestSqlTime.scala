@@ -252,13 +252,14 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       )
   }
 
-  "GROUP BY on a time column" should "group microseconds, a null key forming no group" in {
+  "GROUP BY on a time column" should "group microseconds, a null key forming its own group" in {
     samePaths("select t, count(*) as c from events group by t order by t", tables)._1 shouldBe
       List(
         Vector(Cell.Time(3_723_000_000L), Cell.Int64(1)),
         Vector(Cell.Time(3_723_500_000L), Cell.Int64(1)),
         Vector(Cell.Time(43_200_000_000L), Cell.Int64(1)),
         Vector(Cell.Time(86_399_999_999L), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
       )
     samePaths(
       "select k, min(t) as mn, max(t) as mx from events group by k order by k",
@@ -290,6 +291,7 @@ class TestSqlTime extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(Cell.Time(3_723_500_000L), Cell.Int64(1)),
         Vector(Cell.Time(43_200_000_000L), Cell.Int64(1)),
         Vector(Cell.Time(86_399_999_999L), Cell.Int64(1)),
+        Vector(Cell.Null, Cell.Int64(1)),
       )
   }
 

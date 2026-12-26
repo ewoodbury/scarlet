@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.internal.WideInput
  */
 class TestSqlGroupDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
-  "a decimal quantity" should "keep the group whose sum exceeds 300 and drop a null key" in {
+  "a decimal quantity" should "keep the group whose sum exceeds 300 and keep a null key" in {
     val input = table(2)(
       WideInput.nullableStrings(
         "name",
@@ -39,6 +39,7 @@ class TestSqlGroupDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe List(
       Vector(Cell.Utf8("ANN"), Cell.Int32(1), Cell.Decimal(18, 2, 35000L)),
       Vector(Cell.Utf8("CAM"), Cell.Int32(3), Cell.Decimal(18, 2, 40000L)),
+      Vector(Cell.Null, Cell.Int32(9), Cell.Decimal(18, 2, 50000L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
   }
@@ -65,6 +66,7 @@ class TestSqlGroupDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe List(
       Vector(Cell.Decimal(10, 2, 150L), Cell.Decimal(18, 2, 400L)),
       Vector(Cell.Decimal(10, 2, 900L), Cell.Decimal(18, 2, 50L)),
+      Vector(Cell.Null, Cell.Decimal(18, 2, 900L)),
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
   }

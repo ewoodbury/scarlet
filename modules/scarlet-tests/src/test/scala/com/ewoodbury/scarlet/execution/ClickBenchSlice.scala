@@ -74,8 +74,8 @@ object ClickBenchSlice:
   val matchedId: Long = 7L
 
   /** Present URLs. A null URL is dropped. Six strings, sorted by the URL. */
-  val urlMix: Long = -1500008808850017596L
-  val urlGroups: Long = 6L
+  val urlMix: Long = -4283386316834341758L
+  val urlGroups: Long = 7L
 
   /**
    * Query 22. Four phrases. The checker sorts by the count. Min of the URL is not `.google.`, and
@@ -488,7 +488,7 @@ object ClickBenchSlice:
   def groupedPhrase(): Dataset[Row] =
     phrases().groupColumns(3, 0)
 
-  /** Query 33: the URL is the one string key. A null URL is dropped. */
+  /** Query 33: the URL is the one string key. A null URL forms its own group. */
   def groupedUrl(): Dataset[Row] =
     urls().groupColumns(3, 0)
 
@@ -519,7 +519,9 @@ object ClickBenchSlice:
     DatasetPlans.ofColumns(scanInputs() :+ phraseColumn("p", 4), partitions)
 
   def phraseChecksum(rows: Iterable[Row]): Long =
-    rows.toVector.sortBy(row => textAt(row, 0)).foldLeft(0L)(mixPhrase)
+    rows.toVector
+      .sortBy(row => cells(row).headOption match { case Some(Cell.Null) => (0, ""); case _ => (1, textAt(row, 0)) })
+      .foldLeft(0L)(mixPhrase)
 
   def phoneChecksum(rows: Iterable[Row]): Long =
     rows.toVector.sortWith(textBefore).foldLeft(0L)(mixTexts)
@@ -908,6 +910,14 @@ object ClickBenchSlice:
           Cell.Int32(max),
         ) =>
       finish(foldText(acc, key), count, sum, min.toLong, max.toLong)
+    case Vector(
+          Cell.Null,
+          Cell.Int64(count),
+          Cell.Int64(sum),
+          Cell.Int32(min),
+          Cell.Int32(max),
+        ) =>
+      finish(foldText(acc, "\u0000"), count, sum, min.toLong, max.toLong)
     case other => refuse(other.size)
 
   private def mixTexts(acc: Long, row: Row): Long = cells(row) match

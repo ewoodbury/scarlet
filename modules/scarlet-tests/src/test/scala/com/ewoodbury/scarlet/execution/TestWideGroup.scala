@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * Group one int or long column of a wide row.
  *
- * Count, sum, min, and max run in one pass. A null key is dropped. A null measure is counted and
- * skipped by sum, min, and max. The plan is not `GroupByKey`. Spill stays off.
+ * Count, sum, min, and max run in one pass. A null key folds into one null group. A null measure
+ * is counted and skipped by sum, min, and max. The plan is not `GroupByKey`. Spill stays off.
  */
 class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
@@ -32,7 +32,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
       case Plan.RelOp(_: Rel.Aggregate, _) => succeed
       case other => fail(s"plan was $other")
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
-    planned.count() shouldBe 3L
+    planned.count() shouldBe 4L
     val fields = Vector(
       ColumnField("k", ColumnKind.Int32),
       ColumnField("count", ColumnKind.Int64),
@@ -47,6 +47,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
         Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(11L), Cell.Int32(1), Cell.Int32(10)),
         Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int64(9L), Cell.Int32(4), Cell.Int32(5)),
         Vector(Cell.Int32(3), Cell.Int64(1L), Cell.Int64(7L), Cell.Int32(7), Cell.Int32(7)),
+        Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(99L), Cell.Int32(99), Cell.Int32(99)),
       ),
     )
   }
@@ -117,6 +118,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
           Cell.Int64(1L),
           Cell.Int64(Long.MaxValue),
         ),
+        Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(5L), Cell.Int64(5L), Cell.Int64(5L)),
       ),
     )
   }
@@ -203,7 +205,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
   }
 
-  it should "drop a null string key and keep an empty one" in {
+  it should "keep a null string key and an empty one" in {
     val planned = DatasetPlans
       .ofColumns(
         Vector(
@@ -217,6 +219,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
       List(
         Vector(Cell.Utf8(""), Cell.Int64(1L), Cell.Int64(5L), Cell.Int32(5), Cell.Int32(5)),
         Vector(Cell.Utf8("a"), Cell.Int64(1L), Cell.Int64(2L), Cell.Int32(2), Cell.Int32(2)),
+        Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(8L), Cell.Int32(8), Cell.Int32(8)),
       ),
     )
   }
@@ -358,6 +361,15 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
           Cell.Int32(5),
           Cell.Int32(5),
           Cell.Int64(9L),
+          Cell.Int64(1L),
+        ),
+        Vector(
+          Cell.Null,
+          Cell.Int64(1L),
+          Cell.Int64(100L),
+          Cell.Int32(100),
+          Cell.Int32(100),
+          Cell.Int64(1000L),
           Cell.Int64(1L),
         ),
       ),
