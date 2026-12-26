@@ -71,6 +71,11 @@ private[execution] object TableScanPredicate:
       case Rel.Limit(input, _, _) => pushedPredicate(input, leaf, fields)
       case Rel.Sort(input, _, None) => pushedPredicate(input, leaf, fields)
       case Rel.Distinct(input) => pushedPredicate(input, leaf, fields)
+      // A filter below an aggregate or a window already constrains its input subtree, so
+      // descending finds it; `pathClear` stays false across these, so a filter above them is
+      // never pushed through.
+      case Rel.Aggregate(input, _, _, _) => pushedPredicate(input, leaf, fields)
+      case Rel.Window(input, _, _, _, _) => pushedPredicate(input, leaf, fields)
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then pushedPredicate(left, leaf, fields)
         else pushedPredicate(right, leaf - TableScanProjection.scanCount(left), fields)

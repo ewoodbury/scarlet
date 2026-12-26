@@ -77,6 +77,19 @@ class TestTableScanPerScanPushdown extends AnyFlatSpec with Matchers with Before
     scanPredicates(explained) shouldBe Vector("predicates: b > 15", "predicates: c > 150")
   }
 
+  it should "push filters below an aggregate over a join into each scan" in {
+    val explained = Sql.explain(
+      "select x.a, count(*) from t as x join u as y on x.a = y.a where x.b > 15 and y.c > 150 group by x.a",
+      tables,
+    )
+    scanPredicates(explained) shouldBe Vector("predicates: b > 15", "predicates: c > 150")
+  }
+
+  it should "push a filter below a plain aggregate into its scan" in {
+    val explained = Sql.explain("select count(*) from t where b > 15", tables)
+    scanPredicates(explained) shouldBe Vector("predicates: b > 15")
+  }
+
   it should "keep join results correct with pushed filters" in {
     Sql.run(
       "select x.b from t as x join u as y on x.a = y.a where x.b > 15 order by x.b",
