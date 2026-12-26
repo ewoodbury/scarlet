@@ -636,6 +636,11 @@ private[columnar] object NarrowKernels:
     val (x, xo) = (s.ints(a), s.off(a))
     narrowRows(s, a, r => dictHit(mask, x(xo + r)) == equal)
 
+  /** Keeps selected present rows of dictionary register `a` whose code `mask` passes. */
+  private[columnar] def filterUtf8Mask(a: Int, mask: Array[Boolean]): Kernel = s =>
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrowRows(s, a, r => dictHit(mask, x(xo + r)))
+
   private def sameBytes(column: BinaryColumn, row: Int, constant: Array[Byte]): Boolean =
     val start = column.offsets(row)
     val end = column.offsets(row + 1)

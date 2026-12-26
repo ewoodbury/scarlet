@@ -469,3 +469,105 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     kept.map(_.cells) shouldBe expected
     kept.length should be > 8192
   }
+
+  private def textTable: WideColumns =
+    WideColumns(
+      Vector(
+        WideInput.nullableStrings(
+          "s",
+          Array("apple", "banana", "", "cherry", "apple", "date", "banana"),
+          Array(true, true, true, true, true, true, false),
+        ),
+        WideInput.nullableInts("n", Array(10, 20, 30, 40, 50, 60, 70), Array.fill(7)(true)),
+      ),
+    )
+
+  private def runText(steps: Vector[Step]): Vector[Vector[Cell]] =
+    val source = textTable
+    val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
+    WideBatch.decode(batch, fields).map(_.cells)
+
+  it should "fuse text ordering compares on dictionary codes" in {
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Utf8("banana")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("cherry"), Cell.Int32(40)),
+      Vector(Cell.Utf8("date"), Cell.Int32(60)),
+    )
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Le, ColumnLiteral.Utf8("banana")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("apple"), Cell.Int32(10)),
+      Vector(Cell.Utf8("banana"), Cell.Int32(20)),
+      Vector(Cell.Utf8(""), Cell.Int32(30)),
+      Vector(Cell.Utf8("apple"), Cell.Int32(50)),
+    )
+  }
+
+  it should "fuse text LIKE and NOT LIKE on dictionary codes" in {
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("a%")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("apple"), Cell.Int32(10)),
+      Vector(Cell.Utf8("apple"), Cell.Int32(50)),
+    )
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Unlike, ColumnLiteral.Utf8("a%")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("banana"), Cell.Int32(20)),
+      Vector(Cell.Utf8(""), Cell.Int32(30)),
+      Vector(Cell.Utf8("cherry"), Cell.Int32(40)),
+      Vector(Cell.Utf8("date"), Cell.Int32(60)),
+    )
+  }
+
+  it should "fuse text and numeric filters into one pass" in {
+    val steps = Vector(
+      Step.Filter(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Utf8("banana"))),
+      Step.Filter(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(40))),
+      Step.Project(Vector((0, "s"), (1, "n"))),
+    )
+    val source = textTable
+    NarrowPipeline.fusesAll(source.fields, WideBatch.encode(source), steps) shouldBe true
+    runText(steps) shouldBe Vector(
+      Vector(Cell.Utf8("cherry"), Cell.Int32(40)),
+      Vector(Cell.Utf8("date"), Cell.Int32(60)),
+    )
+  }
+
+  it should "keep null and empty-string semantics for text equality" in {
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8(""), Cell.Int32(30)),
+    )
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("apple")))),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("banana"), Cell.Int32(20)),
+      Vector(Cell.Utf8(""), Cell.Int32(30)),
+      Vector(Cell.Utf8("cherry"), Cell.Int32(40)),
+      Vector(Cell.Utf8("date"), Cell.Int32(60)),
+    )
+    runText(
+      Vector(
+        Step.Filter(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8s(Vector("apple", "date")))),
+      ),
+    ) shouldBe Vector(
+      Vector(Cell.Utf8("apple"), Cell.Int32(10)),
+      Vector(Cell.Utf8("apple"), Cell.Int32(50)),
+      Vector(Cell.Utf8("date"), Cell.Int32(60)),
+    )
+  }
+
+  it should "return no rows when a text filter rejects everything" in {
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("zzz")))),
+    ) shouldBe empty
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Utf8("zzz")))),
+    ) shouldBe empty
+    runText(
+      Vector(Step.Filter(0, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("z%")))),
+    ) shouldBe empty
+  }

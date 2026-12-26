@@ -538,16 +538,11 @@ private[scarlet] object NarrowPipeline:
             filters += 1
             kernels += filterDecimalList(use(slot), columnScale, values, scale)
             true
-          case ColumnLiteral.Utf8(constant)
-              if kind == U && (op == CompareOp.Eq || op == CompareOp.Ne) =>
+          case ColumnLiteral.Utf8(constant) if kind == U =>
             source match
               case Some(column: DictUtf8Column) =>
                 filters += 1
-                kernels += filterDict(
-                  use(slot),
-                  dictMask(column, Vector(constant)),
-                  op == CompareOp.Eq,
-                )
+                kernels += filterUtf8Mask(use(slot), textMask(column, op, constant))
                 true
               case _ => false
           case ColumnLiteral.Utf8s(values) if kind == U && op == CompareOp.Eq =>
@@ -606,6 +601,14 @@ private[scarlet] object NarrowPipeline:
             val fits = (kind == B || numeric(kind)) && scalar.exists(_._1 == kind)
             if fits then filter(slot, kind, op, scalar.map(_._2).getOrElse(0L))
             fits
+
+    /** One mask entry per dictionary string, so a chunk tests only the row's code. */
+    private def textMask(
+        column: DictUtf8Column,
+        op: CompareOp,
+        constant: String,
+    ): Array[Boolean] =
+      column.dictionary.map(value => CompareOp.text(op, value, constant))
 
     private def dictMask(column: DictUtf8Column, values: Iterable[String]): Array[Boolean] =
       val mask = new Array[Boolean](column.dictionary.length)
