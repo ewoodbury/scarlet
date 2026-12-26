@@ -296,96 +296,70 @@ private[scarlet] object ColumnBatches:
       }.toVector
       new ColumnBatch(head.schema, columns, total)
 
+  /** A zero-row batch of the given logical types and fresh empty columns. */
+  private def emptyBatch(types: Vector[LogicalType], columns: Vector[Column]): ColumnBatch =
+    new ColumnBatch(types, columns, 0)
+
   /** Zero-row `(Int32 key, Int64 measure)`. A fresh batch on every call. */
   private[columnar] def emptyIntLongSum: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int32, LogicalType.Int64),
-      Vector(emptyInt32, emptyInt64),
-      0,
-    )
+    emptyBatch(Vector(LogicalType.Int32, LogicalType.Int64), Vector(emptyInt32, emptyInt64))
 
   /** Zero-row `(Int32, Int32)` pairs. A fresh batch on every call. */
   private[scarlet] def emptyIntPairs: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int32, LogicalType.Int32),
-      Vector(emptyInt32, emptyInt32),
-      0,
-    )
+    emptyBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(emptyInt32, emptyInt32))
 
   /** Zero-row `(Int64, Int64)` pairs. A fresh batch on every call. */
   private[columnar] def emptyLongPairs: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int64, LogicalType.Int64),
-      Vector(emptyInt64, emptyInt64),
-      0,
-    )
+    emptyBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(emptyInt64, emptyInt64))
 
   /** Zero-row `(Int64, Int32)` counts. A fresh batch on every call. */
   private[scarlet] def emptyLongCounts: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int64, LogicalType.Int32),
-      Vector(emptyInt64, emptyInt32),
-      0,
-    )
+    emptyBatch(Vector(LogicalType.Int64, LogicalType.Int32), Vector(emptyInt64, emptyInt32))
 
   /** Zero-row `(Int32, Int64, Int64)` count-sums. A fresh batch on every call. */
   private[scarlet] def emptyCountSums: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
       Vector(emptyInt32, emptyInt64, emptyInt64),
-      0,
     )
 
   /** Zero-row `(Int64, Int64, Int64)` count-sums. A fresh batch on every call. */
   private[scarlet] def emptyLongCountSums: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Int64, LogicalType.Int64, LogicalType.Int64),
       Vector(emptyInt64, emptyInt64, emptyInt64),
-      0,
     )
 
   /** Zero-row `(Utf8Dict, Int64, Int64)` count-sums. A fresh batch on every call. */
   private[scarlet] def emptyStringCountSums: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
-      Vector(
-        DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, Validity.allValid(0), 0),
-        emptyInt64,
-        emptyInt64,
-      ),
-      0,
+      Vector(emptyUtf8, emptyInt64, emptyInt64),
     )
 
   /** Zero-row `(Utf8Dict, Int32)` pairs. A fresh batch on every call. */
   private[columnar] def emptyStringPairs: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
-      Vector(emptyUtf8, emptyInt32),
-      0,
-    )
+    emptyBatch(Vector(LogicalType.Utf8Dict, LogicalType.Int32), Vector(emptyUtf8, emptyInt32))
 
   /** Zero-row `(Int32 key, Int32, Int32)` join. A fresh batch on every call. */
   private[columnar] def emptyIntJoin: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Int32, LogicalType.Int32, LogicalType.Int32),
       Vector(emptyInt32, emptyInt32, emptyInt32),
-      0,
     )
 
   /** Zero-row `(Int64 key, Int64, Int64)` join. A fresh batch on every call. */
   private[columnar] def emptyLongJoin: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Int64, LogicalType.Int64, LogicalType.Int64),
       Vector(emptyInt64, emptyInt64, emptyInt64),
-      0,
     )
 
   /** Zero-row `(Utf8Dict key, Int32, Int32)` join. A fresh batch on every call. */
   private[columnar] def emptyStringJoin: ColumnBatch =
-    new ColumnBatch(
+    emptyBatch(
       Vector(LogicalType.Utf8Dict, LogicalType.Int32, LogicalType.Int32),
       Vector(emptyUtf8, emptyInt32, emptyInt32),
-      0,
     )
 
   private def emptyInt32: Int32Column =
@@ -541,47 +515,25 @@ private[scarlet] object ColumnBatches:
         "cannot concatenate decimals with different precision or scale",
       )
     }
-    val values = new Array[Long](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
+    appendNumeric(columns, total)(column => column.values) { (values, validity, count) =>
+      DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
     }
-    require(written == total, s"copied $written rows into $total")
-    DecimalColumn.trusted(
-      first.precision,
-      first.scale,
-      values,
-      Validity.fromWords(words, total),
-      total,
-    )
 
   private def appendDate(columns: Vector[DateColumn], total: Int): DateColumn =
-    val values = new Array[Int](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
-    DateColumn.of(values, Validity.fromWords(words, total), total)
+    appendNumeric(columns, total)(column => column.values)(DateColumn.of)
 
   private def appendTimestamp(columns: Vector[TimestampColumn], total: Int): TimestampColumn =
-    appendLongs(columns, (column: TimestampColumn) => column.values, total)(TimestampColumn.of)
+    appendNumeric(columns, total)(column => column.values)(TimestampColumn.of)
 
   private def appendTime(columns: Vector[TimeColumn], total: Int): TimeColumn =
-    appendLongs(columns, (column: TimeColumn) => column.values, total)(TimeColumn.of)
+    appendNumeric(columns, total)(column => column.values)(TimeColumn.of)
 
-  private def appendLongs[A <: Column, B <: Column](
+  /** Concatenates one numeric array and the validity bits of every column in order. */
+  private def appendNumeric[A <: Column, V: scala.reflect.ClassTag](
       columns: Vector[A],
-      valuesOf: A => Array[Long],
       total: Int,
-  )(build: (Array[Long], Validity, Int) => B): B =
-    val values = new Array[Long](total)
+  )(valuesOf: A => Array[V])(build: (Array[V], Validity, Int) => A): A =
+    val values = new Array[V](total)
     val words = Validity.allocate(total)
     val written = columns.foldLeft(0) { (offset, column) =>
       val length = column.length
