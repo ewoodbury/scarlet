@@ -771,7 +771,7 @@ private[execution] object Executor:
       case Tree.Distinct(input) =>
         val parts = eval(input, query)
         query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-          ColumnDistinct.run(parts)
+          ColumnDistinct.run(parts, query)
         }
       case Tree.Intersect(left, right, all) =>
         val leftParts = eval(left, query)
