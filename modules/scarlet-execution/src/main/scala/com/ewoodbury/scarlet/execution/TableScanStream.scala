@@ -46,13 +46,16 @@ private[execution] object TableScanStream:
           else
             val opened = runtime.get() match
               case Some(entry) =>
-                source.scan(
-                  projection,
-                  limit,
-                  combinedPredicate(),
-                  Some(entry.filter.scanBloom),
-                  Some(entry.columnName),
-                )
+                source match
+                  case bloomSource: BloomTableSource =>
+                    bloomSource.scan(
+                      projection,
+                      limit,
+                      combinedPredicate(),
+                      Some(entry.filter.scanBloom),
+                      Some(entry.columnName),
+                    )
+                  case _ => source.scan(projection, limit, combinedPredicate())
               case None => source.scan(projection, limit, combinedPredicate())
             cursor.set(Some(opened))
             if closed.get() then

@@ -6,7 +6,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{BatchCursor, ScanBloom, WideInput}
+import com.ewoodbury.scarlet.core.internal.{BatchCursor, BloomTableSource, ScanBloom, WideInput}
 import com.ewoodbury.scarlet.parquet.RowGroupFilter
 
 /**
@@ -172,7 +172,7 @@ object ParquetReaderInternal:
    * without opening a column batch. `footer` reads only the file metadata. Scans still go through
    * [[openBatches]].
    */
-  final class ParquetTable(val path: Path, fields: Vector[ColumnField]) extends TableSource:
+  final class ParquetTable(val path: Path, fields: Vector[ColumnField]) extends BloomTableSource:
 
     def schema: Vector[ColumnField] = fields
 
@@ -195,7 +195,7 @@ object ParquetReaderInternal:
     ): ColumnarCursor =
       openCursor(path, fields, projection, limit, predicate)
 
-    override def scan(
+    def scan(
         projection: Option[Seq[String]],
         limit: Option[Long],
         predicate: Option[TablePredicate],

@@ -63,21 +63,3 @@ trait TableSource:
   ): ColumnarCursor =
     val _ = predicate
     scan(projection, limit)
-
-  /**
-   * Open one forward-only cursor over the projected columns with an optional predicate hint and an
-   * optional runtime join bloom. The default ignores the bloom and delegates to the three-argument
-   * [[scan]], so existing sources need no change. A source that overrides this may drop rows whose
-   * key is definitely absent from the bloom before decoding payload columns, but must keep every
-   * row the bloom cannot rule out (including null keys); the engine still applies the full
-   * residual filter.
-   */
-  def scan(
-      projection: Option[Seq[String]],
-      limit: Option[Long],
-      predicate: Option[TablePredicate],
-      bloom: Option[com.ewoodbury.scarlet.core.internal.ScanBloom],
-      bloomColumn: Option[String],
-  ): ColumnarCursor =
-    val _ = (bloom, bloomColumn)
-    scan(projection, limit, predicate)
