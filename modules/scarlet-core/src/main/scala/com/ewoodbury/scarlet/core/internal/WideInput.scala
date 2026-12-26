@@ -664,10 +664,6 @@ private[scarlet] object WideInput:
       fullyPresent = allSet(present),
     )
 
-  /** Owned dense `Date` column. Takes `values` without copying. */
-  def ownedDates(name: String, values: Array[Int]): WideInput =
-    ownedNullableDates(name, values, allPresent(values.length))
-
   /** Owned nullable `Date` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableDates(
       name: String,
@@ -676,10 +672,6 @@ private[scarlet] object WideInput:
   ): WideInput =
     requireLength(name, values.length, present.length)
     new DateInput(name, values, present, fullyPresent = allSet(present))
-
-  /** Owned dense `Timestamp` column. Takes `values` without copying. */
-  def ownedTimestamps(name: String, values: Array[Long]): WideInput =
-    ownedNullableTimestamps(name, values, allPresent(values.length))
 
   /** Owned nullable `Timestamp` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableTimestamps(
@@ -690,10 +682,6 @@ private[scarlet] object WideInput:
     requireLength(name, values.length, present.length)
     new TimestampInput(name, values, present, fullyPresent = allSet(present))
 
-  /** Owned dense `Time` column. Takes `values` without copying. */
-  def ownedTimes(name: String, values: Array[Long]): WideInput =
-    ownedNullableTimes(name, values, allPresent(values.length))
-
   /** Owned nullable `Time` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableTimes(
       name: String,
@@ -702,10 +690,6 @@ private[scarlet] object WideInput:
   ): WideInput =
     requireLength(name, values.length, present.length)
     new TimeInput(name, values, present, fullyPresent = allSet(present))
-
-  /** Owned dense `Binary` column. Takes `values` without copying. */
-  def ownedBinaries(name: String, values: Array[BinaryBytes]): WideInput =
-    ownedNullableBinaries(name, values, allPresent(values.length))
 
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableBinaries(
@@ -716,10 +700,6 @@ private[scarlet] object WideInput:
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
     new BinaryInput(name, values, present, fullyPresent = allSet(present))
-
-  /** Owned dense `Uuid` column. Takes both arrays without copying. */
-  def ownedUuids(name: String, msbs: Array[Long], lssbs: Array[Long]): WideInput =
-    ownedNullableUuids(name, msbs, lssbs, allPresent(msbs.length))
 
   /** Owned nullable `Uuid` column. Takes all arrays without copying. */
   private[scarlet] def ownedNullableUuids(
