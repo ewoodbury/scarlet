@@ -13,8 +13,9 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * A string is interned once. Its hash is the contents, so two batches group together when their
  * dictionary codes differ, and one code that changes string across batches does not. The row loop
  * reads that id. A single string key records `dictCode -> groupId` for the batch and does not open
- * a group for a dictionary string no row uses. Binary and uuid compare by value. A null key is
- * dropped unless the key list includes a binary or uuid column, which keeps one null group. An
+ * a group for a dictionary string no row uses. Binary and uuid compare by value. A null key
+ * component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and `(NULL, NULL)` are distinct
+ * groups. An
  * empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output order is
  * not a contract.
  *
@@ -57,8 +58,9 @@ private[scarlet] object WideGroupText:
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
     private val binary = kinds.map(_ == ColumnKind.Binary).toArray
     private val uuid = kinds.map(_ == ColumnKind.Uuid).toArray
-    private val keepNull =
-      kinds.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
+    // Every key list keeps its null group, so a null component is a distinct key value.
+    private val keepNull = true
+    private var nullTextSlot = -1
     private var cap = 16
     private var groupCap = 16
     private var table = new Array[Int](cap)
@@ -83,7 +85,7 @@ private[scarlet] object WideGroupText:
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       keys match
-        case Vector(key) if text(0) && !keepNull =>
+        case Vector(key) if text(0) =>
           batches.foreach(batch => absorbDict(batch, key, ordinals))
         case _ =>
           batches.foreach(batch => absorbMixed(batch, keys, ordinals))
@@ -123,6 +125,22 @@ private[scarlet] object WideGroupText:
       rowSlots.feed(batch, ordinals) { row =>
         if Validity.isSet(words, row) then codeSlot(codes(row)) else -1
       }
+
+    /** The one slot for null text keys, allocated on first use. */
+    private def nullTextSlotOf(): Int =
+      if (nullTextSlot >= 0) then nullTextSlot
+      else
+        if (size + 1) * 10 > cap * 7 then grow()
+        var index = 0
+        while (used(index)) index += 1
+        used(index) = true
+        hashes(index) = 0
+        presents(0)(index) = false
+        texts(0)(index) = ""
+        nums(0)(index) = 0L
+        size += 1
+        nullTextSlot = index
+        index
 
     private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
       val rows = batch.length

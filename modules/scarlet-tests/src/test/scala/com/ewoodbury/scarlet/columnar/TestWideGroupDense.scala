@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Int and long group keys take direct `key - base` slots when the sampled key span is narrow and
- * hash otherwise. Both tables give the same groups: a null key is dropped, and a null measure
- * counts but leaves sum, min, and max alone. Spans that overflow a long, or a single batch that is
- * too wide, hash.
+ * hash otherwise. Both tables give the same groups: null keys fold into one null group, and a
+ * null measure counts but leaves sum, min, and max alone. Spans that overflow a long, or a single
+ * batch that is too wide, hash.
  */
 final class TestWideGroupDense extends AnyFlatSpec with Matchers:
 
@@ -30,12 +30,11 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
   ): Set[Vector[Option[Long]]] =
     keys
       .zip(values)
-      .collect { case (Some(key), value) => key -> value }
       .groupBy(_._1)
       .map { (key, group) =>
         val live = group.flatMap(_._2)
         Vector[Option[Long]](
-          Some(key),
+          key,
           Some(group.size.toLong),
           live.reduceOption(_ + _),
           live.reduceOption(_ min _),
@@ -108,7 +107,7 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
     check(extremes, Seq(Some(1L), Some(2L), Some(3L), None, Some(5L)), longKey = true)
   }
 
-  it should "keep a group whose every key is null out and a single key in" in {
+  it should "keep a null-key group alongside a single key, and emit one row when every key is null" in {
     check(
       Seq(None, None, Some(3L), Some(3L)),
       Seq(Some(1L), None, None, Some(4L)),

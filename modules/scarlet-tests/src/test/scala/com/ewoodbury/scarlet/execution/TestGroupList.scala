@@ -44,13 +44,14 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
     )
   }
 
-  "two keys and two sums" should "skip a null measure and a null key" in {
+  "two keys and two sums" should "skip a null measure and keep a null key" in {
     val grouped = twoSums()
     PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(grouped)) shouldBe cellsOf(
       List(
         Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(3L), Cell.Int64(9L), Cell.Int64(10L)),
         Vector(Cell.Int32(2), Cell.Int32(11), Cell.Int64(1L), Cell.Int64(7L), Cell.Int64(8L)),
+        Vector(Cell.Null, Cell.Int32(10), Cell.Int64(1L), Cell.Int64(100L), Cell.Int64(100L)),
       ),
     )
   }

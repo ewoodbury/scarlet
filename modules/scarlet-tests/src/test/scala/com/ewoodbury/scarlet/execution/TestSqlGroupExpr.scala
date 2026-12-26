@@ -54,6 +54,14 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
         Cell.Utf8("u"),
         Cell.Int64(1L),
       ),
+      Vector(
+        Cell.Int32(1),
+        Cell.Null,
+        Cell.Int32(0),
+        Cell.Utf8(""),
+        Cell.Utf8("u"),
+        Cell.Int64(1L),
+      ),
     )
   }
 

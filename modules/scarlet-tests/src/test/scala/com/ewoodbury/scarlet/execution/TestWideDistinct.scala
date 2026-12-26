@@ -150,7 +150,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
   }
 
-  it should "drop a null key and ignore that row's value" in {
+  it should "keep a null key group with its own distinct count" in {
     val planned = DatasetPlans
       .ofColumns(
         Vector(
@@ -169,6 +169,14 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
           Cell.Int64(5L),
           Cell.Int32(2),
           Cell.Int32(3),
+          Cell.Int64(1L),
+        ),
+        Vector(
+          Cell.Null,
+          Cell.Int64(1L),
+          Cell.Int64(1L),
+          Cell.Int32(1),
+          Cell.Int32(1),
           Cell.Int64(1L),
         ),
       ),

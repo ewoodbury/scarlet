@@ -181,7 +181,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "grouping a time" should "sum the int measure and drop a null key" in {
+  "grouping a time" should "sum the int measure and keep a null key" in {
     val table = DatasetPlans.ofColumns(
       Vector(
         WideInput.nullableTimes(
@@ -196,6 +196,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     gathered(table.groupColumns(Vector(0), Vector(Measure.Sum(1)))) shouldBe Set(
       Vector(Cell.Time(3_723_000_000L), Cell.Int64(2L), Cell.Int64(30L)),
       Vector(Cell.Time(0L), Cell.Int64(1L), Cell.Int64(5L)),
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(7L)),
     )
   }
 
@@ -232,6 +233,7 @@ class TestTimeKinds extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     gathered(table.groupColumns(Vector(0), Vector(Measure.Min(1)))) shouldBe Set(
       Vector(Cell.Time(0L), Cell.Int64(2L), Cell.Time(500_000L)),
       Vector(Cell.Time(3_723_000_000L), Cell.Int64(1L), Cell.Time(3_723_000_000L)),
+      Vector(Cell.Null, Cell.Int64(1L), Cell.Time(0L)),
     )
   }
 
