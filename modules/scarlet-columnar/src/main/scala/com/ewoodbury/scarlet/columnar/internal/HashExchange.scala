@@ -749,7 +749,12 @@ private[scarlet] object HashExchange:
       dest: Array[Int],
       counts: Array[Int],
   )(gather: (Array[Int], Int) => Column): Vector[Column] =
-    val indices = counts.map(count => new Array[Int](count))
+    val indices = new Array[Array[Int]](counts.length)
+    var part = 0
+    while (part < counts.length) {
+      indices(part) = new Array[Int](counts(part))
+      part += 1
+    }
     val cursor = new Array[Int](counts.length)
     var slot = 0
     while (slot < dest.length) {
@@ -759,7 +764,13 @@ private[scarlet] object HashExchange:
         cursor(part) += 1
       slot += 1
     }
-    indices.indices.map(part => gather(indices(part), counts(part))).toVector
+    val built = new Array[Column](counts.length)
+    part = 0
+    while (part < counts.length) {
+      built(part) = gather(indices(part), counts(part))
+      part += 1
+    }
+    built.toVector
 
   private def scatterSelected(
       column: Column,
@@ -862,6 +873,7 @@ private[scarlet] object HashExchange:
    * part `dest(s)`; a negative part drops the slot. Inline, so each caller gets its own loop over
    * its own primitive array type.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private inline def scatterValues[A: ClassTag](
       values: Array[A],
       validity: Validity,
@@ -915,10 +927,22 @@ private[scarlet] object HashExchange:
           build(out1, Validity.fromWords(w1, counts(1)), counts(1)),
         )
     else
-      val outputs = counts.map(count => new Array[A](count))
+      val outputs = new Array[Array[A]](counts.length)
+      var part = 0
+      while (part < counts.length) {
+        outputs(part) = new Array[A](counts(part))
+        part += 1
+      }
       val words =
         if allPresent then Array.empty[Array[Long]]
-        else counts.map(count => Validity.allocate(count))
+        else
+          val allocated = new Array[Array[Long]](counts.length)
+          var wordPart = 0
+          while (wordPart < counts.length) {
+            allocated(wordPart) = Validity.allocate(counts(wordPart))
+            wordPart += 1
+          }
+          allocated
       val cursor = new Array[Int](counts.length)
       var slot = 0
       if allPresent then
@@ -941,9 +965,13 @@ private[scarlet] object HashExchange:
             if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
             cursor(part) = at + 1
           slot += 1
-      outputs.indices.map { part =>
+      val built = new Array[Column](counts.length)
+      part = 0
+      while (part < counts.length) {
         val bucketValidity =
           if allPresent then Validity.allValid(counts(part))
           else Validity.fromWords(words(part), counts(part))
-        build(outputs(part), bucketValidity, counts(part))
-      }.toVector
+        built(part) = build(outputs(part), bucketValidity, counts(part))
+        part += 1
+      }
+      built.toVector
