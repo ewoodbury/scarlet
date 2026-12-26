@@ -17,7 +17,7 @@ private[scarlet] final class ScanBloom(val kind: ColumnKind, val blocks: Array[L
     val bits = ScanBloom.bitMask(hash)
     (blocks(ScanBloom.blockIndex(hash, mask)) & bits) == bits
 
-object ScanBloom:
+private[scarlet] object ScanBloom:
 
   private val FnvOffset: Long = 0xcbf29ce484222325L
   private val FnvPrime: Long = 0x100000001b3L

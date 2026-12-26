@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, WideColumn, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 
 /**
  * One row group's batch, decoded through a given reader. The sequential iterator and the parallel
@@ -50,9 +50,35 @@ private[parquet] object ParquetGroupDecode:
       true
     case _ => false
 
+  /**
+   * A null key is kept; otherwise the bloom hash is computed straight from the primitive array.
+   */
   private def bloomKeeps(bloom: ScanBloom, column: WideColumn, row: Int): Boolean =
-    if !column.isPresent(row) then true
-    else ScanBloom.hashCell(column.cell(row)).forall(hash => bloom.mightContain(hash))
+    column match
+      case found: WideInt32 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+      case found: WideInt64 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideDate =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+      case found: WideTimestamp =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideTime =>
+        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+      case found: WideUtf8 =>
+        !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.values(row)))
+      case found: WideBinary =>
+        if !found.present(row) then true
+        else
+          val data = found.values(row).toArray
+          bloom.mightContain(ScanBloom.hashBytes(data, 0, data.length))
+      case found: WideUuid =>
+        !found.present(row) || bloom.mightContain(
+          ScanBloom.hashUuid(found.msbs(row), found.lssbs(row)),
+        )
+      case _ =>
+        if !column.isPresent(row) then true
+        else ScanBloom.hashCell(column.cell(row)).forall(hash => bloom.mightContain(hash))
 
   /** Decode the bloom key first; payload columns are decoded only for surviving rows. */
   private def bloomBatch(
@@ -72,13 +98,13 @@ private[parquet] object ParquetGroupDecode:
         expectedRows = expectedRows(reader, group),
       )
     decode(reader, group, Vector(leaf), Vector(keyBuffer), predicate)
-    val keyInput = keyBuffer.input
+    val keyColumn = keyBuffer.input.toColumn
     val rows = keyBuffer.rows
     val survivors = new Array[Int](rows)
     @tailrec
     def collect(row: Int, found: Int): Int =
       if row >= rows then found
-      else if bloomKeeps(bloom, keyInput.toColumn, row) then
+      else if bloomKeeps(bloom, keyColumn, row) then
         survivors(found) = row
         collect(row + 1, found + 1)
       else collect(row + 1, found)
@@ -217,10 +243,11 @@ private[parquet] object ParquetGroupDecode:
               case (l, buffer) if l == leaf => buffer.input
             } match
               case Some(keyInput) =>
+                val keyColumn = keyInput.toColumn
                 @tailrec
                 def keep(position: Int, keptCount: Int): Int =
                   if position >= count then keptCount
-                  else if bloomKeeps(found, keyInput.toColumn, survivors(position)) then
+                  else if bloomKeeps(found, keyColumn, survivors(position)) then
                     survivors(keptCount) = survivors(position)
                     keep(position + 1, keptCount + 1)
                   else keep(position + 1, keptCount)
