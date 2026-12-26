@@ -69,6 +69,51 @@ class TestTableScanPerScanPushdown extends AnyFlatSpec with Matchers with Before
     scanPredicates(explained) shouldBe Vector("predicates: none", "predicates: none")
   }
 
+  it should "push a three-branch OR of AND clauses into each scan" in {
+    val explained = Sql.explain(
+      "select x.a from t as x join u as y on x.a = y.a " +
+        "where (x.a > 10 and x.b < 30 and y.c > 100) or (x.a > 20 and x.b < 25 and y.c > 200) " +
+        "or (x.a > 5 and x.b < 40 and y.c > 300)",
+      tables,
+    )
+    val Vector(left, right) = scanPredicates(explained)
+    left should include("a > 10")
+    left should include("a > 20")
+    left should include("a > 5")
+    left should not include "c >"
+    right should include("c > 100")
+    right should include("c > 200")
+    right should include("c > 300")
+    right should not include "a >"
+  }
+
+  it should "not push an OR with a branch unconstrained on the scan" in {
+    val explained = Sql.explain(
+      "select x.a from t as x join u as y on x.a = y.a where (x.a > 10 and y.c > 100) or y.c > 200",
+      tables,
+    )
+    // The left scan has a branch with no constraint, so it gets nothing; the right scan sees a
+    // constraint in both branches, so the disjunction of the two is a necessary condition.
+    scanPredicates(explained) shouldBe Vector("predicates: none", "predicates: (c > 100 OR c > 200)")
+  }
+
+  it should "push a computed OR over one scan and keep literal-on-left comparisons" in {
+    val explained =
+      Sql.explain("select a from t where (10 < a and b > 15) or (20 < a and b > 25)", tables)
+    val Vector(predicate) = scanPredicates(explained)
+    predicate should include("a > 10")
+    predicate should include("a > 20")
+    predicate should include("b > 15")
+  }
+
+  it should "push IS NULL and IS NOT NULL from a computed condition" in {
+    val explained =
+      Sql.explain("select a from t where (a is null or b > 15) and c is not null", tables)
+    val Vector(predicate) = scanPredicates(explained)
+    predicate should include("a IS NULL")
+    predicate should include("c IS NOT NULL")
+  }
+
   it should "push filters into both union arms" in {
     val explained = Sql.explain(
       "select a from t where b > 15 union all select a from u where c > 150",
