@@ -37,4 +37,5 @@ class Float32SqlExternal extends AnyFunSuite with Matchers:
   ): List[Vector[Cell]] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")

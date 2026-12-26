@@ -218,7 +218,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
       "select count(*) from t",
       Map[String, Dataset[Row]]("t" -> Dataset.fromSource(source)),
     ) match
-      case QueryResult.Value(value, _) => value shouldBe 4L
+      case QueryResult.Value(Some(value), _) => value shouldBe 4L
+      case QueryResult.Value(None, _) => fail("expected a scalar")
       case QueryResult.Rows(_) => fail("expected a scalar")
     lazyRows
       .filter((row: Row) => row.cells.headOption.contains(Cell.Int32(2)) == false)
@@ -364,7 +365,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     def rowsOfEager(sql: String): Set[Vector[Cell]] =
       Sql.run(sql, eagerTables) match
         case QueryResult.Rows(rows) => rows.collect().map(_.cells).toSet
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val queries = Vector(
       "select t.a, u.b from t join u on t.a = u.a",
       "select t.a, u.b from t left join u on t.a = u.a",
@@ -487,7 +489,8 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
     def shape(result: QueryResult): Vector[(Vector[String], Int)] = result match
       case QueryResult.Rows(rows) =>
         rows.collectColumns().map(batch => (batch.fields.map(_.name), batch.rowCount))
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     val lazyShape =
       shape(Sql.run(sql, Map[String, Dataset[Row]]("t" -> Dataset.fromSource(empty))))
     val eagerShape = shape(Sql.run(sql, Map("t" -> eagerEmpty)))
@@ -504,17 +507,19 @@ class TableSourceExternal extends AnyFunSuite with Matchers:
 
   private def resultRows(result: QueryResult): Vector[(Vector[String], Vector[Cell])] =
     result match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) =>
         rows.collect().toVector.map(row => (row.fields.map(_.name), row.cells))
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
   private def cells(rows: Dataset[Row]): Vector[Vector[Cell]] =
     rows.collect().toVector.map(_.cells)
 
   private def rowsOf(result: QueryResult): Dataset[Row] = result match
     case QueryResult.Rows(rows) => rows
-    case QueryResult.Value(_, _) => fail("expected rows")
+    case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def recording(
       scans: AtomicInteger,
       projection: AtomicReference[Option[Seq[String]]] =

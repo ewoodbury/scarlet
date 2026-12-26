@@ -47,9 +47,10 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
 
   private def rowsOf(result: QueryResult): Dataset[Row] = result match
     case QueryResult.Rows(rows) => rows
-    case QueryResult.Value(value, _) =>
+    case QueryResult.Value(Some(value), _) =>
       throw new AssertionError(s"expected a row result, got the scalar $value")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def cancelledRows: Dataset[Row] =
     val token = new CancellationToken
     token.cancel()
@@ -205,7 +206,8 @@ class TestExternalUserMetrics extends AnyFunSuite with Matchers:
     )
     val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
       case QueryResult.Rows(rows) => rows
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     val listener = new RecordingListener
     QueryMetricsListeners.register(listener)
     try

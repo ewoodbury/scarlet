@@ -39,8 +39,9 @@ class TestSqlCorrelatedRestricted extends AnyFlatSpec with Matchers with SqlBatc
   private def run(sql: String): List[Vector[Cell]] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => rows.collect().toVector.map(_.cells).toList
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   "a restricted correlated average" should "match only rows below half the part average" in {
     run(
       """select l.part, l.qty from lineitem l, part p

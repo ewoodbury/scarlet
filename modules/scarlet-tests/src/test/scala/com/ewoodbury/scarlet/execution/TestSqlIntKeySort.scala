@@ -97,4 +97,5 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
       case QueryResult.Rows(result) =>
         if columnar then PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")

@@ -66,8 +66,9 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def query4: String =
     """select o_orderpriority, count(*) as order_count
       |from orders

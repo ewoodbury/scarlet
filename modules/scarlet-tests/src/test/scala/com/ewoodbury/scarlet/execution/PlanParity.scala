@@ -58,9 +58,10 @@ private[execution] object PlanParity:
   ): ParityRun =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => runWide(rows, ordered, columns)
-      case QueryResult.Value(_, _) =>
+      case QueryResult.Value(Some(_), _) =>
         throw new IllegalArgumentException(s"expected rows: $sql")
-
+      case QueryResult.Value(None, _) =>
+        throw new IllegalArgumentException(s"expected rows: $sql")
   def checksumCells(rows: Seq[Vector[Cell]], ordered: Boolean): Long =
     val encoded = rows.map(rowHash)
     val inOrder = if (ordered) then encoded else encoded.sorted

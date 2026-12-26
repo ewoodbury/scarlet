@@ -207,8 +207,9 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells).sortBy(keyOf)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def keyOf(cells: Vector[Cell]): Long = cells.lift(0) match
     case Some(Cell.Int32(value)) => value.toLong
     case Some(Cell.Int64(value)) => value

@@ -67,8 +67,9 @@ class TestJvmCitizenship extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     // SQL query: the group-by runs on the same two pools.
     Sql.run("select id, count(*) from tiny group by id", Map("tiny" -> SuiteFixtures.tiny())) match
       case QueryResult.Rows(rows) => rows.collect().size shouldBe 4
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     val scarlet = liveThreads.filter { thread =>
       thread.getName.startsWith("scarlet-task-") || thread.getName.startsWith("scarlet-morsel-")
     }

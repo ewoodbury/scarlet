@@ -59,8 +59,9 @@ class TestScanAlignUnboxed extends AnyFlatSpec with Matchers:
   private def run(sql: String): Vector[Vector[Cell]] =
     Sql.run(sql, Map("t" -> Dataset.fromSource(source))) match
       case QueryResult.Rows(rows) => rows.collect().toVector.map(_.cells)
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private val row0 = Vector(
     Cell.Int32(1),
     Cell.Int64(10L),

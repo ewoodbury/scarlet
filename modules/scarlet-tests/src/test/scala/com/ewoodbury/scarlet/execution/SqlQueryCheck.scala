@@ -77,8 +77,9 @@ trait SqlQueryCheck extends Matchers:
       case QueryResult.Rows(result) =>
         val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   final def refused(
       sql: String,
       node: String,
@@ -98,7 +99,8 @@ trait SqlQueryCheck extends Matchers:
       Sql.run(sql, input) match
         case QueryResult.Rows(result) =>
           val _ = result.collect()
-        case QueryResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     }
     thrown.getMessage should include(node)
 

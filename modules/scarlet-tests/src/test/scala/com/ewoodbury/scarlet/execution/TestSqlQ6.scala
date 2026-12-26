@@ -34,7 +34,8 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with TpchQuerySuite:
           val lowered = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then lowered should not be "none"
           (rows.collect().toList, lowered)
-        case QueryResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val columnar = read(true)
     val plain = read(false)
     (columnar._1, plain._1, columnar._2)

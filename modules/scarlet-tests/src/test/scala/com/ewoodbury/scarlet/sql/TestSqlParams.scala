@@ -90,8 +90,9 @@ class TestSqlParams extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): List[Vector[Cell]] =
     Sql.run(sql, input, params, QueryOptions.default) match
       case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def agree(
       sql: String,
       params: Seq[SqlParam],

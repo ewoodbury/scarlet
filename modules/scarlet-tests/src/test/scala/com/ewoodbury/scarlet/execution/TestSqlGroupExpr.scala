@@ -132,8 +132,9 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   /** Flag 1 twice at 5, flag 0 once at 9, and a null flag that the case drops. */
   private def flags(): Dataset[Row] =
     DatasetPlans.ofColumns(

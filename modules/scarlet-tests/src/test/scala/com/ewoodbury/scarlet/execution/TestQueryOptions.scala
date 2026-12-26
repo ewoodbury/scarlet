@@ -357,7 +357,7 @@ class TestQueryOptions extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val plain = Sql.run("select count(*) from sales", tables)
     val withDefault = Sql.run("select count(*) from sales", tables, Seq.empty, QueryOptions())
     (plain, withDefault) match
-      case (QueryResult.Value(value, _), QueryResult.Value(other, _)) =>
+      case (QueryResult.Value(Some(value), _), QueryResult.Value(Some(other), _)) =>
         value shouldBe other
         value shouldBe 3L
       case other => fail(s"expected scalar results, got $other")
