@@ -27,22 +27,28 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  */
 private[scarlet] object Optimize:
 
-  def simplify(rel: Rel): Rel = rel match
+  def simplify(rel: Rel): Rel =
+    simplify(rel, new WideFields.KnownRelCache())
+
+  private def simplify(
+      rel: Rel,
+      cache: WideFields.KnownRelCache,
+  ): Rel = rel match
     // An element chain has no columns to prune, and its filter is a closure, not a compare.
     case Rel.ElemScan(_) => rel
-    case Rel.FilterOpaque(input, fn, pick) => Rel.FilterOpaque(simplify(input), fn, pick)
+    case Rel.FilterOpaque(input, fn, pick) => Rel.FilterOpaque(simplify(input, cache), fn, pick)
     // A typed keys, values, mapValues, or mapIntKey is an element project. Its pick names the
     // output column, so no wide project rewrite applies; the rule recurses into the input like
     // every other node and keeps the spec and the pick.
     case Rel.Project(input, outer, Some(pick)) =>
-      Rel.Project(simplify(input), outer, Some(pick))
+      Rel.Project(simplify(input, cache), outer, Some(pick))
     case Rel.Project(input, outer, None) if barrier(outer) =>
-      Rel.Project(simplify(input), outer)
+      Rel.Project(simplify(input, cache), outer)
     case Rel.Project(input, outer, None) =>
-      val known = WideFields.knownRel(input).getOrElse(Vector.empty[ColumnField])
+      val known = WideFields.knownRel(input, cache).getOrElse(Vector.empty[ColumnField])
       val spec = distinctColumns(outer, known)
-      simplify(input) match
-        case same if identity(same, spec) => same
+      simplify(input, cache) match
+        case same if identity(same, spec, cache) => same
         case kept @ Rel.Project(_, inner, None) if barrier(inner) => Rel.Project(kept, spec)
         case Rel.Project(innerInput, inner, None)
             if spec.forall(o => readsWithin(o._1, inner.size)) =>
@@ -53,60 +59,63 @@ private[scarlet] object Optimize:
                 Expr.substitute(e, o => inner.lift(o).map(_._1).getOrElse(Expr.Col(o))) -> n,
               ),
             ),
+            cache,
           )
-        case join: Rel.Join => prunedJoin(join, spec)
+        case join: Rel.Join => prunedJoin(join, spec, cache)
         // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
         // intersect, or an except compares whole tuples, so a project stays above those.
         case Rel.Union(left, right) =>
-          simplify(Rel.Union(Rel.Project(left, spec), Rel.Project(right, spec)))
+          simplify(Rel.Union(Rel.Project(left, spec), Rel.Project(right, spec)), cache)
         // A project keeps row order, so it can drop below a sort that keeps every sort key. Only
         // do that when it lets the project prune a union all or a join under the sort.
         case Rel.Sort(inner @ (_: Rel.Union | _: Rel.Join), keys, None)
             if keys.forall(key => spec.exists(_._1 == Expr.Col(key.ordinal))) =>
           val moved =
             keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == Expr.Col(key.ordinal))))
-          Rel.Sort(simplify(Rel.Project(inner, spec)), moved)
+          Rel.Sort(simplify(Rel.Project(inner, spec), cache), moved)
         case other =>
-          dropUnreadUnder(other, spec.flatMap(o => Expr.columns(o._1)).toSet) match
-            case Some(pruned) => simplify(Rel.Project(pruned, spec))
+          dropUnreadUnder(other, spec.flatMap(o => Expr.columns(o._1)).toSet, cache) match
+            case Some(pruned) => simplify(Rel.Project(pruned, spec), cache)
             case None => Rel.Project(other, spec)
     case Rel.Filter(input, column, raw) =>
       val compare = ExprFold.tighten(raw)
-      simplify(input) match
+      simplify(input, cache) match
         case kept @ Rel.Project(_, spec, None) if barrier(spec) =>
           Rel.Filter(kept, column, compare)
         case Rel.Project(inner, spec, None) =>
           spec.lift(column) match
             case Some((Expr.Col(source), _)) =>
-              simplify(Rel.Project(Rel.Filter(inner, source, compare), spec))
+              simplify(Rel.Project(Rel.Filter(inner, source, compare), spec), cache)
             case Some((expr, _)) =>
-              val known = WideFields.knownRel(inner).getOrElse(Vector.empty[ColumnField])
+              val known = WideFields.knownRel(inner, cache).getOrElse(Vector.empty[ColumnField])
               ExprFold.columnFilters(expr, compare, known) match
                 case Some(found) =>
                   val filtered =
                     found.foldLeft(inner)((acc, one) => Rel.Filter(acc, one._1, one._2))
-                  simplify(Rel.Project(filtered, spec))
+                  simplify(Rel.Project(filtered, spec), cache)
                 case None =>
-                  pushedNecessary(inner, expr, known, compare) match
+                  pushedNecessary(inner, expr, known, compare, cache) match
                     case Some(updated) =>
-                      Rel.Filter(Rel.Project(simplify(updated), spec), column, compare)
+                      Rel.Filter(Rel.Project(simplify(updated, cache), spec), column, compare)
                     case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
             case None => dropTrueFilter(Rel.Project(inner, spec), column, compare)
         case join: Rel.Join =>
-          pushedJoin(join, column, compare)
+          pushedJoin(join, column, compare, cache)
         case Rel.Aggregate(inner, keys, measures, None) =>
-          pushedGroup(inner, keys, measures, column, compare)
+          pushedGroup(inner, keys, measures, column, compare, cache)
         case Rel.Sort(inner, keys, None) =>
-          simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
+          simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys), cache)
         case Rel.Union(left, right) =>
           simplify(
             Rel.Union(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare)),
+            cache,
           )
         case Rel.Distinct(inner) =>
-          simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
+          simplify(Rel.Distinct(Rel.Filter(inner, column, compare)), cache)
         case Rel.Except(left, right, all) =>
           simplify(
             Rel.Except(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare), all),
+            cache,
           )
         case Rel.Intersect(left, right, all) =>
           simplify(
@@ -115,19 +124,20 @@ private[scarlet] object Optimize:
               Rel.Filter(right, column, compare),
               all,
             ),
+            cache,
           )
         case other => dropTrueFilter(other, column, compare)
     case Rel.Aggregate(input, keys, measures, kind) =>
-      val simplified = simplify(input)
+      val simplified = simplify(input, cache)
       if kind.isDefined then Rel.Aggregate(simplified, keys, measures, kind)
       else
         val group =
-          prunedGroup(simplified, keys, measures).getOrElse(
+          prunedGroup(simplified, keys, measures, cache).getOrElse(
             Rel.Aggregate(simplified, keys, measures, None),
           )
         JoinedGroup.below(group).getOrElse(group)
     case Rel.Sort(input, keys, kind) =>
-      val simplified = simplify(input)
+      val simplified = simplify(input, cache)
       if kind.isDefined then Rel.Sort(simplified, keys, kind)
       else
         simplified match
@@ -135,10 +145,10 @@ private[scarlet] object Optimize:
             Rel.Sort(inner, keys, None)
           case other => Rel.Sort(other, keys, None)
     case Rel.Limit(input, count, skip) =>
-      simplify(input) match
+      simplify(input, cache) match
         case kept @ Rel.Project(_, spec, None) if barrier(spec) => Rel.Limit(kept, count, skip)
         case Rel.Project(inner, spec, None) =>
-          simplify(Rel.Project(Rel.Limit(inner, count, skip), spec))
+          simplify(Rel.Project(Rel.Limit(inner, count, skip), spec), cache)
         // Limit(Limit(x, c1, s1), c2, s2) keeps min(c2, max(0, c1 - s2)) rows after s1 + s2.
         // A sort between the two limits is left in place, so a re-sort is not skipped.
         case Rel.Limit(inner, innerCount, innerSkip)
@@ -146,32 +156,40 @@ private[scarlet] object Optimize:
           Rel.Limit(inner, fusedCount(innerCount, count, skip), fusedSkip(innerSkip, skip))
         case other => Rel.Limit(other, count, skip)
     case join: Rel.Join =>
-      join.copy(left = simplify(join.left), right = simplify(join.right))
+      join.copy(left = simplify(join.left, cache), right = simplify(join.right, cache))
     case Rel.Union(left, right) =>
-      Rel.Union(simplify(left), simplify(right))
+      Rel.Union(simplify(left, cache), simplify(right, cache))
     case Rel.Distinct(input) =>
-      simplify(input) match
+      simplify(input, cache) match
         case Rel.Distinct(inner) => Rel.Distinct(inner)
         case other => Rel.Distinct(other)
     case Rel.Intersect(left, right, all) =>
-      Rel.Intersect(simplify(left), simplify(right), all)
+      Rel.Intersect(simplify(left, cache), simplify(right, cache), all)
     case Rel.Except(left, right, all) =>
-      Rel.Except(simplify(left), simplify(right), all)
+      Rel.Except(simplify(left, cache), simplify(right, cache), all)
     case Rel.Window(input, partitions, keys, calls, frame) =>
-      Rel.Window(simplify(input), partitions, keys, calls, frame)
+      Rel.Window(simplify(input, cache), partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
 
   /**
    * Appends `exprs` to every column of `input`, as one project, or `None` without known fields.
    */
-  def appended(input: Rel, exprs: Vector[(Expr, String)]): Option[Rel] =
-    WideFields.knownRel(input).map { fields =>
+  def appended(
+      input: Rel,
+      exprs: Vector[(Expr, String)],
+      cache: WideFields.KnownRelCache = new WideFields.KnownRelCache(),
+  ): Option[Rel] =
+    WideFields.knownRel(input, cache).map { fields =>
       Rel.Project(input, fields.zipWithIndex.map((f, o) => Expr.Col(o) -> f.name) ++ exprs)
     }
 
   /** True when `spec` reads every column of `input` in order under its own name. */
-  private def identity(input: Rel, spec: Vector[(Expr, String)]): Boolean =
-    WideFields.knownRel(input).exists { fields =>
+  private def identity(
+      input: Rel,
+      spec: Vector[(Expr, String)],
+      cache: WideFields.KnownRelCache,
+  ): Boolean =
+    WideFields.knownRel(input, cache).exists { fields =>
       fields.size == spec.size &&
       spec.zip(fields).zipWithIndex.forall { case (((e, n), f), o) =>
         e == Expr.Col(o) && n == f.name
@@ -222,19 +240,24 @@ private[scarlet] object Optimize:
         if parts.exists(_.isEmpty) then None else LiteralFold.expr(op, parts)
       case _: Expr.Opaque => None
 
-  private def pushedJoin(join: Rel.Join, column: Int, compare: ColumnCompare): Rel =
+  private def pushedJoin(
+      join: Rel.Join,
+      column: Int,
+      compare: ColumnCompare,
+      cache: WideFields.KnownRelCache,
+  ): Rel =
     if join.place != JoinPlace.Wide then return Rel.Filter(join, column, compare)
     (width(join.left), width(join.right)) match
       case (Some(leftWidth), Some(rightWidth))
           if column >= 0 && column < leftWidth &&
             join.rightKey.ordinal >= 0 && join.rightKey.ordinal < rightWidth =>
-        simplify(join.copy(left = Rel.Filter(join.left, column, compare)))
+        simplify(join.copy(left = Rel.Filter(join.left, column, compare)), cache)
       case (Some(leftWidth), Some(rightWidth))
           if !join.outer && column >= leftWidth &&
             join.rightKey.ordinal >= 0 && join.rightKey.ordinal < rightWidth =>
         rightOrdinal(column - leftWidth, join.rightKey.ordinal, rightWidth) match
           case Some(source) =>
-            simplify(join.copy(right = Rel.Filter(join.right, source, compare)))
+            simplify(join.copy(right = Rel.Filter(join.right, source, compare)), cache)
           case None => Rel.Filter(join, column, compare)
       case _ => Rel.Filter(join, column, compare)
 
@@ -281,13 +304,14 @@ private[scarlet] object Optimize:
       expr: Expr,
       known: Vector[ColumnField],
       compare: ColumnCompare,
+      cache: WideFields.KnownRelCache,
   ): Option[Rel] =
     inner match
       case join: Rel.Join
           if keepsTrue(compare) && join.place == JoinPlace.Wide && !join.outer &&
             known.nonEmpty && quiet(expr, known) =>
         val Rel.Join(left, right, _, rightKey, _, _, _, _) = join
-        (WideFields.knownRel(left), WideFields.knownRel(right)) match
+        (WideFields.knownRel(left, cache), WideFields.knownRel(right, cache)) match
           case (Some(lf), Some(rf)) if rightKey.ordinal >= 0 && rightKey.ordinal < rf.size =>
             val lw = lf.size
             val rw = rf.size
@@ -336,7 +360,7 @@ private[scarlet] object Optimize:
                 ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
               )
               val restored = Rel.Project(filtered, base)
-              Some(join.copy(right = simplify(restored)))
+              Some(join.copy(right = simplify(restored, cache)))
             }
           case _ => None
       case _ => None
@@ -346,10 +370,14 @@ private[scarlet] object Optimize:
    * appended columns, and the project reads them back. The right side is used only for an inner
    * join, because an unmatched left row of an outer join would read a null right side.
    */
-  private def pushedComputes(join: Rel.Join, spec: Vector[(Expr, String)]): Option[Rel] =
+  private def pushedComputes(
+      join: Rel.Join,
+      spec: Vector[(Expr, String)],
+      cache: WideFields.KnownRelCache,
+  ): Option[Rel] =
     if join.place != JoinPlace.Wide then return None
     val Rel.Join(left, right, _, rightKey, _, outer, _, _) = join
-    (WideFields.knownRel(left), WideFields.knownRel(right)) match
+    (WideFields.knownRel(left, cache), WideFields.knownRel(right, cache)) match
       case (Some(lf), Some(rf)) if rightKey.ordinal >= 0 && rightKey.ordinal < rf.size =>
         val (lw, rw) = (lf.size, rf.size)
         def side(expr: Expr, onLeft: Boolean): Option[Expr] = expr match
@@ -393,8 +421,8 @@ private[scarlet] object Optimize:
               Expr.substitute(expr, o => Expr.Col(if o < lw then o else o + shift)) -> name
           }
           for
-            newLeft <- if leftAdd.isEmpty then Some(left) else appended(left, leftAdd)
-            newRight <- if rightAdd.isEmpty then Some(right) else appended(right, rightAdd)
+            newLeft <- if leftAdd.isEmpty then Some(left) else appended(left, leftAdd, cache)
+            newRight <- if rightAdd.isEmpty then Some(right) else appended(right, rightAdd, cache)
           yield Rel.Project(join.copy(left = newLeft, right = newRight), newSpec)
       case _ => None
 
@@ -404,14 +432,19 @@ private[scarlet] object Optimize:
    * join's unread right columns keeps the join key and every unmatched left row. Names and order
    * are kept.
    */
-  private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
+  private def prunedGroup(
+      input: Rel,
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      cache: WideFields.KnownRelCache,
+  ): Option[Rel] =
     val used = (keys ++ measures.map(_.source)).distinct.sorted
-    WideFields.knownRel(input) match
+    WideFields.knownRel(input, cache) match
       case Some(fields) if prunableJoin(input) && used.size < fields.size =>
         val chosen = used.flatMap(o => fields.lift(o).map(o -> _.name))
         if chosen.size == used.size && unique(chosen.map(_._2)) then
           val at = used.zipWithIndex.toMap
-          val pruned = simplify(Rel.Project(input, chosen.map((o, n) => Expr.Col(o) -> n)))
+          val pruned = simplify(Rel.Project(input, chosen.map((o, n) => Expr.Col(o) -> n)), cache)
           Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
         else None
       case _ => None
@@ -429,25 +462,35 @@ private[scarlet] object Optimize:
       measures: Vector[Measure],
       column: Int,
       compare: ColumnCompare,
+      cache: WideFields.KnownRelCache,
   ): Rel =
     keys.lift(column) match
       case Some(source) =>
-        simplify(Rel.Aggregate(Rel.Filter(input, source, compare), keys, measures))
+        simplify(Rel.Aggregate(Rel.Filter(input, source, compare), keys, measures), cache)
       case None =>
         Rel.Filter(Rel.Aggregate(input, keys, measures), column, compare)
 
-  private def prunedJoin(join: Rel.Join, outer: Vector[(Expr, String)]): Rel =
-    pushedComputes(join, outer) match
+  private def prunedJoin(
+      join: Rel.Join,
+      outer: Vector[(Expr, String)],
+      cache: WideFields.KnownRelCache,
+  ): Rel =
+    pushedComputes(join, outer, cache) match
       case Some(Rel.Project(moved: Rel.Join, spec, None)) =>
         simplify(
           Rel.Project(
             moved.copy(left = simplify(moved.left), right = simplify(moved.right)),
             spec,
           ),
+          cache,
         )
-      case _ => prunedColumns(join, outer)
+      case _ => prunedColumns(join, outer, cache)
 
-  private def prunedColumns(join: Rel.Join, outer: Vector[(Expr, String)]): Rel =
+  private def prunedColumns(
+      join: Rel.Join,
+      outer: Vector[(Expr, String)],
+      cache: WideFields.KnownRelCache,
+  ): Rel =
     if join.place != JoinPlace.Wide then return Rel.Project(join, outer)
     val Rel.Join(left, right, leftKey, rightKey, _, _, _, _) = join
     val read = outer.flatMap(o => Expr.columns(o._1)).toSet
@@ -484,7 +527,7 @@ private[scarlet] object Optimize:
               }
           val newOuter = outer.flatMap((expr, name) => Expr.moved(expr, at).map(_ -> name))
           if newOuter.size != outer.size then Rel.Project(join, outer)
-          else simplify(Rel.Project(newJoin, newOuter))
+          else simplify(Rel.Project(newJoin, newOuter), cache)
       case _ => Rel.Project(join, outer)
 
   private def keptOrdinals(used: Set[Int], inputWidth: Int): Vector[Int] =
@@ -500,22 +543,28 @@ private[scarlet] object Optimize:
    * columns stay in the needed set. Output ordinals of kept columns do not change, because only a
    * trailing suffix is dropped.
    */
-  private def dropUnreadUnder(rel: Rel, needed: Set[Int]): Option[Rel] = rel match
+  private def dropUnreadUnder(
+      rel: Rel,
+      needed: Set[Int],
+      cache: WideFields.KnownRelCache,
+  ): Option[Rel] = rel match
     case Rel.Sort(inner, keys, None) =>
-      dropUnreadUnder(inner, needed ++ keys.map(_.ordinal)).map(pruned =>
+      dropUnreadUnder(inner, needed ++ keys.map(_.ordinal), cache).map(pruned =>
         Rel.Sort(pruned, keys, None),
       )
     case Rel.Limit(inner, count, skip) =>
-      dropUnreadUnder(inner, needed).map(pruned => Rel.Limit(pruned, count, skip))
+      dropUnreadUnder(inner, needed, cache).map(pruned => Rel.Limit(pruned, count, skip))
     case Rel.Filter(inner, column, compare) =>
-      dropUnreadUnder(inner, needed + column).map(pruned => Rel.Filter(pruned, column, compare))
+      dropUnreadUnder(inner, needed + column, cache).map(pruned =>
+        Rel.Filter(pruned, column, compare),
+      )
     case Rel.Project(_, spec, None) if barrier(spec) => None
     case Rel.Project(inner, spec, None) =>
       val used = needed.filter(ordinal => ordinal >= 0 && ordinal < spec.size)
       used
         .reduceOption(math.max)
         .filter(_ + 1 < spec.size)
-        .map(top => simplify(Rel.Project(inner, spec.take(top + 1))))
+        .map(top => simplify(Rel.Project(inner, spec.take(top + 1)), cache))
     case _ => None
 
   private def fusedSkip(innerSkip: Int, outerSkip: Int): Int =
