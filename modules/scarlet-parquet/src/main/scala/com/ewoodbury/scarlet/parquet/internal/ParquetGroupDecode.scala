@@ -111,18 +111,8 @@ private[parquet] object ParquetGroupDecode:
     val count = collect(0, 0)
     if count == 0 then None
     else
-      val missing = indices.filterNot(_ == leaf)
-      val missingBuffers =
-        missing.map(index =>
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          ),
-        )
-      if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
-      val byLeaf = Map(leaf -> keyBuffer) ++ missing.zip(missingBuffers)
-      Some(indices.map(index => byLeaf(index).select(survivors, count)))
+      val early = Map(leaf -> keyBuffer)
+      Some(selected(reader, group, schema, indices, early, predicate, survivors, count))
 
   private def kept(
       reader: ParquetFileReader,
@@ -284,11 +274,18 @@ private[parquet] object ParquetGroupDecode:
           if finalCount == 0 then None
           else
             val decoded = decodedPredicates ++ earlyBloom.map((leaf, b, _, _) => leaf -> b)
-            val missing = indices.filterNot(decoded.contains)
-            val missingBuffers = missing.map(bufferFor)
-            if missing.nonEmpty then decode(reader, group, missing, missingBuffers, Some(pushed))
-            val byLeaf = decoded ++ missing.zip(missingBuffers)
-            Some(indices.map(index => byLeaf(index).select(survivors, finalCount)))
+            Some(
+              selected(
+                reader,
+                group,
+                schema,
+                indices,
+                decoded,
+                Some(pushed),
+                survivors,
+                finalCount,
+              ),
+            )
 
   /** The conjuncts of `predicate`, left to right. */
   private def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match
@@ -326,6 +323,38 @@ private[parquet] object ParquetGroupDecode:
           stage(rest, out, keep(0, 0))
     stage(conjuncts(pushed).toList, candidates, count)
 
+  /**
+   * The survivor rows of each requested column. A column not already decoded is decoded and
+   * gathered before the next one starts, so each reader holds at most one full payload column.
+   * Holding them all until the last one decoded kept every column of the row group live at once.
+   */
+  private def selected(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      decoded: Map[Int, ColumnBuffer],
+      predicate: Option[TablePredicate],
+      survivors: Array[Int],
+      count: Int,
+  ): Vector[WideInput] =
+    val schemaArray = schema.toArray
+    val mask = pageSkips(reader, group, predicate)
+    indices.map { index =>
+      val buffer = decoded.getOrElse(
+        index, {
+          val late = ColumnBuffer.of(
+            schemaArray(index),
+            reader.leafOf(index),
+            expectedRows = expectedRows(reader, group),
+          )
+          decodeMasked(reader, group, Vector(index), Vector(late), mask)
+          late
+        },
+      )
+      buffer.select(survivors, count)
+    }
+
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */
   private def codedColumns(
       schema: Vector[ColumnField],
@@ -347,9 +376,24 @@ private[parquet] object ParquetGroupDecode:
       buffers: Vector[ColumnBuffer],
       predicate: Option[TablePredicate],
   ): Unit =
-    val mask =
-      if QueryOptions.current.maxInputRows.isDefined then None
-      else predicate.flatMap(pushed => reader.pageMask(group, pushed))
+    decodeMasked(reader, group, leafIndices, buffers, pageSkips(reader, group, predicate))
+
+  /** The statistics page mask, or `None` when every page is read. */
+  private def pageSkips(
+      reader: ParquetFileReader,
+      group: Int,
+      predicate: Option[TablePredicate],
+  ): Option[Vector[Boolean]] =
+    if QueryOptions.current.maxInputRows.isDefined then None
+    else predicate.flatMap(pushed => reader.pageMask(group, pushed))
+
+  private def decodeMasked(
+      reader: ParquetFileReader,
+      group: Int,
+      leafIndices: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      mask: Option[Vector[Boolean]],
+  ): Unit =
     mask match
       case Some(keep) => reader.readRowGroupPages(group, leafIndices, buffers, keep)
       case None => reader.readRowGroup(group, leafIndices, buffers)
