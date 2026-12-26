@@ -246,15 +246,26 @@ private[scarlet] object Optimize:
     case _ => false
 
   /** True when `expr` cannot raise; decimal compares are allowed only at equal scale. */
-  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean = expr match
-    case Expr.Col(_) => true
-    case _: Expr.Opaque => false
+  private def quiet(expr: Expr, fields: Vector[ColumnField]): Boolean =
+    quietKind(expr, fields)._1
+
+  /**
+   * One bottom-up pass returning quietness and the expression kind together, so a subtree's kind
+   * is computed once instead of once per parent level.
+   */
+  private def quietKind(
+      expr: Expr,
+      fields: Vector[ColumnField],
+  ): (Boolean, Option[ColumnKind]) = expr match
+    case Expr.Col(ordinal) => (true, fields.lift(ordinal).map(_.kind))
+    case _: Expr.Opaque => (false, None)
     case Expr.Call(op, args) =>
-      def kindAt(index: Int): Option[ColumnKind] = args.lift(index).flatMap(Expr.kind(_, fields))
+      val child = args.map(arg => quietKind(arg, fields))
+      val argKinds = child.map(_._2)
       val safeCompare = op match
         case ColumnExpr.Compare(cmp, left, right) =>
           cmp != CompareOp.Like && cmp != CompareOp.Unlike &&
-          ((kindAt(left), kindAt(right)) match
+          ((argKinds.lift(left).flatten, argKinds.lift(right).flatten) match
             case (Some(ColumnKind.Decimal(_, ls)), Some(ColumnKind.Decimal(_, rs))) => ls == rs
             case (Some(ColumnKind.Decimal(_, ds)), Some(ColumnKind.Int32)) => ds <= 9
             case (Some(ColumnKind.Int32), Some(ColumnKind.Decimal(_, ds))) => ds <= 9
@@ -266,10 +277,10 @@ private[scarlet] object Optimize:
           true
         case _ => false
       val argFields = args.indices.toVector.flatMap(index =>
-        kindAt(index).map(kind => ColumnField(s"a$index", kind)),
+        argKinds.lift(index).flatten.map(kind => ColumnField(s"a$index", kind)),
       )
-      safeCompare && args.forall(quiet(_, fields)) &&
-      ColumnExpr.resultKind(op, argFields).isDefined
+      val kind = ColumnExpr.resultKind(op, argFields)
+      (safeCompare && child.forall(_._1) && kind.isDefined, kind)
 
   /**
    * A necessary condition on the right side of an inner wide join for a quiet filter expression.
