@@ -421,6 +421,15 @@ private[scarlet] object Utf8Pipeline:
     Ranges.check(start, length, column.length)
     val codes = column.codes
     val validityWords = column.validity.words
+    val dictionary = column.dictionary
+    // When the dictionary is smaller than the scanned range, evaluate the chain once per
+    // distinct code seen (and once for the hole) instead of once per row.
+    val useTable = dictionary.length < length
+    val keepByCode =
+      if useTable then new Array[Boolean](dictionary.length) else Array.emptyBooleanArray
+    val seen = if useTable then new Array[Boolean](dictionary.length) else Array.emptyBooleanArray
+    var holeKept = false
+    var holeSeen = false
     val out = new Array[Int](length)
     val dstWords = Validity.allocate(length)
     val end = start + length
@@ -428,19 +437,44 @@ private[scarlet] object Utf8Pipeline:
     var row = start
     if (Validity.rangePresent(column.validity, start, length)) then
       while (row < end) {
-        if (keep(column.dictionary(codes(row)))) then
-          out(written) = codes(row)
+        val code = codes(row)
+        val kept =
+          if useTable then
+            if seen(code) then keepByCode(code)
+            else
+              val result = keep(dictionary(code))
+              seen(code) = true
+              keepByCode(code) = result
+              result
+          else keep(dictionary(code))
+        if (kept) then
+          out(written) = code
           Validity.setBit(dstWords, written)
           written += 1
         row += 1
       }
     else
       while (row < end) {
-        if (keep(ColumnKernel.utf8String(column, row))) then
-          if (Validity.isSet(validityWords, row)) then
-            out(written) = codes(row)
+        if (Validity.isSet(validityWords, row)) then
+          val code = codes(row)
+          val kept =
+            if useTable then
+              if seen(code) then keepByCode(code)
+              else
+                val result = keep(dictionary(code))
+                seen(code) = true
+                keepByCode(code) = result
+                result
+            else keep(dictionary(code))
+          if (kept) then
+            out(written) = code
             Validity.setBit(dstWords, written)
-          written += 1
+            written += 1
+        else
+          if !holeSeen then
+            holeKept = keep(BatchCodec.stringElement(None))
+            holeSeen = true
+          if (holeKept) then written += 1
         row += 1
       }
     val result = DictUtf8Column.of(
@@ -476,6 +510,20 @@ private[scarlet] object Utf8Pipeline:
       inline if (compact) then length
       else if (wholeColumn) then column.codes.length
       else length
+    val dictionary = column.dictionary
+    // When the dictionary is smaller than the scanned range, evaluate the chain once per
+    // distinct code seen (and once for the hole) instead of once per row.
+    val useTable = dictionary.length < length
+    val keptByCode =
+      if useTable then new Array[Boolean](dictionary.length) else Array.emptyBooleanArray
+    val presentByCode =
+      if useTable then new Array[Boolean](dictionary.length) else Array.emptyBooleanArray
+    val textByCode = if useTable then new Array[String](dictionary.length) else Array.empty[String]
+    val seen = if useTable then new Array[Boolean](dictionary.length) else Array.emptyBooleanArray
+    var holeKept = false
+    var holePresent = false
+    var holeText = ""
+    var holeSeen = false
     val out = new Array[Int](capacity)
     val dstWords = Validity.allocate(capacity)
     val stored = DictUtf8Column.Words.empty
@@ -485,33 +533,76 @@ private[scarlet] object Utf8Pipeline:
     var row = start
     if (Validity.rangePresent(column.validity, start, length)) then
       while (row < end) {
-        gate.present = false
-        val kept = step(column.dictionary(column.codes(row)), gate)
+        val code = column.codes(row)
+        var kept = false
+        var present = false
+        var text = ""
+        if useTable && seen(code) then
+          kept = keptByCode(code)
+          present = presentByCode(code)
+          text = textByCode(code)
+        else
+          gate.present = false
+          kept = step(dictionary(code), gate)
+          present = gate.present
+          text = gate.text
+          if useTable then
+            seen(code) = true
+            keptByCode(code) = kept
+            presentByCode(code) = present
+            textByCode(code) = text
         inline if (compact) then
           if (kept) then
-            if (gate.present) then
-              out(written) = stored.intern(gate.text)
+            if (present) then
+              out(written) = stored.intern(text)
               Validity.setBit(dstWords, written)
             written += 1
-        else if (kept && gate.present) then
+        else if (kept && present) then
           val index = if (wholeColumn) then row else row - start
-          out(index) = stored.intern(gate.text)
+          out(index) = stored.intern(text)
           Validity.setBit(dstWords, index)
         row += 1
       }
     else
       while (row < end) {
-        gate.present = false
-        val kept = step(ColumnKernel.utf8String(column, row), gate)
+        var kept = false
+        var present = false
+        var text = ""
+        if (Validity.isSet(column.validity.words, row)) then
+          val code = column.codes(row)
+          if useTable && seen(code) then
+            kept = keptByCode(code)
+            present = presentByCode(code)
+            text = textByCode(code)
+          else
+            gate.present = false
+            kept = step(dictionary(code), gate)
+            present = gate.present
+            text = gate.text
+            if useTable then
+              seen(code) = true
+              keptByCode(code) = kept
+              presentByCode(code) = present
+              textByCode(code) = text
+        else
+          if !holeSeen then
+            gate.present = false
+            holeKept = step(BatchCodec.stringElement(None), gate)
+            holePresent = gate.present
+            holeText = gate.text
+            holeSeen = true
+          kept = holeKept
+          present = holePresent
+          text = holeText
         inline if (compact) then
           if (kept) then
-            if (gate.present) then
-              out(written) = stored.intern(gate.text)
+            if (present) then
+              out(written) = stored.intern(text)
               Validity.setBit(dstWords, written)
             written += 1
-        else if (kept && gate.present) then
+        else if (kept && present) then
           val index = if (wholeColumn) then row else row - start
-          out(index) = stored.intern(gate.text)
+          out(index) = stored.intern(text)
           Validity.setBit(dstWords, index)
         row += 1
       }
