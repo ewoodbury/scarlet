@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
+import com.ewoodbury.scarlet.core.internal.EngineConfig
+
 /**
  * Inner hash join of `Int64` keys and `Int64` values.
  *
@@ -94,17 +96,18 @@ private[scarlet] object LongHashJoin:
     private var slotKey: Array[Long] = Array.emptyLongArray
     private var head: Array[Int] = Array.emptyIntArray
 
-    /**
-     * TPC-H join keys are a tight int range. A direct slot then replaces the open-address probe. A
-     * key outside int, or a range wider than four times the build, keeps the hash table.
-     */
-    private def scanKeys(): Unit =
-      var row = 0
+    /** Read-only build passes split rows across workers only for builds worth the dispatch. */
+    private val buildParallelism: Int =
+      if (rows < 65536) then 1 else math.max(EngineConfig.get.threadPoolSize, 1)
+
+    /** `(fits, any, lo, hi)` over rows `[from, until)`; a pure scan, safe to run per range. */
+    private def scanRange(from: Int, until: Int): (Boolean, Boolean, Int, Int) =
       var fits = true
       var any = false
       var lo = Int.MaxValue
       var hi = Int.MinValue
-      while (row < rows && fits) do
+      var row = from
+      while (row < until && fits) do
         if (buildAllPresent || Validity.isSet(keyWords, row)) then
           val key = buildKeyValues(row)
           if (key != key.toInt.toLong) then fits = false
@@ -114,6 +117,31 @@ private[scarlet] object LongHashJoin:
             if (asInt > hi) then hi = asInt
             any = true
         row += 1
+      (fits, any, lo, hi)
+
+    /**
+     * TPC-H join keys are a tight int range. A direct slot then replaces the open-address probe. A
+     * key outside int, or a range wider than four times the build, keeps the hash table.
+     */
+    private def scanKeys(): Unit =
+      val ranges = rowRanges(buildParallelism)
+      val scanned = ranges match
+        case Vector(single) => Vector(scanRange(single._1, single._2))
+        case _ =>
+          MorselScheduler.map(ranges, buildParallelism)((_, range) =>
+            scanRange(range._1, range._2),
+          )
+      var fits = true
+      var any = false
+      var lo = Int.MaxValue
+      var hi = Int.MinValue
+      scanned.foreach { case (rangeFits, rangeAny, rangeLo, rangeHi) =>
+        fits = fits && rangeFits
+        if (rangeAny) then
+          any = true
+          if (rangeLo < lo) then lo = rangeLo
+          if (rangeHi > hi) then hi = rangeHi
+      }
       intKeys = fits
       if (fits && any) then
         val span = hi.toLong - lo.toLong + 1L
@@ -127,6 +155,11 @@ private[scarlet] object LongHashJoin:
         head = new Array[Int](slotCapacity)
         Arrays.fill(head, -1)
       else if (denseSlots.length == 0) then packedSlots = new Array[Long](slotCapacity)
+
+    /** Contiguous, near-equal row ranges covering `[0, rows)`, at most `parallelism` of them. */
+    private def rowRanges(parallelism: Int): Vector[(Int, Int)] =
+      val count = math.max(1, math.min(parallelism, rows))
+      Vector.tabulate(count)(at => (rows * at / count, rows * (at + 1) / count))
 
     scanKeys()
     Arrays.fill(next, -1)
@@ -164,21 +197,41 @@ private[scarlet] object LongHashJoin:
       val chain = next
       val words = keyWords
       val allPresent = buildAllPresent
-      var row = 0
-      if allPresent then
-        while (row < rows) do
-          offsets(values(row).toInt - base + 1) += 1
-          row += 1
+      // The histogram is a pure count per key, so ranges accumulate into private copies first;
+      // the prefix and placement passes below stay serial to keep segments newest-first.
+      if (buildParallelism <= 1) then
+        var row = 0
+        if allPresent then
+          while (row < rows) do
+            offsets(values(row).toInt - base + 1) += 1
+            row += 1
+        else
+          while (row < rows) do
+            if Validity.isSet(words, row) then offsets(values(row).toInt - base + 1) += 1
+            row += 1
       else
-        while (row < rows) do
-          if Validity.isSet(words, row) then offsets(values(row).toInt - base + 1) += 1
-          row += 1
+        val ranges = rowRanges(buildParallelism)
+        val partials = MorselScheduler.map(ranges, buildParallelism) { (_, range) =>
+          val local = new Array[Int](span + 1)
+          var row = range._1
+          while (row < range._2) do
+            if (allPresent || Validity.isSet(words, row)) then
+              local(values(row).toInt - base + 1) += 1
+            row += 1
+          local
+        }
+        partials.foreach { partial =>
+          var index = 0
+          while (index <= span) do
+            offsets(index) += partial(index)
+            index += 1
+        }
       var key = 0
       while (key < span) do
         offsets(key + 1) += offsets(key)
         slots(key) = offsets(key)
         key += 1
-      row = rows - 1
+      var row = rows - 1
       if allPresent then
         while (row >= 0) do
           val index = values(row).toInt - base
