@@ -198,6 +198,9 @@ private[parquet] final class ParquetFileReader(
 
   private val HeaderWindow = 1 << 16
 
+  /** Reused page-header read window; a header is parsed before the next page is read. */
+  private val headerWindow = new Array[Byte](HeaderWindow)
+
   private def readChunk(
       groupIndex: Int,
       leafIndex: Int,
@@ -218,9 +221,10 @@ private[parquet] final class ParquetFileReader(
           s"$where: the chunk ends with $remaining of its ${chunk.numValues} values unread",
         )
       file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read < window.length then
+      val window = headerWindow
+      val windowLength = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val read = file.read(window, 0, windowLength)
+      if read < windowLength then
         throw new IllegalArgumentException(s"$where: the file ends inside a page header")
       val header = ParquetMeta.parsePageHeader(ThriftReader(window))
       if header.headerBytes > read then
@@ -332,9 +336,10 @@ private[parquet] final class ParquetFileReader(
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
     file.seek(offset)
-    val window = new Array[Byte](math.min(HeaderWindow.toLong, limit - offset).toInt)
-    val read = file.read(window)
-    if read < window.length then
+    val window = headerWindow
+    val windowLength = math.min(HeaderWindow.toLong, limit - offset).toInt
+    val read = file.read(window, 0, windowLength)
+    if read < windowLength then
       throw new IllegalArgumentException(s"$where: the file ends inside a page header")
     val header = ParquetMeta.parsePageHeader(ThriftReader(window))
     if header.headerBytes > read then
@@ -442,9 +447,10 @@ private[parquet] final class ParquetFileReader(
     var dictionaryHeader = Option.empty[ParquetMeta.PageHeaderInfo]
     while remaining > 0 && offset < chunkEnd do
       file.seek(offset)
-      val window = new Array[Byte](math.min(HeaderWindow.toLong, chunkEnd - offset).toInt)
-      val read = file.read(window)
-      if read != window.length then remaining = -1L
+      val window = headerWindow
+      val windowLength = math.min(HeaderWindow.toLong, chunkEnd - offset).toInt
+      val read = file.read(window, 0, windowLength)
+      if read != windowLength then remaining = -1L
       else
         val header = ParquetMeta.parsePageHeader(ThriftReader(window))
         if header.headerBytes > read then remaining = -1L
@@ -590,10 +596,14 @@ private[parquet] final class ParquetFileReader(
             )
           length
         else 0
+      // A single RLE run of ones marks every row present; skip expanding the levels array.
+      val allOnes = leaf.optional && Rle.singleRunAllOnes(page, 4, defLength, count)
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if leaf.optional && !allOnes then Rle.decodeInts(page, 4, count, 1)
+        else Array.emptyIntArray
       var nonNull = 0
-      if leaf.optional then
+      if allOnes then nonNull = count
+      else if leaf.optional then
         var index = 0
         while index < count do
           if levels(index) == 1 then nonNull += 1
