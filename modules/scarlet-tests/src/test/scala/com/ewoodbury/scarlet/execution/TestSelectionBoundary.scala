@@ -321,7 +321,8 @@ class TestSelectionBoundary
     // One shuffle partition. The join publishes before the filter. Collect decodes the survivor
     // index and does not publish the compact. The selection still visits that morsel.
     joinedBatches shouldBe 3L
-    joinedVisits shouldBe 3L
+    // Each of the two exchanges records one publish morsel visit for its single part.
+    joinedVisits shouldBe 5L
     batches shouldBe joinedBatches
     visits shouldBe joinedVisits + 1L
 

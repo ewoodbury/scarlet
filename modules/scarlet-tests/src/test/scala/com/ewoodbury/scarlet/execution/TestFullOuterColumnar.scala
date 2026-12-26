@@ -864,13 +864,15 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
         .rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
       "right-absent" -> TypedJoin.rightOuter(left, right, TypedJoin.hint(None)),
     )
+    // Shuffle variants publish 8 exchange parts, one morsel visit each; broadcast does not
+    // publish through the exchange.
     val expected = Map(
       "left-broadcast" -> ((12L, 4L)),
-      "left-shuffle" -> ((51L, 12L)),
-      "left-absent" -> ((51L, 12L)),
+      "left-shuffle" -> ((51L, 20L)),
+      "left-absent" -> ((51L, 20L)),
       "right-broadcast" -> ((16L, 4L)),
-      "right-shuffle" -> ((55L, 12L)),
-      "right-absent" -> ((55L, 12L)),
+      "right-shuffle" -> ((55L, 20L)),
+      "right-absent" -> ((55L, 20L)),
     )
     plans.foreach { case (label, plan) =>
       withClue(s"$label: ") {
