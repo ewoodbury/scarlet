@@ -529,33 +529,41 @@ public final class CrossEngineTpchProfile {
     int width = actual.isEmpty()
         ? (reference.isEmpty() ? 0 : reference.get(0).size())
         : actual.get(0).size();
-    int[] columnScales = new int[width];
-    for (int column = 0; column < width; column++) {
-      Integer min = null;
-      for (List<String> row : actual) {
-        if (column < row.size()) {
-          Integer scale = decimalScale(row.get(column));
-          if (scale != null && (min == null || scale < min)) {
-            min = scale;
-          }
-        }
-      }
-      for (List<String> row : reference) {
-        if (column < row.size()) {
-          Integer scale = decimalScale(row.get(column));
-          if (scale != null && (min == null || scale < min)) {
-            min = scale;
-          }
-        }
-      }
-      columnScales[column] = min == null ? 0 : min;
-    }
+    int[] columnScales = columnScales(actual, reference, width);
     List<List<String>> actualRows = normalizeRows(actual, columnScales);
     List<List<String>> expectedRows = normalizeRows(reference, columnScales);
     if (actualRows.equals(expectedRows)) {
       return "match";
     }
     return "mismatch rows=" + actual.size() + " expected=" + reference.size();
+  }
+
+  /** Minimum decimal scale seen in each column across both results, 0 when none. */
+  private static int[] columnScales(
+      List<List<String>> actual, List<List<String>> reference, int width) {
+    int[] columnScales = new int[width];
+    for (int column = 0; column < width; column++) {
+      Integer min = minDecimalScale(actual, column);
+      Integer other = minDecimalScale(reference, column);
+      if (other != null && (min == null || other < min)) {
+        min = other;
+      }
+      columnScales[column] = min == null ? 0 : min;
+    }
+    return columnScales;
+  }
+
+  private static Integer minDecimalScale(List<List<String>> rows, int column) {
+    Integer min = null;
+    for (List<String> row : rows) {
+      if (column < row.size()) {
+        Integer scale = decimalScale(row.get(column));
+        if (scale != null && (min == null || scale < min)) {
+          min = scale;
+        }
+      }
+    }
+    return min;
   }
 
   private static List<List<String>> normalizeRows(List<List<String>> rows, int[] columnScales) {
