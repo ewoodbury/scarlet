@@ -806,6 +806,26 @@ private[parquet] final class ParquetFileReader(
         else readOne
         row += 1
 
+  /**
+   * The 4-byte little-endian length prefix of one PLAIN BYTE_ARRAY value, checked against the real
+   * page length before the payload is touched. Advances past the prefix only.
+   */
+  private def plainByteArrayLength(
+      where: String,
+      cursor: Cursor,
+      view: java.nio.ByteBuffer,
+  ): Int =
+    val at = cursor.position
+    LittleEndian.requireSpan(where, cursor.bytes, at, 1, 4)
+    val length = LittleEndian.intAt(view, at)
+    if length < 0 || at.toLong + 4L + length > cursor.bytes.length.toLong then
+      throw new IllegalArgumentException(
+        s"$where: a BYTE_ARRAY length of $length at offset $at runs past the end of the " +
+          s"${cursor.bytes.length}-byte page",
+      )
+    cursor.advance(4)
+    length
+
   private def decodePlain(
       where: String,
       leaf: LeafSchema,
@@ -817,23 +837,24 @@ private[parquet] final class ParquetFileReader(
       nonNull: Int,
   ): Unit =
     val cursor = Cursor(page, valueStart)
+    val view = LittleEndian.view(page)
     leaf.physical match
       case ParquetFormat.TypeInt32 =>
         buffer match
           case typed: Int32Buffer =>
-            if allPresent then typed.addPlainInts(page, valueStart, nonNull)
+            if allPresent then typed.addPlainInts(where, page, valueStart, nonNull)
             else
               forPlain(buffer, levels, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
               )
           case typed: DecimalBuffer =>
-            if allPresent then typed.addPlainInt32s(page, valueStart, nonNull)
+            if allPresent then typed.addPlainInt32s(where, page, valueStart, nonNull)
             else
               forPlain(buffer, levels, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt.toLong),
               )
           case typed: DateBuffer =>
-            if allPresent then typed.addPlainInts(page, valueStart, nonNull)
+            if allPresent then typed.addPlainInts(where, page, valueStart, nonNull)
             else
               forPlain(buffer, levels, allPresent, nonNull)(
                 typed.add(cursor.littleEndian(4).toInt),
@@ -842,10 +863,10 @@ private[parquet] final class ParquetFileReader(
       case ParquetFormat.TypeInt64 =>
         buffer match
           case typed: Int64Buffer =>
-            if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
+            if allPresent then typed.addPlainLongs(where, page, valueStart, nonNull)
             else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: DecimalBuffer =>
-            if allPresent then typed.addPlainLongs(page, valueStart, nonNull)
+            if allPresent then typed.addPlainLongs(where, page, valueStart, nonNull)
             else forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
           case typed: TimestampBuffer =>
             forPlain(buffer, levels, allPresent, nonNull)(typed.add(cursor.littleEndian(8)))
@@ -853,22 +874,26 @@ private[parquet] final class ParquetFileReader(
       case ParquetFormat.TypeDouble =>
         buffer match
           case typed: Float64Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
-              typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
-            )
+            if allPresent then typed.addPlainDoubles(where, page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(java.lang.Double.longBitsToDouble(cursor.littleEndian(8))),
+              )
           case _ => addDouble(where, buffer, 0.0)
       case ParquetFormat.TypeFloat =>
         buffer match
           case typed: Float32Buffer =>
-            forPlain(buffer, levels, allPresent, nonNull)(
-              typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
-            )
+            if allPresent then typed.addPlainFloats(where, page, valueStart, nonNull)
+            else
+              forPlain(buffer, levels, allPresent, nonNull)(
+                typed.add(java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt)),
+              )
           case _ => addFloat(where, buffer, 0.0f)
       case ParquetFormat.TypeByteArray =>
         buffer match
           case typed: BinaryBuffer =>
             forPlain(buffer, levels, allPresent, nonNull) {
-              val length = cursor.littleEndian(4).toInt
+              val length = plainByteArrayLength(where, cursor, view)
               val bytes =
                 java.util.Arrays.copyOfRange(
                   cursor.bytes,
@@ -880,7 +905,7 @@ private[parquet] final class ParquetFileReader(
             }
           case typed: Utf8Buffer =>
             forPlain(buffer, levels, allPresent, nonNull) {
-              val length = cursor.littleEndian(4).toInt
+              val length = plainByteArrayLength(where, cursor, view)
               val value = new String(cursor.bytes, cursor.position, length, StandardCharsets.UTF_8)
               cursor.advance(length)
               typed.add(value)
@@ -890,6 +915,7 @@ private[parquet] final class ParquetFileReader(
         val byteLength = leaf.typeLength.getOrElse(
           throw new IllegalArgumentException(s"$where: a FIXED leaf without a type length"),
         )
+        if nonNull > 0 then LittleEndian.requireSpan(where, page, valueStart, nonNull, byteLength)
         buffer match
           case typed: UuidBuffer =>
             forPlain(buffer, levels, allPresent, nonNull) {

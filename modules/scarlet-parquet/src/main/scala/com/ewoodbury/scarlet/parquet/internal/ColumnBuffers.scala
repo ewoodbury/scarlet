@@ -101,17 +101,16 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
     markPresent(slot)
 
   /** Appends `count` raw little-endian 32-bit values from `page` at `start`, all present. */
-  def addPlainInts(page: Array[Byte], start: Int, count: Int): Unit =
+  def addPlainInts(where: String, page: Array[Byte], start: Int, count: Int): Unit =
     if count > 0 then
+      LittleEndian.requireSpan(where, page, start, count, 4)
+      val view = LittleEndian.view(page)
       val slot = reserveMany(count)
       val values = valuesRef(0)
       val end = slot + count
       @tailrec def loop(at: Int, p: Int): Unit =
         if at < end then
-          values(at) = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          values(at) = LittleEndian.intAt(view, p)
           loop(at + 1, p + 4)
       loop(slot, start)
       java.util.Arrays.fill(presentRef(0), slot, end, true)
@@ -202,37 +201,31 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
     markPresent(slot)
 
   /** Appends `count` raw little-endian 64-bit values from `page` at `start`, all present. */
-  def addPlainLongs(page: Array[Byte], start: Int, count: Int): Unit =
+  def addPlainLongs(where: String, page: Array[Byte], start: Int, count: Int): Unit =
     if count > 0 then
+      LittleEndian.requireSpan(where, page, start, count, 8)
+      val view = LittleEndian.view(page)
       val slot = reserveMany(count)
       val values = valuesRef(0)
       val end = slot + count
       @tailrec def loop(at: Int, p: Int): Unit =
         if at < end then
-          values(at) = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          values(at) = LittleEndian.longAt(view, p)
           loop(at + 1, p + 8)
       loop(slot, start)
       java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   /** Appends `count` sign-extended little-endian 32-bit values, all present. */
-  def addPlainInt32s(page: Array[Byte], start: Int, count: Int): Unit =
+  def addPlainInt32s(where: String, page: Array[Byte], start: Int, count: Int): Unit =
     if count > 0 then
+      LittleEndian.requireSpan(where, page, start, count, 4)
+      val view = LittleEndian.view(page)
       val slot = reserveMany(count)
       val values = valuesRef(0)
       val end = slot + count
       @tailrec def loop(at: Int, p: Int): Unit =
         if at < end then
-          values(at) = ((page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)).toLong
+          values(at) = LittleEndian.intAt(view, p).toLong
           loop(at + 1, p + 4)
       loop(slot, start)
       java.util.Arrays.fill(presentRef(0), slot, end, true)
@@ -343,6 +336,21 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
     valuesRef(0)(slot) = value
     markPresent(slot)
 
+  /** Appends `count` raw little-endian 64-bit doubles from `page` at `start`, all present. */
+  def addPlainDoubles(where: String, page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      LittleEndian.requireSpan(where, page, start, count, 8)
+      val view = LittleEndian.view(page)
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          values(at) = LittleEndian.doubleAt(view, p)
+          loop(at + 1, p + 8)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
+
   def input: WideInput =
     val n = rows
     val values = java.util.Arrays.copyOf(valuesRef(0), n)
@@ -390,6 +398,21 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
     val slot = reserve()
     valuesRef(0)(slot) = value
     markPresent(slot)
+
+  /** Appends `count` raw little-endian 32-bit floats from `page` at `start`, all present. */
+  def addPlainFloats(where: String, page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then
+      LittleEndian.requireSpan(where, page, start, count, 4)
+      val view = LittleEndian.view(page)
+      val slot = reserveMany(count)
+      val values = valuesRef(0)
+      val end = slot + count
+      @tailrec def loop(at: Int, p: Int): Unit =
+        if at < end then
+          values(at) = LittleEndian.floatAt(view, p)
+          loop(at + 1, p + 4)
+      loop(slot, start)
+      java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   def input: WideInput =
     val n = rows
