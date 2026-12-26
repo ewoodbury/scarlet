@@ -6,7 +6,8 @@ import com.ewoodbury.scarlet.core.ColumnKind
  * One searched case.
  *
  * A null condition writes null. The unchosen arm is not read. A null chosen arm writes null. The
- * arms already share one kind, and an int is not widened.
+ * arms already share one kind, and an int is not widened. When the condition has no nulls and both
+ * arms are present and all-valid, the result is all-valid and validity is not tested per row.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideCase:
@@ -25,14 +26,61 @@ private[scarlet] object WideCase:
   ): Column =
     val choice = choices(at(batch, condition), length)
     kind match
-      case ColumnKind.Int32 => ints(batch, choice, thenArm, elseArm, length)
-      case ColumnKind.Int64 => longs(batch, choice, thenArm, elseArm, length)
-      case ColumnKind.Float32 => floats(batch, choice, thenArm, elseArm, length)
-      case ColumnKind.Float64 => doubles(batch, choice, thenArm, elseArm, length)
-      case ColumnKind.Bool => bools(batch, choice, thenArm, elseArm, length)
+      case ColumnKind.Int32 =>
+        numeric(
+          choice,
+          arm(batch, thenArm, intColumn),
+          arm(batch, elseArm, intColumn),
+          length,
+          (column: Int32Column) => column.values,
+          (values, validity, n) => Int32Column.of(values, validity, n),
+        )
+      case ColumnKind.Int64 =>
+        numeric(
+          choice,
+          arm(batch, thenArm, longColumn),
+          arm(batch, elseArm, longColumn),
+          length,
+          (column: Int64Column) => column.values,
+          (values, validity, n) => Int64Column.of(values, validity, n),
+        )
+      case ColumnKind.Float32 =>
+        numeric(
+          choice,
+          arm(batch, thenArm, floatColumn),
+          arm(batch, elseArm, floatColumn),
+          length,
+          (column: Float32Column) => column.values,
+          (values, validity, n) => Float32Column.of(values, validity, n),
+        )
+      case ColumnKind.Float64 =>
+        numeric(
+          choice,
+          arm(batch, thenArm, doubleColumn),
+          arm(batch, elseArm, doubleColumn),
+          length,
+          (column: Float64Column) => column.values,
+          (values, validity, n) => Float64Column.of(values, validity, n),
+        )
+      case ColumnKind.Bool =>
+        numeric(
+          choice,
+          arm(batch, thenArm, boolColumn),
+          arm(batch, elseArm, boolColumn),
+          length,
+          (column: BoolColumn) => column.values,
+          (values, validity, n) => BoolColumn.of(values, validity, n),
+        )
       case ColumnKind.Utf8 => texts(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Decimal(precision, scale) =>
-        decimals(batch, choice, thenArm, elseArm, precision, scale, length)
+        numeric(
+          choice,
+          arm(batch, thenArm, column => decimalColumn(column, precision, scale)),
+          arm(batch, elseArm, column => decimalColumn(column, precision, scale)),
+          length,
+          (column: DecimalColumn) => column.values,
+          (values, validity, n) => DecimalColumn.of(precision, scale, values, validity, n),
+        )
       case ColumnKind.Binary => binaries(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Uuid => uuids(batch, choice, thenArm, elseArm, length)
       case other =>
@@ -55,115 +103,53 @@ private[scarlet] object WideCase:
     case other =>
       throw new IllegalArgumentException(s"expected a bool, found ${other.logicalType}")
 
-  private def ints(
-      batch: ColumnBatch,
+  /** One loop for every kind whose values live in a single primitive array. */
+  private inline def numeric[C <: Column, T: scala.reflect.ClassTag](
       choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
+      thenColumn: Option[C],
+      elseColumn: Option[C],
       length: Int,
-  ): Int32Column =
-    val thenColumn = intArm(batch, thenArm)
-    val elseColumn = intArm(batch, elseArm)
-    val out = new Array[Int](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    Int32Column.of(out, Validity.packed(present), length)
+      inline valuesOf: C => Array[T],
+      inline make: (Array[T], Validity, Int) => Column,
+  ): Column =
+    val out = new Array[T](length)
+    if (dense(choice, thenColumn, elseColumn, length)) then
+      var row = 0
+      while (row < length) {
+        val column = if (choice(row) == Then) then thenColumn.get else elseColumn.get
+        out(row) = valuesOf(column)(row)
+        row += 1
+      }
+      make(out, Validity.allValid(length), length)
+    else
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        chosen(choice(row), thenColumn, elseColumn) match
+          case Some(column) if column.isValid(row) =>
+            present(row) = true
+            out(row) = valuesOf(column)(row)
+          case _ => ()
+        row += 1
+      }
+      make(out, Validity.packed(present), length)
 
-  private def longs(
-      batch: ColumnBatch,
+  /** No null condition, and both arms present and all-valid. */
+  private def dense[C <: Column](
       choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
+      thenColumn: Option[C],
+      elseColumn: Option[C],
       length: Int,
-  ): Int64Column =
-    val thenColumn = longArm(batch, thenArm)
-    val elseColumn = longArm(batch, elseArm)
-    val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    Int64Column.of(out, Validity.packed(present), length)
+  ): Boolean =
+    !choice.contains(Miss) && thenColumn.isDefined && elseColumn.isDefined &&
+      thenColumn.forall(column => Validity.livePresent(column.validity, length)) &&
+      elseColumn.forall(column => Validity.livePresent(column.validity, length))
 
-  private def floats(
-      batch: ColumnBatch,
-      choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
-      length: Int,
-  ): Float32Column =
-    val thenColumn = floatArm(batch, thenArm)
-    val elseColumn = floatArm(batch, elseArm)
-    val out = new Array[Float](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    Float32Column.of(out, Validity.packed(present), length)
-
-  private def doubles(
-      batch: ColumnBatch,
-      choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
-      length: Int,
-  ): Float64Column =
-    val thenColumn = doubleArm(batch, thenArm)
-    val elseColumn = doubleArm(batch, elseArm)
-    val out = new Array[Double](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    Float64Column.of(out, Validity.packed(present), length)
-
-  private def bools(
-      batch: ColumnBatch,
-      choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
-      length: Int,
-  ): BoolColumn =
-    val thenColumn = boolArm(batch, thenArm)
-    val elseColumn = boolArm(batch, elseArm)
-    val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    BoolColumn.of(out, Validity.packed(present), length)
+  private def chosen[C](choice: Byte, thenColumn: Option[C], elseColumn: Option[C]): Option[C] =
+    choice match
+      case Then => thenColumn
+      case Else => elseColumn
+      case _ => None
 
   private def texts(
       batch: ColumnBatch,
@@ -172,42 +158,28 @@ private[scarlet] object WideCase:
       elseArm: Option[Int],
       length: Int,
   ): DictUtf8Column =
-    val thenColumn = textArm(batch, thenArm)
-    val elseColumn = textArm(batch, elseArm)
-    val values = new Array[Option[String]](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      values(row) = source match
-        case Some(column) if column.isValid(row) =>
-          Some(column.dictionary(column.codes(row)))
-        case _ => None
-      row += 1
-    DictUtf8Column.fromNullable(values.toSeq)
-
-  private def decimals(
-      batch: ColumnBatch,
-      choice: Array[Byte],
-      thenArm: Option[Int],
-      elseArm: Option[Int],
-      precision: Int,
-      scale: Int,
-      length: Int,
-  ): DecimalColumn =
-    val thenColumn = decimalArm(batch, thenArm, precision, scale)
-    val elseColumn = decimalArm(batch, elseArm, precision, scale)
-    val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          out(row) = column.values(row)
-        case _ => ()
-      row += 1
-    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+    val thenColumn = arm(batch, thenArm, textColumn)
+    val elseColumn = arm(batch, elseArm, textColumn)
+    if (dense(choice, thenColumn, elseColumn, length)) then
+      val texts = new Array[String](length)
+      var row = 0
+      while (row < length) {
+        val column = if (choice(row) == Then) then thenColumn.get else elseColumn.get
+        texts(row) = column.dictionary(column.codes(row))
+        row += 1
+      }
+      DictUtf8Column.allValid(texts)
+    else
+      val values = Array.fill(length)(Option.empty[String])
+      var row = 0
+      while (row < length) {
+        chosen(choice(row), thenColumn, elseColumn) match
+          case Some(column) if column.isValid(row) =>
+            values(row) = Some(column.dictionary(column.codes(row)))
+          case _ => ()
+        row += 1
+      }
+      DictUtf8Column.fromNullable(scala.collection.immutable.ArraySeq.unsafeWrapArray(values))
 
   private def binaries(
       batch: ColumnBatch,
@@ -216,34 +188,34 @@ private[scarlet] object WideCase:
       elseArm: Option[Int],
       length: Int,
   ): BinaryColumn =
-    val thenColumn = binaryArm(batch, thenArm)
-    val elseColumn = binaryArm(batch, elseArm)
+    val thenColumn = arm(batch, thenArm, binaryColumn)
+    val elseColumn = arm(batch, elseArm, binaryColumn)
     val offsets = new Array[Int](length + 1)
     val present = new Array[Boolean](length)
     var total = 0
     var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
+    while (row < length) {
+      chosen(choice(row), thenColumn, elseColumn) match
         case Some(column) if column.isValid(row) =>
           present(row) = true
           total += column.offsets(row + 1) - column.offsets(row)
         case _ => ()
       row += 1
       offsets(row) = total
+    }
     val bytes = new Array[Byte](total)
     var write = 0
     row = 0
-    while row < length do
-      if present(row) then
-        val source = picked(choice(row), thenColumn, elseColumn)
-        source match
+    while (row < length) {
+      if (present(row)) then
+        chosen(choice(row), thenColumn, elseColumn) match
           case Some(column) =>
             val size = offsets(row + 1) - offsets(row)
             System.arraycopy(column.bytes, column.offsets(row), bytes, write, size)
             write += size
           case None => ()
       row += 1
+    }
     BinaryColumn.of(offsets, bytes, Validity.packed(present), length)
 
   private def uuids(
@@ -253,61 +225,35 @@ private[scarlet] object WideCase:
       elseArm: Option[Int],
       length: Int,
   ): UuidColumn =
-    val thenColumn = uuidArm(batch, thenArm)
-    val elseColumn = uuidArm(batch, elseArm)
+    val thenColumn = arm(batch, thenArm, uuidColumn)
+    val elseColumn = arm(batch, elseArm, uuidColumn)
     val msbs = new Array[Long](length)
     val lssbs = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while row < length do
-      val source = picked(choice(row), thenColumn, elseColumn)
-      source match
-        case Some(column) if column.isValid(row) =>
-          present(row) = true
-          msbs(row) = column.msbs(row)
-          lssbs(row) = column.lssbs(row)
-        case _ => ()
-      row += 1
-    UuidColumn.of(msbs, lssbs, Validity.packed(present), length)
+    if (dense(choice, thenColumn, elseColumn, length)) then
+      var row = 0
+      while (row < length) {
+        val column = if (choice(row) == Then) then thenColumn.get else elseColumn.get
+        msbs(row) = column.msbs(row)
+        lssbs(row) = column.lssbs(row)
+        row += 1
+      }
+      UuidColumn.of(msbs, lssbs, Validity.allValid(length), length)
+    else
+      val present = new Array[Boolean](length)
+      var row = 0
+      while (row < length) {
+        chosen(choice(row), thenColumn, elseColumn) match
+          case Some(column) if column.isValid(row) =>
+            present(row) = true
+            msbs(row) = column.msbs(row)
+            lssbs(row) = column.lssbs(row)
+          case _ => ()
+        row += 1
+      }
+      UuidColumn.of(msbs, lssbs, Validity.packed(present), length)
 
-  private def picked[C](choice: Byte, thenColumn: Option[C], elseColumn: Option[C]): Option[C] =
-    choice match
-      case Then => thenColumn
-      case Else => elseColumn
-      case Miss => None
-      case _ => None
-
-  private def intArm(batch: ColumnBatch, arm: Option[Int]): Option[Int32Column] =
-    arm.map(ordinal => intColumn(at(batch, ordinal)))
-
-  private def longArm(batch: ColumnBatch, arm: Option[Int]): Option[Int64Column] =
-    arm.map(ordinal => longColumn(at(batch, ordinal)))
-
-  private def floatArm(batch: ColumnBatch, arm: Option[Int]): Option[Float32Column] =
-    arm.map(ordinal => floatColumn(at(batch, ordinal)))
-
-  private def doubleArm(batch: ColumnBatch, arm: Option[Int]): Option[Float64Column] =
-    arm.map(ordinal => doubleColumn(at(batch, ordinal)))
-
-  private def boolArm(batch: ColumnBatch, arm: Option[Int]): Option[BoolColumn] =
-    arm.map(ordinal => boolColumn(at(batch, ordinal)))
-
-  private def textArm(batch: ColumnBatch, arm: Option[Int]): Option[DictUtf8Column] =
-    arm.map(ordinal => textColumn(at(batch, ordinal)))
-
-  private def decimalArm(
-      batch: ColumnBatch,
-      arm: Option[Int],
-      precision: Int,
-      scale: Int,
-  ): Option[DecimalColumn] =
-    arm.map(ordinal => decimalColumn(at(batch, ordinal), precision, scale))
-
-  private def binaryArm(batch: ColumnBatch, arm: Option[Int]): Option[BinaryColumn] =
-    arm.map(ordinal => binaryColumn(at(batch, ordinal)))
-
-  private def uuidArm(batch: ColumnBatch, arm: Option[Int]): Option[UuidColumn] =
-    arm.map(ordinal => uuidColumn(at(batch, ordinal)))
+  private def arm[C](batch: ColumnBatch, arm: Option[Int], check: Column => C): Option[C] =
+    arm.map(ordinal => check(at(batch, ordinal)))
 
   private def intColumn(column: Column): Int32Column = column match
     case values: Int32Column => values
