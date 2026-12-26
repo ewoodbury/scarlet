@@ -129,32 +129,6 @@ private[scarlet] object DecimalRules:
   ): (Long, ColumnKind) =
     add(left, leftPrecision, leftScale, negate(right), rightPrecision, rightScale)
 
-  /** `add` at the capped kind; a value past 18 digits still refuses at store time. */
-  def addCapped(
-      left: Long,
-      leftPrecision: Int,
-      leftScale: Int,
-      right: Long,
-      rightPrecision: Int,
-      rightScale: Int,
-  ): (Long, ColumnKind) =
-    apply(addKindCapped(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
-      val scale = scaleOf(kind)
-      val sum = addExact(align(left, scale - leftScale), align(right, scale - rightScale))
-      store(sum, kind)
-    }
-
-  /** `subtract` at the capped kind; a value past 18 digits still refuses at store time. */
-  def subtractCapped(
-      left: Long,
-      leftPrecision: Int,
-      leftScale: Int,
-      right: Long,
-      rightPrecision: Int,
-      rightScale: Int,
-  ): (Long, ColumnKind) =
-    addCapped(left, leftPrecision, leftScale, negate(right), rightPrecision, rightScale)
-
   def multiply(
       left: Long,
       leftPrecision: Int,

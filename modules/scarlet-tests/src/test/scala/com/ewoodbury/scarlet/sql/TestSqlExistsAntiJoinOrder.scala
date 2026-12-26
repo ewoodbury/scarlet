@@ -52,17 +52,12 @@ class TestSqlExistsAntiJoinOrder extends AnyFlatSpec with Matchers:
       case other => fail(s"expected rows, got $other")
   }
 
-  it should "keep the anti-join union below the semi-join in the bound plan" in {
+  it should "keep the anti-join below the semi-join in the bound plan" in {
     val full = Sql.explain(q21, tables)
     val plan = full.take(full.indexOf("WideProject"))
-    // The anti-join runs first: the single Union is over the base frame, and the semi-join
-    // sits above it. A Join below the Union would mean the union duplicates a join chain.
-    val unionAt = plan.indexOf("Union")
-    unionAt should be >= 0
-    val belowUnion = plan.substring(unionAt)
-    // Only the anti-join itself sits below the Union; before the reorder the semi-join
-    // chain was duplicated below it (two Join nodes under the Union).
-    belowUnion.linesIterator.count(_.trim == "Join") shouldBe 1
+    // A left join now keeps null-key outer rows as unmatched, so the anti-join needs no
+    // Union of null-key rows; the plan must not duplicate a join chain below one.
+    plan.indexOf("Union") shouldBe -1
     plan.split("Join").length - 1 should be <= 8
     plan.split("Scan").length - 1 should be <= 8
   }
