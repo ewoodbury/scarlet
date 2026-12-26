@@ -355,9 +355,10 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     counted("select count(*) from tiny", tables) shouldBe 4L
     EngineConfig.set(base.copy(columnarExecution = true))
     Sql.run("select count(id) from tiny", tables) match
-      case QueryResult.Value(_, rows) =>
+      case QueryResult.Value(Some(_), rows) =>
         val plan = rows.plan
         PhysicalPlanner.lower(plan) should not be Option.empty[String]
+      case QueryResult.Value(None, _) => fail("expected a value")
       case QueryResult.Rows(_) => fail("expected a value")
     val measured = DatasetPlans.ofColumns(
       Vector(
@@ -493,7 +494,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     def read(columnar: Boolean): Long =
       EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case QueryResult.Value(result, _) => result
+        case QueryResult.Value(Some(result), _) => result
+        case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
         case QueryResult.Rows(_) => fail(s"expected a value: $sql")
     val columnar = read(true)
     val rows = read(false)
@@ -511,7 +513,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (rows.collect().toList, shape)
-        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val columnar = read(true)
     val rows = read(false)
     (columnar._1, rows._1, columnar._2)

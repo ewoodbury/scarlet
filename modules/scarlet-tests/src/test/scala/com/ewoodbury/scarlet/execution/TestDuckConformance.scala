@@ -521,9 +521,10 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): List[Row] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => rows.collect().toList
-      case QueryResult.Value(result, _) =>
+      case QueryResult.Value(Some(result), _) =>
         List(Row(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Int64(result))))
 
+      case QueryResult.Value(None, _) => List(Row(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Null)))
   private def calendar: Map[String, Dataset[Row]] =
     val first = DateRule.parseDay("2020-01-02").getOrElse(sys.error("2020-01-02"))
     val second = DateRule.parseDay("1995-09-17").getOrElse(sys.error("1995-09-17"))

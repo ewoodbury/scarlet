@@ -11,7 +11,8 @@ import com.ewoodbury.scarlet.sql.internal.{SqlBind, SqlConvert, SqlParams}
 
 /** A converted statement. A scalar carries the rows the aggregate read. */
 enum QueryResult:
-  case Value private[scarlet] (result: Long, private[scarlet] val rows: Dataset[Row])
+  /** A scalar aggregate. `None` is SQL NULL: `sum`/`min`/`max` over an empty input. */
+  case Value private[scarlet] (result: Option[Long], private[scarlet] val rows: Dataset[Row])
   case Rows(rows: Dataset[Row])
 
   /**

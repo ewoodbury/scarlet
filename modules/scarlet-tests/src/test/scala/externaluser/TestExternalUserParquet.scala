@@ -102,21 +102,24 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
             List(Cell.Int32(10)),
             List(Cell.Int32(11)),
           )
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       Sql.run(
         "select id from t where id >= 5 and id <= 8",
         Map("t" -> Dataset.fromSource(source)),
       ) match
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
         case QueryResult.Rows(rows) =>
           rows.collect().map(_.cells).toList shouldBe List(
             List(Cell.Int32(5)),
             List(Cell.Int32(6)),
             List(Cell.Int32(7)),
           )
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
       Sql.run("select id from t where id > 100", Map("t" -> Dataset.fromSource(source))) match
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
         case QueryResult.Rows(rows) => rows.collect().isEmpty shouldBe true
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
     }
   }
 
@@ -130,7 +133,8 @@ class TestExternalUserParquet extends AnyFunSuite with Matchers:
       def rowsOfSql(sql: String): List[com.ewoodbury.scarlet.core.Row] =
         Sql.run(sql, Map("t" -> Dataset.fromSource(source))) match
           case QueryResult.Rows(rows) => rows.collect().toList
-          case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(None, _) => fail("expected a scalar value")
       rowsOfSql("select id from t where id > 100").isEmpty shouldBe true
       rowsOfSql("select id, count(*) from t where id > 100 group by id").isEmpty shouldBe true
       rowsOfSql("select id from t where id > 100 order by id").isEmpty shouldBe true

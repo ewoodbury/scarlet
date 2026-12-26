@@ -574,16 +574,19 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     Dataset.fromColumns(columns).groupColumns(keys, measures).collect().map(_.cells).toVector
 
   private def scalar(result: QueryResult): Long = result match
-    case QueryResult.Value(value, _) => value
+    case QueryResult.Value(Some(value), _) => value
+    case QueryResult.Value(None, _) => fail("expected a scalar")
     case QueryResult.Rows(_) => fail("expected a scalar")
 
   private def cellsOf(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def fieldsOf(result: QueryResult): Option[Vector[ColumnField]] = result match
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
     case QueryResult.Rows(rows) => WideFields.known(rows.plan)
-    case QueryResult.Value(_, rows) => WideFields.known(rows.plan)
+    case QueryResult.Value(Some(_), rows) => WideFields.known(rows.plan)
 
   private def withFile(body: Path => Unit): Unit =
     val path = Files.createTempFile("scarlet-meta-agg", ".parquet")

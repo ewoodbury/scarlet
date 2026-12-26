@@ -20,8 +20,9 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
   private def cells(sql: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   test("a comparison with a null literal is unknown and filters every row") {
     val tables = Map("t" -> outer)
     cells("select id from t where id = null", tables) shouldBe List.empty[Vector[Cell]]
@@ -42,11 +43,12 @@ class TestSqlDeslop extends AnyFunSuite with Matchers:
       Map("t" -> outer, "empty" -> empty),
     )
     result match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) =>
         val row = rows.collect().headOption.getOrElse(fail("expected a row"))
         row.fields.map(_.kind) shouldBe Vector(ColumnKind.Float32)
         row.cells shouldBe Vector(Cell.Null)
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
   }
 
   test("a correlated scalar returns a null of a non-numeric value kind") {

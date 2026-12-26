@@ -710,8 +710,9 @@ class TestSqlSliceTables extends SqlStringFixture:
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def substringRefused(sql: String, node: String): Unit =
     refused(sql, node, Map("customer" -> substringPhones()))
 

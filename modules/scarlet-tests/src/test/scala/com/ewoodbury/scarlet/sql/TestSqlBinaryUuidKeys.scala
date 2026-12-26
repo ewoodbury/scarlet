@@ -108,7 +108,8 @@ class TestSqlBinaryUuidKeys extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     val values = Vector((true, true), (false, true), (true, false)).map { (optimize, columnar) =>
       EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case QueryResult.Value(value, _) => value
+        case QueryResult.Value(Some(value), _) => value
+        case QueryResult.Value(None, _) => fail(s"expected a scalar: $sql")
         case QueryResult.Rows(_) => fail(s"expected a scalar: $sql")
     }
     values.distinct match

@@ -362,4 +362,5 @@ class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toVector.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")

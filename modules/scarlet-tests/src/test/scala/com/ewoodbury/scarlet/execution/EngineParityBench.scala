@@ -310,21 +310,24 @@ object EngineParityBench:
   private def rowsOf(sql: String, tables: Map[String, Dataset[Row]]) =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => rows
-      case QueryResult.Value(_, _) => throw new IllegalStateException(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => throw new IllegalStateException(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => throw new IllegalStateException("expected a scalar value")
   private def countArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val rows = rowsOf(sql, tables)
     Arm("column", () => rows.count(), rows.plan)
 
   private def scalarArm(sql: String, tables: Map[String, Dataset[Row]]): Arm =
     val plan = Sql.run(sql, tables) match
-      case QueryResult.Value(_, rows) => rows.plan
+      case QueryResult.Value(Some(_), rows) => rows.plan
+      case QueryResult.Value(None, _) => throw new IllegalStateException("expected a scalar value")
       case QueryResult.Rows(rows) => rows.plan
     Arm(
       "column",
       () =>
         Sql.run(sql, tables) match
-          case QueryResult.Value(result, _) => result
+          case QueryResult.Value(Some(result), _) => result
+          case QueryResult.Value(None, _) => throw new IllegalStateException(s"expected a value: $sql")
           case QueryResult.Rows(_) => throw new IllegalStateException(s"expected a value: $sql"),
       plan,
     )

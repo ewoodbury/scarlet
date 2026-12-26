@@ -278,7 +278,7 @@ private[sql] object SqlConvert:
       case _ =>
         val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
         marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    QueryResult.Value(filtered.rows.count(), filtered.rows)
+    QueryResult.Value(Some(filtered.rows.count()), filtered.rows)
 
   private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
     val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
@@ -286,7 +286,7 @@ private[sql] object SqlConvert:
       case Aggregate.Avg(_) =>
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Count =>
-        QueryResult.Value(frame.rows.count(), frame.rows)
+        QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
       case Aggregate.Distinct(expr) =>
         val (placed, ordinal) = plainColumn(expr, frame) match
@@ -295,7 +295,7 @@ private[sql] object SqlConvert:
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
               ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
-            QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows)
+            QueryResult.Value(Some(placed.rows.countDistinctColumn(ordinal)), placed.rows)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
@@ -306,12 +306,14 @@ private[sql] object SqlConvert:
           case "min" => (placed, ordinal, kindOf)
           case "max" => (placed, ordinal, kindOf)
           case other => throw ScarletFailure.unsupported(s"$other is not supported")
-        val value = name match
-          case "sum" => sumValue(built, column, resultKind)
-          case "min" => extremum(built, column, resultKind, least = true)
-          case "max" => extremum(built, column, resultKind, least = false)
-          case other => throw ScarletFailure.unsupported(s"$other is not supported")
-        QueryResult.Value(value, built.rows)
+        if built.rows.count() == 0L then QueryResult.Value(None, built.rows)
+        else
+          val value = name match
+            case "sum" => sumValue(built, column, resultKind)
+            case "min" => extremum(built, column, resultKind, least = true)
+            case "max" => extremum(built, column, resultKind, least = false)
+            case other => throw ScarletFailure.unsupported(s"$other is not supported")
+          QueryResult.Value(Some(value), built.rows)
 
   private def summed(frame: Frame, ordinal: Int, kind: ColumnKind): (Frame, Int, ColumnKind) =
     kind match

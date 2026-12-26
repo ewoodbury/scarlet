@@ -58,7 +58,8 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
     val countSeen = new AtomicReference[Option[Seq[String]]](None)
     val countSource = wideSource(countSeen)
     Sql.run("select count(*) from t", Map("t" -> Dataset.fromSource(countSource))) match
-      case QueryResult.Value(value, _) => value shouldBe 3L
+      case QueryResult.Value(Some(value), _) => value shouldBe 3L
+      case QueryResult.Value(None, _) => fail("expected a scalar count")
       case QueryResult.Rows(_) => fail("expected a scalar count")
     countSeen.get() shouldBe Some(Seq("a"))
 
@@ -68,7 +69,8 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
       "select count(*) from t where c > 10",
       Map("t" -> Dataset.fromSource(filteredSource)),
     ) match
-      case QueryResult.Value(value, _) => value shouldBe 2L
+      case QueryResult.Value(Some(value), _) => value shouldBe 2L
+      case QueryResult.Value(None, _) => fail("expected a scalar count")
       case QueryResult.Rows(_) => fail("expected a scalar count")
     filteredSeen.get() shouldBe Some(Seq("c"))
   }
@@ -85,7 +87,8 @@ class TestTableSourcePushdown extends AnyFlatSpec with Matchers:
             case Row(_, Vector(Cell.Int32(a))) => a
             case other => fail(s"unexpected row $other")
           }
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     firsts("select distinct a, b from t").sorted shouldBe Vector(1, 1, 2)
     firsts("select a from (select distinct a, b from t) s").sorted shouldBe Vector(1, 1, 2)
     firsts("select a from (select a, b from t union select a, b from t) s").sorted shouldBe

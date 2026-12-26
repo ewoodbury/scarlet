@@ -275,8 +275,9 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
 
   private def rowsOf(result: QueryResult): List[Vector[Cell]] = result match
     case QueryResult.Rows(out) => out.collect().toList.map(_.cells)
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def scalar(statement: String, tables: Map[String, Dataset[Row]]): Long =
     scalarOf(Sql.run(statement, tables))
 
@@ -284,7 +285,8 @@ class TestTopKLimit extends AnyFlatSpec with Matchers:
     scalarOf(Sql.run(statement, tables))
 
   private def scalarOf(result: QueryResult): Long = result match
-    case QueryResult.Value(value, _) => value
+    case QueryResult.Value(Some(value), _) => value
+    case QueryResult.Value(None, _) => fail("expected a scalar")
     case QueryResult.Rows(_) => fail("expected a scalar")
 
   private def batches(

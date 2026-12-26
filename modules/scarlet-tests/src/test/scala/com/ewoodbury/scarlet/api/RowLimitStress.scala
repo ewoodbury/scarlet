@@ -78,7 +78,8 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
         intercept[RowLimitExceededException] {
           out.collect()
         }
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   }
 
   test("the Java builder trips the same input limit") {
@@ -164,8 +165,9 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
       "select k, sum(v) as total from sales group by k",
       Map("sales" -> memorySales),
     ) match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(out) => out
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
     val spillSales = Dataset.fromColumns(
       Vector(
         Column.int32("k", Array(1, 1, 2, 2)),
@@ -176,8 +178,9 @@ class TestExternalUserRowLimits extends AnyFunSuite with Matchers:
       "select k, sum(v) as s from t group by k",
       Map("t" -> spillSales),
     ) match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(out) => out
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
     val entered = new CountDownLatch(1)
     val release = new CountDownLatch(1)
     val slow = Dataset.from(Seq(1, 2, 3, 4)).map { (value: Int) =>

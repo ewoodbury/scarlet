@@ -78,11 +78,13 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
           val scalarSql = "select sum(amount) from sales"
           val rowsSql = "select id, amount from sales where amount > 15"
           val scalarBaseline = engine.scoped(Sql.run(scalarSql, tables)) match
-            case QueryResult.Value(total, _) => total
+            case QueryResult.Value(Some(total), _) => total
+            case QueryResult.Value(None, _) => fail("expected a scalar result")
             case QueryResult.Rows(_) => fail("expected a scalar result")
           val rowsBaseline = engine.scoped(Sql.run(rowsSql, tables)) match
             case QueryResult.Rows(rows) => digest(engine.scoped(rows.collect()))
-            case QueryResult.Value(_, _) => fail("expected row results")
+            case QueryResult.Value(Some(_), _) => fail("expected row results")
+            case QueryResult.Value(None, _) => fail("expected a scalar value")
           val typedBaseline = engine.collect(numbers).toSeq.sorted
           val wideBaseline = digest(grouped.collect())
           val countBaseline = engine.count(numbers)
@@ -107,13 +109,15 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
                     (worker + round) % 9 match
                       case 0 =>
                         engine.scoped(Sql.run(scalarSql, tables)) match
-                          case QueryResult.Value(total, _) => total shouldBe scalarBaseline
+                          case QueryResult.Value(Some(total), _) => total shouldBe scalarBaseline
+                          case QueryResult.Value(None, _) => fail("expected a scalar result")
                           case QueryResult.Rows(_) => fail("expected a scalar result")
                       case 1 =>
                         engine.scoped(Sql.run(rowsSql, tables)) match
                           case QueryResult.Rows(rows) =>
                             digest(engine.scoped(rows.collect())) shouldBe rowsBaseline
-                          case QueryResult.Value(_, _) => fail("expected row results")
+                          case QueryResult.Value(Some(_), _) => fail("expected row results")
+                          case QueryResult.Value(None, _) => fail("expected a scalar value")
                       case 2 => engine.collect(numbers).toSeq.sorted shouldBe typedBaseline
                       case 3 => digest(grouped.collect()) shouldBe wideBaseline
                       case 4 => engine.count(numbers) shouldBe countBaseline
@@ -250,7 +254,8 @@ class TestConcurrentEngineStress extends AnyFlatSpec with Matchers with BeforeAn
         val collectJob: Callable[Seq[Int]] = () => engine.collect(numbers).toSeq.sorted
         val sqlJob: Callable[Long] = () =>
           engine.scoped(Sql.run("select count(*) from sales", tables)) match
-            case QueryResult.Value(total, _) => total
+            case QueryResult.Value(Some(total), _) => total
+            case QueryResult.Value(None, _) => fail("expected a scalar result")
             case QueryResult.Rows(_) => fail("expected a scalar result")
         val countFuture = pool.submit(countJob)
         val collectFuture = pool.submit(collectJob)

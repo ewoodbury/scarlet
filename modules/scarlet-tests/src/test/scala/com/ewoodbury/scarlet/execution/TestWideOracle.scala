@@ -72,7 +72,8 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val right = rights()
     val counted = Sql.run("select k from t", Map("t" -> pairs())) match
       case QueryResult.Rows(found) => found.plan
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     scanRows(counted) shouldBe Some(4L)
     val recorded = left.joinColumns(right, 0, 0).plan match
       case Plan.RelOp(rel, _) => joinScans(rel)
@@ -140,4 +141,5 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case QueryResult.Rows(found) => found.collect().map(Check.text).toVector
-      case QueryResult.Value(result, _) => Vector(result.toString)
+      case QueryResult.Value(Some(result), _) => Vector(result.toString)
+      case QueryResult.Value(None, _) => fail("expected a scalar value")

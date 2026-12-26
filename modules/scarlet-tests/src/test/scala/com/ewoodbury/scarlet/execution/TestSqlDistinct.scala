@@ -105,8 +105,9 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val rows = result.collect()
         result.count() shouldBe rows.size.toLong
         rows.size.toLong
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def tables: Map[String, Dataset[Row]] =
     Map(
       "dups" -> DatasetPlans.ofColumns(

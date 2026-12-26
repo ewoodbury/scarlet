@@ -63,7 +63,8 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def value(sql: String, source: Map[String, Dataset[Row]]): String =
     Sql.run(sql, source) match
-      case QueryResult.Value(result, _) => result.toString
+      case QueryResult.Value(Some(result), _) => result.toString
+      case QueryResult.Value(None, _) => "null"
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   "an int join sum" should "add each side once per match on the other side" in {
@@ -112,11 +113,11 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       "s" -> tables(leftValues, rightValues)("s"),
     )
-    value("select sum(t.v * 31 + s.w) from t join s on t.k = s.k", source) shouldBe "0"
+    value("select sum(t.v * 31 + s.w) from t join s on t.k = s.k", source) shouldBe "null"
     value(
       "select sum(t.v * 31 + s.w) from t join s on t.k = s.k where t.v > 5000",
       tables(leftValues, rightValues),
-    ) shouldBe "0"
+    ) shouldBe "null"
   }
 
   it should "leave an outer join on the staged rows" in {

@@ -569,7 +569,7 @@ object DuckDbProfile:
 
   private def render(result: QueryResult): Vector[Vector[String]] =
     val rows = result match
-      case QueryResult.Value(value, _) => Vector(Vector(value.toString))
+      case QueryResult.Value(value, _) => Vector(Vector(value.fold("null")(_.toString)))
       case QueryResult.Rows(found) =>
         found.collect().toVector.map(row => row.cells.map(cellText))
     if rows.length > 100000 then throw new IllegalStateException(s"result has ${rows.length} rows")

@@ -521,5 +521,6 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       input: Map[String, Dataset[Row]],
   ): Long =
     Sql.run(sql, input) match
-      case QueryResult.Value(value, _) => value
+      case QueryResult.Value(Some(value), _) => value
+      case QueryResult.Value(None, _) => fail("expected a scalar")
       case QueryResult.Rows(_) => fail("expected a scalar")
