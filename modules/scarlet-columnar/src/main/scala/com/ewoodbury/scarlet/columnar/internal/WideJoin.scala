@@ -776,10 +776,15 @@ private[scarlet] object WideJoin:
     )
     val kind = WideGroup.fieldKind(leftFields, leftKey)
     val other = WideGroup.fieldKind(rightFields, rightKey)
-    // Decimals match on family alone; every other kind must be identical.
     (kind, other) match
+      case (ColumnKind.Int32, ColumnKind.Int32) => kind
+      case (ColumnKind.Int64, ColumnKind.Int64) => kind
       case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
-      case _ if kind == other => kind
+      case (ColumnKind.Date, ColumnKind.Date) => kind
+      case (ColumnKind.Timestamp, ColumnKind.Timestamp) => kind
+      case (ColumnKind.Time, ColumnKind.Time) => kind
+      case (ColumnKind.Binary, ColumnKind.Binary) => kind
+      case (ColumnKind.Uuid, ColumnKind.Uuid) => kind
       case _ =>
         throw new IllegalArgumentException(
           "wide join key must be int, long, decimal, date, timestamp, time, binary, " +
