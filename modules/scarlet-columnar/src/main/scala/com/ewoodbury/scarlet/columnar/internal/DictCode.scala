@@ -125,24 +125,24 @@ private[columnar] object DictCode:
       start: Int,
       end: Int,
   ): Unit =
-    var root = start
-    var down = true
-    while down do
-      val child = root * 2 + 1
-      if child >= end then down = false
-      else
-        val right = child + 1
-        val pick =
-          if right < end && TextRule.compare(
-              dictionary(order(right)),
-              dictionary(order(child)),
-            ) > 0
-          then right
-          else child
-        if TextRule.compare(dictionary(order(pick)), dictionary(order(root))) > 0 then
-          swap(order, root, pick)
-          root = pick
-        else down = false
+    // Hole version: shift the larger child up into the hole and drop the root once at the end,
+    // instead of swapping the root down one level at a time.
+    val rootIndex = order(start)
+    val rootValue = dictionary(rootIndex)
+    var hole = start
+    var child = hole * 2 + 1
+    while child < end do
+      val right = child + 1
+      val pick =
+        if right < end && TextRule.compare(dictionary(order(right)), dictionary(order(child))) > 0
+        then right
+        else child
+      if TextRule.compare(dictionary(order(pick)), rootValue) > 0 then
+        order(hole) = order(pick)
+        hole = pick
+        child = hole * 2 + 1
+      else child = end
+    order(hole) = rootIndex
 
   private def swap(order: Array[Int], left: Int, right: Int): Unit =
     val held = order(left)
