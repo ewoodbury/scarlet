@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.internal.NarrowPipeline.Step
-import com.ewoodbury.scarlet.columnar.internal.RuntimeFilter
+import com.ewoodbury.scarlet.columnar.internal.{MorselScheduler, RuntimeFilter}
 import com.ewoodbury.scarlet.core.internal.{Partition, StreamedPartitions}
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.execution.Executor.{Piece, Tree}
@@ -86,9 +86,11 @@ private[execution] object JoinRuntimePushdown:
       key: Int,
       kind: ColumnKind,
       filter: RuntimeFilter.JoinFilter,
+      parallelism: Int = 1,
   ): Seq[Partition[ColumnSlice]] =
     if filter.kind != kind then parts
     else
-      parts.map { part =>
+      def filterPart(part: Partition[ColumnSlice]): Partition[ColumnSlice] =
         Partition(part.data.map(slice => slice.copy(batch = filter.filterBatch(slice.batch, key))))
-      }
+      if parts.length < 2 || parallelism <= 1 then parts.map(filterPart)
+      else MorselScheduler.map(parts.toVector, parallelism)((_, part) => filterPart(part))

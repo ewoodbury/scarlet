@@ -48,6 +48,29 @@ class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
       )
     }
 
+  it should "match the sequential result when probed in parallel" in {
+    val build =
+      batch(Seq((Some(1), Some(10)), (Some(1), Some(11)), (Some(2), Some(20)), (None, Some(99))))
+    val probes = (0 until 8).map { at =>
+      batch(Seq((Some(1), Some(100 + at)), (Some(2), Some(200 + at)), (Some(3), Some(300 + at))))
+    }.toVector
+    val parallel: WideJoin.BucketEval = (ids, worker) =>
+      MorselScheduler.map(ids, 4)((_, id) => worker(id))
+    val (_, sequential) = WideJoin.broadcast(probes, Seq(build), leftFields, rightFields, 0, 0)
+    (0 until 5).foreach { _ =>
+      val (_, out) =
+        WideJoin.broadcast(probes, Seq(build), leftFields, rightFields, 0, 0, parallel)
+      rowsOf(out).sorted shouldBe rowsOf(sequential).sorted
+    }
+    val (_, sequentialLeft) =
+      WideJoin.broadcastLeft(probes, Seq(build), leftFields, rightFields, 0, 0)
+    (0 until 5).foreach { _ =>
+      val (_, out) =
+        WideJoin.broadcastLeft(probes, Seq(build), leftFields, rightFields, 0, 0, parallel)
+      rowsOf(out).sorted shouldBe rowsOf(sequentialLeft).sorted
+    }
+  }
+
   "broadcast" should "probe many batches against duplicate build keys, skipping null keys" in {
     val build =
       batch(Seq((Some(1), Some(10)), (Some(1), Some(11)), (Some(2), Some(20)), (None, Some(99))))
