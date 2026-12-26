@@ -332,7 +332,9 @@ private[scarlet] object DecimalRules:
   private def align(unscaled: Long, gap: Int): Long =
     if (gap == 0) then unscaled
     else if (gap < 0) then throw new IllegalArgumentException(s"decimal scale gap $gap")
-    else multiplyExact(unscaled, pow10(gap))
+    else if unscaled >= -alignLimits(gap) && unscaled <= alignLimits(gap) then
+      unscaled * powers(gap)
+    else refuse(MaxPrecision)
 
   private def negate(value: Long): Long =
     try Math.negateExact(value)
@@ -342,23 +344,31 @@ private[scarlet] object DecimalRules:
     try Math.addExact(left, right)
     catch case _: ArithmeticException => refuse(MaxPrecision)
 
-  private def multiplyExact(left: Long, right: Long): Long =
-    try Math.multiplyExact(left, right)
-    catch case _: ArithmeticException => refuse(MaxPrecision)
-
   /**
    * Low half of the signed 128-bit product. A value past [[Long.MaxValue]] cannot fit precision
    * 18, so it refuses instead of wrapping.
    */
   private def product(left: Long, right: Long): Long =
-    val high = Math.multiplyHigh(left, right)
-    val low = left * right
-    val inLong = (low >= 0L && high == 0L) || (low < 0L && high == -1L)
-    if (!inLong) then refuse(MaxPrecision)
-    low
+    // Both operands inside +/-3037000499 keep the product inside Long, so the 128-bit
+    // high half is unnecessary on the common path.
+    if (
+        left >= -3037000499L && left <= 3037000499L && right >= -3037000499L &&
+        right <= 3037000499L
+      )
+    then left * right
+    else
+      val high = Math.multiplyHigh(left, right)
+      val low = left * right
+      val inLong = (low >= 0L && high == 0L) || (low < 0L && high == -1L)
+      if (!inLong) then refuse(MaxPrecision)
+      low
 
   private def refuse(precision: Int): Nothing =
     throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
 
   private val powers: Array[Long] =
     Array.iterate(1L, MaxPrecision + 1)(value => Math.multiplyExact(value, 10L))
+
+  /** Largest magnitude that `10^gap` can scale without overflowing a Long, per gap. */
+  private val alignLimits: Array[Long] =
+    powers.map(factor => java.lang.Long.MAX_VALUE / factor)
