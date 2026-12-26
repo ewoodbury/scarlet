@@ -32,14 +32,14 @@ private[sql] object SqlDerived:
     select.getSelect match
       case plain: PlainSelect =>
         val rows =
-          SqlShared.rows(plain, SqlConvert.explaining.value) {
+          SqlShared.rows(plain, tables, SqlConvert.explaining.value) {
             SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
           } match
             case QueryResult.Rows(built) => built
             case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))
       case set: SetOperationList =>
-        val rows = SqlShared.rows(set, SqlConvert.explaining.value) {
+        val rows = SqlShared.rows(set, tables, SqlConvert.explaining.value) {
           SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
         } match
           case QueryResult.Rows(built) => built
