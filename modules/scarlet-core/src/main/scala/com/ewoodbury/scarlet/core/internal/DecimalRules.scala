@@ -335,16 +335,92 @@ private[scarlet] object DecimalRules:
     else multiplyExact(unscaled, pow10(gap))
 
   private def negate(value: Long): Long =
-    try Math.negateExact(value)
-    catch case _: ArithmeticException => refuse(MaxPrecision)
+    if (value == Long.MinValue) then refuse(MaxPrecision)
+    else -value
 
   private def addExact(left: Long, right: Long): Long =
-    try Math.addExact(left, right)
-    catch case _: ArithmeticException => refuse(MaxPrecision)
+    val sum = left + right
+    if (((sum ^ left) & (sum ^ right)) < 0L) then refuse(MaxPrecision)
+    sum
 
   private def multiplyExact(left: Long, right: Long): Long =
-    try Math.multiplyExact(left, right)
-    catch case _: ArithmeticException => refuse(MaxPrecision)
+    val product = left * right
+    val high = Math.multiplyHigh(left, right)
+    if ((product >= 0L && high != 0L) || (product < 0L && high != -1L)) then refuse(MaxPrecision)
+    product
+
+  /**
+   * Batch form of [[apply]]: resolves the scale-alignment factors and the precision limit once,
+   * then runs one monomorphic loop per operation. Fills `out` and `present` for the first `length`
+   * rows; a row is present only when both inputs are set. Refusals match [[apply]] row for row, in
+   * row order, with null rows skipped.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def batch(
+      op: Op,
+      left: Array[Long],
+      leftScale: Int,
+      leftWords: Array[Long],
+      right: Array[Long],
+      rightScale: Int,
+      rightWords: Array[Long],
+      resultPrecision: Int,
+      resultScale: Int,
+      length: Int,
+      out: Array[Long],
+      present: Array[Boolean],
+  ): Unit =
+    val limit = powers(resultPrecision)
+    def set(row: Int): Boolean =
+      (((leftWords(row >>> 6) >>> (row & 63)) & 1L) != 0L) &&
+        (((rightWords(row >>> 6) >>> (row & 63)) & 1L) != 0L)
+    op match
+      case Op.AddCapped | Op.SubtractCapped =>
+        val leftFactor = pow10(resultScale - leftScale)
+        val rightFactor = pow10(resultScale - rightScale)
+        var row = 0
+        while row < length do
+          if set(row) then
+            val alignedLeft = checkedMultiply(left(row), leftFactor)
+            val alignedRight = checkedMultiply(right(row), rightFactor)
+            val sum =
+              if op == Op.AddCapped then checkedAdd(alignedLeft, alignedRight)
+              else checkedAdd(alignedLeft, checkedNegate(alignedRight))
+            if (sum >= limit || sum <= -limit) then refuse(resultPrecision)
+            out(row) = sum
+            present(row) = true
+          row += 1
+      case Op.Multiply =>
+        var row = 0
+        while row < length do
+          if set(row) then
+            val value = product(left(row), right(row))
+            if (value >= limit || value <= -limit) then refuse(resultPrecision)
+            out(row) = value
+            present(row) = true
+          row += 1
+      case Op.Divide =>
+        var row = 0
+        while row < length do
+          if set(row) then
+            out(row) =
+              divideAt(left(row), leftScale, right(row), rightScale, resultPrecision, resultScale)
+            present(row) = true
+          row += 1
+
+  private def checkedAdd(left: Long, right: Long): Long =
+    val sum = left + right
+    if (((sum ^ left) & (sum ^ right)) < 0L) then refuse(MaxPrecision)
+    sum
+
+  private def checkedMultiply(left: Long, factor: Long): Long =
+    val product = left * factor
+    if (factor != 0L && product / factor != left) then refuse(MaxPrecision)
+    product
+
+  private def checkedNegate(value: Long): Long =
+    if (value == Long.MinValue) then refuse(MaxPrecision)
+    else -value
 
   /**
    * Low half of the signed 128-bit product. A value past [[Long.MaxValue]] cannot fit precision
