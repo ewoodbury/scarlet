@@ -647,6 +647,8 @@ private[scarlet] object HashExchange:
       row += 1
     live
 
+  // Each part concats on its own thread with its own DictionaryMemo (not thread-safe). A worker
+  // reads and overwrites only its own part's slots, so parts are independent.
   private def publishOwned(
       live: Array[Array[ColumnBatch]],
       parts: Int,
@@ -655,25 +657,20 @@ private[scarlet] object HashExchange:
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     if parts == 0 || live.length == 0 then Vector.empty
     else
-      val memo = new DictionaryMemo
-      val out = new Array[ColumnBatch](parts)
-      var part = 0
-      while part < parts do
-        val published =
-          val width = live.length
-          val slices = new Array[ColumnBatch](width)
-          var row = 0
-          while row < width do
-            slices(row) = live(row)(part)
-            row += 1
-          ColumnBatches.concat(slices.toVector, memo)
-        out(part) = published
+      MorselScheduler.map(Vector.tabulate(parts)(identity), parallelism)((_, part) =>
+        val memo = new DictionaryMemo
+        val slices = new Array[ColumnBatch](live.length)
         var row = 0
+        while row < live.length do
+          slices(row) = live(row)(part)
+          row += 1
+        val published = ColumnBatches.concat(slices.toVector, memo)
+        row = 0
         while row < live.length do
           live(row)(part) = published
           row += 1
-        part += 1
-      out.toVector
+        published,
+      )
 
   private def dateAt(batch: ColumnBatch, ordinal: Int): DateColumn =
     ColumnKernel.columnAt(batch, ordinal) match

@@ -534,7 +534,8 @@ class TestColumnarActions
     rewritten.get() shouldBe rows.length
     val width = groupedConf(columnarExecution = true).defaultPartitions.toLong
     val batches = 1L + 1L + width + width
-    val visits = 1L + 1L + 1L + width
+    // The last `width` is one morsel visit per published exchange part.
+    val visits = 1L + 1L + 1L + width + width
     filteredFootprint.batches shouldBe batches
     filteredFootprint.visits shouldBe visits
     mappedFootprint.batches shouldBe batches
