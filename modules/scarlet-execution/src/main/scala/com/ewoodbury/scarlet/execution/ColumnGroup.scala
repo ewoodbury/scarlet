@@ -38,9 +38,9 @@ private[execution] object ColumnGroup:
             else
               query.memory.withReservation(estimate) {
                 // One reusable key table per worker group, folded in parallel, merged once.
-                // When most rows are distinct keys, every worker table holds nearly the whole
-                // key space and the merge re-probes it once per group, so the hash-partition
-                // path (which splits the key space) wins; probe one group and decline then.
+                // Probe one group first: when its distinct count makes the merge re-probe
+                // cost comparable to the hash-partition scatter it would skip, the partition
+                // path wins and the probe fold is discarded.
                 val par = math.max(query.conf.threadPoolSize, 1)
                 val groups =
                   (0 until par).toVector.map(group =>
@@ -55,12 +55,14 @@ private[execution] object ColumnGroup:
                   measure,
                 )
                 val probeRows = groups.headOption.map(_.map(_.length).sum).getOrElse(0)
-                if (
-                    probe.isEmpty || (probeRows >= 1024 && probe.exists(
-                      _.distinct * 2 > probeRows,
-                    ))
-                  )
-                then None
+                // The merge re-probes every group's distinct keys, so its cost is about
+                // `par * distinct` against the partition path's one scatter pass over `rows`.
+                // Decline when the probe group's distinct count makes that merge cost
+                // comparable to the scatter it would skip.
+                val probeDeclines = probe.exists(table =>
+                  probeRows >= 1024 && table.distinct.toLong * par * 4L > rows.toLong,
+                )
+                if (probe.isEmpty || probeDeclines) then None
                 else
                   val rest = query.mapMorsels((1 until par).toVector, par) { (_, group) =>
                     WideGroup.localClassicTable(
