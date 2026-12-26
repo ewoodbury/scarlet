@@ -500,6 +500,9 @@ private[scarlet] object WideGroup:
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
+
+    /** Distinct keys folded so far. */
+    def distinct: Int = size
     private var dense = false
     private var base = 0L
     private var lastKey = 0L

@@ -38,6 +38,9 @@ private[execution] object ColumnGroup:
             else
               query.memory.withReservation(estimate) {
                 // One reusable key table per worker group, folded in parallel, merged once.
+                // When most rows are distinct keys, every worker table holds nearly the whole
+                // key space and the merge re-probes it once per group, so the hash-partition
+                // path (which splits the key space) wins; probe one group and decline then.
                 val par = math.max(query.conf.threadPoolSize, 1)
                 val groups =
                   (0 until par).toVector.map(group =>
@@ -45,16 +48,31 @@ private[execution] object ColumnGroup:
                       case (slice, index) if index % par == group => slice.batch
                     },
                   )
-                val tables = query.mapMorsels((0 until par).toVector, par) { (_, group) =>
-                  WideGroup.localClassicTable(
-                    groups.lift(group).getOrElse(Vector.empty[ColumnBatch]),
-                    fields,
-                    key,
-                    measure,
+                val probe = WideGroup.localClassicTable(
+                  groups.headOption.getOrElse(Vector.empty[ColumnBatch]),
+                  fields,
+                  key,
+                  measure,
+                )
+                val probeRows = groups.headOption.map(_.map(_.length).sum).getOrElse(0)
+                if (
+                    probe.isEmpty || (probeRows >= 1024 && probe.exists(
+                      _.distinct * 2 > probeRows,
+                    ))
                   )
-                }
-                if (tables.exists(_.isEmpty)) then None
-                else WideGroup.mergeLocalTables(tables.flatten, fields, key, measure)
+                then None
+                else
+                  val rest = query.mapMorsels((1 until par).toVector, par) { (_, group) =>
+                    WideGroup.localClassicTable(
+                      groups.lift(group).getOrElse(Vector.empty[ColumnBatch]),
+                      fields,
+                      key,
+                      measure,
+                    )
+                  }
+                  val tables: Vector[Option[WideGroup.Keys]] = probe +: rest
+                  if (tables.exists(_.isEmpty)) then None
+                  else WideGroup.mergeLocalTables(tables.flatten, fields, key, measure)
               }
           }
       else None

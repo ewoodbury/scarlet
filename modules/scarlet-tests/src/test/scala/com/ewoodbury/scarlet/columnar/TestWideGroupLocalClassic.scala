@@ -79,6 +79,12 @@ final class TestWideGroupLocalClassic extends AnyFlatSpec with Matchers:
     WideGroup.localClassic(some, textFields, 0, 1) shouldBe empty
   }
 
+  it should "report the distinct key count of a folded table" in {
+    val input = batches(longKey = false, longMeasure = false)
+    val table = WideGroup.localClassicTable(input, fields(false, false), 0, 1)
+    table.map(_.distinct) shouldBe Some(97)
+  }
+
   it should "decline empty input" in {
     WideGroup.localClassic(Seq.empty, fields(false, false), 0, 1) shouldBe empty
   }
