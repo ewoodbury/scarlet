@@ -64,6 +64,32 @@ class TestDecimalHoisted extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "multiply on both sides of the fast-guard boundary" in {
+    DecimalRules.apply(DecimalRules.Op.Multiply, 3037000499L, 0, 100L, 0, 18, 0) shouldBe
+      303700049900L
+    DecimalRules.apply(DecimalRules.Op.Multiply, 3037000500L, 0, 100L, 0, 18, 0) shouldBe
+      303700050000L
+    DecimalRules.apply(DecimalRules.Op.Multiply, 999999999L, 0, 999999999L, 0, 18, 0) shouldBe
+      999999998000000001L
+    an[IllegalArgumentException] should be thrownBy {
+      DecimalRules.apply(DecimalRules.Op.Multiply, Long.MaxValue, 0, 2L, 0, 18, 0)
+    }
+    an[IllegalArgumentException] should be thrownBy {
+      DecimalRules.apply(DecimalRules.Op.Multiply, Long.MinValue, 0, -1L, 0, 18, 0)
+    }
+    an[IllegalArgumentException] should be thrownBy {
+      DecimalRules.apply(DecimalRules.Op.Multiply, 3037000499L, 0, 3037000499L, 0, 18, 0)
+    }
+  }
+
+  it should "refuse an aligned add whose scale-up overflows" in {
+    an[IllegalArgumentException] should be thrownBy {
+      DecimalRules.apply(DecimalRules.Op.AddCapped, Long.MaxValue, 0, 1L, 2, 18, 2)
+    }
+    DecimalRules.apply(DecimalRules.Op.AddCapped, 1000000000000000L, 0, 1L, 2, 18, 2) shouldBe
+      100000000000000001L
+  }
+
   it should "refuse a value needing a 19th digit" in {
     an[IllegalArgumentException] should be thrownBy {
       DecimalRules.apply(DecimalRules.Op.Multiply, 999999999999999999L, 0, 10L, 0, 18, 0)
