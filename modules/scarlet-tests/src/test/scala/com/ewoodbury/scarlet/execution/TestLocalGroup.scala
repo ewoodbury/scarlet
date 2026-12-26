@@ -135,14 +135,14 @@ final class TestLocalGroup extends AnyFlatSpec with Matchers:
 
   it should "leave float measures and distinct counts to the exchange" in {
     val input = batches(table(2000, 2, 3), 500)
-    local(input, Vector(2), Vector(Measure.Sum(7))) shouldBe None
-    local(input, Vector(2), Vector(Measure.Distinct(3))) shouldBe None
+    local(input, Vector(2), Vector(Measure.Sum(7))).isDefined shouldBe false
+    local(input, Vector(2), Vector(Measure.Distinct(3))).isDefined shouldBe false
   }
 
   it should "handle empty, single-row, and all-null inputs" in {
     val none = Vector(ColumnSlices.empty(fields))
     grouped(none, Vector(0, 1), measures) shouldBe empty
-    local(none, Vector(0, 1), measures) shouldBe None
+    local(none, Vector(0, 1), measures).isDefined shouldBe false
     val one = table(1, 1, 1)
     check(one, Vector(0, 1), measures, staysLocal = false)
     val nulls = Vector.fill(100)(
