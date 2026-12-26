@@ -123,6 +123,34 @@ class TestSqlSharedSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     scans.shouldBe(2)
   }
 
+  "a scalar subquery shadowed by a CTE" should "resolve against the CTE in the outer query" in {
+    val (rows, _) = runCounted(
+      "with t as (select k, v + 180 as v, (select min(v) from t) as dummy from t where v > 15) " +
+        "select k, v, (select min(v) from t) as m from t order by k",
+    )
+    rows.shouldBe(
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(200), Cell.Int64(200)),
+        Vector(Cell.Int32(2), Cell.Int32(210), Cell.Int64(200)),
+        Vector(Cell.Int32(3), Cell.Int32(220), Cell.Int64(200)),
+      ),
+    )
+  }
+
+  "a scalar subquery in a WHERE shadowed by a CTE" should "resolve against the CTE in the outer query" in {
+    val (rows, _) = runCounted(
+      "with t as (select k, v + 180 as v from t where v > (select min(v) from t)) " +
+        "select k, v from t where v > (select min(v) from t) order by k",
+    )
+    // The body keeps v > 10, so the CTE min is 200 and the outer filter keeps 210 and 220.
+    rows.shouldBe(
+      List(
+        Vector(Cell.Int32(2), Cell.Int32(210)),
+        Vector(Cell.Int32(3), Cell.Int32(220)),
+      ),
+    )
+  }
+
   "EXPLAIN of identical subqueries" should "execute no scan" in {
     val source = new CountingSource(data)
     val _ = Sql.explain(
