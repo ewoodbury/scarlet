@@ -67,7 +67,7 @@ class TestCountByGroupRoute
   "typed countByKey" should "store the count as the SQL count(*) group" in {
     val counted = ints.countByKey
     counted.plan match
-      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), groupKeys, measures, kind), Vector(_)) =>
+      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), groupKeys, measures, kind), Vector(_), _) =>
         groupKeys shouldBe Vector(0)
         measures shouldBe Vector(Measure.Sum(0), Measure.Min(0), Measure.Max(0))
         kind shouldBe Option.empty[AggKind]

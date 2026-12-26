@@ -59,6 +59,7 @@ private[execution] object JoinedSum:
             None,
           ),
           sources,
+          _,
         ) =>
       (source == 1 || source == 2) &&
       sources.size == 2 && sources.forall(source => !isWideSource(source))
@@ -78,7 +79,7 @@ private[execution] object JoinedSum:
   ): Option[PhysicalOp] =
     try
       plan match
-        case Plan.RelOp(rel, sources) =>
+        case Plan.RelOp(rel, sources, _) =>
           (
             sources.lift(0).flatMap(sideSource(_, lowerChild)),
             sources.lift(1).flatMap(sideSource(_, lowerChild)),
@@ -292,6 +293,7 @@ private[execution] object JoinedSum:
             None,
           ),
           Vector(left, right),
+          _,
         ) =>
       val hint = Option.when(broadcast.contains(true))(JoinHint.Broadcast)
       val join = TypedJoin.plan[(Int, (Int, Int))](left, right, JoinPlace.Inner, hint)

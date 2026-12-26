@@ -198,7 +198,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     case other => fail(s"expected a boolean filter, found $other")
 
   private def bound(plan: Plan[Row]): Rel = plan match
-    case Plan.RelOp(rel, _) => rel
+    case Plan.RelOp(rel, _, _) => rel
     case other =>
       RelOf.fromWide(other).getOrElse(fail(s"expected Rel, found $other"))
 

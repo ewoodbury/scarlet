@@ -102,7 +102,7 @@ final class PreparedQuery private (
   private def materialized(plan: Plan[?]): Boolean = plan match
     case _: Plan.TableScan => false
     case Plan.Source(_, _) => true
-    case Plan.RelOp(_, sources) => sources.forall(materialized)
+    case Plan.RelOp(_, sources, _) => sources.forall(materialized)
     case Plan.MapPartitionsOp(source, _) => materialized(source)
     case Plan.RepartitionOp(source, _) => materialized(source)
     case Plan.CoalesceOp(source, _) => materialized(source)

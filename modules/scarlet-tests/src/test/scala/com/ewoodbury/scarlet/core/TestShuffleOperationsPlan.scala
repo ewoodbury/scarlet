@@ -18,7 +18,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
 
     // Should create the transformation successfully
     grouped.plan match {
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(sourcePlan)) =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(sourcePlan), _) =>
         sourcePlan shouldBe source.plan
       case _ => fail("Expected a typed group")
     }
@@ -30,7 +30,11 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
 
     // Should create the transformation successfully
     reduced.plan match {
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(sourcePlan)) =>
+      case Plan.RelOp(
+            Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))),
+            Vector(sourcePlan),
+            _,
+          ) =>
         sourcePlan shouldBe source.plan
       case _ => fail("Expected a typed reduce")
     }
@@ -59,6 +63,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
       case Plan.RelOp(
             Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, None),
             Vector(leftPlan, rightPlan),
+            _,
           ) =>
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
@@ -90,7 +95,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
 
     // Should create the transformation chain correctly
     grouped.plan match {
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(innerPlan)) =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(innerPlan), _) =>
         innerPlan shouldBe a[Plan.MapOp[?, ?]]
       case _ => fail("Expected a typed group")
     }
@@ -108,7 +113,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
     mapped.plan match {
       case Plan.MapOp(innerPlan, _) =>
         innerPlan match {
-          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) => succeed
+          case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _, _) => succeed
           case _ => fail("Expected a typed group")
         }
       case _ => fail("Expected MapOp")

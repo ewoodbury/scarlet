@@ -75,7 +75,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case QueryResult.Value(_, _) => fail("expected rows")
     scanRows(counted) shouldBe Some(4L)
     val recorded = left.joinColumns(right, 0, 0).plan match
-      case Plan.RelOp(rel, _) => joinScans(rel)
+      case Plan.RelOp(rel, _, _) => joinScans(rel)
       case _ => None
     recorded shouldBe Some((Some(1L), Some(3L)))
     PhysicalPlanner.lower(left.joinColumns(right, 0, 0).plan).map(_.shape) shouldBe Some(
@@ -84,7 +84,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   private def scanRows(plan: Plan[Row]): Option[Long] = plan match
-    case Plan.RelOp(rel, _) => firstScan(rel)
+    case Plan.RelOp(rel, _, _) => firstScan(rel)
     case _ => None
 
   private def joinScans(rel: Rel): Option[(Option[Long], Option[Long])] = rel match

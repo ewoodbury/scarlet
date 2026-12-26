@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.core.internal
 
+import java.util.IdentityHashMap
+
 import com.ewoodbury.scarlet.core.{Row, TableSource}
 
 /**
@@ -202,5 +204,11 @@ private[scarlet] object Plan {
    * closures are opaque projects. An empty source list is not executed: a relational tree with no
    * scans has no rows. Execution lowers [[rel]] straight into the stage.
    */
-  case class RelOp[A](rel: Rel, sources: Vector[Plan[?]] = Vector.empty) extends Plan[A]
+  case class RelOp[A](
+      rel: Rel,
+      sources: Vector[Plan[?]] = Vector.empty,
+      // Per-plan memo of `Optimize.simplify` results by node identity, carried across builder
+      // steps so a later step does not re-walk an already-simplified input subtree.
+      simplifyCache: IdentityHashMap[Rel, Rel] = new IdentityHashMap[Rel, Rel](),
+  ) extends Plan[A]
 }

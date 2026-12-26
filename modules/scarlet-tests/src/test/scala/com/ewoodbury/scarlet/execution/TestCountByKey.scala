@@ -679,7 +679,8 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     sorted.plan match
       case Plan.RelOp(
             Rel.Sort(_, _, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), _)),
+            Vector(Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), _, _)),
+            _,
           ) =>
         ()
       case other => fail(s"expected a sort over a typed count, got $other")

@@ -870,7 +870,7 @@ private[scarlet] object DatasetPlans:
         ev: A =:= (Int, (Int, Int)),
     ): Dataset[(Int, Long)] =
       DatasetPlans.plan(dataset) match
-        case Plan.RelOp(Rel.Join(_, _, _, _, _, false, JoinPlace.Inner, hint), sources)
+        case Plan.RelOp(Rel.Join(_, _, _, _, _, false, JoinPlace.Inner, hint), sources, _)
             if sources.size == 2 =>
           val pair =
             Schema(

@@ -98,7 +98,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   /** The plan node name for the fallback line; the Rel node when the plan is a RelOp. */
   private def planNode(plan: Plan[?]): String = plan match
-    case Plan.RelOp(rel, _) => rel.productPrefix
+    case Plan.RelOp(rel, _, _) => rel.productPrefix
     case product: Product => product.productPrefix
 
   /**
@@ -133,7 +133,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     case Plan.FlatMapValuesOp(source, _) => sourceRows(source)
     case Plan.SortByOp(source, _, _) => sourceRows(source)
     case Plan.CoGroupOp(left, right) => sourceRows(left) + sourceRows(right)
-    case Plan.RelOp(_, sources) => sources.iterator.map(sourceRows).sum
+    case Plan.RelOp(_, sources, _) => sources.iterator.map(sourceRows).sum
 
   /**
    * Fails the action when in-memory leaf rows pass `maxInputRows`. A table scan is not estimated:
@@ -244,6 +244,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(mapFunction, _, _, _), _)), Some(ColumnPick.Value)),
             Vector(source),
+            _,
           ) =>
         // A `mapValues` keeps the pair distribution. Executor first, then the decoded-child row
         // path, then the row plan.
@@ -254,13 +255,13 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(bound, query))
           }
 
-      case Plan.RelOp(_, sources) if sources.isEmpty =>
+      case Plan.RelOp(_, sources, _) if sources.isEmpty =>
         throw ScarletFailure.unsupported("Rel is not executed")
 
       // An element chain, a picked project, an aggregate, sort, distinct, or typed union runs on
       // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
       // element scans; a SQL union keeps wide rel inputs and stays on [[PhysicalPlanner]].
-      case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
+      case Plan.RelOp(rel, _, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
@@ -268,7 +269,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             runRow(bound, query)
           }
 
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _, _) if place != JoinPlace.Wide =>
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
@@ -278,7 +279,11 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
       // A typed set op stores the kindless node over two element scans; the wide branch keeps wide
       // rel inputs and stays on [[PhysicalPlanner]].
-      case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
+      case Plan.RelOp(
+            Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all),
+            Vector(left, right),
+            _,
+          ) =>
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
@@ -286,7 +291,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             rowSet(left, right, query, present = true, all)
           }
 
-      case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right), _) =>
         Executor
           .act(bound, query, Executor.TypedAction.Collect())
           .getOrElse {
@@ -304,7 +309,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             joinedSumRows[A](bound, query)
           }
 
-      case Plan.RelOp(rel, sources) =>
+      case Plan.RelOp(rel, sources, _) =>
         relPartitions(rel, sources, query)
 
       case _ =>
@@ -493,9 +498,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   private def countBound[A](bound: Plan[A], query: QueryContext): Long =
     bound match
-      case Plan.RelOp(_, sources) if sources.isEmpty =>
+      case Plan.RelOp(_, sources, _) if sources.isEmpty =>
         throw ScarletFailure.unsupported("Rel is not executed")
-      case Plan.RelOp(rel, _)
+      case Plan.RelOp(rel, _, _)
           if PhysicalPlanner.isElement(rel) || typedColumnar(rel) ||
             typedSet(rel) =>
         Executor
@@ -504,7 +509,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             noteRuntimeFallback(query, bound)
             countAfterMiss(bound, query)
           }
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _, _) if place != JoinPlace.Wide =>
         Executor
           .act(bound, query, Executor.TypedAction.Count)
           .getOrElse {
@@ -518,7 +523,7 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
             noteRuntimeFallback(query, bound)
             countBound(JoinedSum.rowPlan(bound), query)
           }
-      case Plan.RelOp(rel, sources) =>
+      case Plan.RelOp(rel, sources, _) =>
         PhysicalPlanner.rowCount(rel, sources, query)
       case _ =>
         Executor
@@ -811,12 +816,12 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
         // The column form is only lowered by the join-sum dispatch. The row actions run the
         // witnessed row plan the move replaced.
         joinedSumRows[A](bound, query)
-      case Plan.RelOp(rel, _)
+      case Plan.RelOp(rel, _, _)
           if PhysicalPlanner.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
         runRow(bound, query)
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _, _) if place != JoinPlace.Wide =>
         runRow(bound, query)
-      case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+      case Plan.RelOp(rel, sources, _) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(bound, query)
     }

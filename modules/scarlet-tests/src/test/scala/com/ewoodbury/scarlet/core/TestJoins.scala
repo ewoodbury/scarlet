@@ -390,7 +390,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
   }
 
   private def strategyHint(plan: Plan[?]): Option[Plan.JoinStrategy] = plan match {
-    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), _)
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), _, _)
         if place == JoinPlace.Left || place == JoinPlace.Right || place == JoinPlace.Full =>
       TypedJoin.strategy(hint)
     case _ => fail(s"Expected an outer join op, got $plan")
@@ -417,9 +417,10 @@ class TestJoins extends AnyFlatSpec with Matchers {
       case Plan.RelOp(
             Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, _),
             Vector(
-              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
-              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _, _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _, _),
             ),
+            _,
           ) =>
         ()
       case other => fail(s"expected a join over two typed sorts, got $other")

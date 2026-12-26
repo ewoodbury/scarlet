@@ -17,6 +17,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       case Plan.RelOp(
             Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
+            _,
           ) =>
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
@@ -63,16 +64,14 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       case Plan.RelOp(
             Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), false),
             Vector(leftPlan, rightPlan),
+            _,
           ) =>
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
       case other => fail(s"expected a typed intersect, got $other")
     val dropped = left.except(right)
     dropped.plan match
-      case Plan.RelOp(
-            Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), false),
-            _,
-          ) =>
+      case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), false), _, _) =>
         ()
       case other => fail(s"expected a typed except, got $other")
     shared.collect().toSeq.sorted shouldBe Seq(2)
@@ -84,7 +83,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val right = DatasetPlans.fromIterable(Seq(2, 3), 2)
     val distinct = left.union(right).distinct()
     distinct.plan match
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source), _) =>
         source shouldBe left.union(right).plan
       case other => fail(s"expected an element distinct, got $other")
     distinct.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
@@ -98,6 +97,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       case Plan.RelOp(
             Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
+            _,
           ) =>
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
@@ -115,9 +115,10 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       case Plan.RelOp(
             Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(
-              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
-              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _, _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _, _),
             ),
+            _,
           ) =>
         ()
       case other => fail(s"expected a union of typed sorts, got $other")

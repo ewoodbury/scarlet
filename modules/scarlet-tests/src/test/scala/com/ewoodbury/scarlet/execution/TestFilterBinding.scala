@@ -175,6 +175,7 @@ class TestFilterBinding extends BindingSources:
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)),
             Vector(source),
+            _,
           ) =>
         source shouldBe pairs.plan
       case other => fail(s"expected a key slot filter, got $other")
@@ -182,11 +183,12 @@ class TestFilterBinding extends BindingSources:
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
             Vector(source),
+            _,
           ) =>
         source shouldBe pairs.plan
       case other => fail(s"expected a value slot filter, got $other")
     DatasetPlans.ofInts(Array(1, 2, 3), 1).filter((value: Int) => value > 1).plan match
-      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, None), _) => ()
+      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, None), _, _) => ()
       case other => fail(s"expected an element filter without a pick, got $other")
   }
 

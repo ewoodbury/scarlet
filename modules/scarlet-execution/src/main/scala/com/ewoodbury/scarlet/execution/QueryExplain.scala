@@ -87,6 +87,10 @@ private[execution] object QueryExplain:
     value match
       // A one-shot cursor: render as a token, never iterate it.
       case _: StreamedPartitions => List(pad + "<StreamedPartitions>")
+      // The simplify memo is builder state, not plan shape: render only rel and sources.
+      case op: Plan.RelOp[?] =>
+        ((pad + "RelOp") +: lines(op.rel, depth + 1)) ++
+          op.sources.flatMap((source: Any) => lines(source, depth + 1))
       case product: Product if product.productArity > 0 =>
         val fields: List[Any] = product.productIterator.toList
         (pad + product.productPrefix) +: fields.flatMap((field: Any) => lines(field, depth + 1))

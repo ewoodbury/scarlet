@@ -103,6 +103,7 @@ class TestBoundaryOracle
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
             Vector(source),
+            _,
           ) =>
         rowMapValues(source, f).shouldBeEmpty
       case other => fail(s"expected mapValues, got $other")

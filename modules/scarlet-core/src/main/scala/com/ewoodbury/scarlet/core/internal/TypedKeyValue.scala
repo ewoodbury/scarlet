@@ -50,13 +50,7 @@ private[scarlet] object TypedKeyValue:
 
   /** A `filterKeys` or `filterValues`: one slot filter over the pair source, the pick named. */
   def filterSlot[K, V](source: Plan[(K, V)], pick: ColumnPick, p: AnyRef): Plan[(K, V)] =
-    Plan.RelOp(
-      Rel.FilterOpaque(Rel.ElemScan(), p, Some(pick)),
-      Vector(source),
-    )
+    Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(), p, Some(pick)), Vector(source))
 
   private def pick[A](source: Plan[?], pick: ColumnPick): Plan[A] =
-    Plan.RelOp(
-      Rel.Project(Rel.ElemScan(), Vector.empty, Some(pick)),
-      Vector(source),
-    )
+    Plan.RelOp(Rel.Project(Rel.ElemScan(), Vector.empty, Some(pick)), Vector(source))

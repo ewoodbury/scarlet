@@ -395,6 +395,7 @@ private[execution] object PlanAggregate:
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Key)),
             Vector(base),
+            _,
           ) =>
         // Named erasure boundary: the builder stores an `Int => Int` in an `Expr.Opaque`, whose
         // fn field is AnyRef. The rel form only exists for that witness, so the cast cannot fail.
@@ -405,6 +406,7 @@ private[execution] object PlanAggregate:
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(function, _, _, _), _)), Some(ColumnPick.Value)),
             Vector(base),
+            _,
           ) =>
         lowerChild(base)
           .filter(child => sameType(child.kind, function))
@@ -439,9 +441,9 @@ private[execution] object PlanAggregate:
       slots: List[(PhysicalOp.Slot, AnyRef)],
   ): (List[(PhysicalOp.Slot, AnyRef)], Plan[?]) =
     plan match
-      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source), _) =>
         peel(source, (PhysicalOp.Slot.Key, keep) :: slots)
-      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source), _) =>
         peel(source, (PhysicalOp.Slot.Value, keep) :: slots)
       case other =>
         (slots.reverse, other)

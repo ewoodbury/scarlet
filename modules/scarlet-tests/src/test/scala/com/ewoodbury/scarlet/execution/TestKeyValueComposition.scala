@@ -63,7 +63,11 @@ class TestKeyValueComposition
 
   it should "store one picked project over its child plan" in {
     pairs.keys.plan match
-      case Plan.RelOp(Rel.Project(Rel.ElemScan(_), spec, Some(ColumnPick.Key)), Vector(source)) =>
+      case Plan.RelOp(
+            Rel.Project(Rel.ElemScan(_), spec, Some(ColumnPick.Key)),
+            Vector(source),
+            _,
+          ) =>
         spec shouldBe empty
         source.isInstanceOf[Plan.Source[?]] shouldBe true
       case other => fail(s"expected a picked key project, found $other")

@@ -57,6 +57,7 @@ class TestColumnarQuery
       case Plan.RelOp(
             Rel.FilterOpaque(Rel.ElemScan(_), keep, None),
             Vector(source: Plan.Source[_]),
+            _,
           ) =>
         val hand = PhysicalOp.Filter(
           PhysicalOp.Scan(PhysicalOp.Kind.Ints, source.partitions),

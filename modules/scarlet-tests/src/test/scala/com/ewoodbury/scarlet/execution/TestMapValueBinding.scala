@@ -41,16 +41,17 @@ class TestMapValueBinding extends BindingSources:
               Some(ColumnPick.Value),
             ),
             Vector(source),
+            _,
           ) =>
         stored should be theSameInstanceAs increment
         source shouldBe pairs.plan
       case other => fail(s"expected an opaque value project, got $other")
     pairs.values.plan match
-      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) =>
+      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _, _) =>
         spec shouldBe empty
       case other => fail(s"expected values with an empty spec, got $other")
     DatasetPlans.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
-      case Plan.RelOp(Rel.Project(_, _, None), _) => ()
+      case Plan.RelOp(Rel.Project(_, _, None), _, _) => ()
       case other => fail(s"expected an element map without a pick, got $other")
   }
 

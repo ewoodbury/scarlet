@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.Row
 private[scarlet] object RelOf:
 
   def fromWide(plan: Plan[Row]): Option[Rel] = plan match
-    case Plan.RelOp(rel, _) => Some(rel)
+    case Plan.RelOp(rel, _, _) => Some(rel)
     case Plan.TableScan(source) =>
       Some(Rel.Scan(Schema(source.schema), source.estimatedRows))
     case Plan.Source(_, _) =>

@@ -250,7 +250,7 @@ class TestLongCountSumKindlessParity
 
   private def relOf(collection: Dataset[?]): Rel =
     collection.plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational plan, got $other")
 
   /** The typed plan comes out of [[Optimize.simplify]] unchanged, like its SQL twin. */

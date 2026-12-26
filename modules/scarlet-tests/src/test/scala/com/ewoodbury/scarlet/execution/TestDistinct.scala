@@ -28,10 +28,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
     val rows = DatasetPlans.fromIterable(values, 3)
     rows.distinct().plan match
-      case Plan.RelOp(
-            Rel.Distinct(Rel.ElemScan(_)),
-            Vector(child),
-          ) =>
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(child), _) =>
         child shouldBe rows.plan
       case other => fail(s"expected a typed distinct, got $other")
     columnar(values, 3) shouldBe Seq(-1, 0, 1, 2, 3, 4)
@@ -45,14 +42,17 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     rows.distinct().distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.sortBy(identity).distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.distinct().distinct().plan match
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), _) => ()
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), _, _) => ()
       case other => fail(s"expected an element distinct, got $other")
     val pairs = DatasetPlans.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
     val overSort = pairs.sortByIntKey.distinct()
     overSort.plan match
       case Plan.RelOp(
             Rel.Distinct(Rel.ElemScan(_)),
-            Vector(Plan.RelOp(Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)), Vector(child))),
+            Vector(
+              Plan.RelOp(Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)), Vector(child), _),
+            ),
+            _,
           ) =>
         child shouldBe pairs.plan
       case other => fail(s"expected distinct over a typed sort, got $other")

@@ -21,6 +21,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
       case Plan.RelOp(
             Rel.Window(Rel.Scan(_, _), Vector(), Vector(SortKey(0, false)), calls, _),
             _,
+            _,
           ) =>
         calls.map(_.fn) shouldBe Vector(WindowFn.RowNumber)
       case other => fail(s"expected Rel.Window, got $other")
@@ -42,11 +43,11 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   it should "store a window over a wide distinct as Rel.Window" in {
     val distinct = ids(Array(1, 1, 2)).distinct()
     distinct.plan match
-      case Plan.RelOp(Rel.Distinct(Rel.Scan(_, _)), _) => ()
+      case Plan.RelOp(Rel.Distinct(Rel.Scan(_, _)), _, _) => ()
       case other => fail(s"expected a wide distinct, got $other")
     val windowed = numbered(distinct)
     windowed.plan match
-      case Plan.RelOp(Rel.Window(Rel.Distinct(_), _, _, _, _), _) => ()
+      case Plan.RelOp(Rel.Window(Rel.Distinct(_), _, _, _, _), _, _) => ()
       case other => fail(s"expected Rel.Window of a wide distinct, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L))
   }
@@ -54,11 +55,11 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   it should "store a window over a wide union as Rel.Window" in {
     val union = ids(Array(1, 2)).union(ids(Array(2, 3)))
     union.plan match
-      case Plan.RelOp(Rel.Union(Rel.Scan(_, _), Rel.Scan(_, _)), _) => ()
+      case Plan.RelOp(Rel.Union(Rel.Scan(_, _), Rel.Scan(_, _)), _, _) => ()
       case other => fail(s"expected a wide union, got $other")
     val windowed = numbered(union)
     windowed.plan match
-      case Plan.RelOp(Rel.Window(Rel.Union(_, _), _, _, _, _), _) => ()
+      case Plan.RelOp(Rel.Window(Rel.Union(_, _), _, _, _, _), _, _) => ()
       case other => fail(s"expected Rel.Window of a wide union, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L), (2, 3L), (3, 4L))
   }
@@ -73,7 +74,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
     )
     val windowed = numbered(typed)
     windowed.plan match
-      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
+      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source), _) =>
         source shouldBe typed.plan
       case other => fail(s"expected Rel.Window of an element scan, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L))

@@ -103,14 +103,14 @@ class TestKeyValueOptimizeParity
   /** The typed plan is one flat element rel; simplify runs its rules over it and leaves it. */
   private def passesOptimize(typed: Dataset[?]): Unit =
     val typedRel = typed.plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational plan, got $other")
     Optimize.simplify(typedRel) shouldBe typedRel
 
   /** The SQL twin's bound plan also comes out of simplify unchanged. */
   private def sqlPassesOptimize(sql: String): Unit =
     val sqlRel = sqlPlan(sql).plan match
-      case Plan.RelOp(rel, _) => rel
+      case Plan.RelOp(rel, _, _) => rel
       case other => fail(s"expected a relational SQL plan, got $other")
     Optimize.simplify(sqlRel) shouldBe sqlRel
 

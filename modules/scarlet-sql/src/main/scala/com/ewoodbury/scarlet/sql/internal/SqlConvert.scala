@@ -355,7 +355,7 @@ private[sql] object SqlConvert:
     case _ => false
 
   private def joinPlan(plan: Plan[?]): Boolean = plan match
-    case Plan.RelOp(rel, _) => relationalJoin(rel)
+    case Plan.RelOp(rel, _, _) => relationalJoin(rel)
     case _ => false
 
   /** True when the relation is a join, or a narrow step above one. A group is not a join. */

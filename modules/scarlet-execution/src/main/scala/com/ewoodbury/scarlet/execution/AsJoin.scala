@@ -7,7 +7,7 @@ private[execution] object AsJoin:
 
   def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, hint), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, hint), Vector(left, right), _) =>
         Some((left, right, TypedJoin.strategy(hint)))
       case _ => None
 
@@ -15,7 +15,7 @@ private[execution] object AsLeftJoin:
 
   def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Left, hint), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Left, hint), Vector(left, right), _) =>
         Some((left, right, TypedJoin.strategy(hint)))
       case _ => None
 
@@ -23,7 +23,7 @@ private[execution] object AsRightJoin:
 
   def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Right, hint), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Right, hint), Vector(left, right), _) =>
         Some((left, right, TypedJoin.strategy(hint)))
       case _ => None
 
@@ -31,7 +31,7 @@ private[execution] object AsFullJoin:
 
   def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Full, hint), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Full, hint), Vector(left, right), _) =>
         Some((left, right, TypedJoin.strategy(hint)))
       case _ => None
 

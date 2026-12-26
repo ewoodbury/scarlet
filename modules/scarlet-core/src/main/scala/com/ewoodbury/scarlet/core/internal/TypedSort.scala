@@ -10,7 +10,4 @@ package com.ewoodbury.scarlet.core.internal
 private[scarlet] object TypedSort:
 
   def plan[A](source: Plan[?], kind: SortKind): Plan[A] =
-    Plan.RelOp(
-      Rel.Sort(Rel.ElemScan(), Vector.empty, Some(kind)),
-      Vector(source),
-    )
+    Plan.RelOp(Rel.Sort(Rel.ElemScan(), Vector.empty, Some(kind)), Vector(source))

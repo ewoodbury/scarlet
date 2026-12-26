@@ -318,26 +318,27 @@ private[execution] object RowBoundary:
   private def trusted(plan: Plan[?]): Boolean =
     plan match
       case Plan.Source(_, descriptor) => numeric(descriptor)
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
-      case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) => trusted(source)
-      case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source), _) => trusted(source)
+      case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source), _) => trusted(source)
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source), _) => trusted(source)
+      case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right), _) =>
         trusted(left) && trusted(right)
       case Plan.RelOp(
             Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
             Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
             Vector(left, right),
+            _,
           ) =>
         trusted(left) && trusted(right)
-      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
+      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source), _) =>
         trusted(source)
-      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)) =>
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source), _) =>
         trusted(source)
-      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source), _) =>
         trusted(source)
-      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source)) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source), _) =>
         trusted(source)
-      case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
+      case Plan.RelOp(rel, sources, _) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.MapPartitionsOp[?, ?] => false
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
       case Plan.RepartitionOp(source, _) => trusted(source)
