@@ -257,7 +257,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   def doubles(name: String, values: Array[Double]): WideInput =
@@ -269,7 +269,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   def bools(name: String, values: Array[Boolean]): WideInput =
@@ -281,7 +281,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   def strings(name: String, values: Array[String]): WideInput =
@@ -294,7 +294,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   def decimals(name: String, precision: Int, scale: Int, values: Array[Long]): WideInput =
@@ -319,7 +319,7 @@ private[scarlet] object WideInput:
       scale,
       copied,
       bits,
-      fullyPresent = bits.forall(flag => flag),
+      fullyPresent = allSet(bits),
     )
 
   def floats(name: String, values: Array[Float]): WideInput =
@@ -331,7 +331,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** Days since 1970-01-01. Copies `values`. */
@@ -345,7 +345,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** Microseconds since 1970-01-01T00:00:00, with no zone. Copies `values`. */
@@ -362,7 +362,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** Microseconds since midnight, 00:00:00 through 23:59:59.999999. Copies `values`. */
@@ -384,7 +384,7 @@ private[scarlet] object WideInput:
       if (bits(row)) then DateRule.requireTime(copied(row))
       row += 1
     }
-    new TimeInput(name, copied, bits, fullyPresent = bits.forall(flag => flag))
+    new TimeInput(name, copied, bits, fullyPresent = allSet(bits))
 
   /** Binary columns. Copies the value array; [[BinaryBytes]] values are immutable. */
   def binaries(name: String, values: Array[BinaryBytes]): WideInput =
@@ -405,7 +405,7 @@ private[scarlet] object WideInput:
       name,
       values.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** UUID columns as `(msb, lsb)` pairs. Copies both arrays. */
@@ -428,7 +428,7 @@ private[scarlet] object WideInput:
       msbs.clone(),
       lssbs.clone(),
       present.clone(),
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /**
@@ -445,7 +445,7 @@ private[scarlet] object WideInput:
    * share them and never write them.
    */
   def ownedNullableInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
-    ownedInts(name, values, present, fullyPresent = present.forall(flag => flag))
+    ownedInts(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableInts]]. */
   def ownedInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
@@ -470,7 +470,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new LongInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new LongInput(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableLongs]]. */
   def ownedLongs(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
@@ -495,7 +495,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new DoubleInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new DoubleInput(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableDoubles]]. */
   def ownedDoubles(name: String, values: Array[Double], present: Array[Boolean]): WideInput =
@@ -520,7 +520,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new BoolInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new BoolInput(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableBools]]. */
   def ownedBools(name: String, values: Array[Boolean], present: Array[Boolean]): WideInput =
@@ -546,7 +546,7 @@ private[scarlet] object WideInput:
   ): WideInput =
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new StringInput(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableStrings]]. */
   def ownedStrings(
@@ -575,7 +575,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new FloatInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new FloatInput(name, values, present, fullyPresent = allSet(present))
 
   /** Alias for [[ownedNullableFloats]]. */
   def ownedFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
@@ -627,7 +627,7 @@ private[scarlet] object WideInput:
       scale,
       values,
       present,
-      fullyPresent = present.forall(flag => flag),
+      fullyPresent = allSet(present),
     )
 
   /** Alias for [[ownedNullableDecimals]]. */
@@ -675,7 +675,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new DateInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new DateInput(name, values, present, fullyPresent = allSet(present))
 
   /** Owned dense `Timestamp` column. Takes `values` without copying. */
   def ownedTimestamps(name: String, values: Array[Long]): WideInput =
@@ -688,7 +688,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new TimestampInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new TimestampInput(name, values, present, fullyPresent = allSet(present))
 
   /** Owned dense `Time` column. Takes `values` without copying. */
   def ownedTimes(name: String, values: Array[Long]): WideInput =
@@ -701,7 +701,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
   ): WideInput =
     requireLength(name, values.length, present.length)
-    new TimeInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new TimeInput(name, values, present, fullyPresent = allSet(present))
 
   /** Owned dense `Binary` column. Takes `values` without copying. */
   def ownedBinaries(name: String, values: Array[BinaryBytes]): WideInput =
@@ -715,7 +715,7 @@ private[scarlet] object WideInput:
   ): WideInput =
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
-    new BinaryInput(name, values, present, fullyPresent = present.forall(flag => flag))
+    new BinaryInput(name, values, present, fullyPresent = allSet(present))
 
   /** Owned dense `Uuid` column. Takes both arrays without copying. */
   def ownedUuids(name: String, msbs: Array[Long], lssbs: Array[Long]): WideInput =
@@ -730,7 +730,16 @@ private[scarlet] object WideInput:
   ): WideInput =
     requireLength(name, msbs.length, present.length)
     require(msbs.length == lssbs.length, s"column $name msb and lsb lengths differ")
-    new UuidInput(name, msbs, lssbs, present, fullyPresent = present.forall(flag => flag))
+    new UuidInput(name, msbs, lssbs, present, fullyPresent = allSet(present))
+
+  /** A primitive loop: the collection forall on an array boxes and dispatches per element. */
+  private def allSet(flags: Array[Boolean]): Boolean =
+    @tailrec
+    def loop(index: Int): Boolean =
+      if index >= flags.length then true
+      else if !flags(index) then false
+      else loop(index + 1)
+    loop(0)
 
   private def requireNoNull[A <: AnyRef](name: String, values: Array[A]): Unit =
     @tailrec
