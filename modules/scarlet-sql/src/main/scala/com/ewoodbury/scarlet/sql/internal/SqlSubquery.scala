@@ -107,9 +107,9 @@ private[sql] object SqlSubquery:
     SqlConvert.identitySpec(SqlConvert.schema(frame))
 
   /**
-   * Left join, then the rows whose partner count is missing. Projects back to the outer schema.
-   * When `keepNullOuter` is true, outer rows whose key is null are kept as unmatched too; a left
-   * join itself drops them, which is right for a non-empty NOT IN but not for NOT EXISTS.
+   * Left join, then the rows whose partner count is missing. Projects back to the outer schema. A
+   * left join keeps null-key outer rows as unmatched; when `keepNullOuter` is false (NOT IN),
+   * those rows are excluded first, since three-valued logic excludes them.
    */
   def unmatched(
       frame: SqlConvert.Frame,
@@ -118,21 +118,21 @@ private[sql] object SqlSubquery:
       keepNullOuter: Boolean,
   ): SqlConvert.Frame =
     val width = SqlConvert.schema(frame).size
-    val joined = frame.rows.leftJoinColumns(keys, outerKey, 0)
+    val source =
+      if keepNullOuter then frame.rows
+      else
+        val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "outerNull")
+        val flag = WideFields
+          .known(flagged.plan)
+          .map(_.size - 1)
+          .getOrElse(throw ScarletFailure.user("the outer key did not append"))
+        flagged
+          .filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
+          .projectColumns(outerSpec(frame))
+    val joined = source.leftJoinColumns(keys, outerKey, 0)
     val marked =
       joined.filterColumn(width, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
-    val base = marked.projectColumns(outerSpec(frame))
-    val kept =
-      if keepNullOuter then base.union(nullOuterRows(frame, outerKey))
-      else base
-    frame.copy(rows = kept)
-
-  /** Outer rows whose join key is null; a left join drops these, anti-joins keep them. */
-  private[sql] def nullOuterRows(frame: SqlConvert.Frame, outerKey: Int): Dataset[Row] =
-    frame.rows.filterColumn(
-      outerKey,
-      ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)),
-    )
+    frame.copy(rows = marked.projectColumns(outerSpec(frame)))
 
   def nested(expr: Expression): Boolean =
     if expr == null then false else walk(SqlConvert.unwrap(expr))

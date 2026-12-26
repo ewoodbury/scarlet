@@ -147,6 +147,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       Vector(Cell.Int32(1), Cell.Int64(0L), Cell.Null),
       Vector(Cell.Int32(2), Cell.Int64(4L), Cell.Null),
       Vector(Cell.Int32(3), Cell.Int64(8L), Cell.Null),
+      Vector(Cell.Null, Cell.Int64(9L), Cell.Null),
     )
     val hashed = left.hashLeftJoinColumns(right, 0, 0)
     val broadcast = left.broadcastLeftJoinColumns(right, 0, 0)
@@ -208,6 +209,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       Vector(Cell.Int64(2L), Cell.Null, Cell.Decimal(12, 3, 5000L)),
       Vector(Cell.Int64(2L), Cell.Null, Cell.Null),
       Vector(Cell.Int64(3L), Cell.Decimal(10, 2, 900L), Cell.Null),
+      Vector(Cell.Null, Cell.Decimal(10, 2, 75L), Cell.Null),
     )
     cells(both(left.hashLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(outerExpected)
     cells(both(left.broadcastLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(outerExpected)
