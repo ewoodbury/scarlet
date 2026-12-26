@@ -89,6 +89,7 @@ private[scarlet] object LongHashJoin:
     private var keyMin: Int = 0
     // A dense int range is addressed by `key - keyMin`. Empty means the open hash table.
     private var denseSlots: Array[Int] = Array.emptyIntArray
+    private var denseCounts: Array[Int] = Array.emptyIntArray
     private var denseOffsets: Array[Int] = Array.emptyIntArray
     private var packedSlots: Array[Long] = Array.emptyLongArray
     private var slotKey: Array[Long] = Array.emptyLongArray
@@ -122,6 +123,7 @@ private[scarlet] object LongHashJoin:
           keyMin = lo
           denseSlots = new Array[Int](span.toInt)
           Arrays.fill(denseSlots, -1)
+          denseCounts = new Array[Int](span.toInt)
       if (!fits) then
         slotKey = new Array[Long](slotCapacity)
         head = new Array[Int](slotCapacity)
@@ -141,6 +143,7 @@ private[scarlet] object LongHashJoin:
 
     private def insertDense(): Unit =
       val slots = denseSlots
+      val counts = denseCounts
       val base = keyMin
       var row = 0
       while (row < rows) do
@@ -148,6 +151,7 @@ private[scarlet] object LongHashJoin:
           val index = buildKeyValues(row).toInt - base
           if (slots(index) != -1) then uniqueKeys = false
           slots(index) = row
+          counts(index) += 1
         row += 1
 
     /**
@@ -164,21 +168,13 @@ private[scarlet] object LongHashJoin:
       val chain = next
       val words = keyWords
       val allPresent = buildAllPresent
-      var row = 0
-      if allPresent then
-        while (row < rows) do
-          offsets(values(row).toInt - base + 1) += 1
-          row += 1
-      else
-        while (row < rows) do
-          if Validity.isSet(words, row) then offsets(values(row).toInt - base + 1) += 1
-          row += 1
+      // Counts were collected during insertDense; only the prefix sum and fill remain.
       var key = 0
       while (key < span) do
-        offsets(key + 1) += offsets(key)
+        offsets(key + 1) = offsets(key) + denseCounts(key)
         slots(key) = offsets(key)
         key += 1
-      row = rows - 1
+      var row = rows - 1
       if allPresent then
         while (row >= 0) do
           val index = values(row).toInt - base
