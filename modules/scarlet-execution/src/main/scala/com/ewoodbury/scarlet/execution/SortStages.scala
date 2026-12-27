@@ -93,34 +93,15 @@ private[execution] object SortStages:
       "org.wartremover.warts.Any",
       "org.wartremover.warts.AsInstanceOf",
       "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
     ),
   )
-  private def longOrZero(cell: Any): Long = cell match
-    case null => 0L
-    case value: Long => value
-    case _ => 0L
+  private inline def orDefault[V: scala.reflect.ClassTag](cell: Any, zero: V): V =
+    cell match
+      case value: V => value
+      case _ => zero
 
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def intOrZero(cell: Any): Int = cell match
-    case null => 0
-    case value: Int => value
-    case _ => 0
+  private def longOrZero(cell: Any): Long = orDefault(cell, 0L)
 
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def stringOrEmpty(cell: Any): String = cell match
-    case null => ""
-    case value: String => value
-    case _ => ""
+  private def intOrZero(cell: Any): Int = orDefault(cell, 0)
+
+  private def stringOrEmpty(cell: Any): String = orDefault(cell, "")
