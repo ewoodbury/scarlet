@@ -49,7 +49,10 @@ private[parquet] object ParquetChunkFold:
 
     if groupCount == 0 then Vector.empty[S]
     else
-      val workerCount = math.min(math.max(workers, 1), groupCount)
+      val workerCount = math.min(
+        math.min(math.max(workers, 1), math.max(Runtime.getRuntime.availableProcessors, 1)),
+        groupCount,
+      )
       val nextClaim = new AtomicInteger(0)
       val stopping = new AtomicBoolean(false)
       val failure = new AtomicReference[Option[Throwable]](None)

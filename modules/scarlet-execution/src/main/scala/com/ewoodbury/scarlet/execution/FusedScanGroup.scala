@@ -98,6 +98,8 @@ private[execution] object FusedScanGroup:
           val par = math.max(query.conf.threadPoolSize, 1)
           val merge = LocalGroup.mergeOf(keys.size, measures)
 
+          val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
+
           final class WorkerAcc:
             val nulls = new TableScanStream.NullPool()
             val pending = new ArrayBuffer[ColumnBatch](8)
@@ -105,6 +107,25 @@ private[execution] object FusedScanGroup:
             val partials = new ArrayBuffer[ColumnBatch](8)
             var partialRows: Int = 0
             var outFields: Vector[ColumnField] = Vector.empty
+            var reservedBytes: Long = 0L
+
+            private def updateReservation(): Unit =
+              val outWidth = if outFields.nonEmpty then outFields.size else postFields.size
+              val want =
+                WideGroupSpill.retainedBytes(pendingRows, postFields.size) +
+                  WideGroupSpill.retainedBytes(partialRows, outWidth)
+              val delta = want - reservedBytes
+              if delta > 0L then
+                val _ = query.memory.reserve(delta)
+                reservedBytes = want
+              else if delta < 0L then
+                val _ = query.memory.release(-delta)
+                reservedBytes = want
+
+            def releaseAll(): Unit =
+              if reservedBytes > 0L then
+                val _ = query.memory.release(reservedBytes)
+                reservedBytes = 0L
 
             def alignChunk(inputs: Vector[WideInput], count: Int): ColumnBatch =
               val pool = if sp.projection.isEmpty then None else Some(nulls.at(count))
@@ -130,6 +151,7 @@ private[execution] object FusedScanGroup:
                 if post.length > 0 then
                   pending += post
                   pendingRows += post.length
+                  updateReservation()
                   if pendingRows >= FlushRows then flushPending()
 
             def flushPending(): Unit =
@@ -144,6 +166,7 @@ private[execution] object FusedScanGroup:
                   if partials.size >= CollapseCount &&
                     (keys.isEmpty || partialRows <= MaxCollapseRows)
                   then collapsePartials()
+                updateReservation()
 
             def collapsePartials(): Unit =
               if partials.size > 1 && outFields.nonEmpty then
@@ -151,6 +174,7 @@ private[execution] object FusedScanGroup:
                 partials.clear()
                 partials += merged
                 partialRows = merged.length
+                updateReservation()
 
             def finish(): (Vector[ColumnField], Vector[ColumnBatch]) =
               flushPending()
@@ -158,13 +182,25 @@ private[execution] object FusedScanGroup:
                 collapsePartials()
               (outFields, partials.toVector)
 
-          sp.foldChunks(
-            par,
-            () => new WorkerAcc,
-            (acc, inputs, count) => acc.addChunk(inputs, count),
-          ).map { workerStates =>
-            val _ = fusedRuns.incrementAndGet()
-            val finished = workerStates.map(_.finish())
+          val workerResult =
+            try
+              sp.foldChunks(
+                par,
+                () => {
+                  val acc = new WorkerAcc
+                  val _ = trackedAccs.add(acc)
+                  acc
+                },
+                (acc, inputs, count) => acc.addChunk(inputs, count),
+              ).map { workerStates =>
+                val _ = fusedRuns.incrementAndGet()
+                workerStates.map(_.finish())
+              }
+            finally
+              val it = trackedAccs.iterator()
+              while it.hasNext do it.next().releaseAll()
+
+          workerResult.map { finished =>
             val allPartials = finished.flatMap(_._2).filter(_.length > 0)
             val resolvedOut = finished.collectFirst { case (f, _) if f.nonEmpty => f }
             if keys.isEmpty then

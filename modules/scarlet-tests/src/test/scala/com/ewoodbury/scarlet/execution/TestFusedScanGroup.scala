@@ -262,3 +262,23 @@ class TestFusedScanGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       thrown.getMessage.toLowerCase(java.util.Locale.ROOT) should include("overflow")
     }
   }
+
+  it should "respect query memory limits and throw MemoryLimitExceededException" in {
+    withTempPath("scarlet-fused-memlimit") { path =>
+      writeLineitemParquet(path, totalRows = 12000, rowsPerGroup = 4096)
+      val sql =
+        """SELECT l_orderkey, SUM(l_quantity) AS total_qty
+          |FROM lineitem
+          |GROUP BY l_orderkey""".stripMargin
+      EngineConfig.set(base.copy(columnarExecution = true, threadPoolSize = 2))
+      intercept[MemoryLimitExceededException] {
+        Sql.run(
+          sql,
+          Map("lineitem" -> Dataset.fromSource(ParquetReader.source(path, lineitemSchema))),
+        ) match
+          case QueryResult.Rows(ds) =>
+            val _ = ds.collect(QueryOptions(memoryLimitBytes = Some(1024L)))
+          case _ => ()
+      }
+    }
+  }
