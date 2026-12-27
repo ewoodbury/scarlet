@@ -136,7 +136,7 @@ private[parquet] object Rle:
       b += 1
     (value, pos)
 
-  private val LongView = java.lang.invoke.MethodHandles.byteArrayViewVarHandle(
+  private[parquet] val LongView = java.lang.invoke.MethodHandles.byteArrayViewVarHandle(
     classOf[Array[Long]],
     java.nio.ByteOrder.LITTLE_ENDIAN,
   )

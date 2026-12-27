@@ -363,6 +363,9 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
   override def add(value: Long): Unit =
     super.add(if millis then scaledToMicros(value) else value)
 
+  /** Appends an already-scaled microsecond timestamp without re-scaling. */
+  def addMicros(value: Long): Unit = super.add(value)
+
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableTimestamps(name, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =

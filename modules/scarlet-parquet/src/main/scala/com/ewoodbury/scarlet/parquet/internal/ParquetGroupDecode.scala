@@ -36,16 +36,32 @@ private[parquet] object ParquetGroupDecode:
                 .map(_ => index)
             case _ => None
         case _ => None
-      predicate match
-        case Some(pushed) if QueryOptions.current.maxInputRows.isEmpty =>
-          filteredBatch(reader, group, schema, indices, pushed, bloom, bloomLeaf, compares)
-        case _ if compares.nonEmpty && QueryOptions.current.maxInputRows.isEmpty =>
-          compareBatch(reader, group, schema, indices, compares)
-        case _ =>
-          bloomLeaf match
-            case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
-              bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
-            case _ => plainBatch(reader, group, schema, indices, predicate)
+      val useChunked =
+        QueryOptions.current.maxInputRows.isEmpty &&
+          pageSkips(reader, group, predicate).isEmpty &&
+          (predicate.isDefined || bloomLeaf.isDefined || compares.nonEmpty)
+      if useChunked then
+        ParquetChunkDecode.batchFor(
+          reader,
+          group,
+          schema,
+          indices,
+          predicate,
+          bloom,
+          bloomLeaf,
+          compares,
+        )
+      else
+        predicate match
+          case Some(pushed) if QueryOptions.current.maxInputRows.isEmpty =>
+            filteredBatch(reader, group, schema, indices, pushed, bloom, bloomLeaf, compares)
+          case _ if compares.nonEmpty && QueryOptions.current.maxInputRows.isEmpty =>
+            compareBatch(reader, group, schema, indices, compares)
+          case _ =>
+            bloomLeaf match
+              case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
+                bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
+              case _ => plainBatch(reader, group, schema, indices, predicate)
 
   /** Decode only the compared columns, keep the rows no compare rejects, then gather the rest. */
   private def compareBatch(

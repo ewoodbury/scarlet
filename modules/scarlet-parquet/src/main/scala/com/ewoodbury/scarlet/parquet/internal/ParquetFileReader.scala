@@ -41,6 +41,17 @@ private[parquet] final class ParquetFileReader(
    */
   def leafOf(index: Int): LeafSchema = leafArray(index)
 
+  private[parquet] def chunkMeta(g: Int, l: Int): ParquetMeta.ColumnChunkMeta = chunkArrays(g)(l)
+  private[parquet] def fileLength: Long = file.length()
+  private[parquet] def noteDecode(g: Int, l: Int): Unit = onDecode(g, l)
+  private[parquet] def readDecompressedPage(
+      codec: Int,
+      start: Long,
+      h: ParquetMeta.PageHeaderInfo,
+      w: String,
+  ): Array[Byte] =
+    ParquetCompressionCodecs.decompress(codec, readPagePayload(start, h, w), h.uncompressedSize, w)
+
   /** Reads one row group's columns, by leaf index, into the caller's buffers. */
   def readRowGroup(
       groupIndex: Int,
@@ -329,7 +340,11 @@ private[parquet] final class ParquetFileReader(
     val end = locations.lift(index + 1).map(_.firstRow).getOrElse(numValues)
     end - start
 
-  private def readHeader(offset: Long, limit: Long, where: String): ParquetMeta.PageHeaderInfo =
+  private[parquet] def readHeader(
+      offset: Long,
+      limit: Long,
+      where: String,
+  ): ParquetMeta.PageHeaderInfo =
     if offset >= limit then
       throw new IllegalArgumentException(s"$where: a page offset is past the end of its range")
     file.seek(offset)
@@ -343,7 +358,7 @@ private[parquet] final class ParquetFileReader(
     ParquetCompressionCodecs.requirePageSize(header.compressedSize, "compressed", where)
     header
 
-  private def loadDictionary(
+  private[parquet] def loadDictionary(
       groupIndex: Int,
       leafIndex: Int,
       chunk: ParquetMeta.ColumnChunkMeta,
@@ -487,7 +502,7 @@ private[parquet] final class ParquetFileReader(
    * unscaled values — two's-complement big-endian of the leaf's type length — so they land in the
    * `Ints` kind, which the decimal buffers consume.
    */
-  private def readDictionary(
+  private[parquet] def readDictionary(
       where: String,
       leaf: LeafSchema,
       page: Array[Byte],
