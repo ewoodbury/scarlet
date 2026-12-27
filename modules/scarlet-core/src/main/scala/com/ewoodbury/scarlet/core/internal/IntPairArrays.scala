@@ -26,7 +26,7 @@ private[scarlet] object IntPairArrays:
    * `BatchCodec.intPairs` repeats this sentence. The columnar module does not depend on core, so
    * it cannot reference this constant. A test locks the two copies together.
    */
-  private[scarlet] val LengthMismatch: String = "key and value arrays differ in length"
+  private[scarlet] val LengthMismatch: String = PairLength.LengthMismatch
 
   /** Copies `keys` and `values`. Later writes to those arrays do not change this partition. */
   def apply(keys: Array[Int], values: Array[Int]): IntPairArrays =
@@ -44,4 +44,4 @@ private[scarlet] object IntPairArrays:
 
   /** Rejects key and value arrays whose lengths differ. */
   private[scarlet] def requireSameLength(keys: Array[Int], values: Array[Int]): Unit =
-    require(keys.length == values.length, LengthMismatch)
+    PairLength.requireSameLength(keys, values)

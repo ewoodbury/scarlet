@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.core.internal
 
-import scala.collection.AbstractIterator
-
 /**
  * `String` values for one partition.
  *
@@ -15,22 +13,7 @@ private[scarlet] final class StringArrays private (private[scarlet] val values: 
 
   override def knownSize: Int = values.length
 
-  override def iterator: Iterator[String] = new StringArrayIterator
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class StringArrayIterator extends AbstractIterator[String]:
-
-    private var index: Int = 0
-
-    override def knownSize: Int = values.length - index
-
-    override def hasNext: Boolean = index < values.length
-
-    override def next(): String =
-      if (index >= values.length) then throw new NoSuchElementException("next on empty iterator")
-      val current = values(index)
-      index += 1
-      current
+  override def iterator: Iterator[String] = new ArrayIterator(values)
 
 private[scarlet] object StringArrays:
 
