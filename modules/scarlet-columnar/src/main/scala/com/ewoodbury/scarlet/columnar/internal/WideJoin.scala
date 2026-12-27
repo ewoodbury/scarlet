@@ -155,10 +155,7 @@ private[scarlet] object WideJoin:
       if (matched.isEmpty) then Vector(empty(leftFields, rightFields, rightKey)) else matched,
     )
 
-  /**
-   * Left outer hash join. Hash and broadcast name the same multiset. A null key is kept,
-   * unmatched. A missing partner is invalid, and a stored zero stays present.
-   */
+  /** Left outer hash join. A null key is kept, unmatched. A missing partner is invalid. */
   def hashLeft(
       left: Seq[ColumnBatch],
       right: Seq[ColumnBatch],
@@ -428,10 +425,7 @@ private[scarlet] object WideJoin:
       throw new IllegalArgumentException(s"column $ordinal is not $kind")
     found
 
-  /**
-   * Copy `rows` into the output starting at `atStart`. A fully present source writes every row. A
-   * hole still takes an output slot and leaves that bit clear. Returns the next output index.
-   */
+  /** Copy `rows` into the output at `atStart`. A hole keeps its slot with the bit clear. */
   private inline def scatterSpan(
       rows: Array[Int],
       count: Int,
@@ -930,10 +924,7 @@ private[scarlet] object WideJoin:
     }
     parts
 
-  /**
-   * One scatter per column into one batch per part. A null key is dropped. Every row is copied
-   * once, instead of once per input batch and again by the per-part concatenation.
-   */
+  /** One scatter per column into one batch per part. A null key is dropped. */
   private def splitScatter(
       batches: Vector[ColumnBatch],
       keyOrdinal: Int,
