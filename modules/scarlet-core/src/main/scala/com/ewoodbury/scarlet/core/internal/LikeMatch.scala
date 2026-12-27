@@ -49,7 +49,7 @@ private[scarlet] object LikeMatch:
       anchoredStart: Boolean,
       anchoredEnd: Boolean,
   ): Boolean =
-    if parts.isEmpty then hasPercent
+    if parts.isEmpty then hasPercent || text.isEmpty
     else if !hasPercent then text == parts(0)
     else
       var textAt = 0
