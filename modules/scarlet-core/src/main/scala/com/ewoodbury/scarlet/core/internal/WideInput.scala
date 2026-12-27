@@ -223,6 +223,18 @@ private[scarlet] object WideInput:
   private def refuse(field: ColumnField, cell: Cell): Nothing =
     throw new IllegalArgumentException(s"${field.name} is $cell, expected ${field.kind}")
 
+  /** Clones `values` and `present`, checks their lengths, and builds the input. */
+  private def clonedInput[A](
+      name: String,
+      values: Array[A],
+      present: Array[Boolean],
+      validate: Array[A] => Unit = (ignored: Array[A]) => { val _ = ignored },
+  )(make: (String, Array[A], Array[Boolean], Boolean) => WideInput): WideInput =
+    requireLength(name, values.length, present.length)
+    val copied = values.clone()
+    validate(copied)
+    make(name, copied, present.clone(), allSet(present))
+
   def ints(name: String, values: Array[Int]): WideInput =
     require(name.nonEmpty, "column name must not be empty")
     new IntInput(name, values.clone(), allPresent(values.length), fullyPresent = true)
@@ -252,37 +264,19 @@ private[scarlet] object WideInput:
     nullableLongs(name, values, allPresent(values.length))
 
   def nullableLongs(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new LongInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new LongInput(n, vs, bs, fullyPresent = full) }
 
   def doubles(name: String, values: Array[Double]): WideInput =
     nullableDoubles(name, values, allPresent(values.length))
 
   def nullableDoubles(name: String, values: Array[Double], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new DoubleInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new DoubleInput(n, vs, bs, fullyPresent = full) }
 
   def bools(name: String, values: Array[Boolean]): WideInput =
     nullableBools(name, values, allPresent(values.length))
 
   def nullableBools(name: String, values: Array[Boolean], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new BoolInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new BoolInput(n, vs, bs, fullyPresent = full) }
 
   def strings(name: String, values: Array[String]): WideInput =
     nullableStrings(name, values, allPresent(values.length))
@@ -326,13 +320,7 @@ private[scarlet] object WideInput:
     nullableFloats(name, values, allPresent(values.length))
 
   def nullableFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new FloatInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new FloatInput(n, vs, bs, fullyPresent = full) }
 
   /** Days since 1970-01-01. Copies `values`. */
   def dates(name: String, values: Array[Int]): WideInput =
@@ -340,13 +328,7 @@ private[scarlet] object WideInput:
 
   /** Days since 1970-01-01. A clear presence bit is null and stores `0`. Copies both arrays. */
   def nullableDates(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new DateInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new DateInput(n, vs, bs, fullyPresent = full) }
 
   /** Microseconds since 1970-01-01T00:00:00, with no zone. Copies `values`. */
   def timestamps(name: String, values: Array[Long]): WideInput =
@@ -357,13 +339,7 @@ private[scarlet] object WideInput:
    * `0`. Copies both arrays.
    */
   def nullableTimestamps(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
-    requireLength(name, values.length, present.length)
-    new TimestampInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present) { (n, vs, bs, full) => new TimestampInput(n, vs, bs, fullyPresent = full) }
 
   /** Microseconds since midnight, 00:00:00 through 23:59:59.999999. Copies `values`. */
   def times(name: String, values: Array[Long]): WideInput =
@@ -399,14 +375,7 @@ private[scarlet] object WideInput:
       values: Array[BinaryBytes],
       present: Array[Boolean],
   ): WideInput =
-    requireLength(name, values.length, present.length)
-    requireNoNull(name, values)
-    new BinaryInput(
-      name,
-      values.clone(),
-      present.clone(),
-      fullyPresent = allSet(present),
-    )
+    clonedInput(name, values, present, vs => requireNoNull(name, vs)) { (n, vs, bs, full) => new BinaryInput(n, vs, bs, fullyPresent = full) }
 
   /** UUID columns as `(msb, lsb)` pairs. Copies both arrays. */
   def uuids(name: String, msbs: Array[Long], lssbs: Array[Long]): WideInput =

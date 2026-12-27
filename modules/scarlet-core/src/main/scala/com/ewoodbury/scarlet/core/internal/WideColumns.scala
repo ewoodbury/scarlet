@@ -82,9 +82,7 @@ private[scarlet] final class WideInt32 private[scarlet] (
     new WideInt32(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Int](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gather(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideInt32(field, out, bits, all)
 
 private[scarlet] final class WideInt64 private[scarlet] (
@@ -105,9 +103,7 @@ private[scarlet] final class WideInt64 private[scarlet] (
     new WideInt64(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Long](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideInt64(field, out, bits, all)
 
 private[scarlet] final class WideFloat64 private[scarlet] (
@@ -123,9 +119,7 @@ private[scarlet] final class WideFloat64 private[scarlet] (
     new WideFloat64(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Double](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideFloat64(field, out, bits, all)
 
 private[scarlet] final class WideBool private[scarlet] (
@@ -141,9 +135,7 @@ private[scarlet] final class WideBool private[scarlet] (
     new WideBool(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Boolean](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideBool(field, out, bits, all)
 
 /**
@@ -170,9 +162,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     new WideUtf8(field.copy(name = name), values, present, fullyPresent, coded)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[String](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, "")
+    val (out, bits, all) = ColumnCopy.gatherOrInto(values, present, rows, count, "")
     new WideUtf8(field, out, bits, all)
 
 private[scarlet] final class WideFloat32 private[scarlet] (
@@ -188,9 +178,7 @@ private[scarlet] final class WideFloat32 private[scarlet] (
     new WideFloat32(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Float](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideFloat32(field, out, bits, all)
 
 /** Days since 1970-01-01. A clear presence bit stores `0` and is null. */
@@ -207,9 +195,7 @@ private[scarlet] final class WideDate private[scarlet] (
     new WideDate(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Int](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideDate(field, out, bits, all)
 
 /**
@@ -230,9 +216,7 @@ private[scarlet] final class WideTimestamp private[scarlet] (
     new WideTimestamp(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Long](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideTimestamp(field, out, bits, all)
 
 /**
@@ -252,9 +236,7 @@ private[scarlet] final class WideTime private[scarlet] (
     new WideTime(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[Long](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherValues(values, present, rows, count, out, bits)
+    val (out, bits, all) = ColumnCopy.gatherInto(values, present, rows, count)
     new WideTime(field, out, bits, all)
 
 /**
@@ -274,9 +256,7 @@ private[scarlet] final class WideBinary private[scarlet] (
     new WideBinary(field.copy(name = name), values, present, fullyPresent)
 
   def copyRows(rows: Array[Int], count: Int): WideColumn =
-    val out = new Array[BinaryBytes](count)
-    val bits = new Array[Boolean](count)
-    val all = ColumnCopy.gatherOr(values, present, rows, count, out, bits, BinaryBytes.empty)
+    val (out, bits, all) = ColumnCopy.gatherOrInto(values, present, rows, count, BinaryBytes.empty)
     new WideBinary(field, out, bits, all)
 
 /**
@@ -333,16 +313,28 @@ private object ColumnCopy:
     }
     all
 
-  /** Same copy as `gather`; returns whether every selected row is present. */
-  inline def gatherValues[A](
+  /** Allocates the output arrays, gathers into them, and returns the values, bits, and all-present flag. */
+  def gatherInto[A: scala.reflect.ClassTag](
       values: Array[A],
       present: Array[Boolean],
       rows: Array[Int],
       count: Int,
-      out: Array[A],
-      bits: Array[Boolean],
-  ): Boolean =
-    gather(values, present, rows, count, out, bits)
+  ): (Array[A], Array[Boolean], Boolean) =
+    val out = new Array[A](count)
+    val bits = new Array[Boolean](count)
+    (out, bits, gather(values, present, rows, count, out, bits))
+
+  /** Allocates the output arrays, gathers with `empty` for absent rows, and returns the triple. */
+  def gatherOrInto[A: scala.reflect.ClassTag](
+      values: Array[A],
+      present: Array[Boolean],
+      rows: Array[Int],
+      count: Int,
+      empty: A,
+  ): (Array[A], Array[Boolean], Boolean) =
+    val out = new Array[A](count)
+    val bits = new Array[Boolean](count)
+    (out, bits, gatherOr(values, present, rows, count, out, bits, empty))
 
   /** Writes `empty` for an absent row. Reference columns use this so the slot is never null. */
   inline def gatherOr[A](
