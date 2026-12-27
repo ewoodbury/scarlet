@@ -25,9 +25,7 @@ private[scarlet] object Float32Kernel:
       predicate: Float32Predicate,
   ): ColumnBatch =
     require(ordinal == 0, s"float32 filter reads column 0, got $ordinal")
-    val column = float32(batch)
-    Ranges.check(start, length, column.length)
-    require(batch.columns.length == 1, s"float32 filter expects one column, got ${batch.schema}")
+    val column = checked(batch, start, length, "filter")
     val in = column.values
     val words = column.validity.words
     val out = new Array[Float](length)
@@ -54,9 +52,7 @@ private[scarlet] object Float32Kernel:
       length: Int,
       mapper: Float32Map,
   ): ColumnBatch =
-    val column = float32(batch)
-    Ranges.check(start, length, column.length)
-    require(batch.columns.length == 1, s"float32 project expects one column, got ${batch.schema}")
+    val column = checked(batch, start, length, "project")
     val mapped =
       if (start == 0 && length == column.length) then mapColumn(column, mapper)
       else mapRange(column, start, length, mapper)
@@ -128,6 +124,18 @@ private[scarlet] object Float32Kernel:
   ): ColumnBatch =
     val column = Float32Column.of(values, validity, written)
     new ColumnBatch(batch.schema, Vector(column), written)
+
+  /** The single Float32 column, range-checked and sole-column-checked, in that order. */
+  private def checked(
+      batch: ColumnBatch,
+      start: Int,
+      length: Int,
+      what: String,
+  ): Float32Column =
+    val column = float32(batch)
+    Ranges.check(start, length, column.length)
+    require(batch.columns.length == 1, s"float32 $what expects one column, got ${batch.schema}")
+    column
 
   private def float32(batch: ColumnBatch): Float32Column =
     ColumnKernel.columnAt(batch, 0) match

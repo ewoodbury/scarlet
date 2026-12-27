@@ -1,6 +1,9 @@
 package com.ewoodbury.scarlet.sql.internal
 
+import scala.jdk.CollectionConverters.*
+
 import net.sf.jsqlparser.expression.operators.arithmetic.Concat as Pipe
+import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.expression.{Expression, Function, NullValue, StringValue, TrimFunction}
 
 import com.ewoodbury.scarlet.core.*
@@ -64,9 +67,8 @@ private[sql] object SqlString:
     if args.size != 1 then SqlConvert.unsupported(function)
     val source = args.lift(0).getOrElse(SqlConvert.unsupported(function))
     val (placed, ordinal) = sideText(source, frame)
-    SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Utf8 => placed.bind(expr(ordinal))
-      case other => throw ScarletFailure.unsupported(s"$name of $other is not supported")
+    requireUtf8(placed, ordinal, name)
+    placed.bind(expr(ordinal))
 
   private def cut(
       function: Function,
@@ -105,13 +107,9 @@ private[sql] object SqlString:
     else
       val (leftFrame, left) = sideText(pipe.getLeftExpression, frame)
       val (rightFrame, right) = sideText(pipe.getRightExpression, leftFrame)
-      (SqlConvert.kindAt(leftFrame, left), SqlConvert.kindAt(rightFrame, right)) match
-        case (ColumnKind.Utf8, ColumnKind.Utf8) =>
-          rightFrame.bind(ColumnExpr.Concat(left, right, skipNull = false))
-        case (ColumnKind.Utf8, other) =>
-          throw ScarletFailure.unsupported(s"|| of $other is not supported")
-        case (other, _) =>
-          throw ScarletFailure.unsupported(s"|| of $other is not supported")
+      requireUtf8(leftFrame, left, "||")
+      requireUtf8(rightFrame, right, "||")
+      rightFrame.bind(ColumnExpr.Concat(left, right, skipNull = false))
 
   private def bindConcat(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val parts = SqlConvert.arguments(function)
@@ -122,14 +120,22 @@ private[sql] object SqlString:
     else
       present.foldLeft((emptyFrame, empty)) { case ((acc, left), expr) =>
         val (next, right) = sideText(expr, acc)
-        (SqlConvert.kindAt(acc, left), SqlConvert.kindAt(next, right)) match
-          case (ColumnKind.Utf8, ColumnKind.Utf8) =>
-            next.bind(ColumnExpr.Concat(left, right, skipNull = true))
-          case (ColumnKind.Utf8, other) =>
-            throw ScarletFailure.unsupported(s"concat of $other is not supported")
-          case (other, _) =>
-            throw ScarletFailure.unsupported(s"concat of $other is not supported")
+        requireUtf8(acc, left, "concat")
+        requireUtf8(next, right, "concat")
+        next.bind(ColumnExpr.Concat(left, right, skipNull = true))
       }
+
+  /** The expressions of a named argument list, dropping any non-expression entry. */
+  private[sql] def namedExpressions(
+      named: NamedExpressionList[?],
+  ): List[Expression] =
+    named.asScala.toList.collect { case expression: Expression => expression }
+
+  /** Refuse unless the bound cell is UTF-8, naming the function and the found kind. */
+  private[sql] def requireUtf8(frame: SqlConvert.Frame, ordinal: Int, name: String): Unit =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Utf8 => ()
+      case other => throw ScarletFailure.unsupported(s"$name of $other is not supported")
 
   private[sql] def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlParams.nullColumn(ColumnKind.Utf8, frame)
