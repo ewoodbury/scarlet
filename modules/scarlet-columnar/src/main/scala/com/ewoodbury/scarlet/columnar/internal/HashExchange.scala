@@ -662,13 +662,11 @@ private[scarlet] object HashExchange:
       parallelism: Int,
       scatterOne: A => Vector[ColumnBatch],
   ): Array[Array[ColumnBatch]] =
-    val scattered = MorselScheduler.map(inputs, parallelism)((_, one) => scatterOne(one)).toArray
-    val live = new Array[Array[ColumnBatch]](scattered.length)
-    var row = 0
-    while row < scattered.length do
-      live(row) = scattered(row).toArray
-      row += 1
-    live
+    // Workers hand back arrays, so the scattered pieces go straight into `live` without a
+    // second Vector-to-Array copy per input.
+    MorselScheduler
+      .map(inputs, parallelism)((_, one) => scatterOne(one).toArray)
+      .toArray
 
   private def publishOwned(
       live: Array[Array[ColumnBatch]],
