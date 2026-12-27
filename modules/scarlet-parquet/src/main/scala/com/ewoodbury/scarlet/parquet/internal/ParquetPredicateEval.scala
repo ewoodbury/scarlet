@@ -69,20 +69,23 @@ private[parquet] object ParquetPredicateEval:
                 val table = Array.tabulate(coded.dictionary.length) { code =>
                   if textMatches(op, coded.dictionary(code), constant) then True else False
                 }
+                val (codes, present, all) = (coded.codes, coded.present, coded.fullyPresent)
                 new CodedEval:
                   def eval(row: Int): Byte =
-                    if coded.present(row) then table(coded.codes(row)) else False
+                    if all || present(row) then table(codes(row)) else False
           }
         case _ => None
     case TablePredicate.IsNull(column) =>
       columns.get(column).map { coded =>
+        val (present, all) = (coded.present, coded.fullyPresent)
         new CodedEval:
-          def eval(row: Int): Byte = if coded.present(row) then False else True
+          def eval(row: Int): Byte = if all || present(row) then False else True
       }
     case TablePredicate.IsNotNull(column) =>
       columns.get(column).map { coded =>
+        val (present, all) = (coded.present, coded.fullyPresent)
         new CodedEval:
-          def eval(row: Int): Byte = if coded.present(row) then True else False
+          def eval(row: Int): Byte = if all || present(row) then True else False
       }
     case TablePredicate.And(left, right) =>
       for
@@ -138,10 +141,11 @@ private[parquet] object ParquetPredicateEval:
     val hits = Array.tabulate(coded.dictionary.length) { code =>
       coded.dictionary(code).contains(needle)
     }
+    val (codes, present, all) = (coded.codes, coded.present, coded.fullyPresent)
     new CodedEval:
       def eval(row: Int): Byte =
-        if !coded.present(row) then False
-        else if hits(coded.codes(row)) != unlike then True
+        if !all && !present(row) then False
+        else if hits(codes(row)) != unlike then True
         else False
 
   private def textMatches(op: TableCompareOp, value: String, constant: String): Boolean =

@@ -457,7 +457,7 @@ private[scarlet] object WideInput:
    * never write it.
    */
   def ownedLongs(name: String, values: Array[Long]): WideInput =
-    ownedNullableLongs(name, values, allPresent(values.length))
+    ownedLongs(name, values, allPresent(values.length), fullyPresent = true)
 
   /**
    * Owned nullable `Int64` column. Takes `values` and `present` without copying. The caller must
@@ -469,8 +469,16 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedLongs(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedLongs(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new LongInput(name, values, present, fullyPresent = allSet(present))
+    new LongInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableLongs]]. */
   def ownedLongs(name: String, values: Array[Long], present: Array[Boolean]): WideInput =
@@ -482,7 +490,7 @@ private[scarlet] object WideInput:
    * never write it.
    */
   def ownedDoubles(name: String, values: Array[Double]): WideInput =
-    ownedNullableDoubles(name, values, allPresent(values.length))
+    ownedDoubles(name, values, allPresent(values.length), fullyPresent = true)
 
   /**
    * Owned nullable `Float64` column. Takes `values` and `present` without copying. The caller must
@@ -494,8 +502,16 @@ private[scarlet] object WideInput:
       values: Array[Double],
       present: Array[Boolean],
   ): WideInput =
+    ownedDoubles(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedDoubles(
+      name: String,
+      values: Array[Double],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new DoubleInput(name, values, present, fullyPresent = allSet(present))
+    new DoubleInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableDoubles]]. */
   def ownedDoubles(name: String, values: Array[Double], present: Array[Boolean]): WideInput =
@@ -507,7 +523,7 @@ private[scarlet] object WideInput:
    * write it.
    */
   def ownedBools(name: String, values: Array[Boolean]): WideInput =
-    ownedNullableBools(name, values, allPresent(values.length))
+    ownedBools(name, values, allPresent(values.length), fullyPresent = true)
 
   /**
    * Owned nullable `Bool` column. Takes `values` and `present` without copying. The caller must
@@ -519,8 +535,16 @@ private[scarlet] object WideInput:
       values: Array[Boolean],
       present: Array[Boolean],
   ): WideInput =
+    ownedBools(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedBools(
+      name: String,
+      values: Array[Boolean],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new BoolInput(name, values, present, fullyPresent = allSet(present))
+    new BoolInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableBools]]. */
   def ownedBools(name: String, values: Array[Boolean], present: Array[Boolean]): WideInput =
@@ -556,10 +580,19 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       coded: Option[Utf8Codes],
   ): WideInput =
+    ownedCodedStrings(name, values, present, coded, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedCodedStrings(
+      name: String,
+      values: Array[String],
+      present: Array[Boolean],
+      coded: Option[Utf8Codes],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     coded.foreach(view => requireLength(name, values.length, view.codes.length))
     requireNoNull(name, values)
-    new StringInput(name, values, present, fullyPresent = allSet(present), coded)
+    new StringInput(name, values, present, fullyPresent, coded)
 
   /** Alias for [[ownedNullableStrings]]. */
   def ownedStrings(
@@ -575,7 +608,7 @@ private[scarlet] object WideInput:
    * never write it.
    */
   def ownedFloats(name: String, values: Array[Float]): WideInput =
-    ownedNullableFloats(name, values, allPresent(values.length))
+    ownedFloats(name, values, allPresent(values.length), fullyPresent = true)
 
   /**
    * Owned nullable `Float32` column. Takes `values` and `present` without copying. The caller must
@@ -587,8 +620,16 @@ private[scarlet] object WideInput:
       values: Array[Float],
       present: Array[Boolean],
   ): WideInput =
+    ownedFloats(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedFloats(
+      name: String,
+      values: Array[Float],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new FloatInput(name, values, present, fullyPresent = allSet(present))
+    new FloatInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableFloats]]. */
   def ownedFloats(name: String, values: Array[Float], present: Array[Boolean]): WideInput =
@@ -631,17 +672,23 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedDecimals(name, precision, scale, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     DecimalRules.check(precision, scale)
-    requireDecimalsFit(values, present, precision)
-    new DecimalInput(
-      name,
-      precision,
-      scale,
-      values,
-      present,
-      fullyPresent = allSet(present),
-    )
+    if fullyPresent then
+      if !decimalsFitDense(values, precision) then
+        throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+    else requireDecimalsFit(values, present, precision)
+    new DecimalInput(name, precision, scale, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableDecimals]]. */
   def ownedDecimals(
@@ -666,9 +713,7 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
-    requireLength(name, values.length, present.length)
-    DecimalRules.check(precision, scale)
-    new DecimalInput(
+    trustedNullableDecimals(
       name,
       precision,
       scale,
@@ -677,14 +722,34 @@ private[scarlet] object WideInput:
       fullyPresent = allSet(present),
     )
 
+  private[scarlet] def trustedNullableDecimals(
+      name: String,
+      precision: Int,
+      scale: Int,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    DecimalRules.check(precision, scale)
+    new DecimalInput(name, precision, scale, values, present, fullyPresent)
+
   /** Owned nullable `Date` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableDates(
       name: String,
       values: Array[Int],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableDates(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedNullableDates(
+      name: String,
+      values: Array[Int],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new DateInput(name, values, present, fullyPresent = allSet(present))
+    new DateInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Timestamp` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableTimestamps(
@@ -692,8 +757,16 @@ private[scarlet] object WideInput:
       values: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableTimestamps(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedNullableTimestamps(
+      name: String,
+      values: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
-    new TimestampInput(name, values, present, fullyPresent = allSet(present))
+    new TimestampInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
   private[scarlet] def ownedNullableBinaries(
@@ -701,9 +774,17 @@ private[scarlet] object WideInput:
       values: Array[BinaryBytes],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableBinaries(name, values, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedNullableBinaries(
+      name: String,
+      values: Array[BinaryBytes],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, values.length, present.length)
     requireNoNull(name, values)
-    new BinaryInput(name, values, present, fullyPresent = allSet(present))
+    new BinaryInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Uuid` column. Takes all arrays without copying. */
   private[scarlet] def ownedNullableUuids(
@@ -712,9 +793,18 @@ private[scarlet] object WideInput:
       lssbs: Array[Long],
       present: Array[Boolean],
   ): WideInput =
+    ownedNullableUuids(name, msbs, lssbs, present, fullyPresent = allSet(present))
+
+  private[scarlet] def ownedNullableUuids(
+      name: String,
+      msbs: Array[Long],
+      lssbs: Array[Long],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
     requireLength(name, msbs.length, present.length)
     require(msbs.length == lssbs.length, s"column $name msb and lsb lengths differ")
-    new UuidInput(name, msbs, lssbs, present, fullyPresent = allSet(present))
+    new UuidInput(name, msbs, lssbs, present, fullyPresent)
 
   /** A primitive loop: the collection forall on an array boxes and dispatches per element. */
   private def allSet(flags: Array[Boolean]): Boolean =
@@ -762,7 +852,7 @@ private[scarlet] object WideInput:
         (if value >= 0L then value < limit else value > low) && loop(index + 1)
     loop(0)
 
-  private def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
+  private[scarlet] def decimalsFitDense(values: Array[Long], precision: Int): Boolean =
     val limit = DecimalRules.pow10(precision)
     val low = -limit
     @tailrec
