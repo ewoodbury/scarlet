@@ -890,18 +890,24 @@ private[execution] object RunColumns:
         }
         distinctInts(pieces.flatten.flatten)
       // A streamed input is one-shot: evaluating it here would drain it, so the staged
-      // caller must read it once instead.
-      case Tree.Distinct(input) if !isStreamed(input) =>
+      // caller must read it once instead. A streamed scan anywhere below counts, not only
+      // directly under the distinct.
+      case Tree.Distinct(input) if !containsStreamed(input) =>
         distinctInts(ColumnSlices.batches(eval(input, query)))
       case Tree.Chain(input, pieces) if keepsRows(pieces) =>
         countIntDistinct(input, query)
       case _ => None
 
-  /** Whether `tree` reads a one-shot streamed scan. */
-  private def isStreamed(tree: Tree): Boolean = tree match
+  /** Whether any scan below `tree` is a one-shot streamed scan. */
+  private def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
-    case Tree.Chain(input, _) => isStreamed(input)
-    case _ => false
+    case Tree.Chain(input, _) => containsStreamed(input)
+    case Tree.Join(left, right, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Union(left, right) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Distinct(input) => containsStreamed(input)
+    case Tree.Intersect(left, right, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Except(left, right, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Window(input, _, _, _, _) => containsStreamed(input)
 
   private def distinctInts(batches: Seq[ColumnBatch]): Option[Long] =
     if batches.forall(oneInt32) then
@@ -948,8 +954,8 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     for
-      (leftIn, leftBelow, leftFields) <- sideInput(left, ordinal.isEmpty, query)
-      (rightIn, rightBelow, rightFields) <- sideInput(right, ordinal.isEmpty, query)
+      (leftIn, leftBelow, leftFields) <- sideSchema(left, ordinal.isEmpty, query)
+      (rightIn, rightBelow, rightFields) <- sideSchema(right, ordinal.isEmpty, query)
       if intKey(leftFields, leftKey) && intKey(rightFields, rightKey)
       fold <- JoinScalar.plan(leftFields, rightFields, leftKey, rightKey, steps, ordinal)
       total <-
@@ -961,9 +967,11 @@ private[execution] object RunColumns:
 
   /**
    * A join side's input partitions, the narrow steps still to run on them, and the fields after
-   * those steps. A side that is not a scan is evaluated only when `staged` allows it.
+   * those steps, decided from the schema before any evaluation. A scan side answers from its
+   * schema alone. Any other side is evaluated only when `staged` allows it and it reads no
+   * streamed scan, so a rejected key never drains a one-shot input the fallback must re-read.
    */
-  private def sideInput(
+  private def sideSchema(
       tree: Tree,
       staged: Boolean,
       query: QueryContext,
@@ -977,7 +985,7 @@ private[execution] object RunColumns:
     tree match
       case Tree.Scan(scan) => scanned(scan, Vector.empty)
       case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) => scanned(scan, steps)
-      case _ if staged =>
+      case _ if staged && !containsStreamed(tree) =>
         val parts = eval(tree, query)
         ColumnSlices.fieldsOption(parts).map(fields => (parts, Vector.empty[Step], fields))
       case _ => None

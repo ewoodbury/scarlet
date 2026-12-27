@@ -322,21 +322,21 @@ private[sql] object SqlConvert:
       case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   private def sumValue(frame: Frame, ordinal: Int, kind: ColumnKind): Long = kind match
-    case ColumnKind.Int64 => frame.rows.sumLongColumn(ordinal)
+    case ColumnKind.Int64 => groupedMeasure(frame, Measure.Sum(ordinal), "sum").getOrElse(0L)
     case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
   private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
     val stem = if least then "min" else "max"
     if temporalKind(kind) then throw ScarletFailure.unsupported(s"$stem of $kind is not supported")
-    else if joinPlan(frame.rows.plan) then groupedExtremum(frame, ordinal, least)
     else
       kind match
-        case ColumnKind.Int32 =>
-          val value =
-            if least then frame.rows.minIntColumn(ordinal) else frame.rows.maxIntColumn(ordinal)
-          value.toLong
-        case ColumnKind.Int64 =>
-          if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
+        case ColumnKind.Int32 | ColumnKind.Int64 =>
+          val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
+          groupedMeasure(frame, measure, stem) match
+            case Some(value) => value
+            case None if joinPlan(frame.rows.plan) =>
+              throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
+            case None => 0L
         case other => throw ScarletFailure.unsupported(s"$stem of $other is not supported")
 
   private[sql] def temporalKind(kind: ColumnKind): Boolean = kind match
@@ -368,10 +368,12 @@ private[sql] object SqlConvert:
     case Rel.Distinct(input) => relationalJoin(input)
     case _ => false
 
-  /** The classic min kernel cannot run a wide join. The global group can. */
-  private def groupedExtremum(frame: Frame, ordinal: Int, least: Boolean): Long =
-    val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
-    val stem = if least then "min" else "max"
+  /**
+   * One measure over the global group. `None` when the group saw no present value: an empty input,
+   * or a column of only nulls. The sum and extremum kernels both wrap and skip nulls, so the group
+   * result matches the single-column folds they replaced.
+   */
+  private def groupedMeasure(frame: Frame, measure: Measure, stem: String): Option[Long] =
     val grouped = frame.rows.groupColumns(Vector.empty[Int], Vector(measure))
     val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
@@ -379,12 +381,10 @@ private[sql] object SqlConvert:
     grouped.collect().toList match
       case List(row) =>
         row.cells.lift(at) match
-          case Some(Cell.Int32(value)) => value.toLong
-          case Some(Cell.Int64(value)) => value
-          case _ =>
-            throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
-      case _ =>
-        throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
+          case Some(Cell.Int32(value)) => Some(value.toLong)
+          case Some(Cell.Int64(value)) => Some(value)
+          case _ => None
+      case _ => None
 
   private def project(
       items: List[SelectItem[?]],
