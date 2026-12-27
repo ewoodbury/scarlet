@@ -45,8 +45,8 @@ class TestSqlSumOverflow620 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.longs("n", Array(10L, 20L, -3L)),
       ),
     ).sortBy(row =>
-      row.head match
-        case Cell.Int32(value) => value
+      row.headOption match
+        case Some(Cell.Int32(value)) => value
         case other => fail(s"expected an Int32 group key: $other"),
     ) shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Int64(30L)),
