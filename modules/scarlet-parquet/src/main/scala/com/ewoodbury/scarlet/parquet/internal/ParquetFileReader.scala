@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets
 
 import scala.util.control.NonFatal
 
-import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnKind, TablePredicate}
 import com.ewoodbury.scarlet.parquet.ColumnStatistics
 
 /**
