@@ -59,24 +59,12 @@ private[parquet] object ParquetGroupDecode:
       case None => plainBatch(reader, group, schema, indices, None)
       case Some(leaves) =>
         val schemaArray = schema.toArray
-        val buffers = leaves.map(index =>
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          ),
-        )
+        val buffers = leaves.map(index => bufferFor(reader, group, schemaArray, index))
         decode(reader, group, leaves, buffers, None)
         val rows = buffers.headOption.map(_.rows).getOrElse(0)
         if rows == 0 then None
         else
-          val all = new Array[Int](rows)
-          @tailrec
-          def fill(row: Int): Unit =
-            if row < rows then
-              all(row) = row
-              fill(row + 1)
-          fill(0)
+          val all = identityRows(rows)
           val decoded = leaves.zip(buffers).toMap
           val columns = leaves
             .zip(buffers)
@@ -117,13 +105,7 @@ private[parquet] object ParquetGroupDecode:
       case Some(leaves) =>
         val schemaArray = schema.toArray
         val missing = leaves.filterNot(decoded.contains)
-        val missingBuffers = missing.map(index =>
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          ),
-        )
+        val missingBuffers = missing.map(index => bufferFor(reader, group, schemaArray, index))
         if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
         val all = decoded ++ missing.zip(missingBuffers).toMap
         val columns = leaves.map(leaf => schemaArray(leaf).name -> all(leaf).input.toColumn).toMap
@@ -178,24 +160,10 @@ private[parquet] object ParquetGroupDecode:
       leaf: Int,
   ): Option[Vector[WideInput]] =
     val schemaArray = schema.toArray
-    val keyBuffer =
-      ColumnBuffer.of(
-        schemaArray(leaf),
-        reader.leafOf(leaf),
-        expectedRows = expectedRows(reader, group),
-      )
+    val keyBuffer = bufferFor(reader, group, schemaArray, leaf)
     decode(reader, group, Vector(leaf), Vector(keyBuffer), predicate)
     val keyColumn = keyBuffer.input.toColumn
-    val rows = keyBuffer.rows
-    val survivors = new Array[Int](rows)
-    @tailrec
-    def collect(row: Int, found: Int): Int =
-      if row >= rows then found
-      else if bloomKeeps(bloom, keyColumn, row) then
-        survivors(found) = row
-        collect(row + 1, found + 1)
-      else collect(row + 1, found)
-    val count = collect(0, 0)
+    val (survivors, count) = keptRows(keyBuffer.rows)(row => bloomKeeps(bloom, keyColumn, row))
     if count == 0 then None
     else
       val early = Map(leaf -> keyBuffer)
@@ -242,6 +210,41 @@ private[parquet] object ParquetGroupDecode:
   private def expectedRows(reader: ParquetFileReader, group: Int): Int =
     math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
 
+  /** A fresh buffer for `index`, sized for the whole group. */
+  private def bufferFor(
+      reader: ParquetFileReader,
+      group: Int,
+      schemaArray: Array[ColumnField],
+      index: Int,
+  ): ColumnBuffer =
+    ColumnBuffer.of(
+      schemaArray(index),
+      reader.leafOf(index),
+      expectedRows = expectedRows(reader, group),
+    )
+
+  /** Every row in order, as a candidate set. */
+  private def identityRows(rows: Int): Array[Int] =
+    @tailrec
+    def fill(row: Int, all: Array[Int]): Array[Int] =
+      if row >= rows then all
+      else
+        all(row) = row
+        fill(row + 1, all)
+    fill(0, new Array[Int](rows))
+
+  /** The rows in `[0, rows)` kept by `keeps`, packed into a fresh array with their count. */
+  private def keptRows(rows: Int)(keeps: Int => Boolean): (Array[Int], Int) =
+    val survivors = new Array[Int](rows)
+    @tailrec
+    def collect(row: Int, found: Int): Int =
+      if row >= rows then found
+      else if keeps(row) then
+        survivors(found) = row
+        collect(row + 1, found + 1)
+      else collect(row + 1, found)
+    (survivors, collect(0, 0))
+
   private def plainBatch(
       reader: ParquetFileReader,
       group: Int,
@@ -250,14 +253,7 @@ private[parquet] object ParquetGroupDecode:
       predicate: Option[TablePredicate],
   ): Option[Vector[WideInput]] =
     val schemaArray = schema.toArray
-    val buffers =
-      indices.map(index =>
-        ColumnBuffer.of(
-          schemaArray(index),
-          reader.leafOf(index),
-          expectedRows = expectedRows(reader, group),
-        ),
-      )
+    val buffers = indices.map(index => bufferFor(reader, group, schemaArray, index))
     decode(reader, group, indices, buffers, predicate)
     Some(buffers.map(_.input))
 
@@ -287,37 +283,24 @@ private[parquet] object ParquetGroupDecode:
           case _ => plainBatch(reader, group, schema, indices, Some(pushed))
       case Some(baseLeaves) =>
         val schemaArray = schema.toArray
-        def bufferFor(index: Int): ColumnBuffer =
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          )
         val bloomFirst = (bloom, bloomLeaf) match
           case (Some(found), Some(leaf)) => Some((found, leaf))
           case _ => None
         val earlyBloom: Option[(Int, ColumnBuffer, Array[Int], Int)] = bloomFirst.map {
           (found, leaf) =>
-            val keyBuffer = bufferFor(leaf)
+            val keyBuffer = bufferFor(reader, group, schemaArray, leaf)
             decode(reader, group, Vector(leaf), Vector(keyBuffer), Some(pushed))
             val keyColumn = keyBuffer.input.toColumn
-            val rows = keyBuffer.rows
-            val survivors = new Array[Int](rows)
-            @tailrec
-            def collect(row: Int, kept: Int): Int =
-              if row >= rows then kept
-              else if bloomKeeps(found, keyColumn, row) then
-                survivors(kept) = row
-                collect(row + 1, kept + 1)
-              else collect(row + 1, kept)
-            (leaf, keyBuffer, survivors, collect(0, 0))
+            val (survivors, count) =
+              keptRows(keyBuffer.rows)(row => bloomKeeps(found, keyColumn, row))
+            (leaf, keyBuffer, survivors, count)
         }
         if earlyBloom.exists(_._4 == 0) then None
         else
           val pending = earlyBloom match
             case Some((leaf, _, _, _)) => baseLeaves.filterNot(_ == leaf)
             case None => baseLeaves
-          val pendingBuffers = pending.map(bufferFor)
+          val pendingBuffers = pending.map(index => bufferFor(reader, group, schemaArray, index))
           if pending.nonEmpty then decode(reader, group, pending, pendingBuffers, Some(pushed))
           val decodedPredicates: Map[Int, ColumnBuffer] =
             pending.zip(pendingBuffers).toMap ++
@@ -331,15 +314,7 @@ private[parquet] object ParquetGroupDecode:
             .getOrElse(0)
           val (candidates, candidateCount) = earlyBloom match
             case Some((_, _, survivors, count)) => (survivors, count)
-            case None =>
-              val all = new Array[Int](rows)
-              @tailrec
-              def fill(row: Int): Unit =
-                if row < rows then
-                  all(row) = row
-                  fill(row + 1)
-              fill(0)
-              (all, rows)
+            case None => (identityRows(rows), rows)
           val coded = codedColumns(schema, baseLeaves, predicateBuffers)
           // Built once: a buffer hands its arrays out through `input`.
           lazy val columns: Map[String, WideColumn] =
@@ -447,11 +422,7 @@ private[parquet] object ParquetGroupDecode:
     indices.map { index =>
       val buffer = decoded.getOrElse(
         index, {
-          val late = ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          )
+          val late = bufferFor(reader, group, schemaArray, index)
           decodeMasked(reader, group, Vector(index), Vector(late), mask)
           late
         },
