@@ -207,18 +207,11 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
       val slot = reserveMany(count)
       val values = valuesRef(0)
       val end = slot + count
-      @tailrec def loop(at: Int, p: Int): Unit =
-        if at < end then
-          values(at) = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
-          loop(at + 1, p + 8)
-      loop(slot, start)
+      val _ = java.nio.ByteBuffer
+        .wrap(page, start, count * 8)
+        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        .asLongBuffer()
+        .get(values, slot, count)
       java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   /** Appends `count` sign-extended little-endian 32-bit values, all present. */

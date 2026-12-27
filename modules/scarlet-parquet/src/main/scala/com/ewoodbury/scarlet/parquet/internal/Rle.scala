@@ -62,9 +62,21 @@ private[parquet] object Rle:
         val total = 8 * groups
         val emit = math.min(total, count - produced)
         val runEnd = pos + groups * bitWidth
+        var k = 0
+        // Whole-word unpack while eight bytes are readable; the byte loop finishes the tail.
+        if bitWidth > 0 && bitWidth <= 32 then
+          val fast =
+            math.min(emit.toLong, ((bytes.length - 8 - pos).toLong * 8L) / bitWidth).toInt
+          val base = pos
+          while k < fast do
+            val bit = k.toLong * bitWidth
+            val word = Rle.LongView.get(bytes, base + (bit >>> 3).toInt): Long
+            out(produced + k) = ((word >>> (bit & 7L).toInt) & mask).toInt
+            k += 1
+          k = math.max(0, k & ~7)
+          pos = base + (k / 8) * bitWidth
         var bitBuffer = 0L
         var bitsAvailable = 0
-        var k = 0
         while k < emit do
           if bitsAvailable < bitWidth then
             if bitsAvailable == 0 && pos + 8 <= runEnd then
@@ -95,6 +107,7 @@ private[parquet] object Rle:
           bitBuffer >>>= bitWidth
           bitsAvailable -= bitWidth
           k += 1
+        pos = runEnd
         produced += total
     out
 
@@ -122,6 +135,11 @@ private[parquet] object Rle:
       pos += 1
       b += 1
     (value, pos)
+
+  private val LongView = java.lang.invoke.MethodHandles.byteArrayViewVarHandle(
+    classOf[Array[Long]],
+    java.nio.ByteOrder.LITTLE_ENDIAN,
+  )
 
   /** Whether a width-one section is a single run of ones covering `count` values. */
   def allOnes(bytes: Array[Byte], from: Int, count: Int): Boolean =

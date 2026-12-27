@@ -758,10 +758,11 @@ private[parquet] final class ParquetFileReader(
             )
           length
         else 0
+      val ones = leaf.optional && defLength >= 2 && Rle.allOnes(page, 4, count)
       val levels =
-        if leaf.optional then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
+        if leaf.optional && !ones then Rle.decodeInts(page, 4, count, 1) else Array.emptyIntArray
       var nonNull = 0
-      if leaf.optional then
+      if leaf.optional && !ones then
         var index = 0
         while index < count do
           if levels(index) == 1 then nonNull += 1
