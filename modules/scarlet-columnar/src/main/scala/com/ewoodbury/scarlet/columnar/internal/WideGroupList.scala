@@ -448,20 +448,17 @@ private[scarlet] object WideGroupList:
       @tailrec
       def note(row: Int): Unit =
         if row < rows then
-          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
           note(row + 1)
       note(0)
       feed(sides, sources, batch, slots)
     }
 
   private def decimalKey(table: LongKeys, precision: Int, scale: Int): Column =
-    DecimalColumn.of(
-      precision,
-      scale,
-      table.ordered,
-      Validity.allValid(table.ordered.length),
-      table.ordered.length,
-    )
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(table.ordered.length)
+      else Validity.pack(table.ordered.length, row => row != table.nullPosition)
+    DecimalColumn.of(precision, scale, table.ordered, validity, table.ordered.length)
 
   /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
   private def read(

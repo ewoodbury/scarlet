@@ -60,7 +60,7 @@ final class TestWideGroupDecimalKeys605 extends AnyFlatSpec with Matchers:
     val counts = int64Column(out, 1)
     (0 until out.length).map(row => (keys.values(row), counts.values(row))).toVector
 
-  "count" should "group by the unscaled decimal, dropping null keys" in {
+  "count" should "group by the unscaled decimal, keeping the null group" in {
     val input = Vector(
       batch(
         Array(Some(100L), Some(200L), Some(100L), None, Some(-100L)),
@@ -69,7 +69,7 @@ final class TestWideGroupDecimalKeys605 extends AnyFlatSpec with Matchers:
       ),
     )
     val (_, out) = WideGroupList.aggregate(input, fields, Vector(0), Vector.empty)
-    counted(out) shouldBe Vector((100L, 2L), (200L, 1L), (-100L, 1L))
+    counted(out) shouldBe Vector((100L, 2L), (200L, 1L), (0L, 1L), (-100L, 1L))
   }
 
   it should "group a decimal key beside an int key" in {
