@@ -64,7 +64,7 @@ class TestCountOptimizeParity
     val sqlRel = sqlPlan("select k, count(*) from t group by k").plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational SQL plan, got $other")
-    groupShape(typedRel) shouldBe groupShape(sqlRel)
+    groupShape(sqlRel) shouldBe ((Vector(0), Vector.empty[Measure], Option.empty[AggKind]))
     groupShape(typedRel)._3 shouldBe Option.empty[AggKind]
     // Results unchanged: the typed groups equal the SQL groups, key and count alike.
     val typedRows =

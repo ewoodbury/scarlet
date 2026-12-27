@@ -14,14 +14,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 
 /**
- * Route pins for a typed `countByKey` over int pair columns: the count lowers to the same physical
- * operator and kernel the equivalent SQL grouped count uses. The typed plan stores the call as the
- * kindless group SQL writes for `count(*)` — the key column as the group key and the classic
- * `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the pair
- * stack. At the sizes below, both arms take the fused group fold: the typed stack compiles into
- * pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
- * kernel's own [[WideGroup.Keys]] table, and the SQL arm enters the same fold through the staged
- * aggregate's fused twin. The three shapes are the `EngineParityBench` count-by-key shapes.
+ * Route pins for a typed `countByKey` over int pair columns. The typed plan stores the call as
+ * the kindless group with the key column as the group key and the classic `Sum`/`Min`/`Max`
+ * bundle over it as the measure, which lowers to a `WideGroup` over the pair stack. At the sizes
+ * below the typed arm takes the fused group fold: the stack compiles into pair steps over the two
+ * columns and [[RunColumns.foldPairGroup]] folds every stripe into the kernel's own
+ * [[WideGroup.Keys]] table. The equivalent SQL `count(*)` group computes only the count, so it
+ * lowers to a listed group with no measures. The three shapes are the `EngineParityBench`
+ * count-by-key shapes.
  */
 class TestCountByGroupRoute
     extends AnyFlatSpec
@@ -101,9 +101,8 @@ class TestCountByGroupRoute
   }
 
   /**
-   * The typed count and the SQL query lower to the same group operator — the classic bundle on the
-   * key column — and at this size both arms run the same fused group fold: one shared entry, one
-   * fold per arm.
+   * The typed count lowers to the classic bundle on the key column and, at this size, runs the
+   * fused group fold. The SQL query lowers to a listed count group with no measures.
    */
   private def route(
       counted: Dataset[(Int, Int)],
@@ -119,17 +118,15 @@ class TestCountByGroupRoute
     val sqlOp = PhysicalPlanner
       .lower(sqlPlan(sql).plan, query)
       .getOrElse(fail(s"SQL group did not lower: $sql"))
-    countGroupOf(sqlOp) match
-      case Some(group) => assertCountBundle(group)
-      case None => fail(s"SQL group is not the count bundle: ${sqlOp.shape}")
+    // The SQL count(*) group computes only the count, so it lowers to a listed group with no
+    // measures instead of the classic bundle, and takes the listed path rather than the fold.
+    assertListedCount(sqlOp)
     RunColumns.resetFoldedGroupsForTest()
     counted.collect()
     RunColumns.foldedGroupsForTest shouldBe 1
-    RunColumns.resetFoldedGroupsForTest()
     QueryContext.run(query) { context =>
       Executor.batches(sqlOp, context).map(_.length.toLong).sum
     }
-    RunColumns.foldedGroupsForTest shouldBe 1
 
   /**
    * The classic count bundle on the group key column: the key is the measure, and nothing else is
@@ -155,3 +152,12 @@ class TestCountByGroupRoute
     case PhysicalOp.WideSort(child, _) => countGroupOf(child)
     case PhysicalOp.WideLimit(child, _, _) => countGroupOf(child)
     case _ => None
+
+  /** A listed group with no measures: a `count(*)` group computes nothing but the count. */
+  private def assertListedCount(op: PhysicalOp): Unit =
+    op match
+      case PhysicalOp.WideGroupList(_, _, measures) => measures shouldBe Vector.empty[Measure]
+      case PhysicalOp.WideProject(child, _, _) => assertListedCount(child)
+      case PhysicalOp.WideSort(child, _) => assertListedCount(child)
+      case PhysicalOp.WideLimit(child, _, _) => assertListedCount(child)
+      case other => fail(s"SQL group is not a listed count group: ${other.shape}")

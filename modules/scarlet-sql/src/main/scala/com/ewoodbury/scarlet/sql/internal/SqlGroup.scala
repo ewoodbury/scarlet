@@ -50,7 +50,10 @@ private[sql] object SqlGroup:
     val (boundFrame, bounds) = bindAll(asked, frame)
     checkKinds(bounds, boundFrame)
     val measures =
-      if isClassic(bounds, keyOrdinals, boundFrame) then classicMeasures(bounds, keyOrdinals)
+      // A HAVING clause can read a sum, min, or max the select list does not ask for, so it
+      // keeps the classic bundle. Without one, only the requested measures are computed.
+      if isClassic(bounds, keyOrdinals, boundFrame) && plain.getHaving != null
+      then classicMeasures(bounds, keyOrdinals)
       else exactMeasures(bounds)
     val grouped =
       boundFrame.copy(rows = boundFrame.rows.groupColumns(keyOrdinals.toVector, measures))

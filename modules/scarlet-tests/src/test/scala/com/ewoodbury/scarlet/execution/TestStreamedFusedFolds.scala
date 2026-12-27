@@ -66,7 +66,9 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "a streamed group" should "fold and match the in-memory group" in {
     withTempPath { path =>
-      val sql = "select k, sum(v) from t where v >= 0 group by k order by k"
+      // The fused fold runs on the classic sum/min/max bundle; a lone aggregate takes the
+      // listed group, whose values still match the in-memory group.
+      val sql = "select k, sum(v), min(v), max(v) from t where v >= 0 group by k order by k"
       RunColumns.resetFoldedGroupsForTest()
       run(sql, parquet(path)) shouldBe run(sql, memory)
       RunColumns.foldedGroupsForTest shouldBe 1
