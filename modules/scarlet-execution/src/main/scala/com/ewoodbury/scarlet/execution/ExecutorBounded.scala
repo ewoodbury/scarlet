@@ -205,10 +205,24 @@ private[execution] object ExecutorBounded:
       if drained.isEmpty then
         Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
       else
+        // One holder per input. The scheduler reads each holder once at dispatch, so clearing
+        // the holder after its output exists lets the input batch be collected while later
+        // morsels still run, instead of holding every drained partition until the chain returns.
+        @SuppressWarnings(Array("org.wartremover.warts.Var"))
+        final class Slot(var part: Option[Partition[?]])
+
+        val slots = drained.map(part => new Slot(Some(part)))
         query.mapMorsels(
-          drained,
+          slots,
           math.max(query.conf.threadPoolSize, 1),
-        )((_, part) => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
+        ) { (_, slot) =>
+          slot.part match
+            case Some(part) =>
+              val output = Partition(Seq(applyNarrowPieces(sliceOf(part), pieces)))
+              slot.part = None
+              output
+            case None => throw new IllegalStateException("streaming chain slot already consumed")
+        }
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))
