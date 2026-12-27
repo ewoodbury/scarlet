@@ -18,3 +18,13 @@ private[scarlet] trait BloomTableSource extends TableSource:
       bloom: Option[ScanBloom],
       bloomColumn: Option[String],
   ): ColumnarCursor
+
+  /** Like [[scan]] with a bloom, and column-to-column compares stay active beside the bloom. */
+  def scanFiltered(
+      projection: Option[Seq[String]],
+      limit: Option[Long],
+      predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom],
+      bloomColumn: Option[String],
+      compares: Vector[ScanColumnCompare],
+  ): ColumnarCursor

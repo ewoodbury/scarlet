@@ -226,4 +226,14 @@ object ParquetReaderInternal:
     ): ColumnarCursor =
       openCursor(path, fields, projection, limit, predicate, compares = compares)
 
+    override def scanFiltered(
+        projection: Option[Seq[String]],
+        limit: Option[Long],
+        predicate: Option[TablePredicate],
+        bloom: Option[ScanBloom],
+        bloomColumn: Option[String],
+        compares: Vector[ScanColumnCompare],
+    ): ColumnarCursor =
+      openCursor(path, fields, projection, limit, predicate, bloom, bloomColumn, compares)
+
 end ParquetReaderInternal
