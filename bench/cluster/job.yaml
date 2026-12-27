@@ -1,0 +1,105 @@
+# One Guaranteed pod on CCD1. Applied by the queue drainer, not by Flux.
+# The image WORKDIR is /data/projects. The read-only parquet mount covers
+# /data, so the pod must set workingDir /work or runc fails at init.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: scarlet-profile-
+  namespace: bench
+  labels:
+    app: scarlet-bench
+    bench.scarlet.dev/id: "__ID__"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 21600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: scarlet-bench
+        bench.scarlet.dev/id: "__ID__"
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: profile
+          image: ghcr.io/ewoodbury/sjc-devbox@sha256:677f96abaa1069c4fe25463a2f9d8c2c11bacf48c86f1e768722351968db0f15
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/opt/bench/run.sh"]
+          workingDir: /work
+          env:
+            - name: BENCH_BASE
+              value: "__BASE__"
+            - name: BENCH_HEAD
+              value: "__HEAD__"
+            - name: BENCH_MODE
+              value: "__MODE__"
+            - name: BENCH_ID
+              value: "__ID__"
+            - name: BENCH_QUEUED_AT
+              value: "__QUEUED_AT__"
+            - name: BENCH_CPUS
+              value: "8-15"
+            - name: PROFILE_PART
+              value: "__PART__"
+            - name: PROFILE_QUERY
+              value: "__QUERY__"
+          resources:
+            requests:
+              cpu: "8"
+              memory: 24Gi
+            limits:
+              cpu: "8"
+              memory: 24Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: script
+              mountPath: /opt/bench
+              readOnly: true
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: work
+              mountPath: /work
+            - name: cache
+              mountPath: /cache
+            - name: results
+              mountPath: /results
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: scarlet-profile-script
+            defaultMode: 0555
+        - name: data
+          hostPath:
+            path: /home/ethanw/scarlet-audit-20261226/data
+            type: Directory
+        - name: work
+          hostPath:
+            path: /home/ethanw/scarlet-bench/work
+            type: Directory
+        - name: cache
+          hostPath:
+            path: /home/ethanw/scarlet-bench/cache
+            type: Directory
+        - name: results
+          hostPath:
+            path: /data/opencode-state/scarlet-bench-results
+            type: Directory
+        - name: tmp
+          emptyDir: {}
