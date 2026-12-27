@@ -15,8 +15,9 @@ import com.ewoodbury.scarlet.support.Check
 
 /**
  * An executor emits the rows written out by hand below, with the partition count each node
- * promises: narrow steps keep the scan partitions; a limit, sort, broadcast join, and global group
- * gather to one; a keyed group and a hash join emit one partition per shuffle bucket. Ordered
+ * promises: narrow steps keep the scan partitions; a limit, sort, and global group gather to one;
+ * a broadcast join emits one partition per probe partition; a keyed group and a hash join emit one
+ * partition per shuffle bucket. Ordered
  * outputs compare in order; bucketed outputs compare as a bag.
  */
 class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -150,10 +151,10 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a broadcast join" should "probe in order in one partition" in {
+  "a broadcast join" should "probe in order, one partition per probe partition" in {
     withShuffleWidth(4) {
       val staged = stage(probes.broadcastJoinColumns(builds, 0, 0))
-      staged.size shouldBe 1
+      staged.size shouldBe 2
       rows(staged) shouldBe joined
     }
   }
@@ -163,7 +164,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       val planned = probes.joinColumns(builds, 0, 0)
       lowered(planned).shape shouldBe "WideBroadcastJoin(Scan,Scan)"
       val staged = stage(planned)
-      staged.size shouldBe 1
+      staged.size shouldBe 2
       rows(staged) shouldBe joined
     }
   }
@@ -176,10 +177,10 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a broadcast left join" should "keep the unmatched probe in one partition" in {
+  "a broadcast left join" should "keep the unmatched probe, one partition per probe partition" in {
     withShuffleWidth(4) {
       val staged = stage(probes.broadcastLeftJoinColumns(builds, 0, 0))
-      staged.size shouldBe 1
+      staged.size shouldBe 2
       bag(staged) shouldBe sorted(leftJoined)
     }
   }
