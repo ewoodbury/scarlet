@@ -324,17 +324,45 @@ private[parquet] object ParquetGroupDecode:
                 schemaArray(leaf).name -> buffer.input.toColumn
               }
               .toMap
-          def evaluator(part: TablePredicate): Int => Byte =
-            coded.flatMap(found => ParquetPredicateEval.coded(part, found)) match
-              case Some(fast) => fast.eval
-              case None => ParquetPredicateEval.compiled(part, columns).eval
+          val utf8 = schemaNames(baseLeaves, predicateBuffers, schemaArray)
+          def stages(parts: Vector[TablePredicate]): List[ParquetPredicateEval.Stage] =
+            val names = parts.map {
+              case TablePredicate.Compare(name, _, _) => name
+              case _ => ""
+            }
+            val grouped = parts.zip(names).zipWithIndex.groupBy { case ((_, name), at) =>
+              if name.isEmpty then s"#$at" else name
+            }
+            val ordered = grouped.values.toVector.sortBy(_.headOption.fold(0)(_._2))
+            ordered.flatMap { group =>
+              val members = group.map(_._1._1)
+              val range = members.headOption match
+                case Some(TablePredicate.Compare(name, _, _)) =>
+                  columns.get(name).flatMap { column =>
+                    ParquetPredicateEval.rangeStage(
+                      column,
+                      members.collect { case TablePredicate.Compare(_, op, cell) => (op, cell) },
+                    )
+                  }
+                case _ => None
+              range match
+                case Some(stage) => Vector(stage)
+                case None =>
+                  members.map { part =>
+                    ParquetPredicateEval.coded(part, utf8) match
+                      case Some(fast) =>
+                        ParquetPredicateEval.rowStage((row: Int) => fast.eval(row))
+                      case None =>
+                        ParquetPredicateEval.rowStage(ParquetPredicateEval.compiled(part, columns))
+                  }
+            }.toList
           val parts = conjuncts(pushed)
           val (survivors, finalCount) =
             if earlyBloom.isEmpty && parts.sizeIs == 1 && coded.isEmpty then
               // One conjunct over every row keeps the direct range loops of `select`.
               val out = new Array[Int](rows)
               (out, ParquetPredicateEval.select(pushed, columns, out, rows))
-            else stagedSelect(pushed, evaluator, candidates, candidateCount)
+            else stagedSelect(stages(parts), candidates, candidateCount)
           if finalCount == 0 then None
           else
             val base = decodedPredicates ++ earlyBloom.map((leaf, b, _, _) => leaf -> b)
@@ -375,32 +403,32 @@ private[parquet] object ParquetGroupDecode:
    * Keeps the candidate rows that `pushed` does not reject. A conjunction runs one conjunct at a
    * time, so each later conjunct only evaluates rows every earlier conjunct kept.
    */
+  @tailrec
   private def stagedSelect(
-      pushed: TablePredicate,
-      evaluator: TablePredicate => Int => Byte,
+      stages: List[ParquetPredicateEval.Stage],
       candidates: Array[Int],
       count: Int,
   ): (Array[Int], Int) =
-    @tailrec
-    def stage(
-        parts: List[TablePredicate],
-        current: Array[Int],
-        currentCount: Int,
-    ): (Array[Int], Int) =
-      parts match
-        case Nil => (current, currentCount)
-        case part :: rest =>
-          val eval = evaluator(part)
-          val out = new Array[Int](currentCount)
-          @tailrec
-          def keep(position: Int, kept: Int): Int =
-            if position >= currentCount then kept
-            else if eval(current(position)) != ParquetPredicateEval.False then
-              out(kept) = current(position)
-              keep(position + 1, kept + 1)
-            else keep(position + 1, kept)
-          stage(rest, out, keep(0, 0))
-    stage(conjuncts(pushed).toList, candidates, count)
+    stages match
+      case Nil => (candidates, count)
+      case stage :: rest =>
+        val out = new Array[Int](count)
+        stagedSelect(rest, out, stage.keep(candidates, count, out))
+
+  /** Each dictionary-coded UTF-8 predicate column by name. */
+  private def schemaNames(
+      leaves: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      schema: Array[ColumnField],
+  ): Map[String, CodedUtf8] =
+    leaves
+      .zip(buffers)
+      .flatMap { (leaf, buffer) =>
+        buffer match
+          case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schema(leaf).name -> coded)
+          case _ => None
+      }
+      .toMap
 
   /**
    * The survivor rows of each requested column. A column not already decoded is decoded and
