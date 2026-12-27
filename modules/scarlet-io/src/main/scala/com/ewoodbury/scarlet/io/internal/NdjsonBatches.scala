@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.io.BufferedReader
 
-import scala.util.control.NonFatal
-
 /**
  * The chunked NDJSON read: an iterator of column chunks, each holding at most `chunkRows` records.
  * The file is read line by line into the shared column builders; `next` finalizes one chunk and
@@ -28,23 +26,21 @@ private[io] final class NdjsonBatches private[io] (
 
   protected def fill(): Unit =
     presentBuilders.foreach(_.reset())
+    fillSafely(readChunk())(NdjsonSchema.inputsOf(plan))
+
+  private def readChunk(): Int =
     var rows = 0
-    try
-      var more = rows < chunkRows
-      while more do
-        val next = reader.readLine()
-        if next == null then more = false
-        else
-          lineNo += 1
-          if next.trim.nonEmpty then
-            parser.parse(next, lineNo)
-            rows += 1
-            if rows == chunkRows then more = false
-    catch
-      case NonFatal(error) =>
-        close()
-        throw error
-    publish(rows)(NdjsonSchema.inputsOf(plan))
+    var more = rows < chunkRows
+    while more do
+      val next = reader.readLine()
+      if next == null then more = false
+      else
+        lineNo += 1
+        if next.trim.nonEmpty then
+          parser.parse(next, lineNo)
+          rows += 1
+          if rows == chunkRows then more = false
+    rows
 
   private def presentBuilders: Array[ColumnBuilder] =
     plan.order.map { index =>

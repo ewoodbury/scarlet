@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.io.internal
 
 import scala.annotation.tailrec
-import scala.util.control.NonFatal
 
 /**
  * The chunked CSV read: an iterator of column chunks, each holding at most `chunkRows` rows. The
@@ -26,10 +25,4 @@ private[io] final class CsvBatches private[io] (
     builders.foreach(_.reset())
     @tailrec def readRows(count: Int): Int =
       if count < chunkRows && scanner.readRecord() then readRows(count + 1) else count
-    val rows =
-      try readRows(0)
-      catch
-        case NonFatal(error) =>
-          close()
-          throw error
-    publish(rows)(builders.map(_.input).toVector)
+    fillSafely(readRows(0))(builders.map(_.input).toVector)

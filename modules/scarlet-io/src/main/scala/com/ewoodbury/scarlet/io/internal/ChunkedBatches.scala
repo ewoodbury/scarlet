@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.io.internal
 
+import scala.util.control.NonFatal
+
 import com.ewoodbury.scarlet.core.internal.WideInput
 
 /**
@@ -46,3 +48,12 @@ private[io] abstract class ChunkedBatches extends Iterator[Vector[WideInput]] wi
       exhausted = true
       close()
     else pending = Some(inputs)
+
+  /** Reads one chunk, publishing it on success and closing the source on a read failure. */
+  protected final def fillSafely(read: => Int)(inputs: => Vector[WideInput]): Unit =
+    try publish(read)(inputs)
+    catch
+      case NonFatal(error) =>
+        try close()
+        catch case NonFatal(closing) => error.addSuppressed(closing)
+        throw error

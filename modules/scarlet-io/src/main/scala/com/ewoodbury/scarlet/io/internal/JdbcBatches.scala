@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.io.internal
 
 import java.sql.ResultSet
 
-import scala.util.control.NonFatal
-
 /**
  * The chunked JDBC read: an iterator of column chunks, each holding at most `chunkRows` rows. Rows
  * are pulled from the result set on demand, one chunk at a time, into the shared column builders;
@@ -37,25 +35,22 @@ private[io] final class JdbcBatches(
 
   protected def fill(): Unit =
     builders.foreach(_.reset())
-    var rows = 0
-    try
-      while !endOfStream && rows < chunkRows && remaining > 0L do
-        if resultSet.next() then
-          var index = 0
-          while index < readerArray.length do
-            readerArray(index)(resultSet)
-            index += 1
-          rows += 1
-          if limited then remaining -= 1L
-        else endOfStream = true
-      if remaining <= 0L then endOfStream = true
-    catch
-      case NonFatal(error) =>
-        try close()
-        catch case NonFatal(closing) => error.addSuppressed(closing)
-        throw error
-    publish(rows) {
+    fillSafely(readChunk()) {
       val batch = builders.map(_.input)
       if endOfStream then closeResultSet()
       batch
     }
+
+  private def readChunk(): Int =
+    var rows = 0
+    while !endOfStream && rows < chunkRows && remaining > 0L do
+      if resultSet.next() then
+        var index = 0
+        while index < readerArray.length do
+          readerArray(index)(resultSet)
+          index += 1
+        rows += 1
+        if limited then remaining -= 1L
+      else endOfStream = true
+    if remaining <= 0L then endOfStream = true
+    rows
