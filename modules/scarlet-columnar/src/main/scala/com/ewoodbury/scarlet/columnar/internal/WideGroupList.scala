@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar.internal
 import java.util.Arrays
 
 import scala.annotation.tailrec
+import scala.reflect.ClassTag
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{GroupList, GroupShape, Measure, WideColumns, WideInput}
@@ -485,49 +486,57 @@ private[scarlet] object WideGroupList:
     }
     WideBatch.encode(WideColumns(inputs))
 
-  /** Open-addressed long keys. `ordered` is first-seen, not slot order. */
-  private final class LongKeys(rows: Int):
-    private val cap = ColumnHash.tableSize(math.max(rows, 1))
-    private val mask = cap - 1
-    private val keys = new Array[Long](cap)
-    private val present = new Array[Boolean](cap)
-    private val used = new Array[Boolean](cap)
-    private val order = new Array[Long](cap)
-    private val count = new Array[Int](1)
-    private val nullIndex = Array.fill(1)(-1)
-    private val nullOrder = Array.fill(1)(-1)
+  /**
+   * Open-addressed keys in first-seen order (`ordered` is not slot order). The table is sized from
+   * the input rows, so a probe finds an empty slot. A null key occupies the one `nullSlot`, appended
+   * to `order` on first use; `present` is clear there.
+   */
+  private abstract class OrderedKeys[K: ClassTag](rows: Int):
+    protected val cap: Int = ColumnHash.tableSize(math.max(rows, 1))
+    protected val mask: Int = cap - 1
+    protected val keys: Array[K] = new Array[K](cap)
+    protected val present: Array[Boolean] = new Array[Boolean](cap)
+    protected val used: Array[Boolean] = new Array[Boolean](cap)
+    protected val order: Array[K] = new Array[K](cap)
+    protected val count: Array[Int] = new Array[Int](1)
+    protected val nullIndex: Array[Int] = Array.fill(1)(-1)
+    protected val nullOrder: Array[Int] = Array.fill(1)(-1)
 
-    def slot(key: Long): Int =
+    protected def hashOf(key: K): Int
+    protected def matches(index: Int, key: K): Boolean
+    protected def store(index: Int, key: K): Unit
+    protected def nullValue: K
+
+    def slot(key: K): Int =
       @tailrec
       def probe(index: Int): Int =
-        if used(index) && (!present(index) || keys(index) != key) then probe((index + 1) & mask)
-        else index
-      val index = probe(ColumnHash.mixLong(key) & mask)
+        if used(index) && !matches(index, key) then probe((index + 1) & mask) else index
+      val index = probe(hashOf(key) & mask)
       if !used(index) then
         used(index) = true
         present(index) = true
-        keys(index) = key
+        store(index, key)
         order(count(0)) = key
         count(0) += 1
       index
 
     /** The one slot for null keys, appended to `order` on first use. */
     def nullSlot(): Int =
-      if (nullIndex(0) >= 0) then nullIndex(0)
+      if nullIndex(0) >= 0 then nullIndex(0)
       else
         @tailrec
         def firstFree(index: Int): Int =
           if used(index) then firstFree(index + 1) else index
         val index = firstFree(0)
         used(index) = true
-        keys(index) = 0L
+        store(index, nullValue)
         nullOrder(0) = count(0)
-        order(count(0)) = 0L
+        order(count(0)) = nullValue
         count(0) += 1
         nullIndex(0) = index
         index
 
-    def ordered: Array[Long] = Arrays.copyOf(order, count(0))
+    def ordered: Array[K] = order.take(count(0))
 
     /** The `order` position of the null group, or -1 when no null key was seen. */
     def nullPosition: Int = nullOrder(0)
@@ -542,81 +551,31 @@ private[scarlet] object WideGroupList:
       copy(0)
       found
 
-    private def find(key: Long): Int =
+    private def find(key: K): Int =
       @tailrec
       def walk(index: Int): Int =
-        if !present(index) || keys(index) != key then walk((index + 1) & mask) else index
-      walk(ColumnHash.mixLong(key) & mask)
+        if !matches(index, key) then walk((index + 1) & mask) else index
+      walk(hashOf(key) & mask)
+
+  /** Open-addressed long keys. */
+  private final class LongKeys(rows: Int) extends OrderedKeys[Long](rows):
+    protected def hashOf(key: Long): Int = ColumnHash.mixLong(key)
+    protected def matches(index: Int, key: Long): Boolean =
+      present(index) && keys(index) == key
+    protected def store(index: Int, key: Long): Unit = keys(index) = key
+    protected def nullValue: Long = 0L
 
   /** Open-addressed string keys. Equal strings from later batches join the first group. */
-  private final class TextKeys(rows: Int):
-    private val cap = ColumnHash.tableSize(math.max(rows, 1))
-    private val mask = cap - 1
-    private val texts = new Array[String](cap)
-    private val hashes = new Array[Int](cap)
-    private val present = new Array[Boolean](cap)
-    private val used = new Array[Boolean](cap)
-    private val order = new Array[String](cap)
-    private val count = new Array[Int](1)
-    private val nullIndex = Array.fill(1)(-1)
-    private val nullOrder = Array.fill(1)(-1)
+  private final class TextKeys(rows: Int) extends OrderedKeys[String](rows):
+    private val hashes: Array[Int] = new Array[Int](cap)
+    protected def hashOf(key: String): Int = ColumnHash.mixHash(key.hashCode)
+    protected def matches(index: Int, key: String): Boolean =
+      present(index) && hashes(index) == key.hashCode && keys(index) == key
+    protected def store(index: Int, key: String): Unit =
+      hashes(index) = key.hashCode
+      keys(index) = key
+    protected def nullValue: String = ""
 
-    def slot(text: String): Int =
-      val hash = text.hashCode
-      @tailrec
-      def probe(index: Int): Int =
-        if used(index) && (!present(index) || !(hashes(index) == hash && texts(index) == text))
-        then probe((index + 1) & mask)
-        else index
-      val index = probe(ColumnHash.mixHash(hash) & mask)
-      if !used(index) then
-        used(index) = true
-        present(index) = true
-        hashes(index) = hash
-        texts(index) = text
-        order(count(0)) = text
-        count(0) += 1
-      index
-
-    /** The one slot for null keys, appended to `order` on first use. */
-    def nullSlot(): Int =
-      if (nullIndex(0) >= 0) then nullIndex(0)
-      else
-        @tailrec
-        def firstFree(index: Int): Int =
-          if used(index) then firstFree(index + 1) else index
-        val index = firstFree(0)
-        used(index) = true
-        texts(index) = ""
-        nullOrder(0) = count(0)
-        order(count(0)) = ""
-        count(0) += 1
-        nullIndex(0) = index
-        index
-
-    def ordered: Array[String] = Arrays.copyOf(order, count(0))
-
-    /** The `order` position of the null group, or -1 when no null key was seen. */
-    def nullPosition: Int = nullOrder(0)
-
-    def slots: Array[Int] =
-      val found = new Array[Int](count(0))
-      @tailrec
-      def copy(row: Int): Unit =
-        if row < count(0) then
-          found(row) = if (row == nullOrder(0)) then nullIndex(0) else find(order(row))
-          copy(row + 1)
-      copy(0)
-      found
-
-    private def find(text: String): Int =
-      val hash = text.hashCode
-      @tailrec
-      def walk(index: Int): Int =
-        if !present(index) || !(hashes(index) == hash && texts(index) == text) then
-          walk((index + 1) & mask)
-        else index
-      walk(ColumnHash.mixHash(hash) & mask)
 
   /**
    * Open-addressed count of int, long, and string keys. Groups are dense and first-seen. The hash
