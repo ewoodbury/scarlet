@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import java.util.Arrays
-
 /**
  * In-memory value sort of published long pairs and string pairs.
  *
@@ -14,47 +12,28 @@ import java.util.Arrays
 private[scarlet] object ValueSort:
 
   def longPairs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"numPartitions must be positive, got $partitions")
-    require(batches.nonEmpty, "value sort needs at least one batch")
-    val rows = rowCount(batches)
-    if (rows == 0) then
-      batches.foreach(checkedLong)
-      Vector.fill(partitions)(ColumnBatches.emptyLongPairs)
-    else
-      val order = longOrder(batches, rows)
-      Arrays.sort(order, longCompare)
-      emit(rows, partitions, ColumnBatches.emptyLongPairs) { (start, size) =>
-        gatherLong(batches, order, start, size)
-      }
+    PairSortSupport.sortedPairs(
+      batches,
+      partitions,
+      "value sort needs at least one batch",
+      ColumnBatches.emptyLongPairs,
+      batch => { val _ = checkedLong(batch) },
+      longOrder,
+      longCompare,
+      gatherLong,
+    )
 
   def stringPairs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"numPartitions must be positive, got $partitions")
-    require(batches.nonEmpty, "value sort needs at least one batch")
-    val rows = rowCount(batches)
-    if (rows == 0) then
-      batches.foreach(checkedString)
-      Vector.fill(partitions)(ColumnBatches.emptyStringPairs)
-    else
-      val order = stringOrder(batches, rows)
-      Arrays.sort(order, stringCompare)
-      emit(rows, partitions, ColumnBatches.emptyStringPairs) { (start, size) =>
-        gatherString(batches, order, start, size)
-      }
-
-  private def emit(
-      rows: Int,
-      partitions: Int,
-      empty: => ColumnBatch,
-  )(slice: (Int, Int) => ColumnBatch): Vector[ColumnBatch] =
-    val sizes = RankBounds.outputSizes(rows, partitions)
-    Vector.tabulate(partitions) { part =>
-      val size = sizes(part)
-      if (size == 0) then empty
-      else slice(RankBounds.firstRank(part, rows, partitions), size)
-    }
-
-  private def rowCount(batches: Vector[ColumnBatch]): Int =
-    batches.foldLeft(0)((total, batch) => total + batch.length)
+    PairSortSupport.sortedPairs(
+      batches,
+      partitions,
+      "value sort needs at least one batch",
+      ColumnBatches.emptyStringPairs,
+      batch => { val _ = checkedString(batch) },
+      stringOrder,
+      stringCompare,
+      gatherString,
+    )
 
   private def longOrder(batches: Vector[ColumnBatch], rows: Int): Array[LongRef] =
     val batchArr = batches.toArray
@@ -178,20 +157,14 @@ private[scarlet] object ValueSort:
     if (byValue != 0) then byValue
     else
       val byKey = java.lang.Long.compare(left.key, right.key)
-      if (byKey != 0) then byKey
-      else
-        val byBatch = java.lang.Integer.compare(left.batch, right.batch)
-        if (byBatch != 0) then byBatch else java.lang.Integer.compare(left.row, right.row)
+      if (byKey != 0) then byKey else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
 
   private val stringCompare: java.util.Comparator[StringRef] = (left, right) =>
     val byValue = java.lang.Integer.compare(right.value, left.value)
     if (byValue != 0) then byValue
     else
       val byKey = left.key.compareTo(right.key)
-      if (byKey != 0) then byKey
-      else
-        val byBatch = java.lang.Integer.compare(left.batch, right.batch)
-        if (byBatch != 0) then byBatch else java.lang.Integer.compare(left.row, right.row)
+      if (byKey != 0) then byKey else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
 
   private final class LongRef(val batch: Int, val row: Int, val key: Long, val value: Long)
 
