@@ -75,7 +75,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       countOnly,
     )
     result shouldBe ClickBenchSlice.countAdv
-    shape shouldBe "WideProject(WideGroup(WideFilter0(Scan)))"
+    shape shouldBe "WideGroupList(WideFilter0(Scan))"
   }
 
   "a join" should "match the hand plan" in {
@@ -164,7 +164,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (rows, _) = listed(sql, columnar = false)
     columnar.length shouldBe 10
     rows.length shouldBe 10
-    columnarShape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
+    columnarShape shouldBe "WideLimit(WideSort(WideGroupList(Scan)))"
     countsOf(columnar) shouldBe List.fill(10)(1L)
     countsOf(rows) shouldBe List.fill(10)(1L)
   }
@@ -214,7 +214,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val tables = Map("hits" -> ClickBenchSlice.events())
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.length shouldBe 60
     rows.length shouldBe 60
     countFor(columnar, 0) shouldBe 120L
@@ -232,7 +232,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val tables = Map("hits" -> ClickBenchSlice.events())
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.length shouldBe 69
     rows.length shouldBe 69
     countForLong(columnar, 0L) shouldBe 60L
@@ -348,7 +348,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql = "select '2013-07-01', count(*) from tiny group by '2013-07-01'"
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(day), Cell.Int64(4L)))
   }
@@ -361,7 +361,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from tiny group by date '1995-07-01' + interval '3' month""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(end), Cell.Int64(4L)))
   }
@@ -380,7 +380,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from hits group by ResolutionWidth - 1""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.length shouldBe 200
     rows.length shouldBe 200
     countFor(columnar, 799) shouldBe 21L
@@ -395,7 +395,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql = "select UserID - 1, count(*) from hits group by UserID - 1"
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.length shouldBe 4096
     rows.length shouldBe 4096
     countOnly(columnar) shouldBe ClickBenchSlice.countAll
@@ -407,7 +407,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val tables = Map("tiny" -> tiny())
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(1), Cell.Int64(4L)))
   }
@@ -422,7 +422,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideCompute(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideCompute(WideGroupList(WideCompute(Scan)))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     // group output order is not a contract (WideGroup); the rows are
     columnar.map(_.cells).toSet shouldBe Set(
@@ -895,7 +895,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql = "select AdvEngineID, count(distinct ResolutionWidth) from hits group by AdvEngineID"
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(Scan))"
+    shape shouldBe "WideProject(WideGroupList(Scan))"
     columnar.length shouldBe 8
     rows.length shouldBe 8
     distinctOf(columnar, 0) shouldBe ClickBenchSlice.distinctWidths
@@ -908,7 +908,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from hits group by AdvEngineID""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(Scan))"
+    shape shouldBe "WideGroupList(Scan)"
     countAndDistinct(columnar, 0) shouldBe ((512L, ClickBenchSlice.distinctWidths))
     countAndDistinct(rows, 0) shouldBe ((512L, ClickBenchSlice.distinctWidths))
   }

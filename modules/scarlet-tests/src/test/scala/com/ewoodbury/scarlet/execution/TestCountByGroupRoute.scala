@@ -101,9 +101,9 @@ class TestCountByGroupRoute
   }
 
   /**
-   * The typed count and the SQL query lower to the same group operator — the classic bundle on the
-   * key column — and at this size both arms run the same fused group fold: one shared entry, one
-   * fold per arm.
+   * The typed count lowers to the classic bundle on the key column, while a SQL `count(*)` lowers
+   * to the count-only group list (no sum/min/max of the key, which could overflow a long). At this
+   * size both arms run the same fused group fold: one shared entry, one fold per arm.
    */
   private def route(
       counted: Dataset[(Int, Int)],
@@ -119,9 +119,11 @@ class TestCountByGroupRoute
     val sqlOp = PhysicalPlanner
       .lower(sqlPlan(sql).plan, query)
       .getOrElse(fail(s"SQL group did not lower: $sql"))
-    countGroupOf(sqlOp) match
-      case Some(group) => assertCountBundle(group)
-      case None => fail(s"SQL group is not the count bundle: ${sqlOp.shape}")
+    sqlCountGroupOf(sqlOp) match
+      case Some(group) =>
+        group.keys.length shouldBe 1
+        group.measures shouldBe Vector.empty[Measure]
+      case None => fail(s"SQL group is not the count-only list: ${sqlOp.shape}")
     RunColumns.resetFoldedGroupsForTest()
     counted.collect()
     RunColumns.foldedGroupsForTest shouldBe 1
@@ -129,7 +131,8 @@ class TestCountByGroupRoute
     QueryContext.run(query) { context =>
       Executor.batches(sqlOp, context).map(_.length.toLong).sum
     }
-    RunColumns.foldedGroupsForTest shouldBe 1
+    // A count-only SQL group takes the listed kernel, not the fused fold.
+    RunColumns.foldedGroupsForTest shouldBe 0
 
   /**
    * The classic count bundle on the group key column: the key is the measure, and nothing else is
@@ -154,4 +157,12 @@ class TestCountByGroupRoute
     case PhysicalOp.WideProject(child, _, _) => countGroupOf(child)
     case PhysicalOp.WideSort(child, _) => countGroupOf(child)
     case PhysicalOp.WideLimit(child, _, _) => countGroupOf(child)
+    case _ => None
+
+  /** The first [[PhysicalOp.WideGroupList]] under the output projection of a lowered tree. */
+  private def sqlCountGroupOf(op: PhysicalOp): Option[PhysicalOp.WideGroupList] = op match
+    case group: PhysicalOp.WideGroupList => Some(group)
+    case PhysicalOp.WideProject(child, _, _) => sqlCountGroupOf(child)
+    case PhysicalOp.WideSort(child, _) => sqlCountGroupOf(child)
+    case PhysicalOp.WideLimit(child, _, _) => sqlCountGroupOf(child)
     case _ => None

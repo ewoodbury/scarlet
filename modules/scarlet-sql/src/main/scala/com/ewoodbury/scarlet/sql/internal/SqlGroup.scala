@@ -83,7 +83,8 @@ private[sql] object SqlGroup:
       }
     }.toMap
     val measures =
-      if isClassic(bounds, retainedKeys, boundFrame) then classicMeasures(bounds, retainedKeys)
+      if isClassic(bounds, retainedKeys, boundFrame) then
+        classicMeasures(bounds, retainedKeys, plain.getHaving != null)
       else exactMeasures(bounds)
     val grouped =
       boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
@@ -333,12 +334,21 @@ private[sql] object SqlGroup:
     val hasMax = bounds.exists(named("max"))
     hasSum && bounds.exists(isDistinct) && !(hasMin && hasMax)
 
-  private def classicMeasures(bounds: List[Bound], keys: List[Int]): Vector[Measure] =
-    val column = shared(bounds).headOption.orElse(keys.headOption).getOrElse(refused())
-    val bundle = Vector(Measure.Sum(column), Measure.Min(column), Measure.Max(column))
-    distinctOrdinal(bounds) match
-      case Some(ordinal) => bundle :+ Measure.Distinct(ordinal)
-      case None => bundle
+  private def classicMeasures(
+      bounds: List[Bound],
+      keys: List[Int],
+      hasHaving: Boolean,
+  ): Vector[Measure] =
+    // A count-only plan needs no sum/min/max of a key: summing a large key overflows a long.
+    // Keep the bundle when a sum/min/max is asked, or when HAVING may read it.
+    if shared(bounds).isEmpty && !hasHaving then
+      distinctOrdinal(bounds).toVector.map(ordinal => Measure.Distinct(ordinal))
+    else
+      val column = shared(bounds).headOption.orElse(keys.headOption).getOrElse(refused())
+      val bundle = Vector(Measure.Sum(column), Measure.Min(column), Measure.Max(column))
+      distinctOrdinal(bounds) match
+        case Some(ordinal) => bundle :+ Measure.Distinct(ordinal)
+        case None => bundle
 
   private def exactMeasures(bounds: List[Bound]): Vector[Measure] =
     bounds.foldLeft(Vector.empty[Measure]) { (acc, bound) =>

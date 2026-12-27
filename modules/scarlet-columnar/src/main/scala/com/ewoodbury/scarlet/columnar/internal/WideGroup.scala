@@ -126,14 +126,16 @@ private[scarlet] object WideGroup:
       columns: Vector[Int],
       present: Boolean,
       picks: Vector[(Int, Int)],
+      countOnly: Boolean = false,
   ): ColumnBatch =
     val kinds = columns.map(fieldKind(fields, _))
     val sides = sidesFor(kinds, present, picks)
+    if countOnly then sides.foreach(_.onlyCount())
     val many = keys.exists(at => wideKey(fieldKind(fields, at)))
     keys match
       case Vector(at) if !many =>
         val table = keysFor(kinds, fieldKind(fields, at), present)
-        table.keepRequestedSums(picks)
+        table.keepRequestedSums(picks, countOnly)
         table.absorb(batches, at, columns)
         table.emit(picks)
       case Vector(at, other) if !many =>
@@ -176,6 +178,9 @@ private[scarlet] object WideGroup:
     kinds.zipWithIndex.map { (kind, index) =>
       val side = new Measures(kind, present)
       if (!sumKept(kind, index, picks)) then side.skipSum()
+      // An empty `picks` means the full bundle; count-only needs a non-empty list of counts.
+      if picks.nonEmpty && !picks.exists((side, at) => side == index && at != 0) then
+        side.onlyCount()
       side
     }
 
@@ -271,6 +276,7 @@ private[scarlet] object WideGroup:
       key.headOption match
         case None =>
           val sides = sidesFor(kinds, present, chosen)
+          if columns.isEmpty then sides.foreach(_.onlyCount())
           // A global sum list has one slot. Skip the slot function and the unused min and max.
           val sumsOnly =
             !present && !decimalBody && chosen.nonEmpty && chosen.forall((_, at) => at == 1)
@@ -301,7 +307,7 @@ private[scarlet] object WideGroup:
                 chosen,
                 distinct.getOrElse(-1),
               )
-            else table(batches, fields, key, counted, present, chosen)
+            else table(batches, fields, key, counted, present, chosen, countOnly = columns.isEmpty)
           val grouped =
             if columns.nonEmpty then full
             else
@@ -432,10 +438,17 @@ private[scarlet] object WideGroup:
     private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
 
     /** A decimal min or max must not sum. Int and long measures always sum. */
-    private[WideGroup] def keepRequestedSums(picks: Vector[(Int, Int)]): Unit =
+    private[WideGroup] def keepRequestedSums(
+        picks: Vector[(Int, Int)],
+        countOnly: Boolean = false,
+    ): Unit =
       sides.zip(measureKinds).zipWithIndex.foreach { pair =>
         val ((side, kind), index) = pair
         if (!sumKept(kind, index, picks)) then side.skipSum()
+        // An empty `picks` means the full bundle; count-only needs a non-empty list of counts.
+        if countOnly ||
+          picks.nonEmpty && !picks.exists((side, at) => side == index && at != 0)
+        then side.onlyCount()
       }
     private val measures = sides.headOption.getOrElse(
       throw new IllegalArgumentException("Keys requires at least one measure"),

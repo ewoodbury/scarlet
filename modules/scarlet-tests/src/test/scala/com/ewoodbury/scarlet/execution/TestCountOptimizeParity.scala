@@ -60,12 +60,20 @@ class TestCountOptimizeParity
       case other => fail(s"expected a relational plan, got $other")
     // The group is kindless, so the rules run over it; a plain count survives simplify unchanged.
     Optimize.simplify(typedRel) shouldBe typedRel
-    // The SQL twin's optimized plan carries the same group: same keys, same measures, kind unset.
+    // The SQL twin's optimized plan carries the same keys, kind unset, and no measures: a bare
+    // count(*) asks for nothing but the row count, so no sum/min/max of the key is planned.
     val sqlRel = sqlPlan("select k, count(*) from t group by k").plan match
       case Plan.RelOp(rel, _) => rel
       case other => fail(s"expected a relational SQL plan, got $other")
-    groupShape(typedRel) shouldBe groupShape(sqlRel)
+    groupShape(typedRel)._1 shouldBe groupShape(sqlRel)._1
+    groupShape(typedRel)._2 shouldBe Vector(
+      Measure.Sum(0),
+      Measure.Min(0),
+      Measure.Max(0),
+    )
+    groupShape(sqlRel)._2 shouldBe Vector.empty[Measure]
     groupShape(typedRel)._3 shouldBe Option.empty[AggKind]
+    groupShape(sqlRel)._3 shouldBe Option.empty[AggKind]
     // Results unchanged: the typed groups equal the SQL groups, key and count alike.
     val typedRows =
       counted.collect().toList.map((key, count) => (key.toLong, count.toLong)).sorted
