@@ -23,24 +23,17 @@ private[scarlet] object ProjectedLongPairReduce:
       batchSize: Int,
       op: LongHashReduce.LongBinOp,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongPairs)
-    else
-      try
-        val groups = batches.map(batch => Morsels.of(batch, batchSize))
-        val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
-          partial(morsel, mapper, op)
-        }
-        val combined = PartialCombine.mergeMorsels(
-          groups.map(_.length),
-          partials,
-          parallelism,
-          batch => LongHashReduce.int64(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-        )
-        LongHashReduce.exchangeReduced(combined, numPartitions, parallelism, batchSize, op)
-      finally LongHashReduce.releaseOversized()
+    ProjectedReduceSupport.reduce(
+      batches,
+      batchSize,
+      parallelism,
+      numPartitions,
+      ColumnBatches.emptyLongPairs,
+      morsel => partial(morsel, mapper, op),
+      batch => LongHashReduce.int64(batch, keyOrdinal = 0, valueOrdinal = 1, op),
+      (combined, parts, parallel, size) => LongHashReduce.exchangeReduced(combined, parts, parallel, size, op),
+      () => LongHashReduce.releaseOversized(),
+    )
 
   private def partial(
       morsel: Morsel,

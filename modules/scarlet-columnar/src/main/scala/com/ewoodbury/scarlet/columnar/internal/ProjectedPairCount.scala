@@ -17,8 +17,6 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object ProjectedPairCount:
 
-  private val CallerRows = 8192
-
   def count(
       batches: Vector[ColumnBatch],
       mapper: IntPairProject.IntPairMap,
@@ -26,9 +24,7 @@ private[scarlet] object ProjectedPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     try
       if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
       else
@@ -41,7 +37,7 @@ private[scarlet] object ProjectedPairCount:
         }
         val sizes = groups.map(_.length)
         val combined =
-          if (shortEnough(partials)) then
+          if (ProjectedReduceSupport.shortEnough(partials)) then
             PartialCombine.mergeOnCaller(sizes, partials, HashCount.addCounts)
           else PartialCombine.mergeMorsels(sizes, partials, parallelism, HashCount.addCounts)
         finish(combined, numPartitions, parallelism, batchSize)
@@ -61,45 +57,15 @@ private[scarlet] object ProjectedPairCount:
   ): Vector[ColumnBatch] =
     if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
     else
-      val onCaller = shortEnough(combined)
+      val onCaller = ProjectedReduceSupport.shortEnough(combined)
       val buckets =
-        if (onCaller) then partitionHere(combined, numPartitions)
+        if (onCaller) then
+          ProjectedReduceSupport.partitionHere(combined, numPartitions)((batch, parts) =>
+            HashExchange.partitionInt32(batch, keyOrdinal = 0, parts),
+          )
         else HashExchange.partitionAll(combined, keyOrdinal = 0, numPartitions, parallelism)
       val conf = EngineConfig.get
       if (buckets.exists(bucket => HashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => HashCountSpill.finish(bucket, parallelism, batchSize, conf))
-      else if (onCaller) then combineHere(buckets)
+      else if (onCaller) then ProjectedReduceSupport.combineHere(buckets)(HashCount.addCounts)
       else MorselScheduler.map(buckets, parallelism)((_, bucket) => HashCount.addCounts(bucket))
-
-  private def shortEnough(batches: Vector[ColumnBatch]): Boolean =
-    var total = 0
-    val rows = batches.iterator
-    var fits = true
-    while (fits && rows.hasNext) {
-      total += rows.next().length
-      if (total > CallerRows) then fits = false
-    }
-    fits
-
-  private def partitionHere(
-      batches: Vector[ColumnBatch],
-      numPartitions: Int,
-  ): Vector[ColumnBatch] =
-    val scattered = batches.map { batch =>
-      ColumnMetrics.visit()
-      HashExchange.partitionInt32(batch, keyOrdinal = 0, numPartitions)
-    }
-    Vector.tabulate(numPartitions) { part =>
-      val pieces = scattered.map { one =>
-        one.lift(part).getOrElse {
-          throw new IllegalArgumentException(s"missing partition $part")
-        }
-      }
-      ColumnBatches.concat(pieces)
-    }
-
-  private def combineHere(buckets: Vector[ColumnBatch]): Vector[ColumnBatch] =
-    buckets.map { bucket =>
-      ColumnMetrics.visit()
-      HashCount.addCounts(bucket)
-    }
