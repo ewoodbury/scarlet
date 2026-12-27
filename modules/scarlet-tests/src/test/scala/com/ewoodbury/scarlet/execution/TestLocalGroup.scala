@@ -75,10 +75,9 @@ final class TestLocalGroup extends AnyFlatSpec with Matchers:
       .toVector
       .sorted
 
-  /** Every row folded at once, without the rows an exchange on the first key drops. */
+  /** Every row folded at once, including null first-key rows, which keep their own group. */
   private def reference(rows: Vector[Row], keys: Vector[Int], list: Vector[Measure]) =
-    val kept = rows.filter(row => keys.headOption.flatMap(row.cells.lift).forall(_ != Cell.Null))
-    val input = Seq(WideBatch.encode(WidePack.toColumns(kept, fields)))
+    val input = Seq(WideBatch.encode(WidePack.toColumns(rows, fields)))
     decoded(
       WideGroup
         .listed(input, fields, keys, list)
@@ -116,7 +115,7 @@ final class TestLocalGroup extends AnyFlatSpec with Matchers:
     val partials = local(batches(rows, 700), Vector(0, 1), measures).getOrElse(fail("scattered"))
     partials.batches.size should be > 1
     partials.batches.map(_.length).sum should be > 12
-    decoded(partials.finish(partials.batches)).sorted.filterNot(_.startsWith("Null")) shouldBe
+    decoded(partials.finish(partials.batches)).sorted shouldBe
       reference(rows, Vector(0, 1), measures)
   }
 
@@ -154,8 +153,7 @@ final class TestLocalGroup extends AnyFlatSpec with Matchers:
 
   it should "merge the count, sum, min, and max bundle of the one- and two-key kernel" in {
     val rows = table(5000, 3, 5)
-    val kept = rows.filter(_.cells.headOption.forall(_ != Cell.Null))
-    val input = Seq(WideBatch.encode(WidePack.toColumns(kept, fields)))
+    val input = Seq(WideBatch.encode(WidePack.toColumns(rows, fields)))
     for measure <- Vector(3, 4, 6) do
       val parts =
         Seq(Partition(batches(rows, 700).map(WideColumnExchange.ColumnSlice(fields, _))))

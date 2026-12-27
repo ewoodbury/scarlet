@@ -49,7 +49,7 @@ final class TestDictEncodedStringExec extends AnyFlatSpec with Matchers:
     )
     val input = Seq(first, empty, second)
     val grouped = expectGroup(input, textFields, Vector(0), textMeasures)
-    grouped.length shouldBe 2
+    grouped.length shouldBe 3
     keys(grouped, 0) shouldBe Set("a", "b")
   }
 

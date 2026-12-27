@@ -13,8 +13,8 @@ import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
  * and a column of only nulls, count as zero. The grouped form is a second pass over the same
  * batches: the group kernel is unchanged, and each output row gains the size of that key's set.
  * Primitive and dictionary-coded arguments use open-addressed sets, and binary and uuid keys or
- * values are interned into unboxed canonical ids instead of boxed cells. A binary or uuid group
- * key keeps one null group. There is no spill.
+ * values are interned into unboxed canonical ids instead of boxed cells. A null key component
+ * keeps its own group, so a null group gains the distinct count of its rows. There is no spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] object WideDistinct:
@@ -79,10 +79,6 @@ private[scarlet] object WideDistinct:
     inputs.foreach(batch => groups.observe(batch, key, key2, distinct))
     val counts = groups.counts(grouped)
     append(grouped, counts)
-
-  private def isWideKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Binary | ColumnKind.Uuid => true
-    case _ => false
 
   private def addLongs(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
     val column = WideGroup.columnAt(batch, ordinal)
@@ -230,7 +226,6 @@ private[scarlet] object WideDistinct:
     private val textual = distinctKind == ColumnKind.Utf8
     private val binaryValue = distinctKind == ColumnKind.Binary
     private val uuidValue = distinctKind == ColumnKind.Uuid
-    private val keepNullKeys = isWideKind(leftKind) || rightKind.exists(isWideKind)
     private val leftByRow = leftBinary || leftUuid
     private val rightByRow = rightBinary || rightUuid
     private val intern = new DictIntern
@@ -253,6 +248,7 @@ private[scarlet] object WideDistinct:
       else new Array[IntSet](cap)
     private val numericOne = !two && numericKind(leftKind) && numericKind(distinctKind)
     private var lastKey = 0L
+    private var lastAbsent = false
     private var lastSlot = -1
 
     private def numericKind(kind: ColumnKind): Boolean = kind match
@@ -288,19 +284,21 @@ private[scarlet] object WideDistinct:
       val rows = batch.length
       var row = 0
       while row < rows do
-        if Validity.isSet(keyWords, row) then
-          val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
-          val slot =
-            if lastSlot >= 0 && left == lastKey then lastSlot
-            else
-              if (size + 1) * 10 > cap * 7 then grow()
-              val found = locateNumeric(left, create = true)
-              lastKey = left
-              lastSlot = found
-              found
-          if Validity.isSet(valueWords, row) then
-            val value = if valueInts != null then valueInts(row).toLong else valueLongs(row)
-            val _ = longs(slot).add(value)
+        val absent = !Validity.isSet(keyWords, row)
+        val left =
+          if absent then 0L else if keyInts != null then keyInts(row).toLong else keyLongs(row)
+        val slot =
+          if lastSlot >= 0 && left == lastKey && absent == lastAbsent then lastSlot
+          else
+            if (size + 1) * 10 > cap * 7 then grow()
+            val found = locateNumeric(left, absent, create = true)
+            lastKey = left
+            lastAbsent = absent
+            lastSlot = found
+            found
+        if Validity.isSet(valueWords, row) then
+          val value = if valueInts != null then valueInts(row).toLong else valueLongs(row)
+          val _ = longs(slot).add(value)
         row += 1
 
     private def observeGeneral(
@@ -331,19 +329,18 @@ private[scarlet] object WideDistinct:
       while row < batch.length do
         val leftValid = keyCol.isValid(row)
         val rightValid = key2Col.forall(_.isValid(row))
-        if keepNullKeys || (leftValid && rightValid) then
-          val left =
-            if leftValid then keyNumber(keyCol, leftIds, row, leftText, leftByRow) else 0L
-          val right =
-            if !two then 0L
-            else
-              key2Col match
-                case Some(column) =>
-                  if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
-                  else 0L
-                case None => 0L
-          val slot = slotOf(left, !leftValid, right, two && !rightValid)
-          if distinctCol.isValid(row) then addValue(slot, distinctCol, distinct, row, valueIds)
+        val left =
+          if leftValid then keyNumber(keyCol, leftIds, row, leftText, leftByRow) else 0L
+        val right =
+          if !two then 0L
+          else
+            key2Col match
+              case Some(column) =>
+                if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
+                else 0L
+              case None => 0L
+        val slot = slotOf(left, !leftValid, right, two && !rightValid)
+        if distinctCol.isValid(row) then addValue(slot, distinctCol, distinct, row, valueIds)
         row += 1
 
     def counts(grouped: ColumnBatch): Array[Long] =
@@ -359,10 +356,11 @@ private[scarlet] object WideDistinct:
         val (keyLongs, keyInts, keyWords) = numericArrays(keyCol)
         var row = 0
         while row < rows do
-          if Validity.isSet(keyWords, row) then
-            val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
-            val slot = locateNumeric(left, create = false)
-            out(row) = if slot < 0 then 0L else longs(slot).count
+          val absent = !Validity.isSet(keyWords, row)
+          val left =
+            if absent then 0L else if keyInts != null then keyInts(row).toLong else keyLongs(row)
+          val slot = locateNumeric(left, absent, create = false)
+          out(row) = if slot < 0 then 0L else longs(slot).count
           row += 1
         out
 
@@ -388,20 +386,17 @@ private[scarlet] object WideDistinct:
         while row < rows do
           val leftValid = leftCol.isValid(row)
           val rightValid = rightCol.forall(_.isValid(row))
-          val slot =
-            if keepNullKeys || (leftValid && rightValid) then
-              val left =
-                if leftValid then keyNumber(leftCol, leftIds, row, leftText, leftByRow) else 0L
-              val right =
-                if !two then 0L
-                else
-                  rightCol match
-                    case Some(column) =>
-                      if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
-                      else 0L
-                    case None => 0L
-              locate(left, !leftValid, right, two && !rightValid, create = false)
-            else -1
+          val left =
+            if leftValid then keyNumber(leftCol, leftIds, row, leftText, leftByRow) else 0L
+          val right =
+            if !two then 0L
+            else
+              rightCol match
+                case Some(column) =>
+                  if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
+                  else 0L
+                case None => 0L
+          val slot = locate(left, !leftValid, right, two && !rightValid, create = false)
           out(row) = if slot < 0 then 0L else sizeAt(slot)
           row += 1
         out
@@ -532,15 +527,16 @@ private[scarlet] object WideDistinct:
       if (size + 1) * 10 > cap * 7 then grow()
       locate(left, leftAbsent, right, rightAbsent, create = true)
 
-    private def locateNumeric(left: Long, create: Boolean): Int =
-      var index = ColumnHash.mixLong(left) & (cap - 1)
-      while used(index) && leftNum(index) != left do index = (index + 1) & (cap - 1)
+    private def locateNumeric(left: Long, absent: Boolean, create: Boolean): Int =
+      var index = (if absent then 0x51ed270b else ColumnHash.mixLong(left)) & (cap - 1)
+      while used(index) && (leftNulls(index) != absent || (!absent && leftNum(index) != left)) do
+        index = (index + 1) & (cap - 1)
       if used(index) then index
       else if !create then -1
       else
         used(index) = true
         leftNum(index) = left
-        leftNulls(index) = false
+        leftNulls(index) = absent
         rightNulls(index) = false
         longs(index) = new LongSet(8)
         size += 1
@@ -611,7 +607,7 @@ private[scarlet] object WideDistinct:
       while row < oldCap do
         if oldUsed(row) then
           if numericOne then
-            val slot = locateNumeric(oldLeftNum(row), create = true)
+            val slot = locateNumeric(oldLeftNum(row), oldLeftNulls(row), create = true)
             longs(slot) = oldLongs(row)
           else
             val slot = locate(

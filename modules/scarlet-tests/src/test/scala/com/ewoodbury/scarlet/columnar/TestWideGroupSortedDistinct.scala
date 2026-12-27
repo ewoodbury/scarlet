@@ -65,12 +65,12 @@ final class TestWideGroupSortedDistinct extends AnyFlatSpec with Matchers:
     }
     val batch = agrees(input(keys))
     val first = batch.columns.headOption.getOrElse(fail("no key column"))
-    first.isValid(0) shouldBe true
-    cell(first, 0) shouldBe Some(-5L)
+    val row = (0 until batch.length).find(r => cell(first, r).contains(-5L))
+      .getOrElse(fail("no -5 group"))
     val distinct = batch.columns.lastOption.getOrElse(fail("no distinct column"))
-    distinct.isValid(0) shouldBe true
+    distinct.isValid(row) shouldBe true
     distinct match
-      case c: Int64Column => c.values(0) should be > 8L
+      case c: Int64Column => c.values(row) should be > 8L
       case other => fail(s"unexpected $other")
   }
 
@@ -83,9 +83,10 @@ final class TestWideGroupSortedDistinct extends AnyFlatSpec with Matchers:
     agrees(input(keys))
   }
 
-  it should "emit no rows when every key is null" in {
+  it should "emit one null-key row when every key is null" in {
     val batch = agrees(input((0 until count).map(_ => None)))
-    batch.length shouldBe 0
+    batch.length shouldBe 1
+    batch.columns.headOption.getOrElse(fail("no key column")).isValid(0) shouldBe false
   }
 
   it should "count adjacent duplicate distinct values, zero, and nulls in one run" in {
@@ -104,5 +105,6 @@ final class TestWideGroupSortedDistinct extends AnyFlatSpec with Matchers:
     val batches =
       ColumnBatches.slice(new ColumnBatch(columns.map(_.logicalType), columns, count), 1500)
     val batch = agrees(batches)
-    batch.length shouldBe 1
+    // The key-42 group plus the null-key group.
+    batch.length shouldBe 2
   }
