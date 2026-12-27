@@ -88,16 +88,24 @@ private[execution] object TableScanPredicate:
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
         else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Union(left, right) =>
-        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
-        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Intersect(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
-        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Except(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
-        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
+      case binary @ (Rel.Union(_, _) | Rel.Intersect(_, _, _) | Rel.Except(_, _, _)) =>
+        binarySide(binary, 0, leaf).map { case (side, delta) =>
+          columnCompares(side, leaf - delta, fields)
+        }.getOrElse(Vector.empty[ScanColumnCompare])
       case _ => Vector.empty[ScanColumnCompare]
+
+  /** The side of a set-op holding `leaf`, with how many scans precede it in that side's walk. */
+  private def binarySide(rel: Rel, offset: Int, leaf: Int): Option[(Rel, Int)] = rel match
+    case Rel.Union(left, right) =>
+      Some(if leaf < offset + TableScanProjection.scanCount(left) then (left, 0)
+           else (right, TableScanProjection.scanCount(left)))
+    case Rel.Intersect(left, right, _) =>
+      Some(if leaf < offset + TableScanProjection.scanCount(left) then (left, 0)
+           else (right, TableScanProjection.scanCount(left)))
+    case Rel.Except(left, right, _) =>
+      Some(if leaf < offset + TableScanProjection.scanCount(left) then (left, 0)
+           else (right, TableScanProjection.scanCount(left)))
+    case _ => None
 
   private def compareSpine(
       expr: Expr,
@@ -198,15 +206,10 @@ private[execution] object TableScanPredicate:
       case Rel.Join(left, right, _, _, _, _, _, _) =>
         if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
         else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Union(left, right) =>
-        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
-        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Intersect(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
-        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
-      case Rel.Except(left, right, _) =>
-        if leaf < TableScanProjection.scanCount(left) then collectPredicate(left, leaf, fields)
-        else collectPredicate(right, leaf - TableScanProjection.scanCount(left), fields)
+      case binary @ (Rel.Union(_, _) | Rel.Intersect(_, _, _) | Rel.Except(_, _, _)) =>
+        binarySide(binary, 0, leaf).flatMap { case (side, delta) =>
+          collectPredicate(side, leaf - delta, fields)
+        }
       case _ => None
 
   /** The scan ordinal a column of `rel` reads, or `None` for a computed or barrier column. */
@@ -353,18 +356,10 @@ private[execution] object TableScanPredicate:
                 fields,
               )
           case _ => None
-      case Rel.Union(left, right) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          resolveRef(left, offset, leaf, ordinal, fields)
-        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
-      case Rel.Intersect(left, right, _) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          resolveRef(left, offset, leaf, ordinal, fields)
-        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
-      case Rel.Except(left, right, _) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          resolveRef(left, offset, leaf, ordinal, fields)
-        else resolveRef(right, offset + TableScanProjection.scanCount(left), leaf, ordinal, fields)
+      case binary @ (Rel.Union(_, _) | Rel.Intersect(_, _, _) | Rel.Except(_, _, _)) =>
+        binarySide(binary, offset, leaf).flatMap { case (side, delta) =>
+          resolveRef(side, offset + delta, leaf, ordinal, fields)
+        }
       case _ => None
 
   /** One `Col` against one literal, with the operator flipped when the literal comes first. */
@@ -441,18 +436,10 @@ private[execution] object TableScanPredicate:
                 else ordinal - leftFields.size + 1
               leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, rightOrdinal)
           case _ => None
-      case Rel.Union(left, right) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          leafOrdinal(left, offset, leaf, ordinal)
-        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
-      case Rel.Intersect(left, right, _) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          leafOrdinal(left, offset, leaf, ordinal)
-        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
-      case Rel.Except(left, right, _) =>
-        if leaf < offset + TableScanProjection.scanCount(left) then
-          leafOrdinal(left, offset, leaf, ordinal)
-        else leafOrdinal(right, offset + TableScanProjection.scanCount(left), leaf, ordinal)
+      case binary @ (Rel.Union(_, _) | Rel.Intersect(_, _, _) | Rel.Except(_, _, _)) =>
+        binarySide(binary, offset, leaf).flatMap { case (side, delta) =>
+          leafOrdinal(side, offset + delta, leaf, ordinal)
+        }
       case _ => None
 
   private def convertPredicate(

@@ -29,21 +29,21 @@ private[execution] object ColumnSliceInputs:
       case ColumnKind.Int32 =>
         gather[Int](batches, ordinal) {
           case column: Int32Column if !(0 until column.length).exists(column.isAbsent) =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableInts(field.name, values, present))
       case ColumnKind.Int64 =>
         gather[Long](batches, ordinal) {
           case column: Int64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableLongs(field.name, values, present))
       case ColumnKind.Decimal(precision, scale) =>
         gather[Long](batches, ordinal) {
           case column: DecimalColumn if column.precision == precision && column.scale == scale =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case column: Int64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) =>
           WideInput.nullableDecimals(field.name, precision, scale, values, present),
@@ -51,13 +51,13 @@ private[execution] object ColumnSliceInputs:
       case ColumnKind.Float64 =>
         gather[Double](batches, ordinal) {
           case column: Float64Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableDoubles(field.name, values, present))
       case ColumnKind.Float32 =>
         gather[Float](batches, ordinal) {
           case column: Float32Column =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableFloats(field.name, values, present))
       case ColumnKind.Bool =>
@@ -79,19 +79,19 @@ private[execution] object ColumnSliceInputs:
       case ColumnKind.Date =>
         gather[Int](batches, ordinal) {
           case column: DateColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableDates(field.name, values, present))
       case ColumnKind.Timestamp =>
         gather[Long](batches, ordinal) {
           case column: TimestampColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableTimestamps(field.name, values, present))
       case ColumnKind.Time =>
         gather[Long](batches, ordinal) {
           case column: TimeColumn =>
-            Some((java.util.Arrays.copyOf(column.values, column.length), present(column)))
+            Some(copyPresent(column, column.values))
           case _ => None
         }.map((values, present) => WideInput.nullableTimes(field.name, values, present))
       case ColumnKind.Binary =>
@@ -148,6 +148,10 @@ private[execution] object ColumnSliceInputs:
     options.foldLeft[Option[Vector[A]]](Some(Vector.empty[A])) { (acc, next) =>
       acc.flatMap(found => next.map(value => found :+ value))
     }
+
+  /** A copy of `values` truncated to the column length, paired with its presence array. */
+  private def copyPresent[A](column: Column, values: Array[A]): (Array[A], Array[Boolean]) =
+    (values.slice(0, column.length), present(column))
 
   private def present(column: Column): Array[Boolean] =
     Array.tabulate(column.length)(row => column.validity.isValid(row))

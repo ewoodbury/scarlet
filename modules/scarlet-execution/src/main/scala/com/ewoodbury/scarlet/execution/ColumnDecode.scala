@@ -29,43 +29,34 @@ private[execution] object ColumnDecode:
       decodeTriples: (ColumnBatch, Int) => Seq[(Int, (Int, Int))],
       decodeFloats: (ColumnBatch, Int) => Seq[Double],
   ): Seq[Partition[?]] = columns match
-    case Columns.Ints(parts) =>
-      parts.map(batch => Partition(decodeInts(batch, batch.length)))
-    case Columns.Longs(parts) =>
-      parts.map(batch => Partition(decodeLongs(batch, batch.length)))
-    case Columns.Floats(parts) =>
-      parts.map(batch => Partition(decodeFloats(batch, batch.length)))
-    case Columns.Pairs(parts) =>
-      parts.map(batch => Partition(decodePairs(batch, batch.length)))
-    case Columns.LongCounts(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeLongCounts(batch)))
+    case Columns.Ints(parts) => decodeParts(parts)(batch => decodeInts(batch, batch.length))
+    case Columns.Longs(parts) => decodeParts(parts)(batch => decodeLongs(batch, batch.length))
+    case Columns.Floats(parts) => decodeParts(parts)(batch => decodeFloats(batch, batch.length))
+    case Columns.Pairs(parts) => decodeParts(parts)(batch => decodePairs(batch, batch.length))
+    case Columns.LongCounts(parts) => decodeParts(parts)(BatchCodec.decodeLongCounts)
     case Columns.CountSums(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeCountSums(batch, batch.length)))
+      decodeParts(parts)(batch => BatchCodec.decodeCountSums(batch, batch.length))
     case Columns.LongCountSums(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeLongCountSums(batch, batch.length)))
+      decodeParts(parts)(batch => BatchCodec.decodeLongCountSums(batch, batch.length))
     case Columns.StringCountSums(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeStringCountSums(batch, batch.length)))
-    case Columns.LongPairs(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeLongPairs(batch)))
-    case Columns.Triples(parts) =>
-      parts.map(batch => Partition(decodeTriples(batch, batch.length)))
+      decodeParts(parts)(batch => BatchCodec.decodeStringCountSums(batch, batch.length))
+    case Columns.LongPairs(parts) => decodeParts(parts)(BatchCodec.decodeLongPairs)
+    case Columns.Triples(parts) => decodeParts(parts)(batch => decodeTriples(batch, batch.length))
     case Columns.LongTriples(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeLongTriplesPreservingAbsence(batch)))
+      decodeParts(parts)(BatchCodec.decodeLongTriplesPreservingAbsence)
     case Columns.Outer(parts, absent) =>
-      parts.map(batch => Partition(outer(batch, absent, batch.length)))
-    case Columns.Strings(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeStrings(batch)))
-    case Columns.StringPairs(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeStringPairs(batch)))
+      decodeParts(parts)(batch => outer(batch, absent, batch.length))
+    case Columns.Strings(parts) => decodeParts(parts)(BatchCodec.decodeStrings)
+    case Columns.StringPairs(parts) => decodeParts(parts)(BatchCodec.decodeStringPairs)
     case Columns.StringTriples(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeStringJoinKeepingNulls(batch, batch.length)))
-    case Columns.Bools(parts) =>
-      parts.map(batch => Partition(BatchCodec.decodeBools(batch)))
-    case Columns.GroupedInts(parts) =>
-      parts.map(batch => Partition(batch.rows))
-    case Columns.GroupedStrings(parts) =>
-      parts.map(batch => Partition(batch.rows))
-    case Columns.GroupedLongs(parts) =>
-      parts.map(batch => Partition(batch.rows))
-    case Columns.GroupedIntLongs(parts) =>
-      parts.map(batch => Partition(batch.rows))
+      decodeParts(parts)(batch => BatchCodec.decodeStringJoinKeepingNulls(batch, batch.length))
+    case Columns.Bools(parts) => decodeParts(parts)(BatchCodec.decodeBools)
+    case Columns.GroupedInts(parts) => decodeParts(parts)(_.rows)
+    case Columns.GroupedStrings(parts) => decodeParts(parts)(_.rows)
+    case Columns.GroupedLongs(parts) => decodeParts(parts)(_.rows)
+    case Columns.GroupedIntLongs(parts) => decodeParts(parts)(_.rows)
+
+  private def decodeParts[A, B](
+      parts: Seq[B],
+  )(decode: B => Iterable[A]): Seq[Partition[A]] =
+    parts.map(batch => Partition(decode(batch)))
