@@ -15,9 +15,8 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * reads that id. A single string key records `dictCode -> groupId` for the batch and does not open
  * a group for a dictionary string no row uses. Binary and uuid compare by value. A null key
  * component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and `(NULL, NULL)` are distinct
- * groups. An
- * empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output order is
- * not a contract.
+ * groups. An empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output
+ * order is not a contract.
  *
  * Groups have dense ids in first-seen order. Key arrays, hashes and measure accumulators are
  * indexed by group id and are append-only; only the probing `table` (group id + 1, 0 empty) moves

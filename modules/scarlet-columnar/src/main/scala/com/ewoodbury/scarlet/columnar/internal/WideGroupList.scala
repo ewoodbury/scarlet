@@ -448,7 +448,8 @@ private[scarlet] object WideGroupList:
       @tailrec
       def note(row: Int): Unit =
         if row < rows then
-          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
+          slots(row) =
+            if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
           note(row + 1)
       note(0)
       feed(sides, sources, batch, slots)
