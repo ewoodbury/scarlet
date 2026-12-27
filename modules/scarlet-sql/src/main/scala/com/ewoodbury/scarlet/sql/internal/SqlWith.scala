@@ -6,10 +6,9 @@ import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
-import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields, WideInput}
+import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
@@ -53,15 +52,7 @@ private[sql] object SqlWith:
    * keeps the lazy path, which stays correct.
    */
   private def materialize(rows: Dataset[Row]): Dataset[Row] =
-    val collected = rows.collect().toVector
-    val fields = SqlConvert.fieldsOf(rows)
-    val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-      WideInput.ofCells(
-        field,
-        collected.map(row => row.cells.lift(ordinal).getOrElse(Cell.Null)),
-      )
-    }
-    DatasetPlans.ofColumns(inputs, 1)
+    SqlShared.materialize(rows)
 
   private def references(items: Vector[WithItem[?]], select: Select, name: String): Int =
     countIn(select, name) +
