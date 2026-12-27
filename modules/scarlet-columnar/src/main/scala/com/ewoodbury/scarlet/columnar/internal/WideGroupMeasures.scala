@@ -144,7 +144,7 @@ private[columnar] final class Measures(
   /** A `Long` add that refuses signed overflow instead of wrapping. */
   private inline def checkedAdd(current: Long, value: Long): Long =
     val total = current + value
-    if ((total ^ current) & (total ^ value) < 0L) then
+    if (((total ^ current) & (total ^ value)) < 0L) then
       throw new IllegalArgumentException("sum overflows 64-bit integer")
     total
 
