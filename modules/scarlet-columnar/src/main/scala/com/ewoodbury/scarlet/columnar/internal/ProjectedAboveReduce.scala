@@ -25,23 +25,19 @@ private[scarlet] object ProjectedAboveReduce:
       batchSize: Int,
       op: HashReduce.IntBinOp,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     val (column, keep) = slot(above)
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
-    else
-      val groups = batches.map(batch => Morsels.of(batch, batchSize))
-      val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
-        partial(morsel, mapper, column, keep, op)
-      }
-      val combined = PartialCombine.mergeMorsels(
-        groups.map(_.length),
-        partials,
-        parallelism,
-        batch => HashReduce.int32(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-      )
-      HashReduce.reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
+    ProjectedReduceSupport.reduce(
+      batches,
+      batchSize,
+      parallelism,
+      numPartitions,
+      ColumnBatches.emptyIntPairs,
+      morsel => partial(morsel, mapper, column, keep, op),
+      batch => HashReduce.int32(batch, keyOrdinal = 0, valueOrdinal = 1, op),
+      (combined, parts, parallel, size) =>
+        HashReduce.reduceExchanged(combined, parts, parallel, size, op),
+    )
 
   /**
    * One int key or value. The predicate is the function the planner stored, not a second wrapper.
