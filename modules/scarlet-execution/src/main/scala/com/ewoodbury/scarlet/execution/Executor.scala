@@ -709,43 +709,60 @@ private[execution] object Executor:
               )
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep) =>
+        // A right side that groups a scan on the join key only needs groups that some left
+        // row can match, for inner and left joins alike (right/full outer joins never reach
+        // this tree). Evaluate the left first and push its keys into the right scan, so the
+        // group reads only the rows that can survive the join.
+        val sideways = JoinRuntimePushdown.groupScanInfo(right, rightKey)
         val (probeParts, buildParts) =
-          if outer then
-            val leftParts = eval(left, query)
-            val rightParts = eval(right, query)
-            (leftParts, rightParts)
-          else
-            val buildParts = eval(right, query)
-            val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
-            val buildFields = slices.headOption.map(_.fields)
-            val built = buildFields.flatMap(fields =>
-              fields.lift(rightKey).flatMap { field =>
-                RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
-              },
-            )
-            val probeScan = JoinRuntimePushdown.probeScanInfo(left, leftKey)
-            probeScan.foreach { (parts, field) =>
-              built.foreach { found =>
-                val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
-              }
-            }
-            val leftParts = eval(left, query)
-            val probeKind =
-              probeScan
-                .map(_._2.kind)
-                .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
-            val filtered =
-              (built, probeKind) match
-                case (Some(found), Some(kind)) =>
-                  JoinRuntimePushdown.filterProbeParts(
-                    leftParts,
-                    leftKey,
-                    kind,
-                    found,
-                    math.max(query.conf.threadPoolSize, 1),
-                  )
-                case _ => leftParts
-            (filtered, buildParts)
+          sideways match
+            case Some((parts, field)) =>
+              val leftParts = eval(left, query)
+              val slices = leftParts.iterator.flatMap(_.data.iterator).toVector
+              val leftKind = slices.headOption.flatMap(_.fields.lift(leftKey)).map(_.kind)
+              if leftKind.contains(field.kind) then
+                val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
+                built.foreach { found =>
+                  val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
+                }
+              (leftParts, eval(right, query))
+            case None =>
+              if outer then
+                val leftParts = eval(left, query)
+                val rightParts = eval(right, query)
+                (leftParts, rightParts)
+              else
+                val buildParts = eval(right, query)
+                val slices = buildParts.iterator.flatMap(_.data.iterator).toVector
+                val buildFields = slices.headOption.map(_.fields)
+                val built = buildFields.flatMap(fields =>
+                  fields.lift(rightKey).flatMap { field =>
+                    RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
+                  },
+                )
+                val probeScan = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+                probeScan.foreach { (parts, field) =>
+                  built.foreach { found =>
+                    val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
+                  }
+                }
+                val leftParts = eval(left, query)
+                val probeKind =
+                  probeScan
+                    .map(_._2.kind)
+                    .orElse(buildFields.flatMap(_.lift(rightKey)).map(_.kind))
+                val filtered =
+                  (built, probeKind) match
+                    case (Some(found), Some(kind)) =>
+                      JoinRuntimePushdown.filterProbeParts(
+                        leftParts,
+                        leftKey,
+                        kind,
+                        found,
+                        math.max(query.conf.threadPoolSize, 1),
+                      )
+                    case _ => leftParts
+                (filtered, buildParts)
         query.memory.withReservation(
           ExecutorBounded.liveBytes(probeParts) + ExecutorBounded.liveBytes(buildParts),
         ) {
