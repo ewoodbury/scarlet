@@ -361,7 +361,7 @@ private[sql] object SqlConvert:
    * result matches the single-column folds they replaced.
    */
   private def groupedMeasure(frame: Frame, measure: Measure, stem: String): Option[Long] =
-    val grouped = frame.rows.groupColumns(Vector.empty[Int], Vector(measure))
+    val grouped = SqlRel.group(frame.rows, Vector.empty[Int], Vector(measure))
     val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
     if at < 0 then throw ScarletFailure.user(s"a group did not emit $stem")
@@ -804,14 +804,14 @@ private[sql] object SqlConvert:
       windows: Map[String, WindowDefinition] = Map.empty,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
-      val updated = rows.compute(expr, s"e$next")
+      val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))
 
     def filter(ordinal: Int, compare: ColumnCompare): Frame =
       val kind = kindAt(this, ordinal)
       if !compare.allows(kind) then
         throw ScarletFailure.unsupported(s"${compare.op} on $kind is not supported")
-      copy(rows = rows.filterColumn(ordinal, compare))
+      copy(rows = SqlRel.filter(rows, ordinal, compare))
 
     private def nextColumn(updated: Dataset[Row]): Int =
       WideFields
