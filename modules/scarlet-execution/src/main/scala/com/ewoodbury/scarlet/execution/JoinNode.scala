@@ -109,143 +109,51 @@ private[execution] object JoinNode:
           case Some(Plan.JoinStrategy.ShuffleHash) | Some(Plan.JoinStrategy.SortMerge) => false
       case (_, How.Broadcast) => PlanJoin.acceptsBroadcast(requested)
 
-  /** Place, strategy, and key family. A non-join tag throws. */
+  /** Place, strategy, and key family, read from the case name. A non-join tag throws.
+   *
+   * Case names are `{family}{how}{place}`: the family prefix is `Long`, `String`, `IntLong`,
+   * or empty for int pairs; the how is `Hash`, `Broadcast`, or `SortMerge`; the place is
+   * `Join` (inner) or `LeftOuter` / `RightOuter` / `FullOuter`. A new join case must follow
+   * that scheme, and [[joins]] recognizes it by the same pattern.
+   */
   private[execution] def route(choice: KernelChoice): (PlanJoin.Place, How, Family) =
-    choice match
-      case KernelChoice.HashJoin => (PlanJoin.Place.Inner, How.Hash, Family.IntPairs)
-      case KernelChoice.BroadcastJoin => (PlanJoin.Place.Inner, How.Broadcast, Family.IntPairs)
-      case KernelChoice.SortMergeJoin => (PlanJoin.Place.Inner, How.SortMerge, Family.IntPairs)
-      case KernelChoice.HashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.IntPairs)
-      case KernelChoice.HashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.IntPairs)
-      case KernelChoice.HashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.IntPairs)
-      case KernelChoice.BroadcastLeftOuter =>
-        (PlanJoin.Place.Left, How.Broadcast, Family.IntPairs)
-      case KernelChoice.BroadcastRightOuter =>
-        (PlanJoin.Place.Right, How.Broadcast, Family.IntPairs)
-      case KernelChoice.BroadcastFullOuter =>
-        (PlanJoin.Place.Full, How.Broadcast, Family.IntPairs)
-      case KernelChoice.SortMergeLeftOuter =>
-        (PlanJoin.Place.Left, How.SortMerge, Family.IntPairs)
-      case KernelChoice.SortMergeRightOuter =>
-        (PlanJoin.Place.Right, How.SortMerge, Family.IntPairs)
-      case KernelChoice.SortMergeFullOuter =>
-        (PlanJoin.Place.Full, How.SortMerge, Family.IntPairs)
-      case KernelChoice.LongHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.LongPairs)
-      case KernelChoice.LongBroadcastJoin =>
-        (PlanJoin.Place.Inner, How.Broadcast, Family.LongPairs)
-      case KernelChoice.LongSortMergeJoin =>
-        (PlanJoin.Place.Inner, How.SortMerge, Family.LongPairs)
-      case KernelChoice.LongHashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.LongPairs)
-      case KernelChoice.LongHashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.LongPairs)
-      case KernelChoice.LongHashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.LongPairs)
-      case KernelChoice.LongBroadcastLeftOuter =>
-        (PlanJoin.Place.Left, How.Broadcast, Family.LongPairs)
-      case KernelChoice.LongBroadcastRightOuter =>
-        (PlanJoin.Place.Right, How.Broadcast, Family.LongPairs)
-      case KernelChoice.LongBroadcastFullOuter =>
-        (PlanJoin.Place.Full, How.Broadcast, Family.LongPairs)
-      case KernelChoice.LongSortMergeLeftOuter =>
-        (PlanJoin.Place.Left, How.SortMerge, Family.LongPairs)
-      case KernelChoice.LongSortMergeRightOuter =>
-        (PlanJoin.Place.Right, How.SortMerge, Family.LongPairs)
-      case KernelChoice.LongSortMergeFullOuter =>
-        (PlanJoin.Place.Full, How.SortMerge, Family.LongPairs)
-      case KernelChoice.StringHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.StringPairs)
-      case KernelChoice.StringBroadcastJoin =>
-        (PlanJoin.Place.Inner, How.Broadcast, Family.StringPairs)
-      case KernelChoice.StringSortMergeJoin =>
-        (PlanJoin.Place.Inner, How.SortMerge, Family.StringPairs)
-      case KernelChoice.StringHashLeftOuter =>
-        (PlanJoin.Place.Left, How.Hash, Family.StringPairs)
-      case KernelChoice.StringHashRightOuter =>
-        (PlanJoin.Place.Right, How.Hash, Family.StringPairs)
-      case KernelChoice.StringHashFullOuter =>
-        (PlanJoin.Place.Full, How.Hash, Family.StringPairs)
-      case KernelChoice.StringBroadcastLeftOuter =>
-        (PlanJoin.Place.Left, How.Broadcast, Family.StringPairs)
-      case KernelChoice.StringBroadcastRightOuter =>
-        (PlanJoin.Place.Right, How.Broadcast, Family.StringPairs)
-      case KernelChoice.StringBroadcastFullOuter =>
-        (PlanJoin.Place.Full, How.Broadcast, Family.StringPairs)
-      case KernelChoice.StringSortMergeLeftOuter =>
-        (PlanJoin.Place.Left, How.SortMerge, Family.StringPairs)
-      case KernelChoice.StringSortMergeRightOuter =>
-        (PlanJoin.Place.Right, How.SortMerge, Family.StringPairs)
-      case KernelChoice.StringSortMergeFullOuter =>
-        (PlanJoin.Place.Full, How.SortMerge, Family.StringPairs)
-      case KernelChoice.IntLongHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongBroadcastJoin =>
-        (PlanJoin.Place.Inner, How.Broadcast, Family.IntLong)
-      case KernelChoice.IntLongSortMergeJoin =>
-        (PlanJoin.Place.Inner, How.SortMerge, Family.IntLong)
-      case KernelChoice.IntLongHashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongHashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongHashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongBroadcastLeftOuter =>
-        (PlanJoin.Place.Left, How.Broadcast, Family.IntLong)
-      case KernelChoice.IntLongBroadcastRightOuter =>
-        (PlanJoin.Place.Right, How.Broadcast, Family.IntLong)
-      case KernelChoice.IntLongBroadcastFullOuter =>
-        (PlanJoin.Place.Full, How.Broadcast, Family.IntLong)
-      case KernelChoice.IntLongSortMergeLeftOuter =>
-        (PlanJoin.Place.Left, How.SortMerge, Family.IntLong)
-      case KernelChoice.IntLongSortMergeRightOuter =>
-        (PlanJoin.Place.Right, How.SortMerge, Family.IntLong)
-      case KernelChoice.IntLongSortMergeFullOuter =>
-        (PlanJoin.Place.Full, How.SortMerge, Family.IntLong)
-      case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
-          KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
-          KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
-          KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.SortByIntKey |
-          KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
-          KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
-          KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
-          KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
-          KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
-          KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
-          KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
-          KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
-        throw new IllegalStateException(s"${choice.tag} is not a typed join")
+    joins(choice) match
+      case false => throw new IllegalStateException(s"${choice.tag} is not a typed join")
+      case true =>
+        val tag = choice.tag
+        val (family, rest) =
+          if tag.startsWith("Long") then (Family.LongPairs, tag.drop(4))
+          else if tag.startsWith("String") then (Family.StringPairs, tag.drop(6))
+          else if tag.startsWith("IntLong") then (Family.IntLong, tag.drop(7))
+          else (Family.IntPairs, tag)
+        val (how, tail) =
+          if rest.startsWith("Hash") then (How.Hash, rest.drop(4))
+          else if rest.startsWith("Broadcast") then (How.Broadcast, rest.drop(9))
+          else (How.SortMerge, rest.drop(9))
+        val side =
+          if tail == "Join" then PlanJoin.Place.Inner
+          else if tail == "LeftOuter" then PlanJoin.Place.Left
+          else if tail == "RightOuter" then PlanJoin.Place.Right
+          else PlanJoin.Place.Full
+        (side, how, family)
 
-  /** Join tags. A new [[KernelChoice]] has to be listed here or in [[route]]. */
-  private def joins(choice: KernelChoice): Boolean = choice match
-    case KernelChoice.HashJoin | KernelChoice.BroadcastJoin | KernelChoice.SortMergeJoin |
-        KernelChoice.HashLeftOuter | KernelChoice.HashRightOuter | KernelChoice.HashFullOuter |
-        KernelChoice.BroadcastLeftOuter | KernelChoice.BroadcastRightOuter |
-        KernelChoice.BroadcastFullOuter | KernelChoice.SortMergeLeftOuter |
-        KernelChoice.SortMergeRightOuter | KernelChoice.SortMergeFullOuter |
-        KernelChoice.LongHashJoin | KernelChoice.LongBroadcastJoin |
-        KernelChoice.LongSortMergeJoin | KernelChoice.LongHashLeftOuter |
-        KernelChoice.LongHashRightOuter | KernelChoice.LongHashFullOuter |
-        KernelChoice.LongBroadcastLeftOuter | KernelChoice.LongBroadcastRightOuter |
-        KernelChoice.LongBroadcastFullOuter | KernelChoice.LongSortMergeLeftOuter |
-        KernelChoice.LongSortMergeRightOuter | KernelChoice.LongSortMergeFullOuter |
-        KernelChoice.StringHashJoin | KernelChoice.StringBroadcastJoin |
-        KernelChoice.StringSortMergeJoin | KernelChoice.StringHashLeftOuter |
-        KernelChoice.StringHashRightOuter | KernelChoice.StringHashFullOuter |
-        KernelChoice.StringBroadcastLeftOuter | KernelChoice.StringBroadcastRightOuter |
-        KernelChoice.StringBroadcastFullOuter | KernelChoice.StringSortMergeLeftOuter |
-        KernelChoice.StringSortMergeRightOuter | KernelChoice.StringSortMergeFullOuter |
-        KernelChoice.IntLongHashJoin | KernelChoice.IntLongBroadcastJoin |
-        KernelChoice.IntLongSortMergeJoin | KernelChoice.IntLongHashLeftOuter |
-        KernelChoice.IntLongHashRightOuter | KernelChoice.IntLongHashFullOuter |
-        KernelChoice.IntLongBroadcastLeftOuter | KernelChoice.IntLongBroadcastRightOuter |
-        KernelChoice.IntLongBroadcastFullOuter | KernelChoice.IntLongSortMergeLeftOuter |
-        KernelChoice.IntLongSortMergeRightOuter | KernelChoice.IntLongSortMergeFullOuter =>
-      true
-    case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
-        KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
-        KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
-        KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.SortByIntKey |
-        KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
-        KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
-        KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
-        KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
-        KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
-        KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column | KernelChoice.MapValue |
-        KernelChoice.IntLongMapValue | KernelChoice.MapKey | KernelChoice.Pipeline |
-        KernelChoice.Union | KernelChoice.Exchange =>
-      false
+  /** Join tags: `{family}{how}{Join|LeftOuter|RightOuter|FullOuter}`. */
+  private def joins(choice: KernelChoice): Boolean =
+    val tag = choice.tag
+    val rest =
+      if tag.startsWith("Long") then tag.drop(4)
+      else if tag.startsWith("String") then tag.drop(6)
+      else if tag.startsWith("IntLong") then tag.drop(7)
+      else if tag.startsWith("Hash") || tag.startsWith("Broadcast") || tag.startsWith("SortMerge")
+      then tag
+      else return false
+    val how =
+      if rest.startsWith("Hash") then 4
+      else if rest.startsWith("Broadcast") || rest.startsWith("SortMerge") then 9
+      else return false
+    rest.drop(how) match
+      case "Join" | "LeftOuter" | "RightOuter" | "FullOuter" => true
+      case _ => false
 
   private def broadcast(choice: KernelChoice): Boolean = route(choice)._2 == How.Broadcast
 

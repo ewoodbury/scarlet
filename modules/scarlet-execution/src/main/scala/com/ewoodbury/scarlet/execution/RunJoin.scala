@@ -798,9 +798,9 @@ private[execution] object RunJoin:
       case JoinNode.How.SortMerge => Strategy.SortMerge
     val (leftBatches, rightBatches) = outerSides(leftOp, rightOp, None, ordinals)
     (side, strategy) match
-      case (Side.Left, Strategy.Broadcast) => broadcastLeft(leftBatches, rightBatches)
-      case (Side.Left, Strategy.Hash) => hashLeft(leftBatches, rightBatches)
-      case (Side.Left, Strategy.SortMerge) => sortMergeLeft(leftBatches, rightBatches)
+      case (Side.Left, Strategy.Broadcast) => leftOuter(leftBatches, rightBatches)(broadcastLeftJoin)
+      case (Side.Left, Strategy.Hash) => leftOuter(leftBatches, rightBatches)(hashLeftJoin)
+      case (Side.Left, Strategy.SortMerge) => leftOuter(leftBatches, rightBatches)(sortMergeLeftJoin)
       case (Side.Right, Strategy.Broadcast) => broadcastRight(leftBatches, rightBatches)
       case (Side.Right, Strategy.Hash) => hashRight(leftBatches, rightBatches)
       case (Side.Right, Strategy.SortMerge) => sortMergeRight(leftBatches, rightBatches)
@@ -820,28 +820,29 @@ private[execution] object RunJoin:
       pairsOf(interpretAt(rightOp, selectedPartition, preserveAbsence = true, ordinals))
     (leftBatches, rightBatches)
 
-  private def broadcastLeft(probe: Vector[ColumnBatch], build: Vector[ColumnBatch]): Columns =
-    // preserveAbsence keeps null keys. It is not the probe side. The right input is the build.
-    // A null value is a clear validity bit. The kernel copies it and writes
-    // (key, probe value, build value). The probe side is the left input, so the batch is already
-    // (key, left, right). The build value's absence bit is set only for a missing partner, and
-    // its validity bit stays clear. Do not swap: the probe is already the left input.
-    val joined = ColumnPipeline.broadcastOuterKeepNull(
+  private def leftOuter(
+      probe: Vector[ColumnBatch],
+      build: Vector[ColumnBatch],
+  )(join: (Vector[ColumnBatch], Vector[ColumnBatch]) => Vector[ColumnBatch]): Columns =
+    // preserveAbsence keeps null keys. The left input is the probe side; the right input is
+    // the build side. A null value is a clear validity bit and the kernel copies it, writing
+    // (key, probe value, build value) — already (key, left, right). The build value's absence
+    // bit is set only for a missing partner, and its validity bit stays clear.
+    Columns.Outer(join(probe, build), AbsentSide.Right)
+
+  private def broadcastLeftJoin(probe: Vector[ColumnBatch], build: Vector[ColumnBatch])
+      : Vector[ColumnBatch] =
+    ColumnPipeline.broadcastOuterKeepNull(
       probe,
       build,
       PhysicalPlanner.parallelism,
       PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
     )
-    Columns.Outer(joined, AbsentSide.Right)
 
-  private def hashLeft(probe: Vector[ColumnBatch], build: Vector[ColumnBatch]): Columns =
-    // preserveAbsence keeps null keys. The left input is the probe side. Its exchange carries a
-    // null key. The right input is the build side. Its exchange drops a null key.
-    // A null value is a clear validity bit. The kernel copies it and writes
-    // (key, probe value, build value). The probe side is the left input, so the batch is already
-    // (key, left, right). The build value's absence bit is set only for a missing partner, and
-    // its validity bit stays clear.
-    val joined = ColumnPipeline.hashLeftOuterJoin(
+  private def hashLeftJoin(probe: Vector[ColumnBatch], build: Vector[ColumnBatch])
+      : Vector[ColumnBatch] =
+    // The left exchange carries a null key; the right exchange drops one.
+    ColumnPipeline.hashLeftOuterJoin(
       probe,
       build,
       PhysicalPlanner.shuffleWidth,
@@ -849,7 +850,6 @@ private[execution] object RunJoin:
       PhysicalPlanner.batchSize,
       PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
     )
-    Columns.Outer(joined, AbsentSide.Right)
 
   private def broadcastRight(
       leftBatches: Vector[ColumnBatch],
@@ -922,21 +922,15 @@ private[execution] object RunJoin:
       )
     }
 
-  private def sortMergeLeft(probe: Vector[ColumnBatch], build: Vector[ColumnBatch]): Columns =
-    // preserveAbsence keeps null keys. The left exchange carries a null key. The right exchange
-    // drops one. The kernel publishes (key, left, right).
-    // A null value is a clear validity bit. The kernel copies it and writes (key, left, right).
-    // The left input is not swapped. Absence is the right value's absence bit, set only for a
-    // missing partner, and its validity bit stays clear. A stored 0 stays a present zero.
-    Columns.Outer(
-      ColumnPipeline.sortMergeLeftOuterJoin(
-        probe,
-        build,
-        PhysicalPlanner.shuffleWidth,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.batchSize,
-      ),
-      AbsentSide.Right,
+  private def sortMergeLeftJoin(probe: Vector[ColumnBatch], build: Vector[ColumnBatch])
+      : Vector[ColumnBatch] =
+    // The left exchange carries a null key; the right exchange drops one.
+    ColumnPipeline.sortMergeLeftOuterJoin(
+      probe,
+      build,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
+      PhysicalPlanner.batchSize,
     )
 
   private def sortMergeRight(
