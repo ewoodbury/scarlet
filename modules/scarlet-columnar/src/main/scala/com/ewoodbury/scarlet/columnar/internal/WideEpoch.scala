@@ -36,36 +36,31 @@ private[scarlet] object WideEpoch:
       throw new IllegalArgumentException(s"minute of ${other.logicalType} is not supported")
 
   private def clocks(count: Int, valid: Int => Boolean, minuteAt: Int => Int): Int32Column =
-    val values = new Array[Int](count)
+    val (values, present) = build(count, valid, minuteAt)
+    Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+
+  /** Values and presence for the valid rows only, in row order. */
+  private def build[A: scala.reflect.ClassTag](count: Int, valid: Int => Boolean, valueAt: Int => A): (Array[A], Array[Boolean]) =
+    val values = new Array[A](count)
     val present = new Array[Boolean](count)
     var row = 0
     while row < count do
       if valid(row) then
         present(row) = true
-        values(row) = minuteAt(row)
+        values(row) = valueAt(row)
       row += 1
-    Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+    (values, present)
 
   def truncate(column: Column, count: Int): Column = column match
     case epochs: Int64Column =>
-      val values = new Array[Long](count)
-      val present = new Array[Boolean](count)
-      var row = 0
-      while row < count do
-        if epochs.isValid(row) then
-          present(row) = true
-          values(row) = EpochMinute.truncate(epochs.values(row))
-        row += 1
+      val (values, present) = build(count, epochs.isValid, row => EpochMinute.truncate(epochs.values(row)))
       Int64Column.of(values, Validity.pack(count, at => present(at)), count)
     case stamps: TimestampColumn =>
-      val values = new Array[Long](count)
-      val present = new Array[Boolean](count)
-      var row = 0
-      while row < count do
-        if stamps.isValid(row) then
-          present(row) = true
-          values(row) = Math.floorDiv(stamps.values(row), MinuteMicros) * MinuteMicros
-        row += 1
+      val (values, present) = build(
+        count,
+        stamps.isValid,
+        row => Math.floorDiv(stamps.values(row), MinuteMicros) * MinuteMicros,
+      )
       TimestampColumn.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
       throw new IllegalArgumentException(s"minute of ${other.logicalType} is not supported")

@@ -332,25 +332,16 @@ private[scarlet] object WideExpr:
    * A date compares with a date and a timestamp with a timestamp, in storage units. A null on
    * either side leaves the result null. A pattern compare is refused, as it is for every kind.
    */
-  private def orderedDays(op: CompareOp, left: Int, right: Int): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def orderedLongs(op: CompareOp, left: Long, right: Long): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
+  private def ordered[T](op: CompareOp, left: T, right: T)(using ord: Ordering[T]): Boolean =
+    op match
+      case CompareOp.Gt => ord.gt(left, right)
+      case CompareOp.Ge => ord.gteq(left, right)
+      case CompareOp.Lt => ord.lt(left, right)
+      case CompareOp.Le => ord.lteq(left, right)
+      case CompareOp.Eq => ord.equiv(left, right)
+      case CompareOp.Ne => !ord.equiv(left, right)
+      case CompareOp.Like | CompareOp.Unlike =>
+        throw new IllegalArgumentException("a pattern is not ordered")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def compareDays(
@@ -367,7 +358,7 @@ private[scarlet] object WideExpr:
     if leftAll && rightAll then
       var row = 0
       while row < length do
-        if orderedDays(op, lv(row), rv(row)) then out(row) = 1.toByte
+        if ordered(op, lv(row), rv(row)) then out(row) = 1.toByte
         row += 1
       BoolColumn.of(out, Validity.allValid(length), length)
     else
@@ -378,7 +369,7 @@ private[scarlet] object WideExpr:
       while row < length do
         if (leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row)) then
           present(row) = true
-          if orderedDays(op, lv(row), rv(row)) then out(row) = 1.toByte
+          if ordered(op, lv(row), rv(row)) then out(row) = 1.toByte
         row += 1
       BoolColumn.of(out, Validity.packed(present), length)
 
@@ -397,7 +388,7 @@ private[scarlet] object WideExpr:
     if leftAll && rightAll then
       var row = 0
       while row < length do
-        if orderedLongs(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
+        if ordered(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
         row += 1
       BoolColumn.of(out, Validity.allValid(length), length)
     else
@@ -408,7 +399,7 @@ private[scarlet] object WideExpr:
       while row < length do
         if (leftAll || Validity.isSet(lw, row)) && (rightAll || Validity.isSet(rw, row)) then
           present(row) = true
-          if orderedLongs(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
+          if ordered(op, leftValues(row), rightValues(row)) then out(row) = 1.toByte
         row += 1
       BoolColumn.of(out, Validity.packed(present), length)
 

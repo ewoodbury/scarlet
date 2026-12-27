@@ -37,19 +37,8 @@ private[scarlet] object WideText:
     case other =>
       throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
 
-  def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
-    case texts: DictUtf8Column =>
-      val values = new Array[Option[String]](count)
-      var row = 0
-      while row < count do
-        values(row) =
-          if texts.isValid(row) then
-            Some(TextRule.slice(texts.dictionary(texts.codes(row)), start, units))
-          else None
-        row += 1
-      DictUtf8Column.fromNullable(values.toSeq)
-    case other =>
-      throw new IllegalArgumentException(s"substring of ${other.logicalType} is not supported")
+  def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column =
+    transform(column, count, "substring", text => TextRule.slice(text, start, units))
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
