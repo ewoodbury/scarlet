@@ -197,29 +197,12 @@ private[execution] object TableScanRun:
     // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
     // recursive rewrite below binds each scan under its own Rel.
     val allScans = sources.forall(_.isInstanceOf[Plan.TableScan])
-    val predicates = sources
-      .foldLeft((0, Vector.empty[Option[TablePredicate]])) { case ((leaf, accumulated), source) =>
-        source match
-          case scan: Plan.TableScan if allScans =>
-            (
-              leaf + 1,
-              accumulated :+ TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema),
-            )
-          case _ => (leaf, accumulated :+ None)
-      }
-      ._2
-    val compares = sources
-      .foldLeft((0, Vector.empty[Vector[ScanColumnCompare]])) {
-        case ((leaf, accumulated), source) =>
-          source match
-            case scan: Plan.TableScan if allScans =>
-              (
-                leaf + 1,
-                accumulated :+ TableScanPredicate.columnCompares(rel, leaf, scan.source.schema),
-              )
-            case _ => (leaf, accumulated :+ Vector.empty)
-      }
-      ._2
+    val predicates = perSource[Option[TablePredicate]](sources, allScans, None) { (scan, leaf) =>
+      TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema)
+    }
+    val compares = perSource[Vector[ScanColumnCompare]](sources, allScans, Vector.empty) {
+      (scan, leaf) => TableScanPredicate.columnCompares(rel, leaf, scan.source.schema)
+    }
     sources.zip(predicates).zip(compares).zipWithIndex.map {
       case (((source, predicate), own), index) =>
         source match
@@ -229,6 +212,23 @@ private[execution] object TableScanRun:
             readSource(scan, projection, limit, predicate, own, input)
           case other => rewrite(other, None, input, None)
     }
+
+  /**
+   * One entry per source: `apply` runs for a table scan while every source is a scan, else
+   * `fallback`.
+   */
+  private def perSource[A](
+      sources: Vector[Plan[?]],
+      allScans: Boolean,
+      fallback: A,
+  )(apply: (Plan.TableScan, Int) => A): Vector[A] =
+    sources
+      .foldLeft((0, Vector.empty[A])) { case ((leaf, accumulated), source) =>
+        source match
+          case scan: Plan.TableScan if allScans => (leaf + 1, accumulated :+ apply(scan, leaf))
+          case _ => (leaf, accumulated :+ fallback)
+      }
+      ._2
 
   private def readSource(
       scan: Plan.TableScan,

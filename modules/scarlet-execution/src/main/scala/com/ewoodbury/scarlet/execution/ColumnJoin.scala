@@ -204,18 +204,15 @@ private[execution] object ColumnJoin:
     val kept =
       keep.getOrElse(Set.empty).toVector.filter(ordinal => producedAt(ordinal) >= 0).sorted
     require(kept.size == keep.getOrElse(Set.empty).size, "a kept ordinal was not produced")
+    val producedFields =
+      plan.keptLeft.flatMap(leftFields.lift) ++
+        plan.keptRight.filterNot(_ == rightKey).flatMap(rightFields.lift)
     out.map { batch =>
-      val (types, columns) = kept.map { ordinal =>
-        batch.columns
-          .lift(producedAt(ordinal))
-          .map(column => (column.logicalType, column))
-          .getOrElse(
-            throw new IllegalStateException(s"produced column ${producedAt(ordinal)} missing"),
-          )
-      }.unzip
-      ColumnSlices.slice(
-        kept.flatMap(fullFields.lift),
-        new ColumnBatch(types, columns, batch.length),
+      pickColumns(
+        batch,
+        producedFields,
+        kept.map(ordinal => producedAt(ordinal)),
+        ordinal => s"produced column $ordinal missing",
       )
     }
 
@@ -238,21 +235,28 @@ private[execution] object ColumnJoin:
         )
         if kept.size == fields.size then out.map(batch => ColumnSlices.slice(fields, batch))
         else
-          out.map { batch =>
-            val (types, columns) = kept.map { ordinal =>
-              batch.columns
-                .lift(ordinal)
-                .map(column => (column.logicalType, column))
-                .getOrElse(
-                  throw new IllegalStateException(s"join output column $ordinal missing"),
-                )
-            }.unzip
-            ColumnSlices.slice(
-              kept.flatMap(fields.lift),
-              new ColumnBatch(types, columns, batch.length),
-            )
-          }
+          out.map(batch =>
+            pickColumns(batch, fields, kept, ordinal => s"join output column $ordinal missing"),
+          )
       case _ => out.map(batch => ColumnSlices.slice(fields, batch))
+
+  /** Slice `batch` to the given column ordinals, keeping `fields` in step. */
+  private def pickColumns(
+      batch: ColumnBatch,
+      fields: Vector[ColumnField],
+      ordinals: Vector[Int],
+      missing: Int => String,
+  ): Partition[WideColumnExchange.ColumnSlice] =
+    val (types, columns) = ordinals.map { ordinal =>
+      batch.columns
+        .lift(ordinal)
+        .map(column => (column.logicalType, column))
+        .getOrElse(throw new IllegalStateException(missing(ordinal)))
+    }.unzip
+    ColumnSlices.slice(
+      ordinals.flatMap(fields.lift),
+      new ColumnBatch(types, columns, batch.length),
+    )
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
     (ids, worker) =>

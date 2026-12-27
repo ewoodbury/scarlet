@@ -55,15 +55,22 @@ private[sql] object SqlCoalesce:
         SqlConvert.unsupported(function)
       case List(left, right) if nullArg(left) =>
         val (rightFrame, rightOrd) = SqlExpr.side(right, frame)
-        val (truth, flag) = rightFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-        truth.bind(ColumnExpr.Case(flag, None, Some(rightOrd)))
+        constantCase(rightFrame, thenAt = None, elseAt = Some(rightOrd))
       case List(left, right) if nullArg(right) =>
         val (leftFrame, leftOrd) = SqlExpr.side(left, frame)
-        val (truth, flag) = leftFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-        truth.bind(ColumnExpr.Case(flag, Some(leftOrd), Some(leftOrd)))
+        constantCase(leftFrame, thenAt = Some(leftOrd), elseAt = Some(leftOrd))
       case List(left, right) =>
         equalNullIf(left, right, frame, function)
       case _ => SqlConvert.unsupported(function)
+
+  /** A case guarded by a constant true flag. */
+  private def constantCase(
+      frame: SqlConvert.Frame,
+      thenAt: Option[Int],
+      elseAt: Option[Int],
+  ): (SqlConvert.Frame, Int) =
+    val (truth, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
+    truth.bind(ColumnExpr.Case(flag, thenAt, elseAt))
 
   private def equalNullIf(
       left: Expression,
