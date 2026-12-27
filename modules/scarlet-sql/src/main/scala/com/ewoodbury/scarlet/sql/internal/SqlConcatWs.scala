@@ -2,8 +2,7 @@ package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.Function
 
-import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.ColumnExpr
 
 /**
  * `CONCAT_WS` of a UTF-8 separator and one or more UTF-8 values.
@@ -28,17 +27,12 @@ private[sql] object SqlConcatWs:
         else
           val present = values.filterNot(SqlString.isNull)
           val (sepFrame, sepAt) = SqlString.sideText(sep, frame)
-          SqlConvert.kindAt(sepFrame, sepAt) match
-            case ColumnKind.Utf8 =>
-              val (done, ords) =
-                present.foldLeft((sepFrame, Vector.empty[Int])) { case ((acc, parts), expr) =>
-                  val (next, at) = SqlString.sideText(expr, acc)
-                  SqlConvert.kindAt(next, at) match
-                    case ColumnKind.Utf8 => (next, parts :+ at)
-                    case other =>
-                      throw ScarletFailure.unsupported(s"concat_ws of $other is not supported")
-                }
-              done.bind(ColumnExpr.ConcatWs(sepAt, ords))
-            case other =>
-              throw ScarletFailure.unsupported(s"concat_ws of $other is not supported")
+          SqlString.requireUtf8(sepFrame, sepAt, "concat_ws")
+          val (done, ords) =
+            present.foldLeft((sepFrame, Vector.empty[Int])) { case ((acc, parts), expr) =>
+              val (next, at) = SqlString.sideText(expr, acc)
+              SqlString.requireUtf8(next, at, "concat_ws")
+              (next, parts :+ at)
+            }
+          done.bind(ColumnExpr.ConcatWs(sepAt, ords))
       case _ => SqlConvert.unsupported(function)
