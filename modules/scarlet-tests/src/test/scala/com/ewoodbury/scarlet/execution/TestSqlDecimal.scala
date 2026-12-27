@@ -200,7 +200,8 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
             text should include("Min(1)")
             text should not include ("Sum(")
           rows.collect().toList
-        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val columnar = read(true)
     val plain = read(false)
     columnar.map(_.cells) shouldBe plain.map(_.cells)
@@ -384,7 +385,8 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (rows.collect().toList, shape)
-        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val columnar = read(true)
     val plain = read(false)
     (columnar._1, plain._1, columnar._2)
@@ -405,17 +407,19 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     Sql.run("select sum(price) from t", tables) match
       case QueryResult.Rows(rows) =>
         val _ = rows.collect()
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def runQuotient(
       tables: Map[String, Dataset[Row]],
       columnar: Boolean,
   ): Unit =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run("select price / cut from t", tables) match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) =>
         val _ = rows.collect()
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
   private def priced(): Map[String, Dataset[Row]] =
     Map(

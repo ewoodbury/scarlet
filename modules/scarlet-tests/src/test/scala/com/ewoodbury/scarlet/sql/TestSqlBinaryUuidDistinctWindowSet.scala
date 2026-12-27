@@ -103,7 +103,8 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
         val thrown = the[IllegalArgumentException] thrownBy {
           Sql.run(sql, tables) match
             case QueryResult.Rows(result) => val _ = result.collect()
-            case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+            case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+            case QueryResult.Value(None, _) => fail("expected a scalar value")
         }
         thrown.getMessage should include(expected)
       }

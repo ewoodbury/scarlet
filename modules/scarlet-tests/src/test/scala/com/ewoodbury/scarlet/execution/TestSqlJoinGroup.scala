@@ -57,8 +57,9 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
   private def rows(sql: String): Vector[String] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(found) => found.collect().toVector.map(_.cells.mkString(",")).sorted
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def same(select: String, where: String = ""): Unit =
     val from = s"from t join s on t.k = s.k $where"
     val pushed = rows(s"select t.k, $select $from group by t.k")

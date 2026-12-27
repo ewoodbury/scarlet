@@ -72,7 +72,8 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       parsed should be > before
       val found = prepared.run(tables, Seq(SqlParam.Int(2)), QueryOptions.default) match
         case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
-        case QueryResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       found shouldBe List(Vector(Cell.Int32(2)))
       SqlParse.parserCalls shouldBe parsed
     finally engine.close()
@@ -91,7 +92,8 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
             val found =
               prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
                 case QueryResult.Rows(rows) => engine.collect(rows).toList.map(_.cells)
-                case QueryResult.Value(_, _) => fail("expected rows")
+                case QueryResult.Value(Some(_), _) => fail("expected rows")
+                case QueryResult.Value(None, _) => fail("expected a scalar value")
             found shouldBe List(Vector(Cell.Int32(id)))
           }
         pool.submit(job)
@@ -150,7 +152,8 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     )
     def total(table: Dataset[Row], bound: Long): Long =
       prepared.run(Map("nums" -> table), Seq(SqlParam.Int(bound)), QueryOptions.default) match
-        case QueryResult.Value(value, _) => value
+        case QueryResult.Value(Some(value), _) => value
+        case QueryResult.Value(None, _) => fail("expected a scalar")
         case QueryResult.Rows(_) => fail("expected a scalar")
     total(first, 0L) shouldBe 60L
     total(first, 0L) shouldBe 60L
@@ -169,7 +172,8 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     def keys(table: Dataset[Row], bound: Long): List[Vector[Cell]] =
       rows.run(Map("nums" -> table), Seq(SqlParam.Int(bound)), QueryOptions.default) match
         case QueryResult.Rows(found) => found.collect().toList.map(_.cells)
-        case QueryResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     keys(first, 0L) shouldBe List(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
@@ -187,9 +191,10 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
     val prepared = Sql.prepare("select id from items")
     val thrown = the[RowLimitExceededException] thrownBy {
       prepared.run(tables, Seq.empty, QueryOptions(maxResultRows = Some(1L))) match
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
         case QueryResult.Rows(rows) =>
           val _ = rows.collect()
-        case QueryResult.Value(_, _) => fail("expected rows")
+        case QueryResult.Value(Some(_), _) => fail("expected rows")
     }
     thrown.getMessage should include("result row limit exceeded")
   }
@@ -204,7 +209,8 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
       QueryOptions.default,
     ) match
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     found shouldBe List(Vector(Cell.Int32(2)))
     SqlParse.parserCalls shouldBe before
   }
@@ -252,13 +258,15 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def runIds(prepared: PreparedQuery, id: Int): List[Vector[Cell]] =
     prepared.run(tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
   private def runAdHoc(sql: String, id: Int): List[Vector[Cell]] =
     Sql.run(sql, tables, Seq(SqlParam.Int(id.toLong)), QueryOptions.default) match
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
   private def refuseLeaks(message: String): Unit =
     banned.foreach { name =>

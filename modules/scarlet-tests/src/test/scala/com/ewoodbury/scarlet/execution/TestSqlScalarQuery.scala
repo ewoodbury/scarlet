@@ -26,6 +26,21 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
+  "an aggregate over an empty input" should "be NULL for sum, min, and max, but zero for count" in {
+    val input = table(1)(WideInput.ints("n", Array(2, 4)))
+    for name <- Seq("sum", "min", "max") do
+      Sql.run(s"select $name(n) from t where n > 9", input) match
+        case QueryResult.Value(None, _) => ()
+        case QueryResult.Value(Some(value), _) => fail(s"$name over an empty input gave $value")
+        case QueryResult.Rows(_) => fail(s"expected a scalar for $name")
+    Sql.run("select count(*) from t where n > 9", input) match
+      case QueryResult.Value(Some(0L), _) => ()
+      case other => fail(s"expected count 0, got $other")
+    Sql.run("select sum(n) from t", input) match
+      case QueryResult.Value(Some(6L), _) => ()
+      case other => fail(s"expected sum 6, got $other")
+  }
+
   "a scalar compare" should "keep the outer row that matches the one value" in {
     rows(
       """select id, case when id = (select n from u where n = 4) then 1 else 0 end as hit
@@ -115,4 +130,5 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
