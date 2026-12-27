@@ -39,7 +39,18 @@ private[execution] object LocalGroup:
   /** Keys are sampled in this many windows spread evenly over the input. */
   private val Windows = 8
 
-  private val WindowRows = 8192
+  /** Rows per sampled window: the whole sample is about `Windows * WindowRows` rows. */
+  private val WindowRows = 512
+
+  /** The most recent sample, reused when `shrinks` and `spreads` judge the same input. */
+  private final case class Sampled(
+      batches: Vector[ColumnBatch],
+      keys: Vector[Int],
+      hashes: Array[Int],
+  )
+
+  private val sampleCache =
+    new java.util.concurrent.atomic.AtomicReference[Option[Sampled]](None)
 
   /** How a list of partial tables becomes final groups. */
   final case class Merge(keys: Vector[Int], measures: Vector[Measure])
@@ -113,23 +124,74 @@ private[execution] object LocalGroup:
 
   /**
    * The key hashes of every row of a small input, else of [[Windows]] evenly spaced windows of
-   * consecutive rows. Consecutive rows keep the repeats of clustered keys visible.
+   * [[WindowRows]] consecutive rows. Consecutive rows keep the repeats of clustered keys visible.
+   * The sample is about 4,096 hashes, gathered in a primitive loop and reused for the next
+   * decision on the same input and keys.
    */
   private def sample(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Array[Int] =
-    val starts = batches.scanLeft(0)(_ + _.length)
+    sampleCache.get() match
+      case Some(cached) if (cached.batches eq batches) && cached.keys == keys => cached.hashes
+      case _ =>
+        val hashes = gather(batches, keys, rows)
+        sampleCache.set(Some(Sampled(batches, keys, hashes)))
+        hashes
+
+  private def gather(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Array[Int] =
+    val starts = batches.scanLeft(0)(_ + _.length).toArray
     val windows =
-      if rows <= Windows * WindowRows then Vector((0, rows))
-      else Vector.tabulate(Windows)(at => (at * (rows / Windows), WindowRows))
-    windows.iterator.flatMap { (from, length) =>
-      batches.iterator.zip(starts.iterator).flatMap { (batch, start) =>
-        val low = math.max(from - start, 0)
-        val high = math.min(from + length - start, batch.length)
-        if low >= high then Iterator.empty[Int]
-        else
-          val hashAt = KeyHash.of(batch, keys)
-          Iterator.range(low, high).map(hashAt)
-      }
-    }.toArray
+      if rows <= Windows * WindowRows then Array((0, rows))
+      else Array.tabulate(Windows)(at => (at * (rows / Windows), WindowRows))
+    val hashes = new Array[Int](math.min(rows, Windows * WindowRows))
+    val filled = fillWindows(windows, 0, batches.toArray, starts, keys, hashes, 0)
+    java.util.Arrays.copyOf(hashes, filled)
+
+  private def fillWindows(
+      windows: Array[(Int, Int)],
+      at: Int,
+      batches: Array[ColumnBatch],
+      starts: Array[Int],
+      keys: Vector[Int],
+      hashes: Array[Int],
+      filled: Int,
+  ): Int =
+    if at >= windows.length then filled
+    else
+      val (from, length) = windows(at)
+      val next = fillBatches(batches, starts, 0, from, length, keys, hashes, filled)
+      fillWindows(windows, at + 1, batches, starts, keys, hashes, next)
+
+  private def fillBatches(
+      batches: Array[ColumnBatch],
+      starts: Array[Int],
+      batchAt: Int,
+      from: Int,
+      length: Int,
+      keys: Vector[Int],
+      hashes: Array[Int],
+      filled: Int,
+  ): Int =
+    if batchAt >= batches.length then filled
+    else
+      val batch = batches(batchAt)
+      val low = math.max(from - starts(batchAt), 0)
+      val high = math.min(from + length - starts(batchAt), batch.length)
+      val next =
+        if low >= high then filled
+        else fillRows(batch, KeyHash.of(batch, keys), low, high, hashes, filled)
+      fillBatches(batches, starts, batchAt + 1, from, length, keys, hashes, next)
+
+  private def fillRows(
+      batch: ColumnBatch,
+      hashAt: Int => Int,
+      row: Int,
+      high: Int,
+      hashes: Array[Int],
+      filled: Int,
+  ): Int =
+    if row >= high then filled
+    else
+      hashes(filled) = hashAt(row)
+      fillRows(batch, hashAt, row + 1, high, hashes, filled + 1)
 
   /**
    * At most about `par` runs of consecutive batches with near-equal rows. A batch longer than a
