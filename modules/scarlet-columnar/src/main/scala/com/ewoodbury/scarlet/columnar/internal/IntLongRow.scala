@@ -8,7 +8,24 @@ package com.ewoodbury.scarlet.columnar.internal
  * is the input schema. An empty range publishes an empty batch and does not call the predicate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[scarlet] object IntLongRow:
+private[scarlet] object IntLongRow extends PairFilterCore[Int32Column, Int64Column, Int, Long]:
+
+  private[scarlet] inline def keyAt(batch: ColumnBatch, ordinal: Int): Int32Column =
+    ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)
+  private[scarlet] inline def valueAt(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
+  private[scarlet] inline def keyColumn(
+      values: Array[Int],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int32Column.of(values, present, length)
+  private[scarlet] inline def valueColumn(
+      values: Array[Long],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int64Column.of(values, present, length)
 
   trait Predicate:
     def apply(key: Int, value: Long): Boolean
@@ -18,14 +35,7 @@ private[scarlet] object IntLongRow:
 
   /** Scans `[start, start + length)`. Output columns are sized to the range. */
   def filter(batch: ColumnBatch, start: Int, length: Int, predicate: Predicate): ColumnBatch =
-    require(
-      batch.columns.length == 2,
-      s"int-long row filter expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = ColumnKernel.asInt32(ColumnKernel.columnAt(batch, 0), 0)
-    val values = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 1), 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = checkedPair(batch, start, length, "int-long row")
     val outKeys = new Array[Int](length)
     val outValues = new Array[Long](length)
     val keyValues = keys.values
@@ -46,20 +56,3 @@ private[scarlet] object IntLongRow:
       row += 1
     }
     publish(batch.schema, outKeys, outValues, length, written)
-
-  private def publish(
-      schema: IndexedSeq[LogicalType],
-      outKeys: Array[Int],
-      outValues: Array[Long],
-      capacity: Int,
-      written: Int,
-  ): ColumnBatch =
-    val present = Validity.prefixValid(capacity, written)
-    new ColumnBatch(
-      schema,
-      Vector(
-        Int32Column.of(outKeys, present, written),
-        Int64Column.of(outValues, present, written),
-      ),
-      written,
-    )

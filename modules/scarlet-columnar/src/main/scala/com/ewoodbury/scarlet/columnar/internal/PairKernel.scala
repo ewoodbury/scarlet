@@ -19,7 +19,24 @@ package com.ewoodbury.scarlet.columnar.internal
  * null is stored as `0` with a clear bit.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[scarlet] object PairKernel:
+private[scarlet] object PairKernel extends PairFilterCore[Int32Column, Int32Column, Int, Int]:
+
+  private[scarlet] inline def keyAt(batch: ColumnBatch, ordinal: Int): Int32Column =
+    int32At(batch, ordinal)
+  private[scarlet] inline def valueAt(batch: ColumnBatch, ordinal: Int): Int32Column =
+    int32At(batch, ordinal)
+  private[scarlet] inline def keyColumn(
+      values: Array[Int],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int32Column.of(values, present, length)
+  private[scarlet] inline def valueColumn(
+      values: Array[Int],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int32Column.of(values, present, length)
 
   trait IntPairPredicate:
     def apply(key: Int, value: Int): Boolean
@@ -41,14 +58,7 @@ private[scarlet] object PairKernel:
       length: Int,
       predicate: IntPairPredicate,
   ): ColumnBatch =
-    require(
-      batch.columns.length == 2,
-      s"pair filter expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int32At(batch, 0)
-    val values = int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = checkedPair(batch, start, length, "pair")
     val outKeys = new Array[Int](length)
     val outValues = new Array[Int](length)
     val keyValues = keys.values
@@ -226,23 +236,6 @@ private[scarlet] object PairKernel:
         Int32Column.of(outRight, Validity.fromWords(rightWords, length), length),
       ),
       length,
-    )
-
-  private def publish(
-      schema: IndexedSeq[LogicalType],
-      outKeys: Array[Int],
-      outValues: Array[Int],
-      capacity: Int,
-      written: Int,
-  ): ColumnBatch =
-    val present = Validity.prefixValid(capacity, written)
-    new ColumnBatch(
-      schema,
-      Vector(
-        Int32Column.of(outKeys, present, written),
-        Int32Column.of(outValues, present, written),
-      ),
-      written,
     )
 
   private def publishTriple(

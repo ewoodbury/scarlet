@@ -14,7 +14,25 @@ package com.ewoodbury.scarlet.columnar.internal
  * batch and does not call the predicate.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[scarlet] object LongPairKernel:
+private[scarlet] object LongPairKernel
+    extends PairFilterCore[Int64Column, Int64Column, Long, Long]:
+
+  private[scarlet] inline def keyAt(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
+  private[scarlet] inline def valueAt(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
+  private[scarlet] inline def keyColumn(
+      values: Array[Long],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int64Column.of(values, present, length)
+  private[scarlet] inline def valueColumn(
+      values: Array[Long],
+      present: Validity,
+      length: Int,
+  ): Column =
+    Int64Column.of(values, present, length)
 
   trait LongPairPredicate:
     def apply(key: Long, value: Long): Boolean
@@ -29,14 +47,7 @@ private[scarlet] object LongPairKernel:
       length: Int,
       predicate: LongPairPredicate,
   ): ColumnBatch =
-    require(
-      batch.columns.length == 2,
-      s"long pair filter expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = checkedPair(batch, start, length, "long pair")
     val outKeys = new Array[Long](length)
     val outValues = new Array[Long](length)
     val keyValues = keys.values
@@ -57,23 +68,3 @@ private[scarlet] object LongPairKernel:
       row += 1
     }
     publish(batch.schema, outKeys, outValues, length, written)
-
-  private def publish(
-      schema: IndexedSeq[LogicalType],
-      outKeys: Array[Long],
-      outValues: Array[Long],
-      capacity: Int,
-      written: Int,
-  ): ColumnBatch =
-    val present = Validity.prefixValid(capacity, written)
-    new ColumnBatch(
-      schema,
-      Vector(
-        Int64Column.of(outKeys, present, written),
-        Int64Column.of(outValues, present, written),
-      ),
-      written,
-    )
-
-  private def int64At(batch: ColumnBatch, ordinal: Int): Int64Column =
-    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
