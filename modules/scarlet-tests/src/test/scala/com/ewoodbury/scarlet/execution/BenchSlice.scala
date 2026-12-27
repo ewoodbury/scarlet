@@ -19,12 +19,11 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * lineitem plans use [[TpchSlice.lineitemRows]]. The orders join uses [[TpchSlice.orderRows]]. The
  * small fixtures use their largest scan.
  *
- * A missing `bench-slice-budget.txt` records the table and does not fail on time. A present file
- * fails when a median is above both three times its budget and its budget plus one millisecond.
- * Same-tree CI runs drift up to 2.7x on a median of five, so the relative bound is a coarse
- * disaster canary sized to survive that drift; the absolute floor keeps sub-millisecond plans off
- * the timer-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
- * checksum.
+ * Timing is a report, not a gate. Shared CI runners drift by more than the recorded budgets on
+ * these millisecond slices, so a median above both three times its budget and its budget plus one
+ * millisecond prints `BENCH timing_report` and does not fail. Performance is gated by the pinned
+ * benchmark container, not by this job. A checksum mismatch, a crash, a case missing from the
+ * budget file, and a budget name that matches no case still fail.
  *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
@@ -84,7 +83,7 @@ object BenchSlice:
       case Left(message) => List(message)
       case Right(budget) =>
         val items = cases()
-        val mode = if budget.isDefined then "enforced" else "absent"
+        val mode = if budget.isDefined then "report" else "absent"
         println(s"BENCH budget=$mode cases=${items.size} warmup=$warmup rounds=$rounds")
         timeAll(budget, items) ++ unknownBudgets(budget, items)
 
@@ -102,7 +101,7 @@ object BenchSlice:
               case Left(message) => List(message)
               case Right(medianMs) =>
                 println(formatLine(item, medianMs))
-                overBudget(item.name, medianMs, budget).toList ++ timeAll(budget, pending.drop(1))
+                budgetFinding(item.name, medianMs, budget) ++ timeAll(budget, pending.drop(1))
 
   private def warm(item: SliceCase): Option[String] =
     (0 until warmup).iterator
@@ -152,8 +151,27 @@ object BenchSlice:
     sign + whole + "." + padded
 
   /**
-   * Truth table for the time gate, tested by [[TestBenchSliceGate]]. Fail only above both the
-   * relative bound and the absolute floor.
+   * A case the budget file does not name fails. A median over its time bound is printed as
+   * `BENCH timing_report` and does not fail: runner jitter on millisecond slices is not a
+   * correctness failure.
+   */
+  private def budgetFinding(
+      name: String,
+      medianMs: Double,
+      budget: Option[Map[String, Double]],
+  ): List[String] =
+    budget match
+      case Some(table) if !table.contains(name) => List(s"$name has no budget")
+      case _ =>
+        overBudget(name, medianMs, budget).foreach(message =>
+          println("BENCH timing_report " + message),
+        )
+        Nil
+
+  /**
+   * Truth table for the recorded time bound, tested by [[TestBenchSliceGate]]. The bound is above
+   * both three times the budget and the budget plus one millisecond. [[budgetFinding]] prints a
+   * match as a report.
    */
   private[execution] def overBudget(
       name: String,
