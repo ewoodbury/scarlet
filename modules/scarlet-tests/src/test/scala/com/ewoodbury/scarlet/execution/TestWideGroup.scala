@@ -109,18 +109,8 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.nullableLongs("k", Array(1L, 0L, 1L), Array(true, false, true)),
       WideInput.longs("q", Array(Long.MaxValue, 5L, 1L)),
     ).groupColumns(0, 1)
-    cells(both(planned)) shouldBe cellsOf(
-      List(
-        Vector(
-          Cell.Int64(1L),
-          Cell.Int64(2L),
-          Cell.Int64(Long.MaxValue + 1L),
-          Cell.Int64(1L),
-          Cell.Int64(Long.MaxValue),
-        ),
-        Vector(Cell.Null, Cell.Int64(1L), Cell.Int64(5L), Cell.Int64(5L), Cell.Int64(5L)),
-      ),
-    )
+    val failure = the[IllegalArgumentException] thrownBy { val _ = cells(both(planned)) }
+    failure.getMessage should include("sum overflows 64-bit integer")
   }
 
   it should "sum a double and a float" in {

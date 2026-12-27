@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 /**
  * A group key may be one searched case or the ClickBench host replace.
  *
- * The result may be text. A null chosen arm is a null key, so that row is dropped. A null
+ * The result may be text. A null chosen arm is a null key, kept as its own group. A null
  * condition takes the else arm. `length` is a group key when that key is selected.
  */
 class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
@@ -48,16 +48,16 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
       ),
       Vector(
         Cell.Int32(1),
+        Cell.Null,
         Cell.Int32(0),
-        Cell.Int32(1),
         Cell.Utf8(""),
         Cell.Utf8("u"),
         Cell.Int64(1L),
       ),
       Vector(
         Cell.Int32(1),
-        Cell.Null,
         Cell.Int32(0),
+        Cell.Int32(1),
         Cell.Utf8(""),
         Cell.Utf8("u"),
         Cell.Int64(1L),

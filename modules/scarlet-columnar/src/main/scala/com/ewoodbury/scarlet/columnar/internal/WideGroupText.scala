@@ -123,24 +123,26 @@ private[scarlet] object WideGroupText:
             codeSlot(code) = slotOfId(dictionary(code), codeId(code), codeHash(code))
         row += 1
       rowSlots.feed(batch, ordinals) { row =>
-        if Validity.isSet(words, row) then codeSlot(codes(row)) else -1
+        if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()
       }
 
-    /** The one slot for null text keys, allocated on first use. */
+    /** The one group id for null text keys, allocated on first use. */
     private def nullTextSlotOf(): Int =
       if (nullTextSlot >= 0) then nullTextSlot
       else
-        if (size + 1) * 10 > cap * 7 then grow()
+        if (size + 1) * 10 > cap * 7 then growTable()
         var index = 0
-        while (used(index)) index += 1
-        used(index) = true
-        hashes(index) = 0
-        presents(0)(index) = false
-        texts(0)(index) = ""
-        nums(0)(index) = 0L
+        while table(index) != 0 do index = (index + 1) & (cap - 1)
+        val gid = size
+        ensureGroupCapacity()
+        table(index) = gid + 1
+        hashes(gid) = 0
+        if keepNull then presents(0)(gid) = false
+        texts(0)(gid) = ""
+        nums(0)(gid) = 0L
         size += 1
-        nullTextSlot = index
-        index
+        nullTextSlot = gid
+        gid
 
     private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
       val rows = batch.length
@@ -238,6 +240,7 @@ private[scarlet] object WideGroupText:
         ensureGroupCapacity()
         table(index) = gid + 1
         hashes(gid) = hash
+        if keepNull then presents(0)(gid) = true
         texts(0)(gid) = text
         nums(0)(gid) = id.toLong
         size += 1
