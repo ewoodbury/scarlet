@@ -43,7 +43,8 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     val columns = Vector[Column](
       key,
       ints(i => (i * 7919) % 2001 - 1000, 7),
-      longs(i => Long.MaxValue - i, 5),
+      // Alternating extremes: min/max stay at the ends, but each group's sum fits in a Long.
+      longs(i => if i % 2 == 0 then Long.MaxValue - i else -(Long.MaxValue - i), 5),
       ints(_ => 0, 1),
     )
     val all = new ColumnBatch(columns.map(_.logicalType), columns, n)
@@ -207,7 +208,10 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       (0 until count).map(i => if i % 7 == 0 then None else Some((i * 7919) % 2001 - 1000)),
     )
     val big = Int64Column.fromNullable(
-      (0 until count).map(i => if i % 5 == 0 then None else Some(Long.MaxValue - i.toLong)),
+      (0 until count).map(i =>
+        if i % 5 == 0 then None
+        else Some(if i % 2 == 0 then Long.MaxValue - i.toLong else -(Long.MaxValue - i.toLong)),
+      ),
     )
     val none = Int32Column.fromNullable((0 until count).map(_ => None))
     val dense =
