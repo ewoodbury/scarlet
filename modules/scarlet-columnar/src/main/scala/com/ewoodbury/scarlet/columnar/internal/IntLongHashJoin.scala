@@ -1,20 +1,19 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import java.util.Arrays
-
 /**
  * Inner hash join of an `Int32` key and an `Int64` value on both sides.
  *
- * The table is the long shuffle-hash shape: open addressing on the key, flat key and value arrays,
- * and a chain so duplicate keys emit the full cartesian product. [[shuffled]] hash-partitions both
- * sides on the int key and probes each bucket. Output is `(key, left, right)`. Within a probe row
- * the build chain is newest-first. That walk is a kernel detail, not a public contract.
+ * The table is [[LongKeyJoinTable]]: open addressing on the key, flat key and value arrays,
+ * and a chain so duplicate keys emit the full cartesian product. [[shuffled]] hash-partitions
+ * both sides on the int key and probes each bucket. Output is `(key, left, right)`. Within a
+ * probe row the build chain is newest-first. That walk is a kernel detail, not a public
+ * contract.
  *
- * A null key is not inserted and is not probed, so a stored `0` does not match key `0`. A clear
- * value bit is copied. A clear validity bit is a null long, not an absence bit, and the matched
- * row is kept. This kernel does not spill. Output columns keep the grown capacity and `length` is
- * the match count. This is not [[LongHashJoin]]: the key is an int, and the int hash join reads
- * its value as an int.
+ * A null key is not inserted and is not probed, so a stored `0` does not match key `0`. A
+ * clear value bit is copied. A clear validity bit is a null long, not an absence bit, and the
+ * matched row is kept. This kernel does not spill. Output columns keep the grown capacity
+ * and `length` is the match count. This is not [[LongHashJoin]]: the key is an int, and the
+ * int hash join reads its value as an int.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object IntLongHashJoin:
@@ -49,7 +48,25 @@ private[scarlet] object IntLongHashJoin:
     require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
     require(probeKeys.length == probeValues.length, "probe key and value columns differ in length")
     if (buildKeys.length == 0 || probeKeys.length == 0) then empty
-    else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
+    else
+      val table = new LongKeyJoinTable(
+        buildKeys.length,
+        (key, _) => ColumnHash.mix(java.lang.Integer.hashCode(key.toInt)),
+      )
+      table.insert(
+        row => (buildKeys.values(row).toLong, 0),
+        row => Validity.isSet(buildKeys.validity.words, row),
+      )
+      val out = table.write(
+        probeKeys.length,
+        row => (probeKeys.values(row).toLong, 0),
+        row => Validity.isSet(probeKeys.validity.words, row),
+        buildValues,
+        probeValues,
+        row => buildKeys.values(row).toLong,
+        (keys, b, p, bw, pw, cap, rows) => publish(keys, b, p, bw, pw, cap, rows),
+      )
+      if (out.length == 0) then empty else out
 
   /**
    * `(Int, (Long, Long))` rows. A clear bit is a null reference, not zero. This is not
@@ -63,103 +80,8 @@ private[scarlet] object IntLongHashJoin:
     ColumnMetrics.decoded(rows)
     Seq.tabulate(rows)(row => erased(intRef(keys, row), longRef(left, row), longRef(right, row)))
 
-  private def indexed(buildKeys: Int32Column, buildValues: Int64Column): BuildTable =
-    val table = new BuildTable(buildKeys, buildValues)
-    table.insert()
-    table
-
-  private final class BuildTable(buildKeys: Int32Column, buildValues: Int64Column):
-    private val rows: Int = buildKeys.length
-    private val slotCapacity: Int = ColumnHash.tableSize(rows)
-    private val mask: Int = slotCapacity - 1
-    private val slotKey: Array[Int] = new Array[Int](slotCapacity)
-    private val head: Array[Int] = new Array[Int](slotCapacity)
-    private val next: Array[Int] = new Array[Int](rows)
-    private val buildKeyValues: Array[Int] = buildKeys.values
-    private val keyWords: Array[Long] = buildKeys.validity.words
-
-    Arrays.fill(head, -1)
-    Arrays.fill(next, -1)
-
-    def insert(): Unit =
-      var row = 0
-      while (row < rows) {
-        // A null key stays out of the table. Its payload is 0, and inserting it would match
-        // probe key 0.
-        if (Validity.isSet(keyWords, row)) then
-          val key = buildKeyValues(row)
-          var slot = slotOf(key)
-          var placed = false
-          while (!placed) {
-            if (head(slot) == -1) then
-              head(slot) = row
-              slotKey(slot) = key
-              placed = true
-            else if (slotKey(slot) == key) then
-              next(row) = head(slot)
-              head(slot) = row
-              placed = true
-            else slot = (slot + 1) & mask
-          }
-        row += 1
-      }
-
-    def write(probeKeys: Int32Column, probeValues: Int64Column): ColumnBatch =
-      var outCapacity = math.max(16, probeKeys.length)
-      var filled = 0
-      var outKeys = new Array[Int](outCapacity)
-      var outBuild = new Array[Long](outCapacity)
-      var outProbe = new Array[Long](outCapacity)
-      var buildWords = Validity.allocate(outCapacity)
-      var probeWords = Validity.allocate(outCapacity)
-      val buildValueValues = buildValues.values
-      val buildValueWords = buildValues.validity.words
-      val probeValueValues = probeValues.values
-      val probeValueWords = probeValues.validity.words
-      val probeKeyValues = probeKeys.values
-      val probeKeyWords = probeKeys.validity.words
-      val probeRows = probeKeys.length
-      var row = 0
-      while (row < probeRows) {
-        if (Validity.isSet(probeKeyWords, row)) then
-          val key = probeKeyValues(row)
-          var slot = slotOf(key)
-          var resolved = false
-          while (!resolved) {
-            if (head(slot) == -1) then resolved = true
-            else if (slotKey(slot) == key) then
-              var buildRow = head(slot)
-              while (buildRow != -1) {
-                if (filled == outCapacity) then
-                  outCapacity = ColumnHash.doubled(outCapacity)
-                  outKeys = Arrays.copyOf(outKeys, outCapacity)
-                  outBuild = Arrays.copyOf(outBuild, outCapacity)
-                  outProbe = Arrays.copyOf(outProbe, outCapacity)
-                  buildWords = Validity.growWords(buildWords, outCapacity)
-                  probeWords = Validity.growWords(probeWords, outCapacity)
-                outKeys(filled) = buildKeyValues(buildRow)
-                if (Validity.isSet(buildValueWords, buildRow)) then
-                  outBuild(filled) = buildValueValues(buildRow)
-                  Validity.setBit(buildWords, filled)
-                if (Validity.isSet(probeValueWords, row)) then
-                  outProbe(filled) = probeValueValues(row)
-                  Validity.setBit(probeWords, filled)
-                filled += 1
-                buildRow = next(buildRow)
-              }
-              resolved = true
-            else slot = (slot + 1) & mask
-          }
-        row += 1
-      }
-      if (filled == 0) then empty
-      else publish(outKeys, outBuild, outProbe, buildWords, probeWords, outCapacity, filled)
-
-    private def slotOf(key: Int): Int =
-      ColumnHash.mix(java.lang.Integer.hashCode(key)) & mask
-
   private def publish(
-      keys: Array[Int],
+      keys: Array[Long],
       buildValues: Array[Long],
       probeValues: Array[Long],
       buildWords: Array[Long],
@@ -167,15 +89,23 @@ private[scarlet] object IntLongHashJoin:
       capacity: Int,
       rows: Int,
   ): ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
-      Vector(
-        Int32Column.of(keys, Validity.prefixValid(capacity, rows), rows),
-        Int64Column.of(buildValues, Validity.fromWords(buildWords, capacity), rows),
-        Int64Column.of(probeValues, Validity.fromWords(probeWords, capacity), rows),
-      ),
-      rows,
-    )
+    if (rows == 0) then empty
+    else
+      val intKeys = new Array[Int](capacity)
+      var row = 0
+      while (row < capacity) {
+        intKeys(row) = keys(row).toInt
+        row += 1
+      }
+      new ColumnBatch(
+        Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
+        Vector(
+          Int32Column.of(intKeys, Validity.prefixValid(capacity, rows), rows),
+          Int64Column.of(buildValues, Validity.fromWords(buildWords, capacity), rows),
+          Int64Column.of(probeValues, Validity.fromWords(probeWords, capacity), rows),
+        ),
+        rows,
+      )
 
   private def empty: ColumnBatch =
     new ColumnBatch(

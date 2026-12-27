@@ -43,29 +43,17 @@ private[scarlet] object WideJoin:
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val build = concat(right, rightFields, Vector.empty, -1)
       val index = buildIndex(build, rightKey, kind)
-      val probed = eval(
-        left.indices.toVector,
-        probeAt =>
-          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-          if (probe.length == 0 || build.length == 0) then
-            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
-          else
-            concat(
-              Seq(matchWith(probe, index, build, leftKey, rightKey, kind)),
-              leftFields,
-              rightFields,
-              rightKey,
-            ),
+      hashSingleNode(
+        left,
+        leftFields,
+        rightFields,
+        rightKey,
+        partitions,
+        eval,
+        probe =>
+          if (probe.length == 0 || build.length == 0) then Seq.empty[ColumnBatch]
+          else Seq(matchWith(probe, index, build, leftKey, rightKey, kind)),
       )
-      // Keep the hash-mode contract: one output batch per partition, empty ones included.
-      val width = math.max(partitions, 1)
-      val batches =
-        if (probed.length >= width) then probed
-        else
-          probed ++ Vector.fill(width - probed.length)(
-            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
-          )
-      (fields, batches)
     else
       val longKey = hashedLong(kind)
       val width = math.max(partitions, 1)
@@ -84,6 +72,27 @@ private[scarlet] object WideJoin:
           ),
       )
       (fields, batches)
+
+  /** Probe each left batch against one built index, then pad to one batch per partition. */
+  private def hashSingleNode(left: Seq[ColumnBatch], leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField], rightKey: Int, partitions: Int, eval: BucketEval,
+      probe: ColumnBatch => Seq[ColumnBatch],
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
+    val probed = eval(
+      left.indices.toVector,
+      probeAt =>
+        val batch = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+        concat(probe(batch), leftFields, rightFields, rightKey),
+    )
+    // Keep the hash-mode contract: one output batch per partition, empty ones included.
+    val width = math.max(partitions, 1)
+    val batches =
+      if (probed.length >= width) then probed
+      else
+        probed ++ Vector.fill(width - probed.length)(
+          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
+        )
+    (outputFields(leftFields, rightFields, rightKey), batches)
 
   def broadcast(
       left: Seq[ColumnBatch],
@@ -163,26 +172,15 @@ private[scarlet] object WideJoin:
       // Single node: hash the build side once and probe each left batch in place, instead of
       // scattering both sides into hash buckets first. The bucket split stays for spill.
       val index = buildIndex(prototype, rightKey, kind)
-      val probed = eval(
-        left.indices.toVector,
-        probeAt =>
-          val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-          concat(
-            localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
-            leftFields,
-            rightFields,
-            rightKey,
-          ),
+      hashSingleNode(
+        left,
+        leftFields,
+        rightFields,
+        rightKey,
+        partitions,
+        eval,
+        probe => localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
       )
-      // Keep the hash-mode contract: one output batch per partition, empty ones included.
-      val width = math.max(partitions, 1)
-      val batches =
-        if (probed.length >= width) then probed
-        else
-          probed ++ Vector.fill(width - probed.length)(
-            concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey),
-          )
-      (fields, batches)
     else
       val longKey = hashedLong(kind)
       val width = math.max(partitions, 1)
