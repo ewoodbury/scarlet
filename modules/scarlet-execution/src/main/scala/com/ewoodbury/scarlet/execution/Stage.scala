@@ -70,15 +70,17 @@ private[scarlet] object Stage {
     ),
   )
   def mapIntKey(f: Int => Int): Stage[(Any, Any), (Any, Any)] =
-    fromIterator { _.map { row =>
-      val product = row.asInstanceOf[Product]
-      product.productElement(0) match {
-        case null => row
-        case present =>
-          Tuple2(Int.box(f(present.asInstanceOf[Int])), product.productElement(1))
-            .asInstanceOf[(Any, Any)]
+    fromIterator {
+      _.map { row =>
+        val product = row.asInstanceOf[Product]
+        product.productElement(0) match {
+          case null => row
+          case present =>
+            Tuple2(Int.box(f(present.asInstanceOf[Int])), product.productElement(1))
+              .asInstanceOf[(Any, Any)]
+        }
       }
-    } }
+    }
 
   def filterKeys[K, V](predicate: K => Boolean): Stage[(K, V), (K, V)] =
     fromIterator(_.filter { case (k, _) => predicate(k) })
