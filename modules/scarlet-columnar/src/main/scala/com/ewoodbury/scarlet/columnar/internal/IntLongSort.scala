@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import java.util.Arrays
-
 /**
  * In-memory sort of published `(Int32, Int64)` pairs.
  *
@@ -15,31 +13,28 @@ private[scarlet] object IntLongSort:
   private val Schema = Vector(LogicalType.Int32, LogicalType.Int64)
 
   def byKey(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    sorted(batches, partitions, keyCompare)
+    PairSortSupport.sortedPairs(
+      batches,
+      partitions,
+      "int-long sort needs at least one batch",
+      empty,
+      batch => { val _ = checked(batch) },
+      refs,
+      keyCompare,
+      gather,
+    )
 
   def byValueDesc(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    sorted(batches, partitions, valueCompare)
-
-  private def sorted(
-      batches: Vector[ColumnBatch],
-      partitions: Int,
-      compare: java.util.Comparator[Ref],
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"numPartitions must be positive, got $partitions")
-    require(batches.nonEmpty, "int-long sort needs at least one batch")
-    val rows = batches.foldLeft(0)((total, batch) => total + batch.length)
-    if (rows == 0) then
-      batches.foreach(checked)
-      Vector.fill(partitions)(empty)
-    else
-      val order = refs(batches, rows)
-      Arrays.sort(order, compare)
-      val sizes = RankBounds.outputSizes(rows, partitions)
-      Vector.tabulate(partitions) { part =>
-        val size = sizes(part)
-        if (size == 0) then empty
-        else gather(batches, order, RankBounds.firstRank(part, rows, partitions), size)
-      }
+    PairSortSupport.sortedPairs(
+      batches,
+      partitions,
+      "int-long sort needs at least one batch",
+      empty,
+      batch => { val _ = checked(batch) },
+      refs,
+      valueCompare,
+      gather,
+    )
 
   private def refs(batches: Vector[ColumnBatch], rows: Int): Array[Ref] =
     val batchArr = batches.toArray
@@ -125,7 +120,6 @@ private[scarlet] object IntLongSort:
       if (byKey != 0) then byKey else tie(left, right)
 
   private def tie(left: Ref, right: Ref): Int =
-    val byBatch = java.lang.Integer.compare(left.batch, right.batch)
-    if (byBatch != 0) then byBatch else java.lang.Integer.compare(left.row, right.row)
+    PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
 
   private final class Ref(val batch: Int, val row: Int, val key: Int, val value: Long)

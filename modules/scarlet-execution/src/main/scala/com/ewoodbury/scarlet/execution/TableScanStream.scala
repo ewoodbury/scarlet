@@ -56,29 +56,18 @@ private[execution] object TableScanStream:
                       Some(entry.filter.scanBloom),
                       Some(entry.columnName),
                     )
-                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
-                    compareSource.scanWithCompares(
-                      projection,
-                      limit,
-                      combinedPredicate(),
-                      compares,
-                    )
-                  case _ => source.scan(projection, limit, combinedPredicate())
-              case None =>
-                source match
-                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
-                    compareSource.scanWithCompares(
-                      projection,
-                      limit,
-                      combinedPredicate(),
-                      compares,
-                    )
-                  case _ => source.scan(projection, limit, combinedPredicate())
+                  case _ => openWithCompares()
+              case None => openWithCompares()
             cursor.set(Some(opened))
             if closed.get() then
               cursor.getAndSet(None).foreach(_.close())
               None
             else Some(opened)
+
+    private def openWithCompares(): ColumnarCursor = source match
+      case compareSource: ColumnCompareSource if compares.nonEmpty =>
+        compareSource.scanWithCompares(projection, limit, combinedPredicate(), compares)
+      case _ => source.scan(projection, limit, combinedPredicate())
 
     private def combinedPredicate(): Option[TablePredicate] =
       val runtimePredicate = runtime.get().flatMap { entry =>

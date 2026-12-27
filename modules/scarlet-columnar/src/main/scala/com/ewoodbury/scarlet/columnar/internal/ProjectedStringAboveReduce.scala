@@ -33,23 +33,19 @@ private[scarlet] object ProjectedStringAboveReduce:
       batchSize: Int,
       op: (Int, Int) => Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     val slot = stringSlot(above)
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
-    else
-      val groups = batches.map(batch => Morsels.of(batch, batchSize))
-      val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
-        partial(morsel, mapper, slot, op)
-      }
-      val combined = PartialCombine.mergeMorsels(
-        groups.map(_.length),
-        partials,
-        parallelism,
-        batch => StringHashReduce.reduce(batch, op),
-      )
-      StringHashReduce.exchangeReduced(combined, numPartitions, parallelism, batchSize, op)
+    ProjectedReduceSupport.reduce(
+      batches,
+      batchSize,
+      parallelism,
+      numPartitions,
+      ColumnBatches.emptyStringPairs,
+      morsel => partial(morsel, mapper, slot, op),
+      batch => StringHashReduce.reduce(batch, op),
+      (combined, parts, parallel, size) =>
+        StringHashReduce.exchangeReduced(combined, parts, parallel, size, op),
+    )
 
   /** The predicate is the function the planner stored, not a second wrapper. */
   private def stringSlot(step: Selection.Step): StringPairProject.Slot = step match

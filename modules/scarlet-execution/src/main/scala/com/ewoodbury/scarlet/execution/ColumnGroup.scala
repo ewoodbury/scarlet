@@ -109,10 +109,18 @@ private[execution] object ColumnGroup:
     )
     val hashable = kinds.size == keys.size && kinds.forall(KeyHash.supports)
     if keys.size > 1 && hashable && !LocalGroup.spreads(batches, first, width) then
-      val carry =
-        kinds.headOption.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
-      HashExchange.partitionAllKeys(batches, keys, width, par, carry)
-    else splitByKey(batches, fields, first, width, par)
+      // A GROUP BY split carries null first-key rows to partition 0 so the null group
+      // reaches a fold; the groupByKey-family callers keep the dropping default.
+      HashExchange.partitionAllKeys(batches, keys, width, par, carryNullKeys = true)
+    else splitByKey(batches, fields, first, width, par, carryNullKeys = true)
+
+  /** One slot per bucket, filling a missing split with `empty`. */
+  private[execution] def padded(
+      split: Vector[ColumnBatch],
+      width: Int,
+      empty: ColumnBatch,
+  ): Vector[ColumnBatch] =
+    (0 until width).map(index => split.lift(index).getOrElse(empty)).toVector
 
   private[execution] def splitByKey(
       batches: Vector[ColumnBatch],
@@ -120,23 +128,33 @@ private[execution] object ColumnGroup:
       key: Int,
       width: Int,
       par: Int,
+      carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
+    // With `carryNullKeys`, null first-key rows land in partition 0 for every key kind, so the
+    // null group reaches a fold instead of being dropped by the split.
     fields
       .lift(key)
       .map(_.kind)
       .getOrElse(
         throw new IllegalStateException(s"wide group key $key is outside the row"),
       ) match
-      case ColumnKind.Int32 => HashExchange.partitionAll(batches, key, width, par)
-      case ColumnKind.Int64 => HashExchange.partitionAllInt64(batches, key, width, par)
-      case ColumnKind.Utf8 => HashExchange.partitionAllUtf8(batches, key, width, par)
-      case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
-      case ColumnKind.Date => HashExchange.partitionAllDate(batches, key, width, par)
-      case ColumnKind.Timestamp => HashExchange.partitionAllTimestamp(batches, key, width, par)
-      case ColumnKind.Time => HashExchange.partitionAllTime(batches, key, width, par)
+      case ColumnKind.Int32 =>
+        HashExchange.partitionAll(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Int64 =>
+        HashExchange.partitionAllInt64(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Utf8 =>
+        HashExchange.partitionAllUtf8(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Decimal(_, _) =>
+        HashExchange.partitionAllDecimal(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Date =>
+        HashExchange.partitionAllDate(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Timestamp =>
+        HashExchange.partitionAllTimestamp(batches, key, width, par, carryNullKeys = carryNullKeys)
+      case ColumnKind.Time =>
+        HashExchange.partitionAllTime(batches, key, width, par, carryNullKeys = carryNullKeys)
       case ColumnKind.Binary =>
-        HashExchange.partitionAllBinary(batches, key, width, par, carryNullKeys = true)
+        HashExchange.partitionAllBinary(batches, key, width, par, carryNullKeys = carryNullKeys)
       case ColumnKind.Uuid =>
-        HashExchange.partitionAllUuid(batches, key, width, par, carryNullKeys = true)
+        HashExchange.partitionAllUuid(batches, key, width, par, carryNullKeys = carryNullKeys)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")

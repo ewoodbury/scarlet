@@ -117,7 +117,7 @@ private[execution] object CountSumByGroup:
     val longKey = fields.headOption.exists(_.kind == ColumnKind.Int64)
     val width = PhysicalPlanner.shuffleWidth
     val workers = PhysicalPlanner.parallelism
-    fused(group) match
+    CountByGroup.fused(group) match
       case Some(merged) =>
         val published = publish(merged, width, workers, longKey)
         if longKey then Columns.LongCountSums(published) else Columns.CountSums(published)
@@ -133,15 +133,6 @@ private[execution] object CountSumByGroup:
             throw new IllegalStateException(
               s"count-sum-by-group expected pair columns, found $other",
             )
-
-  /**
-   * The compiled pair stack folded in the group kernel's own pass, or [[scala.None]] when the
-   * compiled route does not cover the stack or the fold declines it: the staged path runs then.
-   */
-  private def fused(group: PhysicalOp.WideGroup): Option[ColumnBatch] =
-    Executor
-      .compiled(group)
-      .flatMap(tree => RunColumns.foldPairGroup(tree, PhysicalPlanner.activeQueryContext))
 
   /**
    * The staged path: chunks of the interpreted stack fill the group kernel's own key table with
@@ -162,17 +153,13 @@ private[execution] object CountSumByGroup:
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
     if parts.isEmpty then Vector.fill(width)(empty)
     else
-      val perChunk = math.max(1, (parts.length + workers - 1) / workers)
-      val tables = MorselScheduler.map(parts.grouped(perChunk).toVector, workers) { (_, chunk) =>
-        val table = new WideGroup.Keys(!longKey, measureKind)
-        table.absorb(chunk, 0, Vector(1))
-        table
-      }
       publish(
-        tables
-          .reduceOption((acc, table) => acc.merge(table))
-          .getOrElse(new WideGroup.Keys(!longKey, measureKind))
-          .emit(),
+        CountByGroup.chunkedEmit(
+          parts,
+          workers,
+          () => new WideGroup.Keys(!longKey, measureKind),
+          Vector(1),
+        ),
         width,
         workers,
         longKey,
@@ -209,9 +196,7 @@ private[execution] object CountSumByGroup:
         if bucket.length == 0 then ColumnBatches.emptyStringCountSums
         else trimStrings(mergeStrings(bucket))
       }
-      (0 until width)
-        .map(index => merged.lift(index).getOrElse(ColumnBatches.emptyStringCountSums))
-        .toVector
+      ColumnGroup.padded(merged, width, ColumnBatches.emptyStringCountSums)
 
   /**
    * One batch's partial: the key column's dictionary codes as the int-keyed table's keys and the
@@ -222,7 +207,16 @@ private[execution] object CountSumByGroup:
   private def partialStrings(part: ColumnBatch): ColumnBatch =
     val dict = dictAt(part, 0)
     val codes = Int32Column.of(dict.codes, dict.validity, dict.length)
-    val table = new WideGroup.Keys(true, ColumnKind.Int32)
+    // Codes are keys here, so a null key must drop: a null slot would emit as code 0 and merge
+    // into whatever string the dictionary holds there.
+    val table = new WideGroup.Keys(
+      true,
+      Vector(ColumnKind.Int32),
+      false,
+      None,
+      minOnly = false,
+      keepNullKeys = false,
+    )
     table.absorb(
       Seq(
         new ColumnBatch(
@@ -301,20 +295,22 @@ private[execution] object CountSumByGroup:
    * stays the bucket's own dictionary column, zero-copy, and the sum's nulls — a key whose values
    * were all null — become the zero the contract documents.
    */
-  private def trimStrings(merged: ColumnBatch): ColumnBatch =
-    val length = merged.length
-    val sums = ColumnHash.int64At(merged, 2)
-    val sumValues = Array.tabulate(length) { row =>
+  /** The sum column with a null — a key whose values were all null — as the documented zero. */
+  private def zeroedSums(sums: Int64Column): Int64Column =
+    val sumValues = Array.tabulate(sums.length) { row =>
       if sums.validity.isValid(row) then sums.values(row) else 0L
     }
+    Int64Column.of(sumValues, Validity.allValid(sums.length), sums.length)
+
+  private def trimStrings(merged: ColumnBatch): ColumnBatch =
     new ColumnBatch(
       Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
       Vector(
         columnAt(merged, 0),
         ColumnHash.int64At(merged, 1),
-        Int64Column.of(sumValues, Validity.allValid(length), length),
+        zeroedSums(ColumnHash.int64At(merged, 2)),
       ),
-      length,
+      merged.length,
     )
 
   /**
@@ -329,11 +325,6 @@ private[execution] object CountSumByGroup:
       workers: Int,
       longKey: Boolean,
   ): Vector[ColumnBatch] =
-    val length = merged.length
-    val sums = ColumnHash.int64At(merged, 2)
-    val sumValues = Array.tabulate(length) { row =>
-      if sums.validity.isValid(row) then sums.values(row) else 0L
-    }
     val keyColumn: Column =
       if longKey then ColumnHash.int64At(merged, 0) else ColumnHash.int32At(merged, 0)
     val trimmed = new ColumnBatch(
@@ -345,9 +336,9 @@ private[execution] object CountSumByGroup:
       Vector(
         keyColumn,
         ColumnHash.int64At(merged, 1),
-        Int64Column.of(sumValues, Validity.allValid(length), length),
+        zeroedSums(ColumnHash.int64At(merged, 2)),
       ),
-      length,
+      merged.length,
     )
     val out = Vector(
       ColumnField("key", if longKey then ColumnKind.Int64 else ColumnKind.Int32),
@@ -355,10 +346,10 @@ private[execution] object CountSumByGroup:
       ColumnField("sum", ColumnKind.Int64),
     )
     val split =
-      if length == 0 then Vector.empty[ColumnBatch]
+      if merged.length == 0 then Vector.empty[ColumnBatch]
       else ColumnGroup.splitByKey(Vector(trimmed), out, 0, width, workers)
-    val empty =
-      if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
-    (0 until width)
-      .map(index => split.lift(index).getOrElse(empty))
-      .toVector
+    ColumnGroup.padded(
+      split,
+      width,
+      if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums,
+    )

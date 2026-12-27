@@ -22,8 +22,6 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object ProjectedLongPairCount:
 
-  private val CallerRows = 8192
-
   def count(
       batches: Vector[ColumnBatch],
       mapper: LongPairProject.LongPairMap,
@@ -31,15 +29,11 @@ private[scarlet] object ProjectedLongPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
       try
-        batches.foreach(LongHashCount.requireKey)
-        val rows = batches.iterator.map(_.length.toLong).sum
-        if (LongHashCount.refuseBeforeCombine) then LongHashCount.refuse(rows)
+        charge(batches)
         val groups = batches.map(batch => Morsels.of(batch, batchSize))
         val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
           partial(morsel, mapper)
@@ -60,16 +54,12 @@ private[scarlet] object ProjectedLongPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     val (column, keep) = slot(above)
     if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
       try
-        batches.foreach(LongHashCount.requireKey)
-        val rows = batches.iterator.map(_.length.toLong).sum
-        if (LongHashCount.refuseBeforeCombine) then LongHashCount.refuse(rows)
+        charge(batches)
         val groups = batches.map(batch => Morsels.of(batch, batchSize))
         val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
           partialFiltered(morsel, mapper, column, keep)
@@ -89,9 +79,7 @@ private[scarlet] object ProjectedLongPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     val (column, keep) = slot(above)
     if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
@@ -171,6 +159,12 @@ private[scarlet] object ProjectedLongPairCount:
       ColumnMetrics.fused()
     }
 
+  /** Require the key column, then charge the whole input like [[LongHashCount.byKey]] does. */
+  private def charge(batches: Vector[ColumnBatch]): Unit =
+    batches.foreach(LongHashCount.requireKey)
+    val rows = batches.iterator.map(_.length.toLong).sum
+    if (LongHashCount.refuseBeforeCombine) then LongHashCount.refuse(rows)
+
   private def exchange(
       sizes: Vector[Int],
       partials: Vector[ColumnBatch],
@@ -179,7 +173,7 @@ private[scarlet] object ProjectedLongPairCount:
       batchSize: Int,
   ): Vector[ColumnBatch] =
     val combined =
-      if (shortEnough(partials)) then
+      if (ProjectedReduceSupport.shortEnough(partials)) then
         PartialCombine.mergeOnCaller(sizes, partials, LongHashCount.addCounts)
       else PartialCombine.mergeMorsels(sizes, partials, parallelism, LongHashCount.addCounts)
     finish(combined, numPartitions, parallelism, batchSize)
@@ -199,46 +193,16 @@ private[scarlet] object ProjectedLongPairCount:
   ): Vector[ColumnBatch] =
     if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
     else
-      val onCaller = shortEnough(combined)
+      val onCaller = ProjectedReduceSupport.shortEnough(combined)
       val buckets =
-        if (onCaller) then partitionHere(combined, numPartitions)
+        if (onCaller) then
+          ProjectedReduceSupport.partitionHere(combined, numPartitions)((batch, parts) =>
+            HashExchange.partitionInt64(batch, keyOrdinal = 0, parts),
+          )
         else HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
       val conf = EngineConfig.get
       if (buckets.exists(bucket => LongHashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => LongHashCountSpill.finish(bucket, parallelism, batchSize, conf))
-      else if (onCaller) then combineHere(buckets)
+      else if (onCaller) then ProjectedReduceSupport.combineHere(buckets)(LongHashCount.addCounts)
       else
         MorselScheduler.map(buckets, parallelism)((_, bucket) => LongHashCount.addCounts(bucket))
-
-  private def shortEnough(batches: Vector[ColumnBatch]): Boolean =
-    var total = 0
-    val rows = batches.iterator
-    var fits = true
-    while (fits && rows.hasNext) {
-      total += rows.next().length
-      if (total > CallerRows) then fits = false
-    }
-    fits
-
-  private def partitionHere(
-      batches: Vector[ColumnBatch],
-      numPartitions: Int,
-  ): Vector[ColumnBatch] =
-    val scattered = batches.map { batch =>
-      ColumnMetrics.visit()
-      HashExchange.partitionInt64(batch, keyOrdinal = 0, numPartitions)
-    }
-    Vector.tabulate(numPartitions) { part =>
-      val pieces = scattered.map { one =>
-        one.lift(part).getOrElse {
-          throw new IllegalArgumentException(s"missing partition $part")
-        }
-      }
-      ColumnBatches.concat(pieces)
-    }
-
-  private def combineHere(buckets: Vector[ColumnBatch]): Vector[ColumnBatch] =
-    buckets.map { bucket =>
-      ColumnMetrics.visit()
-      LongHashCount.addCounts(bucket)
-    }

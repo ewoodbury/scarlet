@@ -9,7 +9,8 @@ defaults to false (`ScarletConf`).
 - A null key is dropped unless `carryNullKeys` is set. A carried null key goes to
   partition 0, the same bucket `HashPartitioner` uses for a null key. The default is
   off, so an inner join, the build side of an outer join, and the reduce/count kernels
-  still drop a null key.
+  still drop a null key. A `GROUP BY` split always sets it, for every key kind, so the
+  null group reaches a fold instead of being dropped by the split.
 - `""` is a present string key. It hashes to 0 and is kept either way.
 - A null value stays null and moves with its row.
 - Order inside a bucket is input order. An empty bucket is an empty batch of the same

@@ -27,70 +27,36 @@ private[scarlet] object Stage {
       second.execute(first.execute(partition))
   }
 
+  /** A stage that transforms the partition's iterator and re-wraps it without materializing. */
+  private def fromIterator[A, B](f: Iterator[A] => Iterator[B]): Stage[A, B] =
+    SingleOpStage { p => Partition(IterUtil.iterableOf(f(p.data.iterator))) }
+
   // Factory methods for common operations
-  def map[A, B](f: A => B): Stage[A, B] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.map(f)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def map[A, B](f: A => B): Stage[A, B] = fromIterator(_.map(f))
 
-  def filter[A](predicate: A => Boolean): Stage[A, A] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.filter(predicate)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def filter[A](predicate: A => Boolean): Stage[A, A] = fromIterator(_.filter(predicate))
 
-  def flatMap[A, B](f: A => IterableOnce[B]): Stage[A, B] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.flatMap(a => f(a).iterator)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def flatMap[A, B](f: A => IterableOnce[B]): Stage[A, B] =
+    fromIterator(_.flatMap(a => f(a).iterator))
 
   /**
    * Partition-level transform using iterators to avoid unnecessary materialization.
    */
-  def mapPartitions[A, B](f: Iterator[A] => Iterator[B]): Stage[A, B] = {
-    SingleOpStage { p =>
-      val it = f(p.data.iterator)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def mapPartitions[A, B](f: Iterator[A] => Iterator[B]): Stage[A, B] = fromIterator(f)
 
   /**
    * Local distinct of one partition. Global distinct hash-shuffles by the element first, then runs
    * this on each shuffle partition. The view stays stable across traversals of the same partition.
    */
-  def distinct[A]: Stage[A, A] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.distinct
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def distinct[A]: Stage[A, A] = fromIterator(_.distinct)
 
   // Key-value operations
-  def keys[K, V]: Stage[(K, V), K] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.map(_._1)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def keys[K, V]: Stage[(K, V), K] = fromIterator(_.map(_._1))
 
-  def values[K, V]: Stage[(K, V), V] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.map(_._2)
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def values[K, V]: Stage[(K, V), V] = fromIterator(_.map(_._2))
 
-  def mapValues[K, V, B](f: V => B): Stage[(K, V), (K, B)] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.map { case (k, v) => (k, f(v)) }
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def mapValues[K, V, B](f: V => B): Stage[(K, V), (K, B)] =
+    fromIterator(_.map { case (k, v) => (k, f(v)) })
 
   /**
    * Maps an int key. `productElement` reads a null key without unboxing it. The function is not
@@ -103,9 +69,9 @@ private[scarlet] object Stage {
       "org.wartremover.warts.Null",
     ),
   )
-  def mapIntKey(f: Int => Int): Stage[(Any, Any), (Any, Any)] = {
-    SingleOpStage { partition =>
-      val mapped = partition.data.iterator.map { row =>
+  def mapIntKey(f: Int => Int): Stage[(Any, Any), (Any, Any)] =
+    fromIterator {
+      _.map { row =>
         val product = row.asInstanceOf[Product]
         product.productElement(0) match {
           case null => row
@@ -114,30 +80,16 @@ private[scarlet] object Stage {
               .asInstanceOf[(Any, Any)]
         }
       }
-      Partition(IterUtil.iterableOf(mapped))
     }
-  }
 
-  def filterKeys[K, V](predicate: K => Boolean): Stage[(K, V), (K, V)] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.filter { case (k, _) => predicate(k) }
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def filterKeys[K, V](predicate: K => Boolean): Stage[(K, V), (K, V)] =
+    fromIterator(_.filter { case (k, _) => predicate(k) })
 
-  def filterValues[K, V](predicate: V => Boolean): Stage[(K, V), (K, V)] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.filter { case (_, v) => predicate(v) }
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def filterValues[K, V](predicate: V => Boolean): Stage[(K, V), (K, V)] =
+    fromIterator(_.filter { case (_, v) => predicate(v) })
 
-  def flatMapValues[K, V, B](f: V => IterableOnce[B]): Stage[(K, V), (K, B)] = {
-    SingleOpStage { p =>
-      val it = p.data.iterator.flatMap { case (k, v) => f(v).iterator.map(b => (k, b)) }
-      Partition(IterUtil.iterableOf(it))
-    }
-  }
+  def flatMapValues[K, V, B](f: V => IterableOnce[B]): Stage[(K, V), (K, B)] =
+    fromIterator(_.flatMap { case (k, v) => f(v).iterator.map(b => (k, b)) })
 
   /**
    * Local keyed groupBy on a single partition. Used for shuffle-bypass groupByKey and as the

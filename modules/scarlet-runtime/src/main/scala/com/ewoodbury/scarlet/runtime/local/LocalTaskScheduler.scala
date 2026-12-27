@@ -54,16 +54,14 @@ private[scarlet] final class LocalTaskScheduler private (
    * tasks are retried according to the retry policy derived from the active
    * [[com.ewoodbury.scarlet.core.internal.EngineConfig]].
    */
-  def submit[A, B](tasks: Seq[RunnableTask[A, B]]): Seq[Partition[B]] = {
+  def submit[A, B](tasks: Seq[RunnableTask[A, B]]): Seq[Partition[B]] =
     val retryPolicy = EngineConfig.get.retryPolicy
-    logger.debug(
-      s"LocalTaskScheduler: submitting ${tasks.length} tasks with parallelism=$parallelism " +
+    submitWithPolicy(
+      tasks,
+      retryPolicy,
+      s"submitting ${tasks.length} tasks with parallelism=$parallelism " +
         s"and maxRetries=${retryPolicy.maxRetries}",
     )
-    // Logged on success and on failure.
-    try executeWithWrapper(tasks, TaskExecutionWrapper.withRetryPolicy(retryPolicy))
-    finally logger.debug("LocalTaskScheduler: all tasks completed")
-  }
 
   /**
    * Submits tasks with an explicit retry policy that overrides the configured one.
@@ -71,11 +69,22 @@ private[scarlet] final class LocalTaskScheduler private (
   def submitWithRetry[A, B](
       tasks: Seq[RunnableTask[A, B]],
       policy: RetryPolicy,
-  ): Seq[Partition[B]] = {
-    logger.debug(
-      s"LocalTaskScheduler: submitting ${tasks.length} tasks with explicit retry policy (maxRetries=${policy.maxRetries})",
+  ): Seq[Partition[B]] =
+    submitWithPolicy(
+      tasks,
+      policy,
+      s"submitting ${tasks.length} tasks with explicit retry policy (maxRetries=${policy.maxRetries})",
     )
-    executeWithWrapper(tasks, TaskExecutionWrapper.withRetryPolicy(policy))
+
+  private def submitWithPolicy[A, B](
+      tasks: Seq[RunnableTask[A, B]],
+      policy: RetryPolicy,
+      detail: String,
+  ): Seq[Partition[B]] = {
+    logger.debug(s"LocalTaskScheduler: $detail")
+    // Logged on success and on failure.
+    try executeWithWrapper(tasks, TaskExecutionWrapper.withRetryPolicy(policy))
+    finally logger.debug("LocalTaskScheduler: all tasks completed")
   }
 
   /**
