@@ -74,20 +74,52 @@ private[execution] object CountSumRows:
   def strings(rows: Iterable[(Any, Any)]): Seq[(String, Int, Long)] =
     counted(rows, _.asInstanceOf[String], (sum, value) => sum + value.asInstanceOf[Int].toLong)
 
+  /**
+   * Row-path min or max for one already key-hashed partition of `(Int, Int)` pairs. A null key is
+   * dropped; a null value is skipped; a key whose values are all null emits no row. Key order is
+   * first-seen. The value is read through `productElement`, so a null `Int` is not unboxed.
+   */
+  def extremum(rows: Iterable[(Any, Any)], minimum: Boolean): Seq[(Int, Int)] =
+    folded(
+      rows,
+      _.asInstanceOf[Int],
+      (current, value) =>
+        if (value == null) then current
+        else
+          val next = value.asInstanceOf[Int]
+          current match
+            case None => Some(next)
+            case Some(best) =>
+              Some(if (minimum) then math.min(best, next) else math.max(best, next)),
+    )
+
   private def counted[K](
       rows: Iterable[(Any, Any)],
       readKey: Any => K,
       add: (Long, Any) => Long,
   ): Seq[(K, Int, Long)] =
-    val acc = LinkedHashMap.empty[K, (Int, Long)]
+    folded(
+      rows,
+      readKey,
+      (current: Option[(Int, Long)], value: Any) =>
+        val (count, sum) = current.getOrElse((0, 0L))
+        Some((count + 1, if (value != null) then add(sum, value) else sum)),
+    ).map { case (key, (count, sum)) => (key, count, sum) }
+
+  /** First-seen fold dropping null keys; `update` returning `None` keeps the stored value. */
+  private def folded[K, A](
+      rows: Iterable[(Any, Any)],
+      readKey: Any => K,
+      update: (Option[A], Any) => Option[A],
+  ): Seq[(K, A)] =
+    val acc = LinkedHashMap.empty[K, A]
     val iterator = rows.iterator
     while (iterator.hasNext) do
       val product: Product = iterator.next()
       val key = product.productElement(0)
       if (key != null) then
-        val value = product.productElement(1)
         val typed = readKey(key)
-        val (count, sum) = acc.getOrElse(typed, (0, 0L))
-        val nextSum = if (value != null) then add(sum, value) else sum
-        acc.update(typed, (count + 1, nextSum))
-    acc.iterator.map { case (key, (count, sum)) => (key, count, sum) }.toSeq
+        update(acc.get(typed), product.productElement(1)) match
+          case Some(next) => val _ = acc.update(typed, next)
+          case None => ()
+    acc.iterator.map { case (key, value) => (key, value) }.toSeq

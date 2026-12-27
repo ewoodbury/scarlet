@@ -197,7 +197,7 @@ private[scarlet] object Stage {
    */
   def extremumByKeyLocal(minimum: Boolean): Stage[(Any, Any), (Int, Int)] = {
     SingleOpStage { p =>
-      Partition(ExtremumRows.of(p.data, minimum))
+      Partition(CountSumRows.extremum(p.data, minimum))
     }
   }
 
