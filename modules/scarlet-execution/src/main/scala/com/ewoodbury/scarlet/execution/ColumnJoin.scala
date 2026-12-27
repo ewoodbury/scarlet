@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{AbsentColumns, ColumnBatch, WideBatch, WideJoin}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideJoin}
 import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.Partition
 
@@ -14,10 +14,13 @@ import com.ewoodbury.scarlet.core.internal.Partition
  *
  * When [[JoinLiveness]] proves which join output ordinals a consumer reads, each input is first
  * projected to the kept ordinals plus its key (`project` shares column arrays), the join runs
- * unchanged on the narrower inputs, and the full output schema is restored by placing each
- * produced column at its original ordinal and filling pruned ordinals with all-null placeholders
- * of the right kind. Downstream ordinals never shift. Pruning is skipped when either side is
- * empty, so empty-side and outer-join output stays on the unpruned path.
+ * unchanged on the narrower inputs, and only the kept output ordinals are emitted, compacted in
+ * ascending order. [[JoinLiveness]] rewrites the pieces above the join to the compact ordinals,
+ * and declines the whole pruning when a piece cannot be rewritten. A key that the consumer does
+ * not read is still dropped from the output when the inputs were already only that key plus the
+ * kept columns: the rewrite has already moved the pieces onto the compact ordinals. Pruning is
+ * skipped when either side is empty, so empty-side and outer-join output stays on the unpruned
+ * path.
  */
 private[execution] object ColumnJoin:
 
@@ -35,12 +38,8 @@ private[execution] object ColumnJoin:
     val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
     val leftBatches = ColumnSlices.batches(left)
     val rightBatches = ColumnSlices.batches(right)
-    (
-      prunePlan(keep, leftFields, rightFields, leftKey, rightKey, leftBatches, rightBatches),
-      leftBatches.headOption,
-      rightBatches.headOption,
-    ) match
-      case (Some(plan), Some(leftTemplate), Some(rightTemplate)) =>
+    prunePlan(keep, leftFields, rightFields, leftKey, rightKey, leftBatches, rightBatches) match
+      case Some(plan) =>
         val (_, out) = joinBatches(
           plan.leftBatches,
           plan.rightBatches,
@@ -52,7 +51,7 @@ private[execution] object ColumnJoin:
           outer,
           query,
         )
-        restore(out, plan, leftFields, rightFields, rightKey, leftTemplate, rightTemplate)
+        compact(out, plan, keep, leftFields, rightFields, rightKey)
       case _ =>
         val (outFields, out) = joinBatches(
           leftBatches,
@@ -65,7 +64,7 @@ private[execution] object ColumnJoin:
           outer,
           query,
         )
-        out.map(batch => ColumnSlices.slice(outFields, batch))
+        takeKept(out, outFields, keep)
 
   private case class PrunePlan(
       leftBatches: Seq[ColumnBatch],
@@ -175,19 +174,21 @@ private[execution] object ColumnJoin:
         buckets(query),
       )
 
-  private def restore(
+  /**
+   * Emits only the kept output ordinals, in ascending order, so downstream pieces read the compact
+   * columns `JoinLiveness` rewrote them to. Pruned ordinals are dropped, not padded.
+   */
+  private def compact(
       out: Seq[ColumnBatch],
       plan: PrunePlan,
+      keep: Option[Set[Int]],
       leftFields: Vector[ColumnField],
       rightFields: Vector[ColumnField],
       rightKey: Int,
-      leftTemplate: ColumnBatch,
-      rightTemplate: ColumnBatch,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fullFields = WideJoin.outputFields(leftFields, rightFields, rightKey)
-    val fullWidth = fullFields.size
     // Produced ordinal -> full output ordinal; -1 marks a pruned ordinal.
-    val producedAt = new Array[Int](fullWidth)
+    val producedAt = new Array[Int](fullFields.size)
     java.util.Arrays.fill(producedAt, -1)
     plan.keptLeft.zipWithIndex.foreach { case (input, produced) => producedAt(input) = produced }
     val rightProduced =
@@ -197,34 +198,61 @@ private[execution] object ColumnJoin:
     rightProduced.zipWithIndex.foreach { case (output, at) =>
       producedAt(output) = plan.keptLeft.size + at
     }
+    // Only the consumer's `keep` ordinals, ascending: `prunePlan` also carries the join keys,
+    // which the remapped pieces above the join do not read.
+
+    val kept =
+      keep.getOrElse(Set.empty).toVector.filter(ordinal => producedAt(ordinal) >= 0).sorted
+    require(kept.size == keep.getOrElse(Set.empty).size, "a kept ordinal was not produced")
     out.map { batch =>
-      val placeholders = new AbsentColumns(batch.length)
-      val (types, columns) =
-        (0 until fullWidth).map { ordinal =>
-          if producedAt(ordinal) >= 0 then
-            batch.columns
-              .lift(producedAt(ordinal))
-              .map(column => (column.logicalType, column))
-              .getOrElse(
-                throw new IllegalStateException(s"produced column ${producedAt(ordinal)} missing"),
-              )
-          else
-            val template =
-              if ordinal < leftFields.size then leftTemplate.columns.lift(ordinal)
-              else
-                val input =
-                  ordinal - leftFields.size + (if ordinal - leftFields.size >= rightKey then 1
-                                               else 0)
-                rightTemplate.columns.lift(input)
-            template
-              .map(found => (found.logicalType, placeholders.column(found, batch.length)))
-              .getOrElse(throw new IllegalStateException(s"template column $ordinal missing"))
-        }.unzip
+      val (types, columns) = kept.map { ordinal =>
+        batch.columns
+          .lift(producedAt(ordinal))
+          .map(column => (column.logicalType, column))
+          .getOrElse(
+            throw new IllegalStateException(s"produced column ${producedAt(ordinal)} missing"),
+          )
+      }.unzip
       ColumnSlices.slice(
-        fullFields,
+        kept.flatMap(fullFields.lift),
         new ColumnBatch(types, columns, batch.length),
       )
     }
+
+  /**
+   * Drops output columns outside `keep` when input pruning was a no-op. `prunePlan` keeps each
+   * join key, so a consumer that never reads the key still sees it in the full output unless it is
+   * removed here. The pieces above the join already use the compact positions.
+   */
+  private def takeKept(
+      out: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keep: Option[Set[Int]],
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    keep match
+      case Some(wanted) if wanted.nonEmpty =>
+        val kept = wanted.toVector.sorted
+        require(
+          kept.forall(ordinal => ordinal >= 0 && ordinal < fields.size),
+          "a kept ordinal was not produced",
+        )
+        if kept.size == fields.size then out.map(batch => ColumnSlices.slice(fields, batch))
+        else
+          out.map { batch =>
+            val (types, columns) = kept.map { ordinal =>
+              batch.columns
+                .lift(ordinal)
+                .map(column => (column.logicalType, column))
+                .getOrElse(
+                  throw new IllegalStateException(s"join output column $ordinal missing"),
+                )
+            }.unzip
+            ColumnSlices.slice(
+              kept.flatMap(fields.lift),
+              new ColumnBatch(types, columns, batch.length),
+            )
+          }
+      case _ => out.map(batch => ColumnSlices.slice(fields, batch))
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
     (ids, worker) =>
