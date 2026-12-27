@@ -30,11 +30,10 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
 
   type Col = Int32Column
   type Map = IntPairMap
+  type Sink = IntPairSink
 
   private[scarlet] def columnAt(batch: ColumnBatch, ordinal: Int): Int32Column =
     ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)
-  private def pairColumns(batch: ColumnBatch, start: Int, length: Int): (Col, Col) =
-    checkedPair(batch, start, length)
   private[scarlet] inline def valuesOf(column: Int32Column): Array[Int] = column.values
   private[scarlet] inline def call(mapper: IntPairMap, key: Int, value: Int): Any =
     mapper(key, value)
@@ -43,6 +42,9 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
   private[scarlet] inline def callNullKey(mapper: IntPairMap, value: Int): Any =
     mapper.applyNullKey(value)
   private[scarlet] inline def callNulls(mapper: IntPairMap): Any = mapper.applyNulls()
+
+  private[scarlet] inline def empty(length: Int): Array[Int] = new Array[Int](length)
+  private[scarlet] inline def shapeName: String = "(Int, Int)"
 
   private val published = new AtomicInteger
 
@@ -96,149 +98,11 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
       projectDense(batch.schema, keys, values, start, length, mapper)
     else projectSparse(batch.schema, keys, values, start, length, mapper)
 
-  /** Both columns are present in the range. The loop does not read validity. */
-  private def projectDense(
-      schema: IndexedSeq[LogicalType],
-      keys: Int32Column,
-      values: Int32Column,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-  ): ColumnBatch =
-    val outKeys = new Array[Int](length)
-    val outValues = new Array[Int](length)
-    val keyArr = keys.values
-    val valueArr = values.values
-    val end = start + length
-    var keyWords: Array[Long] = null
-    var valueWords: Array[Long] = null
-    var row = start
-    var out = 0
-    while (row < end) {
-      val bits = write(mapper(keyArr(row), valueArr(row)), outKeys, outValues, out)
-      if (bits != BothPresent) then
-        if (keyWords == null) then
-          keyWords = ownedAllValid(length)
-          valueWords = ownedAllValid(length)
-        if ((bits & KeyBit) == 0) then Validity.clearBit(keyWords, out)
-        if ((bits & ValueBit) == 0) then Validity.clearBit(valueWords, out)
-      out += 1
-      row += 1
-    }
-    publish(schema, outKeys, outValues, keyWords, valueWords, length)
-
-  /** Every row is one call, including a null key, a null value, or both. */
-  private def projectSparse(
-      schema: IndexedSeq[LogicalType],
-      keys: Int32Column,
-      values: Int32Column,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-  ): ColumnBatch =
-    val outKeys = new Array[Int](length)
-    val outValues = new Array[Int](length)
-    val keyWords = Validity.allocate(length)
-    val valueWords = Validity.allocate(length)
-    val keyArr = keys.values
-    val valueArr = values.values
-    val keyIn = keys.validity.words
-    val valueIn = values.validity.words
-    val end = start + length
-    var row = start
-    var out = 0
-    while (row < end) {
-      val keyOn = Validity.isSet(keyIn, row)
-      val valueOn = Validity.isSet(valueIn, row)
-      val projected =
-        if (keyOn && valueOn) then mapper(keyArr(row), valueArr(row))
-        else if (keyOn) then mapper.applyNullValue(keyArr(row))
-        else if (valueOn) then mapper.applyNullKey(valueArr(row))
-        else mapper.applyNulls()
-      val bits = write(projected, outKeys, outValues, out)
-      if ((bits & KeyBit) != 0) then Validity.setBit(keyWords, out)
-      if ((bits & ValueBit) != 0) then Validity.setBit(valueWords, out)
-      out += 1
-      row += 1
-    }
-    publish(schema, outKeys, outValues, keyWords, valueWords, length)
-
-  /**
-   * Runs `mapper` on `[start, start + length)` and passes each present projected key to `add`.
-   *
-   * The calls match [[project]]: a null key and a null value are passed in, and an empty range
-   * does not call `mapper`. The value cell is checked and dropped. A null projected key is not
-   * passed to `add`. A result that is not a pair of ints throws [[ColumnarFallback]] and publishes
-   * nothing. This does not allocate an output column.
-   */
-  private[scarlet] def visitKeys(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-      add: Int => Unit,
-  ): Unit =
-    val (keys, values) = pairColumns(batch, start, length)
-    if (length > 0) then
-      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
-        offer(_, add),
-      )
-
-  /**
-   * Runs `mapper` on `[start, start + length)` and passes each present projected pair to `sink`.
-   *
-   * The calls match [[project]]: a null key and a null value are passed in, and an empty range
-   * does not call `mapper`. A null projected key is dropped. A null projected value stays a null
-   * group until another value arrives. A result that is not a pair of ints throws
-   * [[ColumnarFallback]] and publishes nothing. This does not allocate an output column.
-   * [[visitKeys]] stays count-only.
-   */
-  private[scarlet] def visitPairs(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-      sink: IntPairSink,
-  ): Unit =
-    val (keys, values) = pairColumns(batch, start, length)
-    if (length > 0) then
-      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
-        offerPair(_, sink),
-      )
-
-  /**
-   * [[visitPairs]] for one int slot above the project.
-   *
-   * The adapter calls match [[project]], including a null key and a null value. A null projected
-   * key is dropped, and a key predicate is not called. A null projected value stays a null group,
-   * and a value predicate is not called. The other column is still tested when it is present: a
-   * key predicate runs on a null value, and a value predicate runs on a null key. A kept key is
-   * passed to `sink`, including a null value. A value slot passes a row only when the value is
-   * present. A result that is not a pair of ints throws [[ColumnarFallback]] and publishes
-   * nothing. This does not allocate an output column. `column` is `0` for the key and `1` for the
-   * value.
-   */
-  private[scarlet] def visitFiltered(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-      column: Int,
-      keep: Int => Boolean,
-      sink: IntPairSink,
-  ): Unit =
-    require(column == 0 || column == 1, s"pair slot must be a key or a value, got $column")
-    val (keys, values) = pairColumns(batch, start, length)
-    if (length > 0) then
-      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
-        offerFiltered(_, column, keep, sink),
-      )
-
   /**
    * Keeps a present key. A null key is dropped. A null value is [[IntPairSink.addMissing]]. A cell
    * that is not an int declines, and the value is checked first.
    */
-  private def offerPair(projected: Any, sink: IntPairSink): Unit =
+  private[scarlet] inline def offerPair(projected: Any, sink: IntPairSink): Unit =
     projected match
       case null => decline("null")
       case row: Product if row.productArity == 2 =>
@@ -262,7 +126,7 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
    * the other cell is null. A kept key with a null value calls [[IntPairSink.addMissing]]. A value
    * slot still requires a present value before `sink.add`.
    */
-  private def offerFiltered(
+  private[scarlet] inline def offerFiltered(
       projected: Any,
       column: Int,
       keep: Int => Boolean,
@@ -311,7 +175,7 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
       case _ => ()
 
   /** Keeps a present key. A null key is dropped. The value is only a type check. */
-  private def offer(projected: Any, add: Int => Unit): Unit =
+  private[scarlet] inline def offerKey(projected: Any, add: Int => Unit): Unit =
     projected match
       case null => decline("null")
       case row: Product if row.productArity == 2 =>
@@ -324,16 +188,7 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
           case other => decline(foundName(other))
       case other => decline(foundName(other))
 
-  /** Bit 0 is a present key. Bit 1 is a present value. Any other shape declines. */
-  private def write(projected: Any, keys: Array[Int], values: Array[Int], out: Int): Int =
-    projected match
-      case null => decline("null")
-      case row: Product if row.productArity == 2 =>
-        writeCell(row.productElement(0), keys, out, KeyBit) |
-          writeCell(row.productElement(1), values, out, ValueBit)
-      case other => decline(foundName(other))
-
-  private def writeCell(cell: Any, into: Array[Int], out: Int, bit: Int): Int =
+  private[scarlet] inline def writeCell(cell: Any, into: Array[Int], out: Int, bit: Int): Int =
     cell match
       case null =>
         into(out) = 0
@@ -343,7 +198,7 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
         bit
       case other => decline(foundName(other))
 
-  private def publish(
+  private[scarlet] inline def publish(
       schema: IndexedSeq[LogicalType],
       outKeys: Array[Int],
       outValues: Array[Int],
@@ -367,27 +222,5 @@ private[scarlet] object IntPairProject extends PairProjectCore[Int]:
       length,
     )
 
-  /**
-   * A private copy of an all-valid bitmap. [[Validity.allocate]] owns the array.
-   * [[Validity.allValid]] is only the fill source, and its words are not written.
-   */
-  private def ownedAllValid(length: Int): Array[Long] =
-    val words = Validity.allocate(length)
-    if (words.length > 0) then
-      val filled = Validity.allValid(length).words
-      System.arraycopy(filled, 0, words, 0, words.length)
-    words
-
   private def erased(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  private def decline(found: String): Nothing =
-    throw new ColumnarFallback(s"pair map did not stay (Int, Int): found $found")
-
-  private def foundName(value: Any): String = value match
-    case null => "null"
-    case other => other.asInstanceOf[AnyRef].getClass.getName
-
-  private val KeyBit = 1
-  private val ValueBit = 2
-  private val BothPresent = KeyBit | ValueBit

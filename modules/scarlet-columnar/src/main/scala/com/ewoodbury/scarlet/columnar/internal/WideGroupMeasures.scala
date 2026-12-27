@@ -65,9 +65,34 @@ private[columnar] final class Measures(
   /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
   def skipSum(): Unit = sumWanted = false
 
+  private var countOnly = false
+
+  /** No accumulator of this column is read, so only the row count is kept. */
+  def onlyCount(): Unit =
+    countOnly = true
+    longSums = Array.emptyLongArray
+    doubleSums = Array.emptyDoubleArray
+    intMin = Array.emptyIntArray
+    intMax = Array.emptyIntArray
+    longMin = Array.emptyLongArray
+    longMax = Array.emptyLongArray
+    doubleMin = Array.emptyDoubleArray
+    doubleMax = Array.emptyDoubleArray
+    floatMin = Array.emptyFloatArray
+    floatMax = Array.emptyFloatArray
+    textMin = Array.empty[String]
+    textMax = Array.empty[String]
+
   /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
   inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
-    if (decimal) then
+    if (countOnly) then
+      var row = 0
+      while (row < batch.length) {
+        val slot = slotAt(row)
+        if (slot >= 0) then counts(slot) += 1L
+        row += 1
+      }
+    else if (decimal) then
       DecimalGroup.rows(
         batch,
         ordinal,
@@ -287,7 +312,7 @@ private[columnar] final class Measures(
     require(!decimal && !minOnly && longSum, "only int and long measures merge")
     counts(into) += other.counts(from)
     if (keepPresent) then presents(into) += other.presents(from)
-    if (other.seen(from)) then
+    if (!countOnly && other.seen(from)) then
       val (low, high) =
         if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
         else (other.longMin(from), other.longMax(from))
@@ -442,8 +467,9 @@ private[columnar] final class Measures(
     val present = WideGroup.picked(slots, seen)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
-    val minColumn = dense(slots, validity, minimum = true)
-    if slim then
+    val minColumn = if countOnly then countColumn else dense(slots, validity, minimum = true)
+    if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
+    else if slim then
       // Only accumulator 2 is picked; keep the picks' positional indexes.
       Vector(countColumn, countColumn, minColumn, countColumn)
     else
@@ -461,8 +487,10 @@ private[columnar] final class Measures(
     val present = java.util.Arrays.copyOf(seen, rows)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
-    val minColumn = densePrefix(rows, validity, minimum = true)
-    if slim then Vector(countColumn, countColumn, minColumn, countColumn)
+    val minColumn =
+      if countOnly then countColumn else densePrefix(rows, validity, minimum = true)
+    if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
+    else if slim then Vector(countColumn, countColumn, minColumn, countColumn)
     else
       Vector(
         countColumn,
