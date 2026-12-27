@@ -49,12 +49,13 @@ private[execution] object TableScanStream:
               case Some(entry) =>
                 source match
                   case bloomSource: BloomTableSource =>
-                    bloomSource.scan(
+                    bloomSource.scanFiltered(
                       projection,
                       limit,
                       combinedPredicate(),
                       Some(entry.filter.scanBloom),
                       Some(entry.columnName),
+                      compares,
                     )
                   case _ => openWithCompares()
               case None => openWithCompares()

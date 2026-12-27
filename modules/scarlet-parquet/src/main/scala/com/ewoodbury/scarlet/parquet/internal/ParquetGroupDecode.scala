@@ -125,15 +125,15 @@ private[parquet] object ParquetGroupDecode:
   private def bloomKeeps(bloom: ScanBloom, column: WideColumn, row: Int): Boolean =
     column match
       case found: WideInt32 =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+        !found.present(row) || bloom.has(found.values(row).toLong)
       case found: WideInt64 =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideDate =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+        !found.present(row) || bloom.has(found.values(row).toLong)
       case found: WideTimestamp =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideTime =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideUtf8 =>
         !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.values(row)))
       case found: WideBinary =>
