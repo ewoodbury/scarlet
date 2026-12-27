@@ -86,7 +86,8 @@ class ErrorsExternal extends AnyFunSuite with Matchers:
       ) match
         case QueryResult.Rows(rows) =>
           rows.collect(QueryOptions(memoryLimitBytes = Some(1L)))
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     }
     thrown shouldBe a[ScarletResourceException]
     thrown shouldBe a[IllegalArgumentException]

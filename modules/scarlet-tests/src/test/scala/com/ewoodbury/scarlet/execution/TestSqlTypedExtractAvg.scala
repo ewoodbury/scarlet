@@ -175,12 +175,12 @@ class TestSqlTypedExtractAvg extends AnyFlatSpec with SqlBatch with SqlQueryChec
     divided shouldBe List(Vector(Cell.Float64(10.0)))
   }
 
-  "an average past 2^53" should "sum floats and leave the long sum wrapping" in {
+  "an average past 2^53" should "sum floats and refuse the long sum overflow" in {
     val three = longs(4611686018427387904L, 4611686018427387904L, 4611686018427387904L)
-    val (bothMeasures, _) = samePaths("select sum(n), avg(n) from t", three)
-    bothMeasures shouldBe List(
-      Vector(Cell.Int64(-4611686018427387904L), Cell.Float64(4611686018427387904.0)),
-    )
+    val failure = the[IllegalArgumentException] thrownBy {
+      val _ = samePaths("select sum(n), avg(n) from t", three)
+    }
+    failure.getMessage should include("sum overflows 64-bit integer")
     val (averaged, shape) = duckPaths("select avg(n) from t", three)
     averaged shouldBe List(Vector(Cell.Float64(4611686018427387904.0)))
     shape should include("WideCompute")

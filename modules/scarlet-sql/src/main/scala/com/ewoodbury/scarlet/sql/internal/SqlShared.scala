@@ -11,7 +11,7 @@ import net.sf.jsqlparser.util.deparser.{ExpressionDeParser, SelectDeParser, Stat
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{ExecutionService, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
@@ -91,13 +91,23 @@ private[sql] object SqlShared:
                 case _ => result
       case _ => convert
 
-  private def materialize(rows: Dataset[Row]): Dataset[Row] =
-    val collected = rows.collect().toVector
-    val fields = SqlConvert.fieldsOf(rows)
-    val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-      WideInput.ofCells(
-        field,
-        collected.map(row => row.cells.lift(ordinal).getOrElse(Cell.Null)),
-      )
-    }
-    DatasetPlans.ofColumns(inputs, 1)
+  /**
+   * Executes `rows` once and caches it as column arrays. When the plan lowers to the column
+   * executor, the batches become `WideInput`s directly, with no `Cell` round trip; any other shape
+   * falls back to collecting rows and rebuilding through `WideInput.ofCells`.
+   */
+  private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
+    ExecutionService.get
+      .executeWideInputs(DatasetPlans.plan(rows))
+      .map(inputs => DatasetPlans.ofColumns(inputs, 1))
+      .getOrElse {
+        val collected = rows.collect().toVector
+        val fields = SqlConvert.fieldsOf(rows)
+        val inputs = fields.zipWithIndex.map { (field, ordinal) =>
+          WideInput.ofCells(
+            field,
+            collected.map(row => row.cells.lift(ordinal).getOrElse(Cell.Null)),
+          )
+        }
+        DatasetPlans.ofColumns(inputs, 1)
+      }

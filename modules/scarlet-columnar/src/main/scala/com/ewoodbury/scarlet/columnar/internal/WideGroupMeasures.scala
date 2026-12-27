@@ -141,6 +141,13 @@ private[columnar] final class Measures(
         case Family.Strings =>
           take(batch, ordinal)(_ => 0)
 
+  /** A `Long` add that refuses signed overflow instead of wrapping. */
+  private inline def checkedAdd(current: Long, value: Long): Long =
+    val total = current + value
+    if (((total ^ current) & (total ^ value)) < 0L) then
+      throw new IllegalArgumentException("sum overflows 64-bit integer")
+    total
+
   /** Present rows add into a long sum. An all-present prefix skips the bitmap test. */
   private inline def foldLong(words: Array[Long], length: Int, current: Long)(
       inline at: Int => Long,
@@ -149,7 +156,7 @@ private[columnar] final class Measures(
     if length > 0 && Validity.livePresent(words, length) then
       var row = 0
       while row < length do
-        sum += at(row)
+        sum = checkedAdd(sum, at(row))
         row += 1
       seen(0) = true
     else
@@ -157,7 +164,7 @@ private[columnar] final class Measures(
       var any = seen(0)
       while row < length do
         if Validity.isSet(words, row) then
-          sum += at(row)
+          sum = checkedAdd(sum, at(row))
           any = true
         row += 1
       seen(0) = any
@@ -255,9 +262,26 @@ private[columnar] final class Measures(
   def noteBits(slot: Int, value: Long): Unit =
     if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
 
+  /** Notes a min/max extreme without touching the sum, for [[merge]]. */
+  private def noteExtreme(slot: Int, value: Long): Unit =
+    if (!seen(slot)) then
+      seen(slot) = true
+      if (keepInt) then
+        intMin(slot) = value.toInt
+        intMax(slot) = value.toInt
+      else
+        longMin(slot) = value
+        longMax(slot) = value
+    else if (keepInt) then
+      if (value.toInt < intMin(slot)) then intMin(slot) = value.toInt
+      if (value.toInt > intMax(slot)) then intMax(slot) = value.toInt
+    else
+      if (value < longMin(slot)) then longMin(slot) = value
+      if (value > longMax(slot)) then longMax(slot) = value
+
   /**
    * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted and
-   * the sum is corrected by the wrapping difference.
+   * the other slot's sum is added with an overflow check.
    */
   def merge(other: Measures, from: Int, into: Int): Unit =
     require(!decimal && !minOnly && longSum, "only int and long measures merge")
@@ -267,9 +291,9 @@ private[columnar] final class Measures(
       val (low, high) =
         if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
         else (other.longMin(from), other.longMax(from))
-      noteBits(into, low)
-      noteBits(into, high)
-      longSums(into) += other.longSums(from) - low - high
+      noteExtreme(into, low)
+      noteExtreme(into, high)
+      longSums(into) = checkedAdd(longSums(into), other.longSums(from))
 
   def noteInt(slot: Int, value: Int): Unit =
     if (!seen(slot)) then
@@ -283,7 +307,7 @@ private[columnar] final class Measures(
     else
       if (value < intMin(slot)) then intMin(slot) = value
       if (value > intMax(slot)) then intMax(slot) = value
-      longSums(slot) += value.toLong
+      longSums(slot) = checkedAdd(longSums(slot), value.toLong)
 
   def noteLong(slot: Int, value: Long): Unit =
     if (!seen(slot)) then
@@ -296,7 +320,7 @@ private[columnar] final class Measures(
     else
       longMin(slot) = math.min(longMin(slot), value)
       longMax(slot) = math.max(longMax(slot), value)
-      longSums(slot) += value
+      longSums(slot) = checkedAdd(longSums(slot), value)
 
   /** One present key's long measure: count always, note only when the value is present. */
   inline def countLong(slot: Int, value: Long, present: Boolean): Unit =

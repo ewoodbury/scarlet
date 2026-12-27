@@ -126,7 +126,8 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
     val fromDuck = DuckConformance.query(sql, edge, Set.empty)
     fromDuck should have length 1
     val fromScarlet = Sql.run(sql, edge) match
-      case QueryResult.Value(value, _) => List(Vector(Cell.Int64(value)))
+      case QueryResult.Value(Some(value), _) => List(Vector(Cell.Int64(value)))
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(rows) => rows.collect().toList.map(_.cells)
     sameRows(fromScarlet, fromDuck) shouldBe true
 
@@ -218,7 +219,8 @@ final class TestSqlDuckDbOracle extends AnyFlatSpec with SqlBatch with SqlQueryC
 
   "a scalar query" should "match DuckDB through the value path" in {
     Sql.run("select count(*) as n from edge", edge) match
-      case QueryResult.Value(value, _) => value shouldBe 6L
+      case QueryResult.Value(Some(value), _) => value shouldBe 6L
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
       case QueryResult.Rows(_) => fail("expected a scalar value")
     DuckConformance.query("select count(*) as n from edge", edge, Set.empty) shouldBe
       List(Vector(Cell.Int64(6)))

@@ -278,7 +278,7 @@ private[sql] object SqlConvert:
       case _ =>
         val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
         marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    QueryResult.Value(filtered.rows.count(), filtered.rows)
+    QueryResult.Value(Some(filtered.rows.count()), filtered.rows)
 
   private def scalar(kind: Aggregate, incoming: Frame): QueryResult =
     val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
@@ -286,7 +286,7 @@ private[sql] object SqlConvert:
       case Aggregate.Avg(_) =>
         throw ScarletFailure.user("avg needs a group")
       case Aggregate.Count =>
-        QueryResult.Value(frame.rows.count(), frame.rows)
+        QueryResult.Value(Some(frame.rows.count()), frame.rows)
       case Aggregate.Present(expr) => countPresent(expr, frame)
       case Aggregate.Distinct(expr) =>
         val (placed, ordinal) = plainColumn(expr, frame) match
@@ -295,7 +295,7 @@ private[sql] object SqlConvert:
         kindAt(placed, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
               ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
-            QueryResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows)
+            QueryResult.Value(Some(placed.rows.countDistinctColumn(ordinal)), placed.rows)
           case other =>
             throw ScarletFailure.unsupported(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
@@ -321,22 +321,23 @@ private[sql] object SqlConvert:
       case ColumnKind.Int64 => (frame, ordinal, kind)
       case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
-  private def sumValue(frame: Frame, ordinal: Int, kind: ColumnKind): Long = kind match
-    case ColumnKind.Int64 => groupedMeasure(frame, Measure.Sum(ordinal), "sum").getOrElse(0L)
+  private def sumValue(frame: Frame, ordinal: Int, kind: ColumnKind): Option[Long] = kind match
+    case ColumnKind.Int64 => groupedMeasure(frame, Measure.Sum(ordinal), "sum")
     case other => throw ScarletFailure.unsupported(s"sum of $other is not supported")
 
-  private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
+  private def extremum(
+      frame: Frame,
+      ordinal: Int,
+      kind: ColumnKind,
+      least: Boolean,
+  ): Option[Long] =
     val stem = if least then "min" else "max"
     if temporalKind(kind) then throw ScarletFailure.unsupported(s"$stem of $kind is not supported")
     else
       kind match
         case ColumnKind.Int32 | ColumnKind.Int64 =>
           val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
-          groupedMeasure(frame, measure, stem) match
-            case Some(value) => value
-            case None if joinPlan(frame.rows.plan) =>
-              throw ScarletFailure.unsupported(s"$stem of an empty column is not supported")
-            case None => 0L
+          groupedMeasure(frame, measure, stem)
         case other => throw ScarletFailure.unsupported(s"$stem of $other is not supported")
 
   private[sql] def temporalKind(kind: ColumnKind): Boolean = kind match
@@ -354,27 +355,13 @@ private[sql] object SqlConvert:
       true
     case _ => false
 
-  private def joinPlan(plan: Plan[?]): Boolean = plan match
-    case Plan.RelOp(rel, _) => relationalJoin(rel)
-    case _ => false
-
-  /** True when the relation is a join, or a narrow step above one. A group is not a join. */
-  private def relationalJoin(rel: Rel): Boolean = rel match
-    case Rel.Join(_, _, _, _, _, _, _, _) => true
-    case Rel.Filter(input, _, _) => relationalJoin(input)
-    case Rel.Project(input, _, None) => relationalJoin(input)
-    case Rel.Sort(input, _, _) => relationalJoin(input)
-    case Rel.Limit(input, _, _) => relationalJoin(input)
-    case Rel.Distinct(input) => relationalJoin(input)
-    case _ => false
-
   /**
    * One measure over the global group. `None` when the group saw no present value: an empty input,
    * or a column of only nulls. The sum and extremum kernels both wrap and skip nulls, so the group
    * result matches the single-column folds they replaced.
    */
   private def groupedMeasure(frame: Frame, measure: Measure, stem: String): Option[Long] =
-    val grouped = frame.rows.groupColumns(Vector.empty[Int], Vector(measure))
+    val grouped = SqlRel.group(frame.rows, Vector.empty[Int], Vector(measure))
     val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
     if at < 0 then throw ScarletFailure.user(s"a group did not emit $stem")
@@ -817,14 +804,14 @@ private[sql] object SqlConvert:
       windows: Map[String, WindowDefinition] = Map.empty,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
-      val updated = rows.compute(expr, s"e$next")
+      val updated = SqlRel.compute(rows, expr, s"e$next")
       (copy(rows = updated, next = next + 1), nextColumn(updated))
 
     def filter(ordinal: Int, compare: ColumnCompare): Frame =
       val kind = kindAt(this, ordinal)
       if !compare.allows(kind) then
         throw ScarletFailure.unsupported(s"${compare.op} on $kind is not supported")
-      copy(rows = rows.filterColumn(ordinal, compare))
+      copy(rows = SqlRel.filter(rows, ordinal, compare))
 
     private def nextColumn(updated: Dataset[Row]): Int =
       WideFields

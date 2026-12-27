@@ -42,14 +42,16 @@ class TestParquetLimitStop extends AnyFlatSpec with Matchers:
       Sql.run("select id from t limit 1", tables) match
         case QueryResult.Rows(rows) =>
           rows.collect().toList.map(_.cells) shouldBe List(Vector(Cell.Int32(0)))
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       an[Exception] should be thrownBy {
         Sql.run(
           "select id from t",
           Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema))),
         ) match
           case QueryResult.Rows(rows) => rows.collect()
-          case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(None, _) => fail("expected a scalar value")
       }
     finally Files.deleteIfExists(path)
   }

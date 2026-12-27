@@ -1,0 +1,91 @@
+package com.ewoodbury.scarlet.sql.internal
+
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
+
+/**
+ * The SQL binder's steps, built as [[Rel]] nodes without the per-step simplify [[WideRel.map]]
+ * runs for Dataset builder plans. [[SqlBind]] simplifies the finished tree once, so the SQL path
+ * pays that cost once instead of once per filter, project, compute, group, sort, or limit. Each
+ * step mirrors the DatasetPlans method it replaces, including its validation.
+ */
+private[sql] object SqlRel:
+
+  private def wrap(plan: Plan[Row])(build: Rel => Rel): Dataset[Row] =
+    val (rel, sources) = WideRel.of(plan)
+    DatasetPlans(Plan.RelOp(build(rel), sources))
+
+  def filter(rows: Dataset[Row], ordinal: Int, compare: ColumnCompare): Dataset[Row] =
+    wrap(DatasetPlans.plan(rows))(rel => Rel.Filter(rel, ordinal, compare))
+
+  def project(rows: Dataset[Row], spec: Vector[(Int, String)]): Dataset[Row] =
+    wrap(DatasetPlans.plan(rows))(rel =>
+      Rel.Project(rel, spec.map((ordinal, name) => Expr.Col(ordinal) -> name)),
+    )
+
+  def compute(rows: Dataset[Row], expr: ColumnExpr, name: String): Dataset[Row] =
+    val plan = DatasetPlans.plan(rows)
+    val fields = WideFields.known(plan).getOrElse {
+      throw new IllegalArgumentException("a computed column needs known input columns")
+    }
+    val _ = ColumnExpr.checked(expr, fields, name)
+    val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
+    wrap(plan)(rel => Rel.Project(rel, kept :+ (Expr.of(expr) -> name)))
+
+  def group(rows: Dataset[Row], keys: Vector[Int], measures: Vector[Measure]): Dataset[Row] =
+    val plan = DatasetPlans.plan(rows)
+    if keys.distinct.size != keys.size then
+      throw new IllegalArgumentException("group keys must be different columns")
+    WideFields.known(plan).foreach { fields =>
+      if GroupShape.output(fields, keys, measures).isEmpty then
+        throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
+    }
+    wrap(plan)(rel => Rel.Aggregate(rel, keys, measures))
+
+  def groupOne(rows: Dataset[Row], key: Int, measure: Int): Dataset[Row] =
+    group(rows, Vector(key), bundle(measure))
+
+  def groupTwo(rows: Dataset[Row], key: Int, key2: Int, measure: Int): Dataset[Row] =
+    require(key != key2, "group keys must be different columns")
+    group(rows, Vector(key, key2), bundle(measure))
+
+  private def bundle(measure: Int): Vector[Measure] =
+    Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))
+
+  def sort(
+      rows: Dataset[Row],
+      ordinal: Int,
+      descending: Boolean,
+      second: Option[Int] = None,
+  ): Dataset[Row] =
+    val plan = DatasetPlans.plan(rows)
+    val fields = WideFields.known(plan).getOrElse {
+      throw new IllegalArgumentException("sort needs a wide schema")
+    }
+    acceptSort(fields, ordinal)
+    second.foreach(next => acceptSort(fields, next))
+    val keys = second match
+      case Some(next) => Vector(SortKey(ordinal, descending), SortKey(next, descending = false))
+      case None => Vector(SortKey(ordinal, descending))
+    wrap(plan)(rel => Rel.Sort(rel, keys))
+
+  private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
+    val field = fields.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
+    }
+    field.kind match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
+          ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
+        ()
+      case other =>
+        throw new IllegalArgumentException(s"sort column ${field.name} is $other")
+
+  def limit(rows: Dataset[Row], count: Int): Dataset[Row] =
+    limit(rows, count, 0)
+
+  def limit(rows: Dataset[Row], count: Int, skip: Int): Dataset[Row] =
+    require(count >= 0, "limit must not be negative")
+    require(skip >= 0, "offset must not be negative")
+    wrap(DatasetPlans.plan(rows))(rel => Rel.Limit(rel, count, skip))

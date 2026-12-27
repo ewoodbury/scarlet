@@ -530,8 +530,9 @@ final class TestRuntimeJoinFilter
 
   private def rowsOf(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-runtime-join-filter")
     val file = dir.resolve("probe.parquet")

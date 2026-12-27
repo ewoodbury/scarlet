@@ -636,8 +636,8 @@ class TestParquetDictionaryReads extends AnyFlatSpec with Matchers with BeforeAn
 
   private def comparable(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => Vector(Vector(Cell.Int64(value)))
-
+    case QueryResult.Value(Some(value), _) => Vector(Vector(Cell.Int64(value)))
+    case QueryResult.Value(None, _) => Vector(Vector(Cell.Null))
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-parquet-dict-reads")
     val file = dir.resolve("data.parquet")

@@ -11,7 +11,6 @@ import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpr
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -73,7 +72,7 @@ private[sql] object SqlGroup:
       if isClassic(bounds, retainedKeys, boundFrame) then classicMeasures(bounds, retainedKeys)
       else exactMeasures(bounds)
     val grouped =
-      boundFrame.copy(rows = boundFrame.rows.groupColumns(retainedKeys.toVector, measures))
+      boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
     val fields = SqlConvert.schema(grouped)
     countColumn(fields, retainedKeys.size)
     val aligned = align(fields, retainedKeys.size, measures)

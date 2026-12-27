@@ -216,9 +216,10 @@ object SubquerySlice:
         if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$name did not lower")
         found.collect().toVector.map(intOf).sorted
-      case QueryResult.Value(_, _) =>
+      case QueryResult.Value(Some(_), _) =>
         throw new IllegalArgumentException(s"$name expected rows")
-
+      case QueryResult.Value(None, _) =>
+        throw new IllegalArgumentException(s"$name expected rows")
   private def intOf(row: Row): Int = row.cells.headOption match
     case Some(Cell.Int32(value)) => value
     case _ => throw new IllegalArgumentException("expected an int column")

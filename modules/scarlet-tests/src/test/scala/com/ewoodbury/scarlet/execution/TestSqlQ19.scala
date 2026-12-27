@@ -110,7 +110,8 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     def run(columnar: Boolean): Long =
       EngineConfig.set(base.copy(columnarExecution = columnar))
       Sql.run(query, nullTables) match
-        case QueryResult.Value(result, _) => result
+        case QueryResult.Value(Some(result), _) => result
+        case QueryResult.Value(None, _) => fail("expected a value")
         case QueryResult.Rows(_) => fail("expected a value")
     val columnar = run(true)
     val row = run(false)
@@ -127,7 +128,8 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
   private def once(text: String, columnar: Boolean): Long =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(text, tables) match
-      case QueryResult.Value(result, _) => result
+      case QueryResult.Value(Some(result), _) => result
+      case QueryResult.Value(None, _) => fail("expected a value")
       case QueryResult.Rows(_) => fail("expected a value")
 
   protected def sql: String =

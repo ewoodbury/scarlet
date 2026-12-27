@@ -150,8 +150,9 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
         val shape = PhysicalPlanner.lower(result.plan).map(_.shape)
         if requireShape then shape.isDefined shouldBe true
         result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def tables: Map[String, Dataset[Row]] =
     Map(
       "t" -> DatasetPlans.ofColumns(

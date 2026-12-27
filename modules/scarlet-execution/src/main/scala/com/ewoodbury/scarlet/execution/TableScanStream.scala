@@ -18,6 +18,7 @@ private[execution] object TableScanStream:
       projection: Option[Vector[String]],
       limit: Option[Long],
       basePredicate: Option[TablePredicate],
+      compares: Vector[ScanColumnCompare],
       input: TableScanRun.InputRows,
   ) extends StreamedPartitions:
     private val closed = new AtomicBoolean(false)
@@ -55,8 +56,24 @@ private[execution] object TableScanStream:
                       Some(entry.filter.scanBloom),
                       Some(entry.columnName),
                     )
+                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
+                    compareSource.scanWithCompares(
+                      projection,
+                      limit,
+                      combinedPredicate(),
+                      compares,
+                    )
                   case _ => source.scan(projection, limit, combinedPredicate())
-              case None => source.scan(projection, limit, combinedPredicate())
+              case None =>
+                source match
+                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
+                    compareSource.scanWithCompares(
+                      projection,
+                      limit,
+                      combinedPredicate(),
+                      compares,
+                    )
+                  case _ => source.scan(projection, limit, combinedPredicate())
             cursor.set(Some(opened))
             if closed.get() then
               cursor.getAndSet(None).foreach(_.close())

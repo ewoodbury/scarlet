@@ -279,7 +279,8 @@ class JdbcExternal extends AnyFunSuite with Matchers:
           Vector(Cell.Utf8("n1")),
           Vector(Cell.Utf8("n2")),
         )
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
     source.columnReads(0) shouldBe 0
     source.columnReads(2) shouldBe 0
     source.columnReads(1) shouldBe 3

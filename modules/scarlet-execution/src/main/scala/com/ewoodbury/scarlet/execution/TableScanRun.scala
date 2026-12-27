@@ -140,7 +140,7 @@ private[execution] object TableScanRun:
   ): Plan[?] = plan match
     case scan: Plan.TableScan =>
       val projection = TableScanProjection.projectionFor(scan.source.schema, neededOutput)
-      readSource(scan, projection, takeRows.map(_.toLong), None, input)
+      readSource(scan, projection, takeRows.map(_.toLong), None, Vector.empty, input)
     case op: Plan.RelOp[?] =>
       val sources = rewriteSources(op.rel, op.sources, takeRows, input, neededOutput)
       if samePlans(sources, op.sources) then op
@@ -208,13 +208,26 @@ private[execution] object TableScanRun:
           case _ => (leaf, accumulated :+ None)
       }
       ._2
-    sources.zip(predicates).zipWithIndex.map { case ((source, predicate), index) =>
-      source match
-        case scan: Plan.TableScan =>
-          val projection =
-            TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
-          readSource(scan, projection, limit, predicate, input)
-        case other => rewrite(other, None, input, None)
+    val compares = sources
+      .foldLeft((0, Vector.empty[Vector[ScanColumnCompare]])) {
+        case ((leaf, accumulated), source) =>
+          source match
+            case scan: Plan.TableScan if allScans =>
+              (
+                leaf + 1,
+                accumulated :+ TableScanPredicate.columnCompares(rel, leaf, scan.source.schema),
+              )
+            case _ => (leaf, accumulated :+ Vector.empty)
+      }
+      ._2
+    sources.zip(predicates).zip(compares).zipWithIndex.map {
+      case (((source, predicate), own), index) =>
+        source match
+          case scan: Plan.TableScan =>
+            val projection =
+              TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
+            readSource(scan, projection, limit, predicate, own, input)
+          case other => rewrite(other, None, input, None)
     }
 
   private def readSource(
@@ -222,13 +235,22 @@ private[execution] object TableScanRun:
       projection: Option[Vector[String]],
       limit: Option[Long],
       predicate: Option[TablePredicate],
+      compares: Vector[ScanColumnCompare],
       input: InputRows,
   ): Plan.Source[Row] =
     val schema = scan.source.schema
     val asked = TableScanProjection.checkedProjection(schema, projection)
     CancellationToken.checkCurrent()
     val stream =
-      new TableScanStream.ScanPartitions(schema, scan.source, asked, limit, predicate, input)
+      new TableScanStream.ScanPartitions(
+        schema,
+        scan.source,
+        asked,
+        limit,
+        predicate,
+        compares,
+        input,
+      )
     input.track(stream)
     Plan.Source(stream, Plan.SourceDescriptor.Columns)
 
