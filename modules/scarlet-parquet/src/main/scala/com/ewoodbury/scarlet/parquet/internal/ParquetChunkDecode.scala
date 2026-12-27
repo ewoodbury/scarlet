@@ -189,6 +189,108 @@ private[parquet] object ParquetChunkDecode:
       if totalKept == 0 then None
       else Some(outBuffers.toVector.map(_.input))
 
+  /**
+   * Streams surviving 4096-row chunks directly to `consumer` without building `ColumnBuffer` or
+   * `WideInput`. Each invocation of `consumer.onChunk(projected, sel, selCount)` passes the reused
+   * `ReusableChunk` array aligned with `indices` and the active selection vector.
+   */
+  def decodeChunks(
+      reader: ParquetFileReader,
+      group: Int,
+      schema: Vector[ColumnField],
+      indices: Vector[Int],
+      predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom],
+      bloomLeaf: Option[Int],
+      consumer: DecodedChunkConsumer,
+  ): Unit =
+    val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
+    if totalRows > 0 then
+      val schemaArray = schema.toArray
+      val predParts = predicate.map(conjuncts).getOrElse(Vector.empty[TablePredicate])
+      val stages = buildStages(predParts, schemaArray)
+      val activeLeaves =
+        (bloomLeaf.toVector ++ stages.flatMap(_.leaves) ++ indices).distinct.toArray
+      val slotOf: Map[Int, Int] = activeLeaves.zipWithIndex.toMap
+      val numCols = activeLeaves.length
+      val chunkRows =
+        activeLeaves.headOption
+          .map(l => math.min(reader.chunkMeta(group, l).numValues, Int.MaxValue.toLong).toInt)
+          .getOrElse(totalRows)
+      val cursors = new Array[ParquetColumnCursor](numCols)
+      val chunks = new Array[ReusableChunk](numCols)
+      val pendingSkip = new Array[Int](numCols)
+      var c = 0
+      while c < numCols do
+        val leafIdx = activeLeaves(c)
+        cursors(c) = new ParquetColumnCursor(reader, group, leafIdx, schemaArray(leafIdx))
+        chunks(c) = new ReusableChunk(schemaArray(leafIdx), reader.leafOf(leafIdx), ChunkSize)
+        c += 1
+      val projSlots = indices.map(slotOf).toArray
+      val projChunks = new Array[ReusableChunk](projSlots.length)
+      var pi = 0
+      while pi < projSlots.length do
+        projChunks(pi) = chunks(projSlots(pi))
+        pi += 1
+      val decodedInChunk = new Array[Boolean](numCols)
+      val selA = new Array[Int](ChunkSize)
+      val selB = new Array[Int](ChunkSize)
+      val bloomSlot = (bloom, bloomLeaf) match
+        case (Some(_), Some(leaf)) => slotOf(leaf)
+        case _ => -1
+      val bloomCache = new DictMaskCache
+      var rowOffset = 0
+      while rowOffset < chunkRows do
+        val chunkLen = math.min(ChunkSize, chunkRows - rowOffset)
+        java.util.Arrays.fill(decodedInChunk, false)
+        var sel = selA
+        var alt = selB
+        var selCount = chunkLen
+        var r = 0
+        while r < chunkLen do
+          sel(r) = r
+          r += 1
+        if bloomSlot >= 0 then
+          bloom.foreach { b =>
+            decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, bloomSlot, chunkLen, true)
+            selCount = filterBloom(b, chunks(bloomSlot), bloomCache, sel, selCount, alt)
+            val tmp = sel; sel = alt; alt = tmp
+          }
+        var s = 0
+        while s < stages.length && selCount > 0 do
+          stages(s) match
+            case single: SingleColStage =>
+              val slot = slotOf(single.leaf)
+              if !decodedInChunk(slot) then
+                decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, slot, chunkLen, true)
+              selCount = single.filter(chunks(slot), sel, selCount, alt)
+              val tmp = sel; sel = alt; alt = tmp
+            case multi: FallbackStage =>
+              val mLeaves = multi.leavesArray
+              var li = 0
+              while li < mLeaves.length do
+                val slot = slotOf(mLeaves(li))
+                if !decodedInChunk(slot) then
+                  decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, slot, chunkLen, false)
+                li += 1
+              selCount = multi.filter(chunks, slotOf, sel, selCount, alt)
+              val tmp = sel; sel = alt; alt = tmp
+          s += 1
+        if selCount > 0 then
+          var k = 0
+          while k < projSlots.length do
+            val slot = projSlots(k)
+            if !decodedInChunk(slot) then
+              decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, slot, chunkLen, false)
+            else chunks(slot).materialize()
+            k += 1
+          consumer.onChunk(projChunks, sel, selCount)
+        var col = 0
+        while col < numCols do
+          if !decodedInChunk(col) then pendingSkip(col) += chunkLen
+          col += 1
+        rowOffset += chunkLen
+
   private def flushSkip(
       cursors: Array[ParquetColumnCursor],
       pendingSkip: Array[Int],
