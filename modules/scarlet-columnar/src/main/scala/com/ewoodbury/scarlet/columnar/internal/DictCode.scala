@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.{Arrays, HashMap}
 
-import com.ewoodbury.scarlet.core.internal.TextRule
+import com.ewoodbury.scarlet.core.internal.{TextRule, Utf8Codes}
 
 /**
  * Resolves a [[DictUtf8Column]] dictionary once. Callers intern or look up; the row loop then
@@ -91,6 +91,47 @@ private[columnar] object DictCode:
       length,
     )
 
+  /**
+   * [[encode]] for rows that already carry dictionary codes. The result is the same column: codes
+   * follow first appearance, the dictionary holds only referenced values without repeats, and an
+   * absent row is code zero. Each referenced entry is hashed once instead of once per row, and
+   * `view.codes` is shared when it already has that form.
+   */
+  def recode(
+      view: Utf8Codes,
+      present: Array[Boolean],
+      length: Int,
+      fullyPresent: Boolean,
+  ): DictUtf8Column =
+    val source = view.codes
+    val dictionary = view.dictionary
+    require(source.length == length, s"codes length ${source.length} does not match $length")
+    require(present.length == length, s"presence length ${present.length} does not match $length")
+    // The output code plus one for each input code; zero marks an entry no row has used yet.
+    val mapped = new Array[Int](dictionary.length)
+    val words = DictUtf8Column.Words.withExpected(math.min(dictionary.length, length))
+    var codes = source
+    var row = 0
+    while row < length do
+      var code = 0
+      if present(row) then
+        val from = source(row)
+        var found = mapped(from)
+        if found == 0 then
+          found = words.intern(dictionary(from)) + 1
+          mapped(from) = found
+        code = found - 1
+      if code != codes(row) then
+        if codes eq source then codes = source.clone()
+        codes(row) = code
+      row += 1
+    DictUtf8Column.of(
+      words.toArray,
+      codes,
+      if fullyPresent then Validity.allValid(length) else Validity.packed(present),
+      length,
+    )
+
   /** Ascending [[TextRule]] order of each dictionary code. Equal strings keep a total order. */
   def rank(dictionary: Array[String]): Array[Int] =
     val count = dictionary.length
@@ -125,24 +166,24 @@ private[columnar] object DictCode:
       start: Int,
       end: Int,
   ): Unit =
-    var root = start
-    var down = true
-    while down do
-      val child = root * 2 + 1
-      if child >= end then down = false
-      else
-        val right = child + 1
-        val pick =
-          if right < end && TextRule.compare(
-              dictionary(order(right)),
-              dictionary(order(child)),
-            ) > 0
-          then right
-          else child
-        if TextRule.compare(dictionary(order(pick)), dictionary(order(root))) > 0 then
-          swap(order, root, pick)
-          root = pick
-        else down = false
+    // Hole version: shift the larger child up into the hole and drop the root once at the end,
+    // instead of swapping the root down one level at a time.
+    val rootIndex = order(start)
+    val rootValue = dictionary(rootIndex)
+    var hole = start
+    var child = hole * 2 + 1
+    while child < end do
+      val right = child + 1
+      val pick =
+        if right < end && TextRule.compare(dictionary(order(right)), dictionary(order(child))) > 0
+        then right
+        else child
+      if TextRule.compare(dictionary(order(pick)), rootValue) > 0 then
+        order(hole) = order(pick)
+        hole = pick
+        child = hole * 2 + 1
+      else child = end
+    order(hole) = rootIndex
 
   private def swap(order: Array[Int], left: Int, right: Int): Unit =
     val held = order(left)

@@ -106,6 +106,21 @@ class TestOwnedColumnBuilders extends AnyFunSuite with Matchers:
       WideInput.ownedNullableDecimals("m", 2, 3, Array(1L), Array(true))
   }
 
+  test("trusted decimal handoff skips the precision rescan but keeps length checks") {
+    val input = WideInput.trustedNullableDecimals(
+      "m",
+      4,
+      2,
+      Array(125L, 0L),
+      Array(true, false),
+    )
+    input.length shouldBe 2
+    an[IllegalArgumentException] should be thrownBy
+      WideInput.trustedNullableDecimals("m", 4, 2, Array(1L), Array(true, false))
+    an[IllegalArgumentException] should be thrownBy
+      WideInput.trustedNullableDecimals("m", 2, 3, Array(1L), Array(true))
+  }
+
   private def rowsOf(batches: Vector[ColumnarBatch]): Vector[Row] =
     batches.flatMap { batch =>
       val columns: Array[Array[Cell]] = batch.fields.zipWithIndex.map { (field, ordinal) =>

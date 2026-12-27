@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.WideInput
+import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput}
 
 /**
  * The sequential chunked Parquet read: an iterator of column batches, one per row group, in file
@@ -28,6 +28,9 @@ private[parquet] final class ParquetBatches private[parquet] (
     schema: Vector[ColumnField],
     indices: Vector[Int],
     predicate: Option[TablePredicate],
+    bloom: Option[ScanBloom] = None,
+    bloomColumn: Option[String] = None,
+    compares: Vector[ScanColumnCompare] = Vector.empty,
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
@@ -64,7 +67,17 @@ private[parquet] final class ParquetBatches private[parquet] (
         val group = nextGroup
         nextGroup += 1
         val batch =
-          try ParquetGroupDecode.batchFor(reader, group, schema, indices, predicate)
+          try
+            ParquetGroupDecode.batchFor(
+              reader,
+              group,
+              schema,
+              indices,
+              predicate,
+              bloom,
+              bloomColumn,
+              compares,
+            )
           catch
             case NonFatal(error) =>
               // A malformed page can surface as a bounds or buffer error; still release the file.

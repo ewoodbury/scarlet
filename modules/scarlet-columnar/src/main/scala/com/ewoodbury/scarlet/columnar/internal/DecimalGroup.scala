@@ -17,6 +17,9 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 )
 private[columnar] object DecimalGroup:
 
+  /** The 18-digit limit, resolved once instead of per row. */
+  private val maxLimit: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
+
   inline def rows(
       batch: ColumnBatch,
       ordinal: Int,
@@ -37,6 +40,7 @@ private[columnar] object DecimalGroup:
         )
     val words = column.validity.words
     val values = column.values
+    val limit = maxLimit
     var row = 0
     while (row < batch.length) {
       val slot = slotAt(row)
@@ -50,7 +54,7 @@ private[columnar] object DecimalGroup:
         val presentsNow = presents
         countsNow(slot) += 1L
         if (Validity.isSet(words, row)) then
-          note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted)
+          note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted, limit)
           if (keepPresent) then presentsNow(slot) += 1L
       row += 1
     }
@@ -63,24 +67,26 @@ private[columnar] object DecimalGroup:
       high: Array[Long],
       sums: Array[Long],
       sumWanted: Boolean,
+      limit: Long,
   ): Unit =
     if (!seen(slot)) then
       seen(slot) = true
       low(slot) = value
       high(slot) = value
       if (sumWanted) then
-        if (!DecimalRules.fits(value, DecimalRules.MaxPrecision)) then refuse()
+        if (value >= limit || value <= -limit) then refuse()
         sums(slot) = value
     else
       if (value < low(slot)) then low(slot) = value
       if (value > high(slot)) then high(slot) = value
-      if (sumWanted) then add(slot, value, sums)
+      if (sumWanted) then add(slot, value, sums, limit)
 
-  private def add(slot: Int, value: Long, sums: Array[Long]): Unit =
-    val total =
-      try Math.addExact(sums(slot), value)
-      catch case _: ArithmeticException => refuse()
-    if (!DecimalRules.fits(total, DecimalRules.MaxPrecision)) then refuse()
+  private def add(slot: Int, value: Long, sums: Array[Long], limit: Long): Unit =
+    val current = sums(slot)
+    val total = current + value
+    // Signed overflow: the sum changed sign away from both operands.
+    if (((total ^ current) & (total ^ value)) < 0L || total >= limit || total <= -limit) then
+      refuse()
     sums(slot) = total
 
   private def refuse(): Nothing =

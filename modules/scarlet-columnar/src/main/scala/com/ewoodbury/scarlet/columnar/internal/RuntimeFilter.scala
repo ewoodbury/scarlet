@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.internal.TextRule
+import com.ewoodbury.scarlet.core.internal.{ScanBloom, TextRule}
 import com.ewoodbury.scarlet.core.{Cell, ColumnKind, TableCompareOp, TablePredicate}
 
 /**
@@ -68,7 +68,7 @@ private[scarlet] object RuntimeFilter:
         val builder = new Builder(kind, blocks, distinctSlots)
         if absorbBatches(batches, key, kind, builder) && builder.usable then
           val _ = builtCount.incrementAndGet()
-          Some(new JoinFilter(kind, builder.bounds, new BlockedBloom(builder.blocks)))
+          Some(new JoinFilter(kind, builder.bounds, new ScanBloom(kind, builder.blocks)))
         else
           val _ = skippedCount.incrementAndGet()
           None
@@ -232,16 +232,10 @@ private[scarlet] object RuntimeFilter:
       else if distinctKeys(slot) == hash then false
       else insertDistinct(hash, (slot + 1) & (distinctSlots - 1))
 
-  private[columnar] final class BlockedBloom(val blocks: Array[Long]):
-    private val mask = blocks.length - 1
-    def mightContain(hash: Long): Boolean =
-      val bits = bitMask(hash)
-      (blocks(blockIndex(hash, mask)) & bits) == bits
-
   final class JoinFilter private[columnar] (
       val kind: ColumnKind,
       private val bounds: Option[Bounds],
-      private val bloom: BlockedBloom,
+      val scanBloom: ScanBloom,
   ):
     /** A conservative range hint for a source scan; `None` for keys with no ordered range. */
     def tablePredicate(columnName: String): Option[TablePredicate] =
@@ -341,7 +335,7 @@ private[scarlet] object RuntimeFilter:
           loop(row + 1, written + 1, dropped)
         else
           val value = values(row).toLong
-          if bloom.mightContain(mix64(value)) &&
+          if scanBloom.mightContain(mix64(value)) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -351,7 +345,7 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row).toLong
-          if bloom.mightContain(mix64(value)) &&
+          if scanBloom.mightContain(mix64(value)) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -378,7 +372,7 @@ private[scarlet] object RuntimeFilter:
           loop(row + 1, written + 1, dropped)
         else
           val value = values(row)
-          if bloom.mightContain(mix64(value)) &&
+          if scanBloom.mightContain(mix64(value)) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -388,7 +382,7 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row)
-          if bloom.mightContain(mix64(value)) &&
+          if scanBloom.mightContain(mix64(value)) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -429,7 +423,7 @@ private[scarlet] object RuntimeFilter:
           loop(row + 1, written + 1, dropped)
         else
           val start = offsets(row)
-          if bloom.mightContain(hashBytes(bytes, start, offsets(row + 1) - start)) then
+          if scanBloom.mightContain(hashBytes(bytes, start, offsets(row + 1) - start)) then
             rows(written) = row
             loop(row + 1, written + 1, dropped)
           else loop(row + 1, written, dropped + 1)
@@ -449,7 +443,7 @@ private[scarlet] object RuntimeFilter:
         else if !Validity.isSet(words, row) then
           rows(written) = row
           loop(row + 1, written + 1, dropped)
-        else if bloom.mightContain(hashUuid(msbs(row), lssbs(row))) then
+        else if scanBloom.mightContain(hashUuid(msbs(row), lssbs(row))) then
           rows(written) = row
           loop(row + 1, written + 1, dropped)
         else loop(row + 1, written, dropped + 1)
@@ -460,49 +454,19 @@ private[scarlet] object RuntimeFilter:
         case Some(Bounds.Texts(min, max)) =>
           TextRule.compare(text, min) >= 0 && TextRule.compare(text, max) <= 0
         case _ => true
-      inRange && bloom.mightContain(hashString(text))
+      inRange && scanBloom.mightContain(hashString(text))
 
-  private def blockIndex(hash: Long, mask: Int): Int =
-    (hash ^ (hash >>> 32)).toInt & mask
+  private def blockIndex(hash: Long, mask: Int): Int = ScanBloom.blockIndex(hash, mask)
 
-  private def bitMask(hash: Long): Long =
-    val mixed = hash ^ (hash >>> 29) ^ (hash >>> 47)
-    (1L << ((mixed & 63L).toInt)) |
-      (1L << (((mixed >>> 6) & 63L).toInt)) |
-      (1L << (((mixed >>> 12) & 63L).toInt))
+  private def bitMask(hash: Long): Long = ScanBloom.bitMask(hash)
 
-  private def mix64(value: Long): Long =
-    val first = (value ^ (value >>> 33)) * 0xff51afd7ed558ccdL
-    val second = (first ^ (first >>> 33)) * 0xc4ceb9fe1a85ec53L
-    second ^ (second >>> 33)
+  private def mix64(value: Long): Long = ScanBloom.mix64(value)
 
-  private def hashUuid(msb: Long, lsb: Long): Long =
-    mix64(msb ^ mix64(lsb))
+  private def hashUuid(msb: Long, lsb: Long): Long = ScanBloom.hashUuid(msb, lsb)
 
-  private val FnvOffset: Long = 0xcbf29ce484222325L
-  private val FnvPrime: Long = 0x100000001b3L
+  private def hashString(text: String): Long = ScanBloom.hashString(text)
 
-  @tailrec
-  private def hashString(text: String, index: Int = 0, hash: Long = FnvOffset): Long =
-    if index >= text.length then mix64(hash)
-    else hashString(text, index + 1, (hash ^ text.charAt(index).toLong) * FnvPrime)
-
-  @tailrec
-  private def hashBytes(
-      bytes: Array[Byte],
-      start: Int,
-      length: Int,
-      index: Int = 0,
-      hash: Long = FnvOffset,
-  ): Long =
-    if index >= length then mix64(hash)
-    else
-      hashBytes(
-        bytes,
-        start,
-        length,
-        index + 1,
-        (hash ^ bytes(start + index).toLong) * FnvPrime,
-      )
+  private def hashBytes(bytes: Array[Byte], start: Int, length: Int): Long =
+    ScanBloom.hashBytes(bytes, start, length)
 
 end RuntimeFilter

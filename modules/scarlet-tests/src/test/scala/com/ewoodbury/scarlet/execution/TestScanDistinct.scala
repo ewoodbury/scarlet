@@ -130,7 +130,8 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def scalar(sql: String, tables: Map[String, Dataset[Row]]): Long =
     Sql.run(sql, tables) match
-      case QueryResult.Value(value, _) => value
+      case QueryResult.Value(Some(value), _) => value
+      case QueryResult.Value(None, _) => fail("expected a scalar")
       case QueryResult.Rows(_) => fail("expected a scalar")
 
   private def cells(sql: String, tables: Map[String, Dataset[Row]]): Vector[Cell] =
@@ -139,8 +140,9 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
         rows.collect().toVector.map { row =>
           row.cells.lift(0).getOrElse(fail("empty row"))
         }
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def marks(found: Vector[Cell]): Vector[String] =
     found.map {
       case Cell.Null => "null"

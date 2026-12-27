@@ -146,8 +146,9 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with SqlBatch:
         val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toVector.map(_.cells)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def pairOf(cells: Vector[Cell]): (Int, Int) = cells match
     case Vector(Cell.Int32(a), Cell.Int32(b)) => (a, b)
     case other => fail(s"expected two ints, found $other")

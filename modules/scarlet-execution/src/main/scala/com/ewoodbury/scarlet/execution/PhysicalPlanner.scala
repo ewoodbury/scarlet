@@ -157,27 +157,32 @@ private[scarlet] object PhysicalPlanner:
       (child.flatMap(op => limit(op, count, skip)), rest)
     case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
       (None, sources)
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) =>
-      val (leftOp, afterLeft) = physical(left, sources)
-      val (rightOp, afterRight) = physical(right, afterLeft)
-      val joined = (leftOp, rightOp) match
-        case (Some(leftPhysical), Some(rightPhysical))
-            if keysOk(leftPhysical, rightPhysical, leftKey, rightKey) =>
-          Some(
-            ColumnLower.lowerJoin(
-              leftPhysical,
-              rightPhysical,
-              leftKey,
-              rightKey,
-              broadcast,
-              outer,
-            ),
-          )
-        case (Some(leftPhysical), Some(rightPhysical))
-            if emptyScan(leftPhysical) && emptyScan(rightPhysical) =>
-          Some(leftPhysical)
-        case _ => None
-      (joined, afterRight)
+    case rel: Rel.Join if rel.place == JoinPlace.Wide =>
+      JoinChain.chainJoin(rel, sources, physical).getOrElse {
+        val Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) = rel
+        val (leftOp, afterLeft) = physical(left, sources)
+        val (rightOp, afterRight) = physical(right, afterLeft)
+        val joined = (leftOp, rightOp) match
+          case (Some(leftPhysical), Some(rightPhysical))
+              if keysOk(leftPhysical, rightPhysical, leftKey, rightKey) =>
+            Some(
+              ColumnLower.lowerJoin(
+                leftPhysical,
+                rightPhysical,
+                leftKey,
+                rightKey,
+                broadcast,
+                outer,
+              ),
+            )
+          case (Some(leftPhysical), Some(rightPhysical))
+              if emptyScan(leftPhysical) && emptyScan(rightPhysical) =>
+            Some(leftPhysical)
+          case _ => None
+        (joined, afterRight)
+      }
+    case _: Rel.Join =>
+      (None, sources)
     case Rel.Union(left, right) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)

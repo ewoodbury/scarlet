@@ -21,6 +21,10 @@ tagged or published.
 
 ### Public API
 
+- **Breaking change:** `QueryResult.Value.result` is now `Option[Long]` (`None` is SQL NULL).
+  Java `scalarValue()` throws `IllegalStateException` when the scalar is NULL. Lone `sum`,
+  `min`, and `max` over empty input or an all-null column now return NULL instead of 0 (or a
+  refusal for a join measure).
 - Typed `DistCollection[(K, V)]`: lazy `filter`, `map`, `reduceByKey`, pair joins, group
   aggregates, and the `collect`/`sum` actions, built from ordinary collections. (Merged;
   documented by PR #955, merged as `03dec9fc`.)

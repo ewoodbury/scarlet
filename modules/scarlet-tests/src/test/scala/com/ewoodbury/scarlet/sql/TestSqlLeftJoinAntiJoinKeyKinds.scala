@@ -250,6 +250,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       Vector(Cell.Int32(2), f.keyA, Cell.Int32(11), Cell.Int32(2), Cell.Null),
       Vector(Cell.Int32(3), f.keyB, Cell.Int32(20), Cell.Null, Cell.Null),
       Vector(Cell.Int32(4), f.keyC, Cell.Int32(30), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(5), Cell.Null, Cell.Int32(0), Cell.Null, Cell.Null),
     )
 
   private def emptyExpected(f: KeyFixture): List[Vector[Cell]] =
@@ -258,9 +259,10 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
       Vector(Cell.Int32(2), f.keyA, Cell.Int32(11), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), f.keyB, Cell.Int32(20), Cell.Null, Cell.Null),
       Vector(Cell.Int32(4), f.keyC, Cell.Int32(30), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(5), Cell.Null, Cell.Int32(0), Cell.Null, Cell.Null),
     )
 
-  "a left join" should "match, repeat, keep unmatched rows, drop null keys, and keep null payloads" in {
+  "a left join" should "match, repeat, keep unmatched rows, keep null keys, and keep null payloads" in {
     fixtures.foreach { f =>
       val base = "select l.lid, l.k, l.lv, r.rn, r.rv from l "
       val tail = " on l.k = r.k order by l.lid, r.rn"
@@ -282,7 +284,7 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
         f,
         base + "left join r" + tail.replace("order", "where l.lid <> 5 order"),
         f.tables,
-        basicsExpected(f),
+        basicsExpected(f).filterNot(_.headOption.contains(Cell.Int32(5))),
       )
       checked(
         f,
@@ -295,21 +297,18 @@ class TestSqlLeftJoinAntiJoinKeyKinds extends AnyFlatSpec with SqlBatch with Sql
         f,
         base + "left join r" + tail.replace("order", "where l.lid <> 5 order"),
         f.emptyTables,
-        emptyExpected(f),
+        emptyExpected(f).filterNot(_.headOption.contains(Cell.Int32(5))),
       )
     }
   }
 
-  /* Scarlet documents that a null left key drops the row on a left join; DuckDB keeps it
-   * unmatched, so the null-key cases are pinned without the oracle. */
-  "a left join on null keys" should "drop a null left key and never match a null right key" in {
+  "a left join on null keys" should "keep a null left key unmatched and never match a null right key" in {
     fixtures.foreach { f =>
       checked(
         f,
         "select l.lid, r.rn from l left join r on l.k = r.k where l.lid = 5 order by l.lid",
         f.tables,
-        List.empty[Vector[Cell]],
-        oracle = false,
+        List(Vector(Cell.Int32(5), Cell.Null)),
       )
       checked(
         f,

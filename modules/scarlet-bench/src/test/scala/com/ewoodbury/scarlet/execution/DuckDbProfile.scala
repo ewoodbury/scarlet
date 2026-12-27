@@ -9,6 +9,7 @@ import java.util.Locale
 
 import jdk.jfr.{Configuration, Recording}
 
+import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
 import org.duckdb.{DuckDBAppender, DuckDBConnection}
@@ -68,6 +69,21 @@ object DuckDbProfile:
       ratio: String,
       hypothesis: String,
       status: String,
+      cores: String = "",
+      gcPct: String = "",
+      allocMb: String = "",
+      gcPauses: String = "",
+      maxGcMs: String = "",
+  )
+
+  /** Scarlet timing: steady median plus process CPU, GC share, allocation, and GC pauses. */
+  final case class ScarletTiming(
+      medianMs: Double,
+      coresBusy: Double,
+      gcShare: Double,
+      allocMbPerRound: Double,
+      gcPauses: Long,
+      maxGcMs: Double,
   )
 
   def main(args: Array[String]): Unit =
@@ -125,10 +141,14 @@ object DuckDbProfile:
     val heap = Runtime.getRuntime.maxMemory / (1024L * 1024L)
     val queryNote = if settings.query.isEmpty then "" else s" query=${settings.query}"
     val jfrNote = if settings.jfrDir.isEmpty then "" else s" jfr=${settings.jfrDir}"
+    val gcOpts = java.lang.management.ManagementFactory.getRuntimeMXBean.getInputArguments.asScala
+      .filter(arg => arg.startsWith("-Xmx") || arg.startsWith("-Xms") || arg.contains("GC"))
+      .mkString(",")
     s"PROFILE threads=${settings.threads} warmup=${settings.warmup} rounds=${settings.rounds} " +
       s"hits=${settings.hits} sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
       s"duckdb=$version jdk=${System.getProperty("java.version")} " +
       s"os=${System.getProperty("os.name")} ${System.getProperty("os.arch")} heapMiB=$heap " +
+      s"gcOpts=$gcOpts " +
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
   private def wanted(settings: Settings, name: String): Boolean =
@@ -316,7 +336,11 @@ object DuckDbProfile:
     val dir = settings.dir.resolve("click")
     Files.createDirectories(dir)
     val provided = sys.env.get("PROFILE_HITS_PATH").filter(_.trim.nonEmpty)
-    val path = ProfileCompare.resolveHitsPath(provided, dir.resolve("hits-" + settings.hits.toString + ".parquet"), Files.exists(_)) match
+    val path = ProfileCompare.resolveHitsPath(
+      provided,
+      dir.resolve("hits-" + settings.hits.toString + ".parquet"),
+      Files.exists(_),
+    ) match
       case Right(resolved) => resolved
       case Left(message) => throw new IllegalStateException(message)
     if provided.isEmpty && !Files.exists(path) then
@@ -420,7 +444,7 @@ object DuckDbProfile:
                   consume(Sql.run(query.sql, tables))
                   consumeDuck(connection, query.sql)
                 }
-                val scarletMs = timeScarlet(settings, query.name) { () =>
+                val scarlet = timeScarlet(settings, query.name) { () =>
                   consume(Sql.run(query.sql, tables))
                 }
                 val duckMs = time(0, settings.rounds) { () =>
@@ -428,11 +452,18 @@ object DuckDbProfile:
                 }
                 Timed(
                   query.name,
-                  ms(scarletMs),
+                  ms(scarlet.medianMs),
                   ms(duckMs),
-                  ms(ratio(scarletMs, duckMs)),
+                  ms(ratio(scarlet.medianMs, duckMs)),
                   hypothesis(query.sql),
                   status,
+                  java.lang.String.format(Locale.ROOT, "%.2f", Double.box(scarlet.coresBusy)),
+                  java.lang.String
+                    .format(Locale.ROOT, "%.1f%%", Double.box(scarlet.gcShare * 100.0)),
+                  java.lang.String
+                    .format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
+                  scarlet.gcPauses.toString,
+                  java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
                 )
               } match
                 case scala.util.Success(line) =>
@@ -468,9 +499,12 @@ object DuckDbProfile:
           line
     }
 
+  private[execution] val columnsHeader: String =
+    "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs"
+
   private def report(title: String, rows: Vector[Timed]): Unit =
     println(s"RANKED $title")
-    println("query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus")
+    println(columnsHeader)
     rows
       .sortBy { row =>
         val value = row.ratio.toDoubleOption.getOrElse(-1.0)
@@ -478,8 +512,8 @@ object DuckDbProfile:
       }
       .foreach(row => println(show(row)))
 
-  private def show(row: Timed): String =
-    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}"
+  private[execution] def show(row: Timed): String =
+    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}\t${row.cores}\t${row.gcPct}\t${row.allocMb}\t${row.gcPauses}\t${row.maxGcMs}"
 
   private def hypothesis(sql: String): String =
     val text = sql.toLowerCase(Locale.ROOT)
@@ -502,7 +536,9 @@ object DuckDbProfile:
     then Some("tie")
     else None
 
-  /** Tie-cutoff validation against an ordered, keyed DuckDB reference with LIMIT/OFFSET removed. */
+  /**
+   * Tie-cutoff validation against an ordered, keyed DuckDB reference with LIMIT/OFFSET removed.
+   */
   private def tieLimitStatus(
       connection: Connection,
       sql: String,
@@ -569,7 +605,7 @@ object DuckDbProfile:
 
   private def render(result: QueryResult): Vector[Vector[String]] =
     val rows = result match
-      case QueryResult.Value(value, _) => Vector(Vector(value.toString))
+      case QueryResult.Value(value, _) => Vector(Vector(value.fold("null")(_.toString)))
       case QueryResult.Rows(found) =>
         found.collect().toVector.map(row => row.cells.map(cellText))
     if rows.length > 100000 then throw new IllegalStateException(s"result has ${rows.length} rows")
@@ -674,20 +710,64 @@ object DuckDbProfile:
       (parsedPrecision, parsedScale)
 
   /** Record the timed Scarlet rounds when this query was named and `PROFILE_JFR_DIR` is set. */
-  private def timeScarlet(settings: Settings, name: String)(action: () => Unit): Double =
+  private def timeScarlet(settings: Settings, name: String)(action: () => Unit): ScarletTiming =
     jfrDestination(settings, name) match
-      case None => time(0, settings.rounds)(action)
+      case None => measureScarlet(0, settings.rounds)(action)
       case Some(destination) =>
         val recording = new Recording(Configuration.getConfiguration("profile"))
         try
           recording.setName(name)
           recording.setDestination(destination)
+          // Deoptimization events flooded the recording and slowed the query itself.
+          recording.disable("jdk.Deoptimization")
           recording.start()
           System.err.println(s"JFR $name -> $destination")
-          val elapsed = time(0, settings.rounds)(action)
+          val timing = measureScarlet(0, settings.rounds)(action)
           recording.stop()
-          elapsed
+          timing
         finally recording.close()
+
+  /**
+   * Timed rounds with the steady (second-half) median, process cores busy over wall time, GC
+   * collection time as a share of wall time, allocated bytes per round, and GC pause count and
+   * maximum pause over the timed rounds.
+   */
+  private def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
+    val _ = Vector.fill(warmup)(action())
+    val cpuBefore =
+      ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
+    val gcBefore = gcTimeMs()
+    val allocBefore = AllocGcMetrics.allocatedBytes()
+    val tracker = new AllocGcMetrics.GcPauseTracker()
+    tracker.start()
+    val samples =
+      try
+        Vector.fill(rounds) {
+          val start = System.nanoTime()
+          action()
+          (System.nanoTime() - start).toDouble / 1e6
+        }
+      finally tracker.stop()
+    val wallMs = samples.sum
+    val cpuAfter =
+      ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
+    val gcAfter = gcTimeMs()
+    val allocMbPerRound = (allocBefore, AllocGcMetrics.allocatedBytes()) match
+      case (Some(before), Some(after)) if rounds > 0 && after >= before =>
+        (after - before).toDouble / rounds / 1e6
+      case _ => 0.0
+    val cores = (cpuAfter - cpuBefore).toDouble / 1e6 / math.max(wallMs, 1e-9)
+    val gcShare = if wallMs > 0.0 then (gcAfter - gcBefore) / wallMs else 0.0
+    val steady = if samples.length >= 2 then samples.drop(samples.length / 2) else samples
+    val (gcPauses, maxGcMs) = tracker.snapshot()
+    ScarletTiming(median(steady), cores, gcShare, allocMbPerRound, gcPauses, maxGcMs)
+
+  private def gcTimeMs(): Double =
+    java.lang.management.ManagementFactory.getGarbageCollectorMXBeans
+      .iterator()
+      .asScala
+      .map(_.getCollectionTime.toDouble)
+      .sum
 
   private def jfrDestination(settings: Settings, name: String): Option[Path] =
     if settings.jfrDir.isEmpty || !queryNames(settings).contains(name) then None
@@ -951,3 +1031,69 @@ object DuckDbProfile:
       "ORDER BY DATE_TRUNC('minute', EventTime) LIMIT 10 OFFSET 1000",
     ),
   )
+
+/**
+ * Allocation and GC-pause measurement for the timed rounds. Thread allocation uses the JDK 17
+ * `ThreadMXBean` API; a JVM without allocation measurement returns `None`. GC pauses come from a
+ * temporary listener on every collector, removed on `stop`.
+ */
+private[execution] object AllocGcMetrics:
+
+  /** Total bytes allocated by live threads, or `None` when the JVM does not measure it. */
+  def allocatedBytes(): Option[Long] =
+    java.lang.management.ManagementFactory
+      .getPlatformMXBeans(classOf[com.sun.management.ThreadMXBean])
+      .asScala
+      .headOption
+      .filter(_.isThreadAllocatedMemorySupported)
+      .map { bean =>
+        bean
+          .getThreadAllocatedBytes(bean.getAllThreadIds)
+          .foldLeft(0L)((total, value) => total + (if value < 0L then 0L else value))
+      }
+
+  /** Counts GC pauses and keeps the longest one while started. `stop` is idempotent. */
+  final class GcPauseTracker:
+    private val pauses = new java.util.concurrent.atomic.AtomicLong(0L)
+    private val maxDuration = new java.util.concurrent.atomic.AtomicReference[Long](0L)
+    private val attached = new java.util.concurrent.atomic.AtomicBoolean(false)
+    private val emitters = new java.util.concurrent.atomic.AtomicReference[Vector[
+      javax.management.NotificationEmitter,
+    ]](
+      Vector.empty,
+    )
+
+    private val listener = new javax.management.NotificationListener:
+      def handleNotification(notification: javax.management.Notification, handback: Any): Unit =
+        if notification.getType == com.sun.management.GarbageCollectionNotificationInfo.GARBAGE_COLLECTION_NOTIFICATION
+        then
+          notification.getUserData match
+            case data: javax.management.openmbean.CompositeData =>
+              val info = com.sun.management.GarbageCollectionNotificationInfo.from(data)
+              val _ = pauses.incrementAndGet()
+              val _ =
+                maxDuration.getAndUpdate(current => math.max(current, info.getGcInfo.getDuration))
+            case _ => ()
+
+    def start(): Unit =
+      if attached.compareAndSet(false, true) then
+        val found =
+          java.lang.management.ManagementFactory.getGarbageCollectorMXBeans.asScala.toVector
+            .collect { case emitter: javax.management.NotificationEmitter => emitter }
+        found.foreach(
+          _.addNotificationListener(
+            listener,
+            new javax.management.NotificationFilterSupport(),
+            this,
+          ),
+        )
+        emitters.set(found)
+
+    def stop(): Unit =
+      if attached.compareAndSet(true, false) then
+        emitters.getAndSet(Vector.empty).foreach { emitter =>
+          try emitter.removeNotificationListener(listener)
+          catch case _: javax.management.ListenerNotFoundException => ()
+        }
+
+    def snapshot(): (Long, Double) = (pauses.get(), maxDuration.get().toDouble)

@@ -1,8 +1,7 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.{ByteArrayInputStream, InputStream}
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -40,7 +39,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       |""".stripMargin
 
   "a basic read" should "map every kind and an empty field to null" in {
-    cellsOf(read(basic, schema)) shouldBe Vector(
+    IoTestSupport.cellsOf(read(basic, schema)) shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Float64(1.5), Cell.Utf8("ada"), Cell.Bool(true)),
       Vector(Cell.Int32(2), Cell.Null, Cell.Utf8("bob"), Cell.Bool(false)),
     )
@@ -51,7 +50,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "id,score,name,active\r\n" +
         "1,1.5,\"ada,x\",true\r\n" +
         "2,2.5,\"line1\nline2\",false"
-    cellsOf(read(text, schema)) shouldBe Vector(
+    IoTestSupport.cellsOf(read(text, schema)) shouldBe Vector(
       Vector(Cell.Int32(1), Cell.Float64(1.5), Cell.Utf8("ada,x"), Cell.Bool(true)),
       Vector(Cell.Int32(2), Cell.Float64(2.5), Cell.Utf8("line1\nline2"), Cell.Bool(false)),
     )
@@ -59,7 +58,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "read doubled quotes inside a quoted field" in {
     val text = "id,score,name,active\n1,1.5,\"say \"\"hi\"\"\",true\n"
-    cellsOf(read(text, schema)).headOption shouldBe Some(
+    IoTestSupport.cellsOf(read(text, schema)).headOption shouldBe Some(
       Vector(Cell.Int32(1), Cell.Float64(1.5), Cell.Utf8("say \"hi\""), Cell.Bool(true)),
     )
   }
@@ -78,28 +77,28 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "keep a delimiter, CR, LF, or end of input valid after a closing quote" in {
-    cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema)).size shouldBe 1
-    cellsOf(
+    IoTestSupport.cellsOf(read("id,score,name,active\n1,1.5,\"ada\",true\n", schema)).size shouldBe 1
+    IoTestSupport.cellsOf(
       read("id,score,name,active\n1,1.5,ada,\"true\"\r\n2,2.5,bob,\"false\"\n", schema),
     ).size shouldBe 2
-    cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"", schema)).size shouldBe 1
+    IoTestSupport.cellsOf(read("id,score,name,active\n1,1.5,ada,\"true\"", schema)).size shouldBe 1
   }
 
   it should "read an empty file and a header-only file as empty collections" in {
-    cellsOf(read("", schema)) shouldBe Vector.empty[Vector[Cell]]
-    cellsOf(read("id,score,name,active\n", schema)) shouldBe Vector.empty[Vector[Cell]]
+    IoTestSupport.cellsOf(read("", schema)) shouldBe Vector.empty[Vector[Cell]]
+    IoTestSupport.cellsOf(read("id,score,name,active\n", schema)) shouldBe Vector.empty[Vector[Cell]]
   }
 
   it should "skip blank records and read a record without a trailing newline" in {
     val text = "id,score,name,active\n\n1,1.5,ada,true\n"
-    cellsOf(read(text, schema)).size shouldBe 1
-    cellsOf(read("id,score,name,active\n2,2.5,bob,false", schema)).size shouldBe 1
+    IoTestSupport.cellsOf(read(text, schema)).size shouldBe 1
+    IoTestSupport.cellsOf(read("id,score,name,active\n2,2.5,bob,false", schema)).size shouldBe 1
   }
 
   it should "drop a UTF-8 byte order mark" in {
     val bytes = Array[Byte](0xef.toByte, 0xbb.toByte, 0xbf.toByte) ++
       basic.getBytes(StandardCharsets.UTF_8)
-    cellsOf(readBytes(bytes, schema)).size shouldBe 2
+    IoTestSupport.cellsOf(readBytes(bytes, schema)).size shouldBe 2
   }
 
   it should "parse nulls in every kind" in {
@@ -113,7 +112,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ColumnField("g", ColumnKind.Decimal(6, 2)),
     )
     val text = "a,b,c,d,e,f,g\n1,2,3.5,4.5,true,hello,12.34\n,,,,,,\n"
-    cellsOf(read(text, wide)) shouldBe Vector(
+    IoTestSupport.cellsOf(read(text, wide)) shouldBe Vector(
       Vector(
         Cell.Int32(1),
         Cell.Int64(2L),
@@ -130,7 +129,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   it should "read decimals with signs, padding, and full precision" in {
     val decimals = Vector(ColumnField("d", ColumnKind.Decimal(18, 2)))
     val text = "d\n12.34\n-0.5\n0.00\n99999999999999.99\n"
-    cellsOf(read(text, decimals)) shouldBe Vector(
+    IoTestSupport.cellsOf(read(text, decimals)) shouldBe Vector(
       Vector(Cell.Decimal(18, 2, 1234L)),
       Vector(Cell.Decimal(18, 2, -50L)),
       Vector(Cell.Decimal(18, 2, 0L)),
@@ -157,7 +156,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val projected = read(basic, schema, projection = Some(Vector("name", "id")))
     projected.collect().map(_.fields.map(_.name)).toVector shouldBe
       Vector.fill(2)(Vector("name", "id"))
-    cellsOf(projected) shouldBe Vector(
+    IoTestSupport.cellsOf(projected) shouldBe Vector(
       Vector(Cell.Utf8("ada"), Cell.Int32(1)),
       Vector(Cell.Utf8("bob"), Cell.Int32(2)),
     )
@@ -174,7 +173,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "read Unicode values" in {
     val text = "id,score,name,active\n1,1.5,\"ada é中\uD83D\uDE00\",true\n"
-    cellsOf(read(text, schema)).headOption shouldBe
+    IoTestSupport.cellsOf(read(text, schema)).headOption shouldBe
       Some(
         Vector(
           Cell.Int32(1),
@@ -189,10 +188,10 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val tabbed = "id\tname\n1\tada\n"
     val tabSchema =
       Vector(ColumnField("id", ColumnKind.Int32), ColumnField("name", ColumnKind.Utf8))
-    cellsOf(read(tabbed, tabSchema, delimiter = '\t')) shouldBe
+    IoTestSupport.cellsOf(read(tabbed, tabSchema, delimiter = '\t')) shouldBe
       Vector(Vector(Cell.Int32(1), Cell.Utf8("ada")))
     val headerless = "1,1.5,ada,true\n"
-    cellsOf(read(headerless, schema, hasHeader = false)).size shouldBe 1
+    IoTestSupport.cellsOf(read(headerless, schema, hasHeader = false)).size shouldBe 1
   }
 
   it should "refuse a delimiter that quoting cannot disambiguate" in {
@@ -236,7 +235,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     collection.plan match
       case Plan.Source(partitions, _) => partitions.size shouldBe 3
       case other => throw new AssertionError(s"expected a source plan, got $other")
-    cellsOf(collection).map(row => row.headOption) shouldBe
+    IoTestSupport.cellsOf(collection).map(row => row.headOption) shouldBe
       (1 to 10).map(i => Option(Cell.Int32(i))).toVector
   }
 
@@ -253,7 +252,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       projection = None,
       bufferBytes = 64,
     )
-    val parsed = cellsOf(collection)
+    val parsed = IoTestSupport.cellsOf(collection)
     parsed.size shouldBe 5000
     parsed.headOption shouldBe Some(
       Vector(
@@ -267,7 +266,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "the batch iterator" should "chunk by record and close at the end of the stream" in {
-    val stream = tracking(basic)
+    val stream = IoTestSupport.tracking(basic)
     val iterator = CsvReader.batches(stream, schema, 1, ',', hasHeader = true, None)
     val chunks = Vector(iterator.next(), iterator.next())
     chunks.map(_.size) shouldBe Vector(4, 4)
@@ -279,7 +278,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "close the stream when a chunk fails to parse" in {
-    val stream = tracking("id,score,name,active\n1,1.5,ada,true\nx,1.5,bob,false\n")
+    val stream = IoTestSupport.tracking("id,score,name,active\n1,1.5,ada,true\nx,1.5,bob,false\n")
     val iterator = CsvReader.batches(stream, schema, 1, ',', hasHeader = true, None)
     iterator.next()
     val thrown = the[IllegalArgumentException] thrownBy iterator.next()
@@ -302,14 +301,14 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "read an empty file as no chunks" in {
-    val stream = tracking("")
+    val stream = IoTestSupport.tracking("")
     val iterator = CsvReader.batches(stream, schema, 4, ',', hasHeader = true, None)
     iterator.hasNext shouldBe false
     stream.closes.get() shouldBe 1
   }
 
   "the reader" should "close the stream when the buffer size is too small" in {
-    val stream = tracking(basic)
+    val stream = IoTestSupport.tracking(basic)
     the[IllegalArgumentException] thrownBy CsvReader.readWithBuffer(
       stream,
       schema,
@@ -323,7 +322,7 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "the reader" should "close the stream when the read fails" in {
-    val stream = tracking("id,score,name,active\nx,1.5,ada,true\n")
+    val stream = IoTestSupport.tracking("id,score,name,active\nx,1.5,ada,true\n")
     the[IllegalArgumentException] thrownBy CsvReader.read(
       stream,
       schema,
@@ -335,11 +334,11 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "close the stream when the arguments are refused before the read starts" in {
-    val stream = tracking(basic)
+    val stream = IoTestSupport.tracking(basic)
     the[IllegalArgumentException] thrownBy
       CsvReader.read(stream, schema, ',', hasHeader = true, Some(Vector("missing")))
     stream.closes.get() shouldBe 1
-    val inferStream = tracking(basic)
+    val inferStream = IoTestSupport.tracking(basic)
     the[IllegalArgumentException] thrownBy CsvReader.infer(inferStream, '"', 10)
     inferStream.closes.get() shouldBe 1
   }
@@ -419,21 +418,5 @@ class TestCsvReader extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def readBytes(bytes: Array[Byte], table: Vector[ColumnField]) =
     CsvReader.read(new ByteArrayInputStream(bytes), table, ',', hasHeader = true, None)
-
-  private def cellsOf(collection: Dataset[Row]): Vector[Vector[Cell]] =
-    collection.collect().map(_.cells).toVector
-
-  private def tracking(text: String): TrackingStream =
-    TrackingStream(text.getBytes(StandardCharsets.UTF_8))
-
-  private final class TrackingStream(bytes: Array[Byte]) extends InputStream:
-    private val in = new ByteArrayInputStream(bytes)
-    private val closed = AtomicInteger(0)
-    def closes: AtomicInteger = closed
-    def read(): Int = in.read()
-    override def read(b: Array[Byte], off: Int, len: Int): Int = in.read(b, off, len)
-    override def close(): Unit =
-      closed.incrementAndGet()
-      in.close()
 
 end TestCsvReader

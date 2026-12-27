@@ -47,7 +47,8 @@ class TestExternalUserQueryOptions extends AnyFunSuite with Matchers:
       Sql.run("select k, sum(v) as total from sales group by k", Map("sales" -> sales)) match
         case QueryResult.Rows(rows) =>
           rows.collect(QueryOptions(memoryLimitBytes = Some(1L)))
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     }
     thrown.limitBytes shouldBe 1L
     thrown.observedBytes should be > 1L

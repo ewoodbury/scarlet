@@ -1,12 +1,16 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.Division
+import net.sf.jsqlparser.expression.operators.arithmetic.{
+  Addition,
+  Division,
+  Multiplication,
+  Subtraction,
+}
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
-import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
@@ -36,32 +40,62 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
   ): SqlConvert.Prepared =
     val items = SqlConvert.itemsOf(plain)
-    val slots = classify(items, keyOrdinals, keyExprs, frame)
+    val classified = classify(items, keyOrdinals, keyExprs, frame)
+    // A constant key hashes the same value for every group, so it need not ride the grouping
+    // kernel. Drop it from the key list and re-attach it as a literal projection in its select
+    // position. When every key is constant, keep the first one: `GROUP BY <constant>` over empty
+    // input returns no rows, unlike a global aggregate.
+    val dropped = droppedKeys(keyExprs)
+    val slots = classified.map {
+      case Slot.Key(index, item) if dropped.contains(index) =>
+        Slot.Const(
+          keyExprs.lift(index).getOrElse(refused()),
+          constLabel(item, keyOrdinals.lift(index).getOrElse(refused()), frame),
+        )
+      case other => other
+    }
     val asked = slots.flatMap {
       case Slot.Agg(item) => List(item)
       case Slot.Quotient(_, left, right) => List(left, right)
       case Slot.Formula(formula, _) =>
         SqlFormula.sums(formula).map(expr => Asked(SqlConvert.Aggregate.Of("sum", expr), None))
-      case Slot.Key(_, _) => Nil
+      case Slot.Key(_, _) | Slot.Const(_, _) => Nil
     }
     if asked.isEmpty then refused()
     if asked.count(isDistinctAsked) > 1 then
       throw ScarletFailure.user("a group has one distinct count")
     val (boundFrame, bounds) = bindAll(asked, frame)
     checkKinds(bounds, boundFrame)
+    // A key that is integer arithmetic on a plain-column key and an integer literal is a function
+    // of that base key. Group by the base key only, then recompute the derived key from the
+    // grouped base column. HAVING still reads key positions, so it keeps every key.
+    val derived: Map[Int, DerivedKey] =
+      if plain.getHaving == null then derivedKeys(keyOrdinals, keyExprs, frame)
+      else Map.empty[Int, DerivedKey]
+    val retained =
+      keyOrdinals.indices.filterNot(index => derived.contains(index) || dropped.contains(index))
+    val retainedKeys = retained.flatMap(keyOrdinals.lift).toList
+    val positions = retained.zipWithIndex.map((index, at) => index -> at).toMap
+    val groupedDerived = derived.map((index, key) => index -> key.copy(base = positions(key.base)))
+    val derivedNames = derived.keys.flatMap { index =>
+      keyOrdinals.lift(index).flatMap { ordinal =>
+        SqlConvert.schema(boundFrame).lift(ordinal).map(field => index -> field.name)
+      }
+    }.toMap
     val measures =
-      if isClassic(bounds, keyOrdinals, boundFrame) then classicMeasures(bounds, keyOrdinals)
+      if isClassic(bounds, retainedKeys, boundFrame) then classicMeasures(bounds, retainedKeys)
       else exactMeasures(bounds)
     val grouped =
-      boundFrame.copy(rows = boundFrame.rows.groupColumns(keyOrdinals.toVector, measures))
+      boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
     val fields = SqlConvert.schema(grouped)
-    countColumn(fields, keyOrdinals.size)
-    val aligned = align(fields, keyOrdinals.size, measures)
-    val placedAt = placed(aligned, keyOrdinals.size)
-    val at = keyedAt(placedAt, bounds, slots, fields)
-    val pieces = outputPieces(slots, bounds, aligned, at, fields)
-    val (averaged, spec) = attachAvgs(grouped, pieces, at)
-    val filtered = applyHaving(plain, averaged, boundFrame, at)
+    countColumn(fields, retainedKeys.size)
+    val aligned = align(fields, retainedKeys.size, measures)
+    val placedAt = placed(aligned, retainedKeys.size)
+    val at = keyedAt(placedAt, bounds, slots, fields, positions)
+    val pieces =
+      outputPieces(slots, bounds, aligned, at, fields, positions, groupedDerived, derivedNames)
+    val (averaged, spec, havingAt) = attachAvgs(grouped, pieces, at)
+    val filtered = applyHaving(plain, averaged, boundFrame, havingAt)
     SqlConvert.Prepared.Rows(filtered.rows, spec)
 
   /**
@@ -101,6 +135,30 @@ private[sql] object SqlGroup:
     if taken.size != keyOrdinals.size then refused()
     slotsRev.reverse
 
+  /** Indices of the constant keys to drop. All-constant keeps the first key. */
+  private def droppedKeys(keyExprs: List[Expression]): Set[Int] =
+    val constant = keyExprs.zipWithIndex.collect {
+      case (expr, index) if isConstantKey(expr) =>
+        index
+    }
+    if constant.isEmpty || constant.size < keyExprs.size then constant.toSet
+    else constant.drop(1).toSet
+
+  /** A non-null literal: integer, decimal, or a date, timestamp, or time literal. */
+  private def isConstantKey(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
+    case _: LongValue | _: DoubleValue => true
+    case signed: SignedExpression =>
+      signed.getExpression match
+        case _: LongValue | _: DoubleValue => true
+        case _ => false
+    case value: StringValue => SqlDate.binds(value)
+    case _ => false
+
+  private def constLabel(item: SelectItem[?], ordinal: Int, frame: SqlConvert.Frame): String =
+    aliasOf(item).getOrElse {
+      SqlConvert.schema(frame).lift(ordinal).map(_.name).getOrElse(refused())
+    }
+
   /** `sum(left) / sum(right)`. A fractional scale of a sum is [[SqlFormula]]. */
   private def quotient(expr: Expression): Option[(Asked, Asked)] = SqlConvert.unwrap(expr) match
     case div: Division =>
@@ -123,6 +181,7 @@ private[sql] object SqlGroup:
 
   private enum Slot:
     case Key(index: Int, item: SelectItem[?])
+    case Const(expr: Expression, label: String)
     case Agg(asked: Asked)
     case Quotient(alias: Option[String], left: Asked, right: Asked)
     case Formula(formula: SqlFormula.Formula, alias: Option[String])
@@ -375,16 +434,94 @@ private[sql] object SqlGroup:
   private def put(columns: Map[Int, Int], key: Int, ordinal: Int): Map[Int, Int] =
     if columns.contains(key) then columns else columns.updated(key, ordinal)
 
+  /**
+   * Integer arithmetic on a plain-column key and an integer literal, recomputed after grouping.
+   */
+  private final case class DerivedKey(base: Int, op: String, literal: Long, baseFirst: Boolean)
+
+  /** Keys dropped from grouping because a retained plain-column key determines them. */
+  private def derivedKeys(
+      keyOrdinals: List[Int],
+      keyExprs: List[Expression],
+      frame: SqlConvert.Frame,
+  ): Map[Int, DerivedKey] =
+    def isIntKind(ordinal: Int): Boolean = SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Int32 | ColumnKind.Int64 => true
+      case _ => false
+    val bases = keyExprs
+      .zip(keyOrdinals)
+      .zipWithIndex
+      .flatMap { case ((expr, ordinal), index) =>
+        SqlConvert
+          .plainColumn(expr, frame)
+          .filter(found => found == ordinal && isIntKind(found))
+          .map(found => found -> index)
+      }
+      .toMap
+    keyExprs
+      .zip(keyOrdinals)
+      .zipWithIndex
+      .flatMap { case ((expr, ordinal), index) =>
+        val shape = SqlConvert.unwrap(expr) match
+          case add: Addition => Some(("add", add.getLeftExpression, add.getRightExpression))
+          case sub: Subtraction => Some(("sub", sub.getLeftExpression, sub.getRightExpression))
+          case mul: Multiplication => Some(("mul", mul.getLeftExpression, mul.getRightExpression))
+          case div: Division => Some(("div", div.getLeftExpression, div.getRightExpression))
+          case _ => None
+        shape.flatMap { case (op, left, right) =>
+          val found =
+            SqlConvert
+              .plainColumn(left, frame)
+              .flatMap(bases.get)
+              .filter(_ != index)
+              .map { base =>
+                integerLiteral(right)
+                  .map(literal => DerivedKey(base, op, literal, baseFirst = true))
+              }
+              .orElse(
+                SqlConvert.plainColumn(right, frame).flatMap(bases.get).filter(_ != index).map {
+                  base =>
+                    integerLiteral(left)
+                      .map(literal => DerivedKey(base, op, literal, baseFirst = false))
+                },
+              )
+          found.flatten.filter(_ => isIntKind(ordinal)).map(derived => index -> derived)
+        }
+      }
+      .toMap
+
+  private def integerLiteral(expr: Expression): Option[Long] = SqlConvert.unwrap(expr) match
+    case value: LongValue => Some(value.getValue)
+    case signed: SignedExpression if signed.getSign == '-' =>
+      signed.getExpression match
+        case value: LongValue => Some(-value.getValue)
+        case _ => None
+    case _ => None
+
   private def outputPieces(
       slots: List[Slot],
       bounds: List[Bound],
       aligned: List[(Measure, Int)],
       at: AggAt,
       fields: Vector[ColumnField],
+      positions: Map[Int, Int],
+      derived: Map[Int, DerivedKey],
+      derivedNames: Map[Int, String],
   ): List[Piece] =
     val (piecesRev, left, _, _) = slots.foldLeft((List.empty[Piece], bounds, aligned, 0)) {
       case ((acc, pending, rest, avgs), Slot.Key(index, item)) =>
-        (Piece.Col(index, keyName(item, index, fields)) :: acc, pending, rest, avgs)
+        val piece = derived.get(index) match
+          case Some(key) =>
+            Piece.Derived(key, aliasOf(item).getOrElse(derivedNames(index)))
+          case None =>
+            val at = positions(index)
+            Piece.Col(
+              at,
+              aliasOf(item).getOrElse(fields.lift(at).map(_.name).getOrElse(refused())),
+            )
+        (piece :: acc, pending, rest, avgs)
+      case ((acc, pending, rest, avgs), Slot.Const(expr, label)) =>
+        (Piece.Lit(expr, label) :: acc, pending, rest, avgs)
       case ((acc, bound :: pending, rest, avgs), Slot.Agg(_)) =>
         val (piece, leftMeasures, nextAvgs) = aggregatePiece(bound, rest, avgs, at, fields)
         (piece :: acc, pending, leftMeasures, nextAvgs)
@@ -436,11 +573,6 @@ private[sql] object SqlGroup:
         Piece.Quotient(leftSource, rightSource, alias.getOrElse("share"))
       case _ => refused()
 
-  private def keyName(item: SelectItem[?], index: Int, fields: Vector[ColumnField]): String =
-    aliasOf(item).getOrElse {
-      fields.lift(index).map(_.name).getOrElse(refused())
-    }
-
   private def aggregatePiece(
       bound: Bound,
       rest: List[(Measure, Int)],
@@ -487,7 +619,7 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
       pieces: List[Piece],
       at: AggAt,
-  ): (SqlConvert.Frame, Vector[(Int, String)]) =
+  ): (SqlConvert.Frame, Vector[(Int, String)], AggAt) =
     val (updated, divs) = pieces.foldLeft((frame, Map.empty[Int, Int])) {
       case ((current, found), Piece.Avg(source, _)) if !found.contains(source) =>
         val sumAt = at.sum.getOrElse(
@@ -502,24 +634,35 @@ private[sql] object SqlGroup:
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }
-    val (withRatios, ratioAtRev) =
-      pieces.foldLeft((updated, List.empty[Int])) {
-        case ((current, acc), Piece.Quotient(left, right, _)) =>
+    val (withRatios, ratioAtRev, litKeysRev) =
+      pieces.foldLeft((updated, List.empty[Int], List.empty[(String, Int)])) {
+        case ((current, acc, lits), Piece.Quotient(left, right, _)) =>
           val (next, ordinal) = ratioColumn(current, left, right, at)
-          (next, ordinal :: acc)
-        case ((current, acc), Piece.Scaled(source, literal, divide, _)) =>
+          (next, ordinal :: acc, lits)
+        case ((current, acc, lits), Piece.Scaled(source, literal, divide, _)) =>
           val (next, ordinal) = scaleColumn(current, source, literal, divide, at)
-          (next, ordinal :: acc)
-        case ((current, acc), Piece.Share(numer, denom, factor, _)) =>
+          (next, ordinal :: acc, lits)
+        case ((current, acc, lits), Piece.Share(numer, denom, factor, _)) =>
           val (next, ordinal) = shareColumn(current, numer, denom, factor, at)
-          (next, ordinal :: acc)
-        case ((current, acc), _) => (current, acc)
+          (next, ordinal :: acc, lits)
+        case ((current, acc, lits), Piece.Derived(key, _)) =>
+          val (next, ordinal) = derivedColumn(current, key)
+          (next, ordinal :: acc, lits)
+        case ((current, acc, lits), Piece.Lit(expr, label)) =>
+          val (next, ordinal) = SqlExpr.side(expr, current)
+          (next, ordinal :: acc, (label, ordinal) :: lits)
+        case ((current, acc, lits), _) => (current, acc, lits)
       }
     val spec = pieces
       .foldLeft((Vector.empty[(Int, String)], ratioAtRev.reverse)) { (state, piece) =>
         val (built, pending) = state
         piece match
           case Piece.Col(ordinal, name) => (built :+ (ordinal, name), pending)
+          case Piece.Lit(_, name) =>
+            pending match
+              case ordinal :: tail => (built :+ (ordinal, name), tail)
+              case Nil =>
+                throw ScarletFailure.user("a group did not emit a constant key")
           case Piece.Avg(source, name) =>
             val ordinal = divs.getOrElse(
               source,
@@ -541,9 +684,13 @@ private[sql] object SqlGroup:
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil =>
                 throw ScarletFailure.user("a group did not emit sum")
+          case Piece.Derived(_, name) =>
+            pending match
+              case ordinal :: tail => (built :+ (ordinal, name), tail)
+              case Nil => throw ScarletFailure.user("a group did not emit a derived key")
       }
       ._1
-    (withRatios, unique(spec))
+    (withRatios, unique(spec), at.copy(keys = at.keys ++ litKeysRev.reverse))
 
   /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
   private def unique(spec: Vector[(Int, String)]): Vector[(Int, String)] =
@@ -620,6 +767,26 @@ private[sql] object SqlGroup:
     val (withLit, litAt) = SqlExpr.factorSide(factor, frame)
     val (product, prodAt) = withLit.bind(ColumnExpr.Mul(left, litAt))
     floatDiv(product, prodAt, right)
+
+  /** Recompute a derived key from the grouped base column, with the same literal typing. */
+  private def derivedColumn(frame: SqlConvert.Frame, key: DerivedKey): (SqlConvert.Frame, Int) =
+    val (withLit, litAt) = frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(key.literal)))
+    val expr =
+      if key.baseFirst then
+        key.op match
+          case "add" => ColumnExpr.Add(key.base, litAt)
+          case "sub" => ColumnExpr.Sub(key.base, litAt)
+          case "mul" => ColumnExpr.Mul(key.base, litAt)
+          case "div" => ColumnExpr.Div(key.base, litAt)
+          case _ => refused()
+      else
+        key.op match
+          case "add" => ColumnExpr.Add(litAt, key.base)
+          case "sub" => ColumnExpr.Sub(litAt, key.base)
+          case "mul" => ColumnExpr.Mul(litAt, key.base)
+          case "div" => ColumnExpr.Div(litAt, key.base)
+          case _ => refused()
+    withLit.bind(expr)
 
   private def applyHaving(
       plain: PlainSelect,
@@ -903,10 +1070,12 @@ private[sql] object SqlGroup:
 
   private enum Piece:
     case Col(at: Int, label: String)
+    case Lit(expr: Expression, label: String)
     case Avg(from: Int, label: String)
     case Quotient(left: Int, right: Int, label: String)
     case Scaled(source: Int, literal: Expression, divide: Boolean, label: String)
     case Share(numer: Int, denom: Int, factor: Expression, label: String)
+    case Derived(key: DerivedKey, label: String)
 
   private def sumArguments(bounds: List[Bound], at: AggAt): List[(Expression, Int)] =
     bounds.flatMap { bound =>
@@ -921,13 +1090,20 @@ private[sql] object SqlGroup:
       bounds: List[Bound],
       slots: List[Slot],
       fields: Vector[ColumnField],
+      positions: Map[Int, Int],
   ): AggAt =
     base.copy(
       sumArgs = sumArguments(bounds, base),
-      keys = keyColumns(slots, fields),
+      keys = keyColumns(slots, fields, positions),
     )
 
-  private def keyColumns(slots: List[Slot], fields: Vector[ColumnField]): List[(String, Int)] =
-    slots.collect { case Slot.Key(index, item) =>
-      keyName(item, index, fields) -> index
+  private def keyColumns(
+      slots: List[Slot],
+      fields: Vector[ColumnField],
+      positions: Map[Int, Int],
+  ): List[(String, Int)] =
+    slots.collect {
+      case Slot.Key(index, item) if positions.contains(index) =>
+        val at = positions(index)
+        aliasOf(item).getOrElse(fields.lift(at).map(_.name).getOrElse(refused())) -> at
     }

@@ -11,10 +11,11 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
  * Lightweight CI performance and correctness check. Not part of `make test`.
  *
  * Runs five filter queries on 100k rows in both layouts and compares checksums. It fails when a
- * checksum differs, the published batches are wrong, or the columnar p50 is more than twice the
- * row p50. A columnar sample must publish a batch or a fold, and a row sample must publish
- * neither. The threshold is deliberately loose: a shared CI runner is noisy, and this is a smoke
- * test for a clear regression, not a benchmark. The job that runs it is capped at five minutes.
+ * checksum differs or the published batches are wrong. A columnar sample must publish a batch or a
+ * fold, and a row sample must publish neither. The columnar-versus-row p50 ratio is printed, and a
+ * ratio above two prints `PERF timing_report`; neither fails the job, because a shared CI runner
+ * is noisy. Performance is gated by the pinned benchmark container. The job is capped at five
+ * minutes.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Var"))
 object PerfCheck:
@@ -100,12 +101,11 @@ object PerfCheck:
         f"PERF $name%-20s columnar=${columnar.millis}%8.3f ms row=${row.millis}%8.3f ms " +
           f"ratio=$ratio%5.2f checksum=${columnar.checksum}",
       )
+      if ratio > maxRatio then
+        println(f"PERF timing_report $name columnar is $ratio%.2f times the row path")
       val problems = List(
         Option.when(columnar.checksum != row.checksum)(
           s"$name checksum ${columnar.checksum} != ${row.checksum}",
-        ),
-        Option.when(ratio > maxRatio)(
-          f"$name columnar is $ratio%.2f times the row path",
         ),
         columnar.batchProblem,
         row.batchProblem,

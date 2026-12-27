@@ -387,6 +387,29 @@ private[scarlet] object HashExchange:
       (batch, parts, carry) => partitionDecimal(batch, keyOrdinal, parts, carry)
     }
 
+  /**
+   * Partition on [[KeyHash]] of every key in `keys`, so a skewed or low-cardinality first key
+   * still spreads over the buckets. A row whose first key is null is dropped, or goes to partition
+   * 0 with `carryNullKeys`, as a split on that key alone does.
+   */
+  def partitionAllKeys(
+      batches: Vector[ColumnBatch],
+      keys: Vector[Int],
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val first = keys.headOption.getOrElse(
+      throw new IllegalArgumentException("partitionAllKeys needs at least one key"),
+    )
+    partitionAllWith(batches, "partitionAllKeys", numPartitions, parallelism, carryNullKeys) {
+      (batch, parts, carry) =>
+        val hashAt = KeyHash.of(batch, keys)
+        val words = WideGroup.columnAt(batch, first).validity.words
+        assignParts(batch, words, parts, carry)(row => hashAt(row) % parts)
+    }
+
   private def partitionAllWith(
       batches: Vector[ColumnBatch],
       label: String,
@@ -632,7 +655,7 @@ private[scarlet] object HashExchange:
   )(scatterOne: A => Vector[ColumnBatch]): Vector[ColumnBatch] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     val live = ownScattered(inputs, parallelism, scatterOne)
-    publishOwned(live, parts)
+    publishOwned(live, parts, parallelism)
 
   private def ownScattered[A](
       inputs: Vector[A],
@@ -647,7 +670,12 @@ private[scarlet] object HashExchange:
       row += 1
     live
 
-  private def publishOwned(live: Array[Array[ColumnBatch]], parts: Int): Vector[ColumnBatch] =
+  private def publishOwned(
+      live: Array[Array[ColumnBatch]],
+      parts: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     if parts == 0 || live.length == 0 then Vector.empty
     else
       val memo = new DictionaryMemo

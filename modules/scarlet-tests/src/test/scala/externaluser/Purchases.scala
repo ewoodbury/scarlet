@@ -51,5 +51,6 @@ class TestExternalUser extends AnyFunSuite with Matchers:
           Vector(Cell.Utf8("ada"), Cell.Int64(55L)),
           Vector(Cell.Utf8("grace"), Cell.Int64(20L)),
         )
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   }

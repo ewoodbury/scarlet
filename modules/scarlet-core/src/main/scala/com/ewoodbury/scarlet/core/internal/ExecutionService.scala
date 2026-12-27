@@ -20,6 +20,13 @@ private[scarlet] trait ExecutionService {
   def executePartitions[A](plan: Plan[A]): Seq[Partition[A]]
 
   /**
+   * Executes a wide row plan into one `WideInput` per output column, without decoding rows. `None`
+   * when the plan does not lower to the column executor or a batch shape is unsupported, so the
+   * caller can fall back to the row path. Row order follows the executor's output.
+   */
+  def executeWideInputs(plan: Plan[Row]): Option[Vector[WideInput]] = None
+
+  /**
    * Executes a plan and returns the count of results.
    */
   def count[A](plan: Plan[A]): Long

@@ -412,7 +412,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(1), Cell.Int64(4L)))
   }
 
-  "a group by ordinal" should "stay on the two-key kernel" in {
+  "a group by ordinal" should "drop the constant key from the grouping" in {
     val sql = "select 1, URL, count(*) as c from hits group by 1, URL"
     val tables = Map(
       "hits" -> DatasetPlans.ofColumns(
@@ -422,7 +422,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val (columnar, shape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideCompute(WideGroup(WideCompute(Scan)))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     // group output order is not a contract (WideGroup); the rows are
     columnar.map(_.cells).toSet shouldBe Set(
@@ -972,7 +972,8 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     Sql.run("select count(distinct d) from t", Map("t" -> table)) match
       case QueryResult.Rows(rows) =>
         rows.collect().map(_.cells) shouldBe List(Vector(Cell.Int64(2L)))
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   }
 
   "between a literal and a column" should "keep the rows the bounds include" in {
@@ -996,11 +997,12 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): (Long, String) =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, rows) =>
+      case QueryResult.Value(Some(result), rows) =>
         val plan = rows.plan
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (result, shape)
+      case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def grouped(
@@ -1015,7 +1017,8 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
           val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (mix(rows.collect()), shape)
-        case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
     val columnar = read(true)
     val rows = read(false)
     columnar._1 shouldBe rows._1
@@ -1032,8 +1035,9 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (rows.collect().toList, shape)
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def distinctOf(rows: List[Row], key: Int): Long =
     rows
       .collectFirst {

@@ -47,7 +47,8 @@ class TestJoinInputPruning extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   private def value(sql: String): String =
     Sql.run(sql, source) match
-      case QueryResult.Value(result, _) => result.toString
+      case QueryResult.Value(Some(result), _) => result.toString
+      case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   "an inner join sum" should "prune the unread right value and extra columns" in {

@@ -197,14 +197,16 @@ class TestParquetStatsPageIndex extends AnyFlatSpec with Matchers:
           result.collect().toList.map(_.cells) shouldBe (0 until 10)
             .map(i => Vector(Cell.Int32(i), Cell.Utf8(i.toString)))
             .toList
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       an[Exception] should be thrownBy {
         Sql.run(
           "select id from t",
           Map("t" -> Dataset.fromSource(ParquetReader.source(path, schema))),
         ) match
           case QueryResult.Rows(result) => result.collect()
-          case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+          case QueryResult.Value(None, _) => fail("expected a scalar value")
       }
     }
   }

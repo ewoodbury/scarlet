@@ -52,8 +52,8 @@ object TpchSlice:
    * Customers 0, 1, and 2. Customer 1 matches nothing. Customer 0 keeps a stored zero balance.
    * Customer 2 keeps a stored zero total.
    */
-  val outerMix: Long = -1025412830682488009L
-  val outerRows: Long = 4L
+  val outerMix: Long = 5372060792144717656L
+  val outerRows: Long = 5L
 
   /** Priorities 1 and 2. Each count is 1. Priority 1 sums to 1 and priority 2 sums to 2. */
   val priorityMix: Long = 27320943823874L
@@ -645,6 +645,7 @@ object TpchSlice:
 
   private def custOf(row: Row): Long = row.cells.headOption match
     case Some(Cell.Int32(key)) => key.toLong
+    case Some(Cell.Null) => Long.MinValue
     case _ => throw new IllegalArgumentException("outer key is not an int")
 
   private def orderOf(row: Row): Long = row.cells.drop(2).headOption match

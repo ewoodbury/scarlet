@@ -194,10 +194,11 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): Long =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, rows) =>
+      case QueryResult.Value(Some(result), rows) =>
         val plan = rows.plan
         if columnar then PhysicalPlanner.lower(plan).isEmpty shouldBe false
         result
+      case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def listed(
@@ -210,8 +211,9 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       case QueryResult.Rows(found) =>
         if columnar then PhysicalPlanner.lower(found.plan).isEmpty shouldBe false
         found.collect().toVector.map(intOf).sorted
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def intOf(row: Row): Int = row.cells.headOption match
     case Some(Cell.Int32(value)) => value
     case _ => throw new IllegalArgumentException("expected an int column")

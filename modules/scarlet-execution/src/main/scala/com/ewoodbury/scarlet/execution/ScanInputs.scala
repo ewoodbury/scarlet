@@ -20,8 +20,10 @@ private[execution] object ScanInputs:
             if source.length == batch.length && source.present.length == batch.length =>
           field.kind match
             case ColumnKind.Decimal(precision, scale) =>
+              // The batch's values were validated when they entered the engine; re-wrapping
+              // them here must not rescan every value against the precision again.
               Some(
-                WideInput.ownedNullableDecimals(
+                WideInput.trustedNullableDecimals(
                   field.name,
                   precision,
                   scale,
@@ -42,6 +44,8 @@ private[execution] object ScanInputs:
           Some(WideInput.ownedNullableBools(field.name, source.values, source.present))
         case source: WideUtf8
             if source.length == batch.length && source.present.length == batch.length =>
-          Some(WideInput.ownedNullableStrings(field.name, source.values, source.present))
+          Some(
+            WideInput.ownedCodedStrings(field.name, source.values, source.present, source.coded),
+          )
         case _ => None
     else None

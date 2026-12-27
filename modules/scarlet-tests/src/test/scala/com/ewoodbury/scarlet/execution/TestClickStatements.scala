@@ -283,7 +283,8 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
         Some(s"$index ${error.getClass.getSimpleName}: ${String.valueOf(error.getMessage)}")
 
   private def show(result: QueryResult): String = result match
-    case QueryResult.Value(value, _) => value.toString
+    case QueryResult.Value(Some(value), _) => value.toString
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
     case QueryResult.Rows(rows) =>
       rows
         .collect()

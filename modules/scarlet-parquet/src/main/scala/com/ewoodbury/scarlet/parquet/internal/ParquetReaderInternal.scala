@@ -6,7 +6,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{BatchCursor, WideInput}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.parquet.RowGroupFilter
 
 /**
@@ -62,6 +62,9 @@ object ParquetReaderInternal:
       projection: Option[Vector[String]],
       predicate: Option[TablePredicate] = None,
       onDecode: (Int, Int) => Unit = (_, _) => (),
+      bloom: Option[ScanBloom] = None,
+      bloomColumn: Option[String] = None,
+      compares: Vector[ScanColumnCompare] = Vector.empty,
   ): Iterator[Vector[WideInput]] & AutoCloseable =
     val file = open(path)
     try
@@ -71,7 +74,17 @@ object ParquetReaderInternal:
       val workers = com.ewoodbury.scarlet.core.internal.EngineConfig.get.threadPoolSize
       if meta.rowGroups.size > 1 && workers > 1 then
         file.close()
-        new ParallelParquetBatches(path, schema, indices, predicate, workers, onDecode)
+        new ParallelParquetBatches(
+          path,
+          schema,
+          indices,
+          predicate,
+          workers,
+          onDecode,
+          bloom,
+          bloomColumn,
+          compares,
+        )
       else
         val noted = (group: Int, column: Int) =>
           ParquetPages.note()
@@ -81,6 +94,9 @@ object ParquetReaderInternal:
           schema,
           indices,
           predicate,
+          bloom,
+          bloomColumn,
+          compares,
         )
     catch
       case error: RuntimeException =>
@@ -94,6 +110,9 @@ object ParquetReaderInternal:
       projection: Option[Seq[String]],
       limit: Option[Long],
       predicate: Option[TablePredicate],
+      bloom: Option[ScanBloom] = None,
+      bloomColumn: Option[String] = None,
+      compares: Vector[ScanColumnCompare] = Vector.empty,
   ): ColumnarCursor =
     val names = projection.map { columns =>
       val listed = columns.toVector
@@ -108,7 +127,18 @@ object ParquetReaderInternal:
     limit.foreach { rows =>
       require(rows >= 0L, s"limit $rows must not be negative")
     }
-    BatchCursor.fromInputs(openBatches(path, fields, names, predicate), limit)
+    BatchCursor.fromInputs(
+      openBatches(
+        path,
+        fields,
+        names,
+        predicate,
+        bloom = bloom,
+        bloomColumn = bloomColumn,
+        compares = compares,
+      ),
+      limit,
+    )
 
   private def open(path: Path): RandomAccessFile =
     val file = new RandomAccessFile(path.toFile, "r")
@@ -154,7 +184,9 @@ object ParquetReaderInternal:
    * without opening a column batch. `footer` reads only the file metadata. Scans still go through
    * [[openBatches]].
    */
-  final class ParquetTable(val path: Path, fields: Vector[ColumnField]) extends TableSource:
+  final class ParquetTable(val path: Path, fields: Vector[ColumnField])
+      extends BloomTableSource
+      with ColumnCompareSource:
 
     def schema: Vector[ColumnField] = fields
 
@@ -176,5 +208,22 @@ object ParquetReaderInternal:
         predicate: Option[TablePredicate],
     ): ColumnarCursor =
       openCursor(path, fields, projection, limit, predicate)
+
+    def scan(
+        projection: Option[Seq[String]],
+        limit: Option[Long],
+        predicate: Option[TablePredicate],
+        bloom: Option[ScanBloom],
+        bloomColumn: Option[String],
+    ): ColumnarCursor =
+      openCursor(path, fields, projection, limit, predicate, bloom, bloomColumn)
+
+    def scanWithCompares(
+        projection: Option[Seq[String]],
+        limit: Option[Long],
+        predicate: Option[TablePredicate],
+        compares: Vector[ScanColumnCompare],
+    ): ColumnarCursor =
+      openCursor(path, fields, projection, limit, predicate, compares = compares)
 
 end ParquetReaderInternal

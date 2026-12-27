@@ -211,8 +211,7 @@ private[scarlet] object WideBatch:
     case bool: WideBool =>
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
-      if hasAnyPresent(utf8.present, 0, utf8.length) then
-        DictCode.encode(utf8.values, utf8.present, utf8.length, utf8.fullyPresent)
+      if hasAnyPresent(utf8.present, 0, utf8.length) then utf8Column(utf8)
       else emptyStrings(utf8.length)
     case date: WideDate =>
       DateColumn.of(date.values, bits(date), date.length)
@@ -224,6 +223,17 @@ private[scarlet] object WideBatch:
       binaryColumn(binary)
     case uuid: WideUuid =>
       UuidColumn.of(uuid.msbs, uuid.lssbs, bits(uuid), uuid.length)
+
+  /**
+   * A decoder's codes replace per-row hashing. A dictionary far longer than the batch would cost
+   * more to index than the rows do to intern, so it takes the text path.
+   */
+  private def utf8Column(column: WideUtf8): DictUtf8Column =
+    column.coded.filter(_.dictionary.length <= math.max(1024, column.length.toLong * 4)) match
+      case Some(view) =>
+        DictCode.recode(view, column.present, column.length, column.fullyPresent)
+      case None =>
+        DictCode.encode(column.values, column.present, column.length, column.fullyPresent)
 
   // The encode walks the rows twice by index; while loops avoid iterator allocations.
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

@@ -83,11 +83,8 @@ private[sql] object SqlExists:
     val kept =
       if reject then absent(decided, hitAt, width + 3)
       else decided.filterColumn(hitAt, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    val restored = restore(kept, frame)
-    val rows =
-      if reject then restored.union(SqlSubquery.nullOuterRows(frame, outerKey))
-      else restored
-    frame.copy(rows = rows)
+    // A left join keeps null-key outer rows as unmatched, so reject needs no extra union.
+    frame.copy(rows = restore(kept, frame))
 
   /** Outer ordinal, then inner ordinal, for one `<>` across the exists boundary. */
   private def sides(

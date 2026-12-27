@@ -108,7 +108,8 @@ class TestSqlBinaryUuidKeys extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     val values = Vector((true, true), (false, true), (true, false)).map { (optimize, columnar) =>
       EngineConfig.set(base.copy(optimize = optimize, columnarExecution = columnar))
       Sql.run(sql, tables) match
-        case QueryResult.Value(value, _) => value
+        case QueryResult.Value(Some(value), _) => value
+        case QueryResult.Value(None, _) => fail(s"expected a scalar: $sql")
         case QueryResult.Rows(_) => fail(s"expected a scalar: $sql")
     }
     values.distinct match
@@ -429,6 +430,7 @@ class TestSqlBinaryUuidKeys extends AnyFlatSpec with SqlBatch with SqlQueryCheck
         Vector(Cell.Int32(2), Cell.Int32(3)),
         Vector(Cell.Int32(3), Cell.Int32(1)),
         Vector(Cell.Int32(4), Cell.Int32(2)),
+        Vector(Cell.Int32(5), Cell.Null),
       ),
     )
     checked(
@@ -438,6 +440,7 @@ class TestSqlBinaryUuidKeys extends AnyFlatSpec with SqlBatch with SqlQueryCheck
         Vector(Cell.Int32(2), Cell.Int32(3)),
         Vector(Cell.Int32(3), Cell.Int32(1)),
         Vector(Cell.Int32(4), Cell.Int32(2)),
+        Vector(Cell.Int32(5), Cell.Null),
       ),
     )
     checked(
@@ -461,12 +464,12 @@ class TestSqlBinaryUuidKeys extends AnyFlatSpec with SqlBatch with SqlQueryCheck
     checked(
       "select e.id from events e left join keys k on e.b = k.kb " +
         "where k.kid is null order by e.id",
-      List.empty,
+      List(Vector(Cell.Int32(5))),
     )
     checked(
       "select e.id from events e left join keys k on e.b = k.kb " +
         "where e.id = 5 order by e.id",
-      List.empty,
+      List(Vector(Cell.Int32(5))),
     )
     duckInts(
       """WITH e(id, b) AS (VALUES

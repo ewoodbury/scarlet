@@ -383,20 +383,12 @@ class TestWriters extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     new String(out.toByteArray(), StandardCharsets.UTF_8)
 
   private def withTempPath(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-writers")
-    val file = dir.resolve("data")
-    try body(file)
-    finally
-      Files.deleteIfExists(file)
-      Files.deleteIfExists(dir)
+    IoTestSupport.withTempFile("scarlet-writers", "data")(body)
 
   private def withContent(content: String)(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-writers")
-    val file = dir.resolve("data")
-    Files.write(file, content.getBytes(StandardCharsets.UTF_8))
-    try body(file)
-    finally
-      Files.deleteIfExists(file)
-      Files.deleteIfExists(dir)
+    IoTestSupport.withTempFile("scarlet-writers", "data") { file =>
+      Files.write(file, content.getBytes(StandardCharsets.UTF_8))
+      body(file)
+    }
 
 end TestWriters

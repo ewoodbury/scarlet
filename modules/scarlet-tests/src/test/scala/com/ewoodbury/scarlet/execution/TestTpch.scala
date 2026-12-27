@@ -98,7 +98,10 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
     val planned = TpchSlice.custOrderPlan()
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.outerRows)
     val columnar = planned.collect().toSeq
-    columnar.length shouldBe 4
+    columnar.length shouldBe 5
+    columnar.collectFirst {
+      case row if row.cells.headOption.contains(Cell.Null) => row.cells
+    } shouldBe Some(Vector(Cell.Null, Cell.Int64(99L), Cell.Null, Cell.Null))
     columnar.collectFirst {
       case row if row.cells.headOption.contains(Cell.Int32(1)) => row.cells
     } shouldBe Some(Vector(Cell.Int32(1), Cell.Int64(20L), Cell.Null, Cell.Null))

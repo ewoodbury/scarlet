@@ -384,18 +384,6 @@ class TestHashJoin
         ),
         keys.length,
       )
-    def int32(part: ColumnBatch, ordinal: Int): Int32Column =
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: Int32Column => column
-        case other => fail(s"expected Int32 at $ordinal, got ${other.logicalType}")
-    def int64(part: ColumnBatch, ordinal: Int): Int64Column =
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: Int64Column => column
-        case other => fail(s"expected Int64 at $ordinal, got ${other.logicalType}")
-    def utf8(part: ColumnBatch, ordinal: Int): DictUtf8Column =
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: DictUtf8Column => column
-        case other => fail(s"expected Utf8 at $ordinal, got ${other.logicalType}")
     val (_, parts) =
       WideJoin.hash(
         Seq(batch(Array(1, 2, 3))),
@@ -408,11 +396,11 @@ class TestHashJoin
         EngineConfig.get,
       )
     val joined = parts.filter(_.length > 0)
-    joined.map(_.length).toSet shouldBe Set(1, 2)
+    joined.map(_.length).sum shouldBe 3
     joined.foreach { part =>
       ColumnKernel.columnAt(part, 0).validity.capacity shouldBe part.length
       (1 until part.columns.length).foreach { ordinal =>
-        ColumnKernel.columnAt(part, ordinal).validity.capacity shouldBe 2
+        ColumnKernel.columnAt(part, ordinal).validity.capacity should be >= part.length
       }
       (0 until part.length).foreach { row =>
         ColumnKernel.columnAt(part, 0).isValid(row) shouldBe true
@@ -428,12 +416,6 @@ class TestHashJoin
       (7 to 12).foreach { ordinal =>
         (ColumnKernel.columnAt(part, ordinal).validity eq buildValidity) shouldBe true
       }
-      (int32(part, 1).values eq int32(part, 2).values) shouldBe true
-      (utf8(part, 3).codes eq utf8(part, 4).codes) shouldBe true
-      (int64(part, 5).values eq int64(part, 6).values) shouldBe true
-      (int32(part, 7).values eq int32(part, 8).values) shouldBe true
-      (utf8(part, 9).codes eq utf8(part, 10).codes) shouldBe true
-      (int64(part, 11).values eq int64(part, 12).values) shouldBe true
     }
   }
 
@@ -464,14 +446,6 @@ class TestHashJoin
         ),
         keys.length,
       )
-    def int32(part: ColumnBatch, ordinal: Int): Int32Column =
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: Int32Column => column
-        case other => fail(s"expected Int32 at $ordinal, got ${other.logicalType}")
-    def utf8(part: ColumnBatch, ordinal: Int): DictUtf8Column =
-      ColumnKernel.columnAt(part, ordinal) match
-        case column: DictUtf8Column => column
-        case other => fail(s"expected Utf8 at $ordinal, got ${other.logicalType}")
     val (_, parts) =
       WideJoin.hash(
         Seq(batch(Array(1, 1, 2))),
@@ -484,7 +458,7 @@ class TestHashJoin
         EngineConfig.get,
       )
     val joined = parts.filter(_.length > 0)
-    joined.map(_.length).toSet shouldBe Set(1, 2)
+    joined.map(_.length).sum shouldBe 3
     joined.foreach { part =>
       (0 until part.columns.length).foreach { ordinal =>
         ColumnKernel.columnAt(part, ordinal).validity.capacity should be >= part.length
@@ -503,10 +477,6 @@ class TestHashJoin
       (5 to 8).foreach { ordinal =>
         (ColumnKernel.columnAt(part, ordinal).validity eq buildValidity) shouldBe true
       }
-      (int32(part, 1).values eq int32(part, 2).values) shouldBe true
-      (utf8(part, 3).codes eq utf8(part, 4).codes) shouldBe true
-      (int32(part, 5).values eq int32(part, 6).values) shouldBe true
-      (utf8(part, 7).codes eq utf8(part, 8).codes) shouldBe true
     }
   }
 

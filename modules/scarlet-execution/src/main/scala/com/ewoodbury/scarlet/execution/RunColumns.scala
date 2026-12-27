@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
-import Executor.{Columns, Piece, Tree, eval, inPieces}
+import Executor.{Columns, Piece, Tree, eval}
+import ExecutorBounded.inPieces
 import NarrowPipeline.Step
 import PairFold.PairOp
 
@@ -299,8 +300,7 @@ private[execution] object RunColumns:
       measure: Int,
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    if scan.partitions.isInstanceOf[StreamedPartitions] then None
-    else foldGroupStaged(scan, steps, key, measure, query)
+    foldGroupStaged(scan, steps, key, measure, query)
 
   private def foldGroupStaged(
       scan: PhysicalOp.Scan,
@@ -311,11 +311,22 @@ private[execution] object RunColumns:
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val wide = (field: ColumnField) =>
       field.kind == ColumnKind.Int32 || field.kind == ColumnKind.Int64
-    val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
-    val estimate = WideGroupSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, 2)
+    // A streamed scan is one-shot, so its row count is unknown and counting it would drain it;
+    // like [[foldAffineSums]], the threshold applies to staged scans alone. The staged streamed
+    // path collects every batch, so the fused fold is never worse there, and the spill estimate
+    // cannot be priced from an unknown row count.
+    val streamed = scan.partitions.isInstanceOf[StreamedPartitions]
+    val rows =
+      if streamed then FoldRows
+      else scan.partitions.iterator.map(_.data.size.toLong).sum
+    val estimate =
+      if streamed then WideGroupSpill.retainedBytes(FoldRows.toInt, 2)
+      else WideGroupSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, 2)
     for
       fields <- scanFields(scan)
-      if rows >= FoldRows && fusesAll(scan, steps) && !query.memory.shouldSpill(estimate)
+      if rows >= FoldRows && fusesAll(scan, steps) && (streamed || !query.memory.shouldSpill(
+        estimate,
+      ))
       narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
       keyField <- narrowed.lift(key).filter(wide)
       measureField <- narrowed.lift(measure).filter(wide)
@@ -625,7 +636,7 @@ private[execution] object RunColumns:
             // The piece policy of [[Executor.inPieces]]: a partition is cut when it is longer
             // than the span, into pieces of about `rows / workers` rows, at least `PieceRows`.
             // The typed pair fold cuts its stripes the way SQL's fused group cuts its pieces.
-            val span = math.max(Executor.PieceRows.toLong, rows / workers + 1)
+            val span = math.max(ExecutorBounded.PieceRows.toLong, rows / workers + 1)
             foldPairStripes(
               scan,
               pairs.collect { case Piece.Pair(op) => op },
@@ -788,8 +799,7 @@ private[execution] object RunColumns:
       project: Option[Vector[(Int, String)]],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    if scan.partitions.isInstanceOf[StreamedPartitions] then None
-    else foldTopStaged(scan, steps, key, value, count, project, query)
+    foldTopStaged(scan, steps, key, value, count, project, query)
 
   private def foldTopStaged(
       scan: PhysicalOp.Scan,
@@ -800,7 +810,12 @@ private[execution] object RunColumns:
       project: Option[Vector[(Int, String)]],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
+    // A streamed scan is one-shot, so its row count is unknown and counting it would drain it;
+    // the heap state is only `count` pairs, so the row threshold applies to staged scans alone.
+    val streamed = scan.partitions.isInstanceOf[StreamedPartitions]
+    val rows =
+      if streamed then FoldRows
+      else scan.partitions.iterator.map(_.data.size.toLong).sum
     for
       fields <- scanFields(scan)
       if count > 0 && rows >= FoldRows && key != value && fusesAll(scan, steps)
@@ -867,18 +882,32 @@ private[execution] object RunColumns:
       // Narrow steps over a scan: each scan piece filters and dedupes on the scheduler, as a count
       // does, so only the small per-piece sets meet in the last dedupe.
       case Tree.Distinct(Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))))
-          if !scan.partitions.isInstanceOf[StreamedPartitions] && fusesAll(scan, steps) =>
+          if fusesAll(scan, steps) =>
         val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
           val out = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)._2
           if oneInt32(out) && out.length > 0 then DistinctKernel.ints(Vector(out), 1)
           else Vector(out)
         }
         distinctInts(pieces.flatten.flatten)
-      case Tree.Distinct(input) =>
+      // A streamed input is one-shot: evaluating it here would drain it, so the staged
+      // caller must read it once instead. A streamed scan anywhere below counts, not only
+      // directly under the distinct.
+      case Tree.Distinct(input) if !containsStreamed(input) =>
         distinctInts(ColumnSlices.batches(eval(input, query)))
       case Tree.Chain(input, pieces) if keepsRows(pieces) =>
         countIntDistinct(input, query)
       case _ => None
+
+  /** Whether any scan below `tree` is a one-shot streamed scan. */
+  private def containsStreamed(tree: Tree): Boolean = tree match
+    case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
+    case Tree.Chain(input, _) => containsStreamed(input)
+    case Tree.Join(left, right, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Union(left, right) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Distinct(input) => containsStreamed(input)
+    case Tree.Intersect(left, right, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Except(left, right, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Window(input, _, _, _, _) => containsStreamed(input)
 
   private def distinctInts(batches: Seq[ColumnBatch]): Option[Long] =
     if batches.forall(oneInt32) then
@@ -925,8 +954,8 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     for
-      (leftIn, leftBelow, leftFields) <- sideInput(left, ordinal.isEmpty, query)
-      (rightIn, rightBelow, rightFields) <- sideInput(right, ordinal.isEmpty, query)
+      (leftIn, leftBelow, leftFields) <- sideSchema(left, ordinal.isEmpty, query)
+      (rightIn, rightBelow, rightFields) <- sideSchema(right, ordinal.isEmpty, query)
       if intKey(leftFields, leftKey) && intKey(rightFields, rightKey)
       fold <- JoinScalar.plan(leftFields, rightFields, leftKey, rightKey, steps, ordinal)
       total <-
@@ -938,23 +967,25 @@ private[execution] object RunColumns:
 
   /**
    * A join side's input partitions, the narrow steps still to run on them, and the fields after
-   * those steps. A side that is not a scan is evaluated only when `staged` allows it.
+   * those steps, decided from the schema before any evaluation. A scan side answers from its
+   * schema alone. Any other side is evaluated only when `staged` allows it and it reads no
+   * streamed scan, so a rejected key never drains a one-shot input the fallback must re-read.
    */
-  private def sideInput(
+  private def sideSchema(
       tree: Tree,
       staged: Boolean,
       query: QueryContext,
   ): Option[(Seq[Partition[?]], Vector[Step], Vector[ColumnField])] =
     def scanned(scan: PhysicalOp.Scan, steps: Vector[Step]) =
-      if scan.partitions.isInstanceOf[StreamedPartitions] then None
-      else
-        scanFields(scan).map { fields =>
-          (scan.partitions, steps, NarrowPipeline.run(fields, emptyOf(fields), steps)._1)
-        }
+      // `tallied` runs through [[Executor.inPieces]], which iterates a streamed scan once, so a
+      // streamed side folds the same tally as a staged one.
+      scanFields(scan).map { fields =>
+        (scan.partitions, steps, NarrowPipeline.run(fields, emptyOf(fields), steps)._1)
+      }
     tree match
       case Tree.Scan(scan) => scanned(scan, Vector.empty)
       case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) => scanned(scan, steps)
-      case _ if staged =>
+      case _ if staged && !containsStreamed(tree) =>
         val parts = eval(tree, query)
         ColumnSlices.fieldsOption(parts).map(fields => (parts, Vector.empty[Step], fields))
       case _ => None

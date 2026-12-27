@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
@@ -47,6 +48,29 @@ class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
       )
     }
 
+  it should "match the sequential result when probed in parallel" in {
+    val build =
+      batch(Seq((Some(1), Some(10)), (Some(1), Some(11)), (Some(2), Some(20)), (None, Some(99))))
+    val probes = (0 until 8).map { at =>
+      batch(Seq((Some(1), Some(100 + at)), (Some(2), Some(200 + at)), (Some(3), Some(300 + at))))
+    }.toVector
+    val parallel: WideJoin.BucketEval = (ids, worker) =>
+      MorselScheduler.map(ids, 4)((_, id) => worker(id))
+    val (_, sequential) = WideJoin.broadcast(probes, Seq(build), leftFields, rightFields, 0, 0)
+    (0 until 5).foreach { _ =>
+      val (_, out) =
+        WideJoin.broadcast(probes, Seq(build), leftFields, rightFields, 0, 0, parallel)
+      rowsOf(out).sorted shouldBe rowsOf(sequential).sorted
+    }
+    val (_, sequentialLeft) =
+      WideJoin.broadcastLeft(probes, Seq(build), leftFields, rightFields, 0, 0)
+    (0 until 5).foreach { _ =>
+      val (_, out) =
+        WideJoin.broadcastLeft(probes, Seq(build), leftFields, rightFields, 0, 0, parallel)
+      rowsOf(out).sorted shouldBe rowsOf(sequentialLeft).sorted
+    }
+  }
+
   "broadcast" should "probe many batches against duplicate build keys, skipping null keys" in {
     val build =
       batch(Seq((Some(1), Some(10)), (Some(1), Some(11)), (Some(2), Some(20)), (None, Some(99))))
@@ -89,6 +113,94 @@ class TestWideJoinBroadcast extends AnyFlatSpec with Matchers:
       (Some(1), Some(100), Some(10)),
       (Some(1), Some(100), Some(11)),
       (Some(3), Some(30), None),
+      (None, Some(50), None),
+      (Some(2), Some(200), None),
+    ).sorted
+  }
+
+  "hashLeft with spill" should "keep null probe keys with an absent build value" in {
+    val build = batch(Seq((Some(1), Some(10)), (Some(1), Some(11))))
+    val probes = Seq(
+      batch(Seq((Some(1), Some(100)), (Some(3), Some(30)))),
+      batch(Seq((None, Some(50)), (Some(2), Some(200)))),
+    )
+    val (_, out) = WideJoin.hashLeft(
+      probes,
+      Seq(build),
+      leftFields,
+      rightFields,
+      0,
+      0,
+      2,
+      EngineConfig.get.copy(spillEnabled = true),
+    )
+    out.flatMap(rowsOf).sorted shouldBe Seq(
+      (Some(1), Some(100), Some(10)),
+      (Some(1), Some(100), Some(11)),
+      (Some(3), Some(30), None),
+      (None, Some(50), None),
+      (Some(2), Some(200), None),
+    ).sorted
+  }
+
+  "hashLeft with spill and all-valid probe keys" should "return the same rows as without spill" in {
+    val build = batch(Seq((Some(1), Some(10)), (Some(1), Some(11))))
+    val probes = Seq(
+      batch(Seq((Some(1), Some(100)), (Some(3), Some(30)))),
+      batch(Seq((Some(5), Some(50)), (Some(2), Some(200)))),
+    )
+    val expected = Seq(
+      (Some(1), Some(100), Some(10)),
+      (Some(1), Some(100), Some(11)),
+      (Some(3), Some(30), None),
+      (Some(5), Some(50), None),
+      (Some(2), Some(200), None),
+    ).sorted
+    val (_, spilled) = WideJoin.hashLeft(
+      probes,
+      Seq(build),
+      leftFields,
+      rightFields,
+      0,
+      0,
+      2,
+      EngineConfig.get.copy(spillEnabled = true),
+    )
+    val (_, direct) = WideJoin.hashLeft(
+      probes,
+      Seq(build),
+      leftFields,
+      rightFields,
+      0,
+      0,
+      2,
+      EngineConfig.get,
+    )
+    spilled.flatMap(rowsOf).sorted shouldBe expected
+    direct.flatMap(rowsOf).sorted shouldBe expected
+  }
+
+  "hashLeft" should "keep null probe keys with an absent build value" in {
+    val build = batch(Seq((Some(1), Some(10)), (Some(1), Some(11))))
+    val probes = Seq(
+      batch(Seq((Some(1), Some(100)), (Some(3), Some(30)))),
+      batch(Seq((None, Some(50)), (Some(2), Some(200)))),
+    )
+    val (_, out) = WideJoin.hashLeft(
+      probes,
+      Seq(build),
+      leftFields,
+      rightFields,
+      0,
+      0,
+      2,
+      EngineConfig.get,
+    )
+    out.flatMap(rowsOf).sorted shouldBe Seq(
+      (Some(1), Some(100), Some(10)),
+      (Some(1), Some(100), Some(11)),
+      (Some(3), Some(30), None),
+      (None, Some(50), None),
       (Some(2), Some(200), None),
     ).sorted
   }

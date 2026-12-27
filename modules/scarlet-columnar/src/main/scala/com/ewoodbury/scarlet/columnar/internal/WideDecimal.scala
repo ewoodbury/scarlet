@@ -16,36 +16,74 @@ import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
  */
 private[scarlet] object WideDecimal:
 
+  /**
+   * The result kind is derived once from the two columns and checked against `kind` once; the
+   * per-row kernel then returns only the unscaled `Long`, so no row re-derives the kind or boxes
+   * the result.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def arithmetic(
       left: Column,
       right: Column,
       kind: ColumnKind,
       length: Int,
-      op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind),
+      op: DecimalRules.Op,
   ): Column =
     val (precision, scale) = decimals(kind)
     val leftColumn = decimal(left)
     val rightColumn = decimal(right)
+    val produced = DecimalRules
+      .resultKind(
+        op,
+        leftColumn.precision,
+        leftColumn.scale,
+        rightColumn.precision,
+        rightColumn.scale,
+      )
+      .getOrElse(throw new IllegalArgumentException("decimal precision exceeds 18"))
+    if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
+    val leftWhole = Validity.livePresent(leftColumn.validity, length)
+    val rightWhole = Validity.livePresent(rightColumn.validity, length)
     val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        val (value, produced) = op(
-          leftColumn.values(row),
-          leftColumn.precision,
-          leftColumn.scale,
-          rightColumn.values(row),
-          rightColumn.precision,
-          rightColumn.scale,
-        )
-        if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
-        present(row) = true
-        out(row) = value
-      row += 1
-    }
-    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+    def applyAt(row: Int): Long =
+      DecimalRules.apply(
+        op,
+        leftColumn.values(row),
+        leftColumn.scale,
+        rightColumn.values(row),
+        rightColumn.scale,
+        precision,
+        scale,
+      )
+    if (leftWhole && rightWhole) then
+      var row = 0
+      while (row < length) {
+        out(row) = applyAt(row)
+        row += 1
+      }
+      // `DecimalRules.apply` already refused a result that does not fit, so no rescan.
+      DecimalColumn.trusted(precision, scale, out, Validity.prefixValid(length, length), length)
+    else
+      val words = Validity.allocate(length)
+      val leftWords = leftColumn.validity.words
+      val rightWords = rightColumn.validity.words
+      var row = 0
+      var word = 0L
+      while (row < length) {
+        if (
+            (leftWhole || Validity.isSet(leftWords, row)) &&
+            (rightWhole || Validity.isSet(rightWords, row))
+          )
+        then
+          out(row) = applyAt(row)
+          word |= 1L << (row & 63)
+        if ((row & 63) == 63) then
+          words(row >>> 6) = word
+          word = 0L
+        row += 1
+      }
+      if ((length & 63) != 0) then words(length >>> 6) = word
+      DecimalColumn.trusted(precision, scale, out, Validity.fromWords(words, length), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =

@@ -178,6 +178,19 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       parts
     }
 
+  override def executeWideInputs(plan: Plan[Row]): Option[Vector[WideInput]] =
+    runPublic(plan) { query =>
+      plan match
+        case Plan.RelOp(rel, sources) =>
+          PhysicalPlanner.physical(rel, sources) match
+            case (Some(op), rest) if rest.isEmpty =>
+              WideFields.known(plan).flatMap { fields =>
+                ColumnSliceInputs.inputs(Executor.batches(op, query), fields)
+              }
+            case _ => None
+        case _ => None
+    }
+
   /** Reads every row of a streaming bare source into the result, releasing batches as it goes. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def collectStream[A](stream: StreamedPartitions): Seq[A] =

@@ -269,9 +269,11 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       )
       val tables = Map("t" -> Dataset.fromSource(ParquetReader.source(path, textSchema)))
       ParquetPages.reset()
+      // A leading-wildcard NOT LIKE is gated out of scan pushdown (519): the scan reads the
+      // pages and the post-scan filter drops every row, so the result is empty but pages decode.
       cellsOf(Sql.run("select s from t where s not like '%a%'", tables)) shouldBe
         Vector.empty[Vector[Cell]]
-      ParquetPages.count shouldBe 0
+      ParquetPages.count should be > 0
       ParquetPages.reset()
       cellsOf(Sql.run("select s from t where s not like '%zzz%'", tables)) shouldBe Vector(
         Vector(Cell.Utf8("alpha")),
@@ -574,16 +576,19 @@ class TestParquetMetaAgg extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     Dataset.fromColumns(columns).groupColumns(keys, measures).collect().map(_.cells).toVector
 
   private def scalar(result: QueryResult): Long = result match
-    case QueryResult.Value(value, _) => value
+    case QueryResult.Value(Some(value), _) => value
+    case QueryResult.Value(None, _) => fail("expected a scalar")
     case QueryResult.Rows(_) => fail("expected a scalar")
 
   private def cellsOf(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+    case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def fieldsOf(result: QueryResult): Option[Vector[ColumnField]] = result match
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
     case QueryResult.Rows(rows) => WideFields.known(rows.plan)
-    case QueryResult.Value(_, rows) => WideFields.known(rows.plan)
+    case QueryResult.Value(Some(_), rows) => WideFields.known(rows.plan)
 
   private def withFile(body: Path => Unit): Unit =
     val path = Files.createTempFile("scarlet-meta-agg", ".parquet")
