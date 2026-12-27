@@ -445,6 +445,21 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     agreePaths(sql, expected, grouped) should include("WideWindow")
   }
 
+  "a lag in a single-row partition" should "fill with the default" in {
+    val sql =
+      """select k, q, lag(q, 1, 99) over (partition by k order by q) as prev
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(99)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(99)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(4)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(99)),
+    )
+    agreePaths(sql, expected, sales) should include("WideWindow")
+  }
+
   "first_value and last_value" should "follow the default frame" in {
     val sql =
       """select k, q,
