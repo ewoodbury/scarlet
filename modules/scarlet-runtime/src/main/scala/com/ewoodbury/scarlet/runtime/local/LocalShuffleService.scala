@@ -45,17 +45,11 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
     store.put(shuffleData)
 
   def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)] =
-    store.get(id) match
-      case Some(sd) =>
-        val typed = sd.asInstanceOf[ShuffleData[K, V]]
-        val partData = typed.partitionedData.getOrElse(partitionId, Seq.empty[(K, V)])
-        Partition(partData)
-      case None => throw new IllegalArgumentException(s"Shuffle ID ${id.toInt} not found")
+    val typed = store.getOrThrow(id, s"Shuffle ID ${id.toInt}").asInstanceOf[ShuffleData[K, V]]
+    Partition(typed.partitionedData.getOrElse(partitionId, Seq.empty[(K, V)]))
 
   def partitionCount(id: ShuffleId): Int =
-    store.get(id) match
-      case Some(sd) => sd.partitionedData.size
-      case None => throw new IllegalArgumentException(s"Shuffle ID ${id.toInt} not found")
+    store.getOrThrow(id, s"Shuffle ID ${id.toInt}").partitionedData.size
 
   def clear(): Unit = store.clear()
 
