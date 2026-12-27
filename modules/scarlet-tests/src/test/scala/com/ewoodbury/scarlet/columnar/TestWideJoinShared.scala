@@ -104,7 +104,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
       intBatch(Seq((Some(2), Some(200)), (None, Some(50)))),
       intBatch(Seq((Some(1), Some(101)))),
     )
-    val (_, out) = WideJoin.shared(
+    val (_, out) = SharedHashJoin.shared(
       probes,
       Seq(build),
       intLeft,
@@ -126,7 +126,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
   it should "slice one large probe batch into row ranges across partitions" in {
     val build = intBatch((0 until 10).map(key => (Some(key), Some(key * 10))))
     val probe = intBatch((0 until 5000).map(row => (Some(row % 10), Some(row))))
-    val (_, out) = WideJoin.shared(
+    val (_, out) = SharedHashJoin.shared(
       Seq(probe),
       Seq(build),
       intLeft,
@@ -156,7 +156,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
         ),
       )
     }
-    val (_, sharedOut) = WideJoin.shared(
+    val (_, sharedOut) = SharedHashJoin.shared(
       probes,
       Seq(build),
       intLeft,
@@ -181,7 +181,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
   }
 
   it should "return no rows for an empty build side or empty probes" in {
-    val (_, emptyBuild) = WideJoin.shared(
+    val (_, emptyBuild) = SharedHashJoin.shared(
       Seq(intBatch(Seq((Some(1), Some(100))))),
       Seq(intBatch(Seq.empty)),
       intLeft,
@@ -192,7 +192,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
       EngineConfig.get,
     )
     emptyBuild.forall(_.length == 0) shouldBe true
-    val (_, emptyProbes) = WideJoin.shared(
+    val (_, emptyProbes) = SharedHashJoin.shared(
       Seq(intBatch(Seq.empty)),
       Seq(intBatch(Seq((Some(1), Some(10))))),
       intLeft,
@@ -216,7 +216,7 @@ class TestWideJoinShared extends AnyFlatSpec with Matchers:
       longBatch(Seq((None, Some(50L)), (Some(1L), Some(101L)))),
     )
     val (_, out) =
-      WideJoin.shared(probes, Seq(build), longLeft, longRight, 0, 0, 2, EngineConfig.get)
+      SharedHashJoin.shared(probes, Seq(build), longLeft, longRight, 0, 0, 2, EngineConfig.get)
     out.flatMap(longRows).sorted shouldBe Seq(
       (Some(1L), Some(100L), Some(10L)),
       (Some(1L), Some(100L), Some(11L)),

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideJoin}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, SharedHashJoin, WideBatch, WideJoin}
 import com.ewoodbury.scarlet.core.ColumnField
 import com.ewoodbury.scarlet.core.internal.Partition
 
@@ -162,7 +162,7 @@ private[execution] object ColumnJoin:
         buckets(query),
       )
     else
-      WideJoin.shared(
+      SharedHashJoin.shared(
         leftBatches,
         rightBatches,
         leftFields,
