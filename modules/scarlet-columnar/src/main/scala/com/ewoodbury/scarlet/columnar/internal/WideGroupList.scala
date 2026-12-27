@@ -201,6 +201,13 @@ private[scarlet] object WideGroupList:
       }
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
+    sides.lazyZip(sources).foreach { (side, source) =>
+      side.restrict(
+        measures.exists { case Measure.Sum(at) => at == source; case _ => false },
+        measures.exists { case Measure.Min(at) => at == source; case _ => false },
+        measures.exists { case Measure.Max(at) => at == source; case _ => false },
+      )
+    }
     val ordinals = sources.toArray
     val rows = batches.map(_.length).sum
     // Measures starts at 16 slots. A key hash is an index into that array, so grow it to the
