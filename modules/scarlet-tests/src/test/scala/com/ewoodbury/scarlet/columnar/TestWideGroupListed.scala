@@ -43,9 +43,8 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     val columns = Vector[Column](
       key,
       ints(i => (i * 7919) % 2001 - 1000, 7),
-      // Alternating extremes by group-member index: min/max stay at the ends, but each
-      // group's running sum stays within about one term, so it fits in a Long.
-      longs(i => if (i / 97) % 2 == 0 then Long.MaxValue - i else -(Long.MaxValue - i), 5),
+      // Large long values whose per-group sums fit in a Long (about 52 terms of 2e16).
+      longs(i => ((i * 7919) % 2001 - 1000).toLong * (Long.MaxValue / 1000000), 5),
       ints(_ => 0, 1),
     )
     val all = new ColumnBatch(columns.map(_.logicalType), columns, n)
