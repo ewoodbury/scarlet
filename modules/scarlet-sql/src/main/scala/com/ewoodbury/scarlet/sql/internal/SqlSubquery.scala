@@ -13,7 +13,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
-import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
  * IN and NOT IN of one key, and the unmatched side of NOT EXISTS.
@@ -58,10 +57,9 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     if keys.size != 2 then SqlConvert.unsupported(select)
     val plain = body(select)
-    val produced =
-      SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value) match
-        case QueryResult.Rows(rows) => rows
-        case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
+    val produced = SqlShared.rowsOnly(plain, frame.tables, select) {
+      SqlConvert.convert(plain, frame.tables, explainOnly = SqlConvert.explaining.value)
+    }
     if SqlConvert.fieldsOf(produced).size != 2 then throw ScarletFailure.user(oneKey)
     if isNot && !SqlConvert.explaining.value && (hasNull(produced, 0) || hasNull(produced, 1))
     then SqlParams.nothing(frame)
@@ -82,7 +80,7 @@ private[sql] object SqlSubquery:
       joined.compute(ColumnExpr.Compare(CompareOp.Eq, k1, width), "pairEq")
     val kept =
       compared.filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    frame.copy(rows = kept.projectColumns(outerSpec(frame)))
+    frame.copy(rows = kept.projectColumns(SqlConvert.outerSpec(frame)))
 
   private def antiPairs(
       frame: SqlConvert.Frame,
@@ -91,20 +89,26 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     val hits = semiPairs(frame, rows, keys).rows
     val present = keys.zipWithIndex.foldLeft(frame.rows) { case (current, (key, index)) =>
-      val flagged = current.compute(ColumnExpr.IsNull(key), s"pairNull$index")
-      val flag = WideFields
-        .known(flagged.plan)
-        .map(_.size - 1)
-        .getOrElse(throw ScarletFailure.user("a pair key did not append"))
-      flagged.filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
+      nonNull(current, key, s"pairNull$index", "a pair key did not append")
     }
-    frame.copy(rows = present.projectColumns(outerSpec(frame)).except(hits, all = true))
+    frame.copy(rows = present.projectColumns(SqlConvert.outerSpec(frame)).except(hits, all = true))
+
+  /** The rows whose `key` is present, flagged through a computed `IsNull` column. */
+  private def nonNull(
+      rows: Dataset[Row],
+      key: Int,
+      name: String,
+      failure: String,
+  ): Dataset[Row] =
+    val flagged = rows.compute(ColumnExpr.IsNull(key), name)
+    val flag = WideFields
+      .known(flagged.plan)
+      .map(_.size - 1)
+      .getOrElse(throw ScarletFailure.user(failure))
+    flagged.filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
 
   private def distinctPairs(rows: Dataset[Row]): Dataset[Row] =
     rows.groupColumns(0, 1, 0).projectColumns(Vector((0, "k0"), (1, "k1")))
-
-  private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
-    SqlConvert.identitySpec(SqlConvert.schema(frame))
 
   /**
    * Left join, then the rows whose partner count is missing. Projects back to the outer schema. A
@@ -121,18 +125,12 @@ private[sql] object SqlSubquery:
     val source =
       if keepNullOuter then frame.rows
       else
-        val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "outerNull")
-        val flag = WideFields
-          .known(flagged.plan)
-          .map(_.size - 1)
-          .getOrElse(throw ScarletFailure.user("the outer key did not append"))
-        flagged
-          .filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
-          .projectColumns(outerSpec(frame))
+        nonNull(frame.rows, outerKey, "outerNull", "the outer key did not append")
+          .projectColumns(SqlConvert.outerSpec(frame))
     val joined = source.leftJoinColumns(keys, outerKey, 0)
     val marked =
       joined.filterColumn(width, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
-    frame.copy(rows = marked.projectColumns(outerSpec(frame)))
+    frame.copy(rows = marked.projectColumns(SqlConvert.outerSpec(frame)))
 
   def nested(expr: Expression): Boolean =
     if expr == null then false else walk(SqlConvert.unwrap(expr))

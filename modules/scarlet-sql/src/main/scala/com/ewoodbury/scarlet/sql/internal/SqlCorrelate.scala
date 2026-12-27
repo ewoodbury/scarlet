@@ -74,10 +74,10 @@ private[sql] object SqlCorrelate:
       joined.compute(ColumnExpr.Compare(CompareOp.Eq, outerColumn, width), "inEq")
     val hits = compared
       .filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-      .projectColumns(outerSpec(frame))
+      .projectColumns(SqlConvert.outerSpec(frame))
     if isNot then
       val open = frame.rows
-        .projectColumns(outerSpec(frame))
+        .projectColumns(SqlConvert.outerSpec(frame))
         .except(hits, all = true)
         .except(nullKeys(frame, filtered.rows, outerKey, innerKey, selected), all = true)
       val unknown =
@@ -98,6 +98,14 @@ private[sql] object SqlCorrelate:
     val valueAt = if innerKey == selected then named(grouped, "min") else 1
     grouped.projectColumns(Vector((0, "k"), (valueAt, "n")))
 
+  /** The rows whose `ordinal` is null, flagged through a computed `IsNull` column. */
+  private def nullRows(rows: Dataset[Row], ordinal: Int, name: String): Dataset[Row] =
+    val flagged = rows.compute(ColumnExpr.IsNull(ordinal), name)
+    flagged.filterColumn(
+      widthOf(flagged) - 1,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+
   /** Outer rows whose correlation key joins a null selected value. */
   private def nullKeys(
       frame: SqlConvert.Frame,
@@ -106,13 +114,10 @@ private[sql] object SqlCorrelate:
       innerKey: Int,
       selected: Int,
   ): Dataset[Row] =
-    val flagged = rows.compute(ColumnExpr.IsNull(selected), "inNull")
-    val nulls = flagged.filterColumn(
-      widthOf(flagged) - 1,
-      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
-    )
-    val keys = nulls.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "poison")))
-    frame.rows.joinColumns(keys, outerKey, 0).projectColumns(outerSpec(frame))
+    val keys = nullRows(rows, selected, "inNull")
+      .groupColumns(innerKey, innerKey)
+      .projectColumns(Vector((0, "poison")))
+    frame.rows.joinColumns(keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
 
   /**
    * A null outer value compared with a non-empty inner list is unknown. An empty list, including a
@@ -125,13 +130,9 @@ private[sql] object SqlCorrelate:
       outerKey: Int,
       innerKey: Int,
   ): Dataset[Row] =
-    val flagged = frame.rows.compute(ColumnExpr.IsNull(outerColumn), "inNull")
-    val nulls = flagged.filterColumn(
-      widthOf(flagged) - 1,
-      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
-    )
+    val nulls = nullRows(frame.rows, outerColumn, "inNull")
     val keys = rows.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "k")))
-    nulls.joinColumns(keys, outerKey, 0).projectColumns(outerSpec(frame))
+    nulls.joinColumns(keys, outerKey, 0).projectColumns(SqlConvert.outerSpec(frame))
 
   private def attached(
       plain: PlainSelect,
@@ -151,7 +152,7 @@ private[sql] object SqlCorrelate:
     val minAt = named(grouped, "min")
     val valueKind =
       SqlConvert.fieldsOf(grouped).lift(minAt).map(_.kind).getOrElse(SqlConvert.unsupported(expr))
-    val spec = outerSpec(frame)
+    val spec = SqlConvert.outerSpec(frame)
     val width = spec.size
     val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "corrNull")
     val flag = widthOf(flagged) - 1
@@ -234,9 +235,6 @@ private[sql] object SqlCorrelate:
         ) =>
       leftPrecision == rightPrecision && leftScale == rightScale
     case _ => false
-
-  private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
-    SqlConvert.identitySpec(SqlConvert.schema(frame))
 
   private def named(rows: Dataset[Row], name: String): Int =
     val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
