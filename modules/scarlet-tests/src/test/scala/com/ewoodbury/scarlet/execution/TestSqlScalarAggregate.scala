@@ -62,12 +62,15 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
     value("select sum(n) from t", table(1)(WideInput.ints("n", Array.emptyIntArray))) shouldBe 0L
   }
 
-  it should "wrap on long overflow" in {
-    // Long.MaxValue + 1 wraps to Long.MinValue.
-    value(
-      "select sum(n) from t",
-      table(1)(WideInput.longs("n", Array(Long.MaxValue, 1L))),
-    ) shouldBe Long.MinValue
+  it should "refuse long overflow" in {
+    val failure = the[IllegalArgumentException] thrownBy {
+      val _ = once(
+        "select sum(n) from t",
+        table(1)(WideInput.longs("n", Array(Long.MaxValue, 1L))),
+        columnar = true,
+      )
+    }
+    failure.getMessage should include("sum overflows 64-bit integer")
   }
 
   it should "see only the rows a filter keeps" in {
