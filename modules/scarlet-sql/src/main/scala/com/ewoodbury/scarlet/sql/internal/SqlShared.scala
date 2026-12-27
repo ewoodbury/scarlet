@@ -150,4 +150,3 @@ private[sql] object SqlShared:
         }
         DatasetPlans.ofColumns(inputs, 1)
       }
-
