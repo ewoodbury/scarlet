@@ -24,8 +24,8 @@ private[execution] object WideGroupFold:
     val firstAt = firstIndices(numbered, op.keys)
     val outKeys = Vector.tabulate(op.keys.size)(identity)
     foldGroups(rows, fields, op.keys, op.measures).map { row =>
-      val key = WideKeys.keyOf(row, outKeys).getOrElse {
-        throw new IllegalStateException("grouped row has a null key")
+      val key = WideKeys.keyOfKeepingNulls(row, outKeys).getOrElse {
+        throw new IllegalStateException("grouped row has a missing key")
       }
       val at = firstAt.getOrElse(
         key,
@@ -92,7 +92,7 @@ private[execution] object WideGroupFold:
 
   private def firstIndices(rows: Array[(Long, Row)], keys: Vector[Int]): Map[Any, Long] =
     rows.foldLeft(Map.empty[Any, Long]) { (seen, numbered) =>
-      WideKeys.keyOf(numbered._2, keys) match
+      WideKeys.keyOfKeepingNulls(numbered._2, keys) match
         case Some(key) if !seen.contains(key) => seen.updated(key, numbered._1)
         case _ => seen
     }

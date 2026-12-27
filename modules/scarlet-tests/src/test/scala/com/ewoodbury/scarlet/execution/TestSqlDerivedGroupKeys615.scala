@@ -47,7 +47,7 @@ final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with Sq
     )
   }
 
-  "a null base key" should "drop the row like the row oracle" in {
+  "a null base key" should "keep the null group like the row oracle" in {
     val withNulls = Map(
       "t" -> DatasetPlans.ofColumns(
         Vector(
@@ -65,6 +65,7 @@ final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with Sq
     columnar.map(_.cells) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int32(0), Cell.Int64(1L), Cell.Int64(10L)),
       Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int64(1L), Cell.Int64(30L)),
+      Vector(Cell.Null, Cell.Null, Cell.Int64(1L), Cell.Int64(20L)),
     )
   }
 
