@@ -181,9 +181,9 @@ private[sql] object SqlFinish:
       DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
     else
       keys match
-        case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
+        case Vector((ordinal, descending)) => SqlRel.sort(rows, ordinal, descending)
         case Vector((ordinal, descending), (second, false)) =>
-          rows.sortColumn(ordinal, descending, Some(second))
+          SqlRel.sort(rows, ordinal, descending, Some(second))
         case Vector(_, (_, true)) =>
           DatasetPlans(WideRel.map(rows.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys))))
         case _ => throw ScarletFailure.user("sort needs a key")
@@ -200,7 +200,7 @@ private[sql] object SqlFinish:
           case (((ordinal, name), field), index) =>
             ordinal == index && field.name == name
         }
-      if identity then rows else rows.projectColumns(spec)
+      if identity then rows else SqlRel.project(rows, spec)
 
   private def limit(plain: PlainSelect, rows: Dataset[Row]): Dataset[Row] =
     applyLimit(rows, plain.getLimit, plain.getFetch, plain.getOffset)
@@ -219,7 +219,7 @@ private[sql] object SqlFinish:
         if fetch != null then fetchCount(fetch)
         else if uncapped(limit) then Int.MaxValue
         else limitCount(limit)
-      if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
+      if skip == 0 then SqlRel.limit(rows, count) else SqlRel.limit(rows, count, skip)
 
   private[sql] def fetchCount(node: Fetch): Int =
     val params = node.getFetchParameters.asScala.map(_.toLowerCase(Locale.ROOT)).toVector
