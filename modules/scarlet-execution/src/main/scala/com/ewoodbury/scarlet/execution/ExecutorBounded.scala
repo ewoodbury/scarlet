@@ -34,12 +34,10 @@ private[execution] object ExecutorBounded:
   ): Option[Seq[Row]] =
     Executor.compiled(op).flatMap { tree =>
       val limited = tree match
-        case Executor.Tree.Scan(scan)
-            if boundedColumns(scan.partitions, Vector(Executor.Piece.Limit(n, 0))) =>
-          Some((scan.partitions, Vector(Executor.Piece.Limit(n, 0))))
-        case Executor.Tree.Chain(Executor.Tree.Scan(scan), pieces)
-            if boundedColumns(scan.partitions, pieces :+ Executor.Piece.Limit(n, 0)) =>
-          Some((scan.partitions, pieces :+ Executor.Piece.Limit(n, 0)))
+        case Executor.Tree.Scan(scan) =>
+          limitedScan(scan.partitions, Vector.empty, n)
+        case Executor.Tree.Chain(Executor.Tree.Scan(scan), pieces) =>
+          limitedScan(scan.partitions, pieces, n)
         case _ => None
       limited.map { (parts, pieces) =>
         Executor.scoped(query) {
@@ -51,6 +49,15 @@ private[execution] object ExecutorBounded:
         }
       }
     }
+
+  /** A scan with `Limit(n)` appended, when its pieces stay bounded. */
+  private def limitedScan(
+      parts: Seq[Partition[?]],
+      pieces: Vector[Executor.Piece],
+      n: Int,
+  ): Option[(Seq[Partition[?]], Vector[Executor.Piece])] =
+    val limited = pieces :+ Executor.Piece.Limit(n, 0)
+    if boundedColumns(parts, limited) then Some((parts, limited)) else None
 
   /** An in-memory column scan whose pieces cannot drop, add, or reorder rows except by limit. */
   private[execution] def boundedColumns(
