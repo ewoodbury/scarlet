@@ -261,14 +261,15 @@ class TestScarletEngine extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val viaEngine = engine.scoped(Sql.run("select sum(amount) from sales", tables))
       val viaFacade = Sql.run("select sum(amount) from sales", tables)
       (viaEngine, viaFacade) match
-        case (QueryResult.Value(engineTotal, _), QueryResult.Value(facadeTotal, _)) =>
+        case (QueryResult.Value(Some(engineTotal), _), QueryResult.Value(Some(facadeTotal), _)) =>
           engineTotal shouldBe facadeTotal
           engineTotal shouldBe 60L
         case _ => fail("expected scalar results")
       engine.scoped(
         Sql.run("select sum(amount) from sales", tables, Seq.empty, QueryOptions()),
       ) match
-        case QueryResult.Value(total, _) => total shouldBe 60L
+        case QueryResult.Value(Some(total), _) => total shouldBe 60L
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
         case _ => fail("expected a scalar result")
       engine.scoped(Sql.explain("select amount from sales where amount > 5", tables)) should
         include("plan:")

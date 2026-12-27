@@ -148,8 +148,9 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           parts.size,
           rows.collect().toList.map(_.cells),
         )
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def scalar(
       sql: String,
       tables: Map[String, Dataset[Row]],
@@ -157,7 +158,8 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   ): Scalar =
     EngineConfig.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
-      case QueryResult.Value(value, rows) => Scalar(value, rows.plan)
+      case QueryResult.Value(Some(value), rows) => Scalar(value, rows.plan)
+      case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   /** True when a filter on a source column is still above a compute. */

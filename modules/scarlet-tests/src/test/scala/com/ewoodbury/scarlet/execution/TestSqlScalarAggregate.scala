@@ -21,11 +21,11 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
 class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a lone sum" should "add an int column" in {
-    value("select sum(n) from t", table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5)))) shouldBe 15L
+    value("select sum(n) from t", table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5)))) shouldBe Some(15L)
   }
 
   it should "add a long column" in {
-    value("select sum(n) from t", table(2)(WideInput.longs("n", Array(10L, -3L, 7L)))) shouldBe 14L
+    value("select sum(n) from t", table(2)(WideInput.longs("n", Array(10L, -3L, 7L)))) shouldBe Some(14L)
   }
 
   it should "add a long expression" in {
@@ -33,7 +33,7 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
     value(
       "select sum(n + 1) from t",
       table(2)(WideInput.longs("n", Array(10L, -3L, 7L))),
-    ) shouldBe 17L
+    ) shouldBe Some(17L)
   }
 
   it should "add a case" in {
@@ -41,97 +41,102 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
     value(
       "select sum(case when n > 2 then 1 else 0 end) from t",
       table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
-    ) shouldBe 3L
+    ) shouldBe Some(3L)
   }
 
   it should "skip nulls" in {
     value(
       "select sum(n) from t",
       table(2)(WideInput.nullableInts("n", Array(5, 0, -2), Array(true, false, true))),
-    ) shouldBe 3L
+    ) shouldBe Some(3L)
   }
 
-  it should "be zero for an all-null column" in {
+  it should "be null for an all-null column" in {
     value(
       "select sum(n) from t",
       table(1)(WideInput.nullableLongs("n", Array(1L, 2L), Array(false, false))),
-    ) shouldBe 0L
+    ) shouldBe Option.empty[Long]
   }
 
-  it should "be zero for an empty input" in {
-    value("select sum(n) from t", table(1)(WideInput.ints("n", Array.emptyIntArray))) shouldBe 0L
+  it should "be null for an empty input" in {
+    value("select sum(n) from t", table(1)(WideInput.ints("n", Array.emptyIntArray))) shouldBe Option.empty[Long]
   }
 
-  it should "wrap on long overflow" in {
-    // Long.MaxValue + 1 wraps to Long.MinValue.
-    value(
-      "select sum(n) from t",
-      table(1)(WideInput.longs("n", Array(Long.MaxValue, 1L))),
-    ) shouldBe Long.MinValue
+  it should "refuse long overflow" in {
+    val failure = the[IllegalArgumentException] thrownBy {
+      val _ = once(
+        "select sum(n) from t",
+        table(1)(WideInput.longs("n", Array(Long.MaxValue, 1L))),
+        columnar = true,
+      )
+    }
+    failure.getMessage should include("sum overflows 64-bit integer")
   }
 
   it should "see only the rows a filter keeps" in {
     value(
       "select sum(n) from t where n > 2",
       table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5))),
-    ) shouldBe 12L
+    ) shouldBe Some(12L)
   }
 
   "a lone min and max" should "read an int column" in {
     val input = table(2)(WideInput.ints("n", Array(4, -8, 9, 1)))
-    value("select min(n) from t", input) shouldBe -8L
-    value("select max(n) from t", input) shouldBe 9L
+    value("select min(n) from t", input) shouldBe Some(-8L)
+    value("select max(n) from t", input) shouldBe Some(9L)
   }
 
   it should "read a long column" in {
     val input = table(2)(WideInput.longs("n", Array(10L, -3L, 7L)))
-    value("select min(n) from t", input) shouldBe -3L
-    value("select max(n) from t", input) shouldBe 10L
+    value("select min(n) from t", input) shouldBe Some(-3L)
+    value("select max(n) from t", input) shouldBe Some(10L)
   }
 
   it should "skip nulls" in {
     val input =
       table(2)(WideInput.nullableInts("n", Array(5, 0, -2), Array(true, false, true)))
-    value("select min(n) from t", input) shouldBe -2L
-    value("select max(n) from t", input) shouldBe 5L
+    value("select min(n) from t", input) shouldBe Some(-2L)
+    value("select max(n) from t", input) shouldBe Some(5L)
   }
 
-  it should "be zero for an all-null column" in {
+  it should "be null for an all-null column" in {
     val input =
       table(1)(WideInput.nullableInts("n", Array(1, 2), Array(false, false)))
-    value("select min(n) from t", input) shouldBe 0L
-    value("select max(n) from t", input) shouldBe 0L
+    value("select min(n) from t", input) shouldBe Option.empty[Long]
+    value("select max(n) from t", input) shouldBe Option.empty[Long]
   }
 
-  it should "be zero for an empty input" in {
+  it should "be null for an empty input" in {
     val input = table(1)(WideInput.longs("n", Array.emptyLongArray))
-    value("select min(n) from t", input) shouldBe 0L
-    value("select max(n) from t", input) shouldBe 0L
+    value("select min(n) from t", input) shouldBe Option.empty[Long]
+    value("select max(n) from t", input) shouldBe Option.empty[Long]
   }
 
   it should "see only the rows a filter keeps" in {
     val input = table(2)(WideInput.ints("n", Array(1, 2, 3, 4, 5)))
-    value("select min(n) from t where n > 2", input) shouldBe 3L
-    value("select max(n) from t where n > 2", input) shouldBe 5L
+    value("select min(n) from t where n > 2", input) shouldBe Some(3L)
+    value("select max(n) from t where n > 2", input) shouldBe Some(5L)
   }
 
-  "a lone min over a join" should "refuse an all-null measure" in {
-    val failure = the[IllegalArgumentException] thrownBy {
-      val _ = once(
-        "select min(v) from a join b on a.k = b.k",
-        joinTables,
-        columnar = true,
-      )
-    }
-    failure.getMessage should include("empty column is not supported")
+  "a lone min over a join" should "be null for an all-null measure" in {
+    once(
+      "select min(v) from a join b on a.k = b.k",
+      joinTables,
+      columnar = true,
+    ) shouldBe Option.empty[Long]
+    once(
+      "select max(v) from a join b on a.k = b.k",
+      joinTables,
+      columnar = true,
+    ) shouldBe Option.empty[Long]
   }
 
   "a parquet table" should "sum, min, and max without decoding the input rows" in {
     withParquet { tables =>
       // n runs 1..200: sum 20100, min 1, max 200.
-      value("select sum(n) from t", tables) shouldBe 20100L
-      value("select min(n) from t", tables) shouldBe 1L
-      value("select max(n) from t", tables) shouldBe 200L
+      value("select sum(n) from t", tables) shouldBe Some(20100L)
+      value("select min(n) from t", tables) shouldBe Some(1L)
+      value("select max(n) from t", tables) shouldBe Some(200L)
       EngineConfig.set(base.copy(columnarExecution = true))
       val sink = new CountingSink
       val total = ColumnMetrics.withSink(sink) {
@@ -139,7 +144,7 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
           case QueryResult.Value(result, _) => result
           case QueryResult.Rows(_) => fail("expected a value")
       }
-      total shouldBe 20100L
+      total shouldBe Some(20100L)
       sink.batchCount should be > 0L
       // The group folds batches. Only the one-row group output is ever decoded as cells.
       sink.decodedValueCount should be <= 1L
@@ -174,13 +179,13 @@ class TestSqlScalarAggregate extends AnyFlatSpec with Matchers with SqlBatch:
       ),
     )
 
-  private def value(sql: String, input: Map[String, Dataset[Row]]): Long =
+  private def value(sql: String, input: Map[String, Dataset[Row]]): Option[Long] =
     val columnar = once(sql, input, columnar = true)
     val rows = once(sql, input, columnar = false)
     columnar shouldBe rows
     columnar
 
-  private def once(sql: String, input: Map[String, Dataset[Row]], columnar: Boolean): Long =
+  private def once(sql: String, input: Map[String, Dataset[Row]], columnar: Boolean): Option[Long] =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, input) match
       case QueryResult.Value(result, _) => result

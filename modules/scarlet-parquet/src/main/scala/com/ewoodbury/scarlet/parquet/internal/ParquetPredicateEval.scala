@@ -384,6 +384,103 @@ private[parquet] object ParquetPredicateEval:
         )
       case _ => None
 
+  /**
+   * Keeps the candidate rows no column-to-column compare rejects. A null on either side never
+   * matches, and a compare the decoded kinds cannot decide keeps the row, as with the literal
+   * predicate.
+   */
+  def selectCompares(
+      compares: Vector[ScanColumnCompare],
+      columns: Map[String, WideColumn],
+      candidates: Array[Int],
+      count: Int,
+  ): (Array[Int], Int) =
+    val evaluators = compares.map(compare => pairEval(compare, columns))
+    @tailrec
+    def keep(position: Int, out: Array[Int], kept: Int): Int =
+      if position >= count then kept
+      else if evaluators.forall(eval => eval(candidates(position)) != False) then
+        out(kept) = candidates(position)
+        keep(position + 1, out, kept + 1)
+      else keep(position + 1, out, kept)
+    val out = new Array[Int](count)
+    (out, keep(0, out, 0))
+
+  private def pairEval(
+      compare: ScanColumnCompare,
+      columns: Map[String, WideColumn],
+  ): Int => Byte =
+    (columns.get(compare.left), columns.get(compare.right)) match
+      case (Some(left: WideInt32), Some(right: WideInt32)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else orderedByte(compare.op, Integer.compare(left.values(row), right.values(row)))
+      case (Some(left: WideInt64), Some(right: WideInt64)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+      case (Some(left: WideInt32), Some(right: WideInt64)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            orderedByte(
+              compare.op,
+              java.lang.Long.compare(left.values(row).toLong, right.values(row)),
+            )
+      case (Some(left: WideInt64), Some(right: WideInt32)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            orderedByte(
+              compare.op,
+              java.lang.Long.compare(left.values(row), right.values(row).toLong),
+            )
+      case (Some(left: WideDate), Some(right: WideDate)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else orderedByte(compare.op, Integer.compare(left.values(row), right.values(row)))
+      case (Some(left: WideTimestamp), Some(right: WideTimestamp)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+      case (Some(left: WideTime), Some(right: WideTime)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+      case (Some(left: WideFloat64), Some(right: WideFloat64)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            val value = left.values(row)
+            val other = right.values(row)
+            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
+            else floatByte(compare.op, value, other)
+      case (Some(left: WideFloat32), Some(right: WideFloat32)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            val value = left.values(row).toDouble
+            val other = right.values(row).toDouble
+            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
+            else floatByte(compare.op, value, other)
+      case (Some(left: WideFloat64), Some(right: WideFloat32)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            val value = left.values(row)
+            val other = right.values(row).toDouble
+            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
+            else floatByte(compare.op, value, other)
+      case (Some(left: WideFloat32), Some(right: WideFloat64)) =>
+        row =>
+          if !left.present(row) || !right.present(row) then False
+          else
+            val value = left.values(row).toDouble
+            val other = right.values(row)
+            if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(other) then Unknown
+            else floatByte(compare.op, value, other)
+      case _ => _ => Unknown
+
   /** A compiled row evaluator over decoded columns; no boxed cell or Option per row. */
   private[parquet] trait RowEval:
     def eval(row: Int): Byte

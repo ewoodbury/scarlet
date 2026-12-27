@@ -29,8 +29,9 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
       case QueryResult.Rows(result) =>
         val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   protected def sql: String =
     """select s_acctbal, n_name, s_name, p_partkey
       |from part, supplier, partsupp, nation, region

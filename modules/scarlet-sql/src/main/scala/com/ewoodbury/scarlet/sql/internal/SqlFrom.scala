@@ -628,13 +628,13 @@ private[sql] object SqlFrom:
         SqlExists.keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
       case None =>
         val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-        val grouped = filtered.rows.groupColumns(innerKey, innerKey)
+        val grouped = SqlRel.groupOne(filtered.rows, innerKey, innerKey)
         if reject then
           val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
-          val built = grouped.projectColumns(Vector((0, keyName), (1, countName)))
+          val built = SqlRel.project(grouped, Vector((0, keyName), (1, countName)))
           SqlSubquery.unmatched(frame, built, outerKey, keepNullOuter = true)
         else
-          val built = grouped.projectColumns(Vector((0, keyName)))
+          val built = SqlRel.project(grouped, Vector((0, keyName)))
           frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match

@@ -81,11 +81,12 @@ private[execution] object PublishedWalkCheck:
   ): Long =
     EngineConfig.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, rows) =>
+      case QueryResult.Value(Some(result), rows) =>
         val plan = rows.plan
         if columnar && PhysicalPlanner.lower(plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         result
+      case QueryResult.Value(None, _) => throw new IllegalArgumentException(s"$id expected a value")
       case QueryResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
 
   private def readRows(
@@ -101,8 +102,9 @@ private[execution] object PublishedWalkCheck:
         if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         found.collect().toVector.map(_.cells)
-      case QueryResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")
+      case QueryResult.Value(Some(_), _) => throw new IllegalArgumentException(s"$id expected rows")
 
+      case QueryResult.Value(None, _) => throw new IllegalStateException("expected a scalar value")
   private def refused(
       id: String,
       sql: String,
