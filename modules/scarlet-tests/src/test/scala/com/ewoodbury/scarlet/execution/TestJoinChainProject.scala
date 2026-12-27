@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
 
 /** A join chain flattened through a column-only project keeps the written rows and schema. */
-class TestJoinChainProject extends AnyFlatSpec with Matchers:
+class TestJoinChainProject extends AnyFlatSpec with Matchers with ConfLifecycle:
 
   private def ints(row: Row): Vector[Int] = row.cells.collect { case Cell.Int32(value) => value }
 
@@ -25,7 +25,10 @@ class TestJoinChainProject extends AnyFlatSpec with Matchers:
         1,
       ),
       DatasetPlans.ofColumns(
-        Vector(WideInput.ints("p", Array(100, 200, 999)), WideInput.ints("q", Array(1000, 2000, 9999))),
+        Vector(
+          WideInput.ints("p", Array(100, 200, 999)),
+          WideInput.ints("q", Array(1000, 2000, 9999)),
+        ),
         1,
       ),
       DatasetPlans.ofColumns(
@@ -79,4 +82,40 @@ class TestJoinChainProject extends AnyFlatSpec with Matchers:
       Vector(2, 20, 200, 22, 2000),
     )
     rows.headOption.map(_.fields.map(_.name)) shouldBe Some(Vector("n", "m", "p", "nm", "q"))
+  }
+
+  /** With the optimizer off, the filter stays above the join instead of moving below it. */
+  private def withAndWithoutOptimizer(joined: => Dataset[Row]): Unit =
+    Vector(true, false).foreach { optimize =>
+      EngineConfig.set(originalConf.copy(optimize = optimize))
+      withClue(s"optimize $optimize: ") {
+        joined.collect().toVector.map(ints) shouldBe Vector(Vector(2, 200, 2000, 8))
+      }
+    }
+
+  private val overFifteen = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(15))
+
+  it should "apply a filter under a project to the column the filter names" in {
+    val (a, b, c, d) = leaves()
+    // The filter reads m at ordinal 1. After the project, ordinal 1 is p.
+    withAndWithoutOptimizer(
+      a.joinColumns(b, 0, 0)
+        .filterColumn(1, overFifteen)
+        .projectColumns(Vector(0 -> "n", 2 -> "p"))
+        .joinColumns(c, 1, 0)
+        .joinColumns(d, 2, 0),
+    )
+  }
+
+  it should "apply a filter between two projects to the inner project's column" in {
+    val (a, b, c, d) = leaves()
+    // The first project gives (p, m, n), the filter reads m at 1, the second project gives (n, p).
+    withAndWithoutOptimizer(
+      a.joinColumns(b, 0, 0)
+        .projectColumns(Vector(2 -> "p", 1 -> "m", 0 -> "n"))
+        .filterColumn(1, overFifteen)
+        .projectColumns(Vector(2 -> "n", 0 -> "p"))
+        .joinColumns(c, 1, 0)
+        .joinColumns(d, 2, 0),
+    )
   }
