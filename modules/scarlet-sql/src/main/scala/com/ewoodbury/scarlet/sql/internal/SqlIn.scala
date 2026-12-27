@@ -117,7 +117,7 @@ private[sql] object SqlIn:
       isNot: Boolean,
   ): SqlConvert.Frame =
     val pairs = list.asScala.toVector.map(item => pairOf(item, keys.size))
-    val poisoned = pairs.exists(pair => pair.exists(literalNull))
+    val poisoned = pairs.exists(pair => pair.exists(SqlParams.isNull))
     if isNot && poisoned then SqlParams.nothing(frame)
     else
       val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
@@ -158,12 +158,10 @@ private[sql] object SqlIn:
       key: Int,
       expr: Expression,
   ): (SqlConvert.Frame, Int) =
-    if literalNull(expr) then SqlParams.unknownBool(frame)
+    if SqlParams.isNull(expr) then SqlParams.unknownBool(frame)
     else
       val (placed, ordinal) = SqlExpr.side(expr, frame)
       placed.bind(ColumnExpr.Compare(CompareOp.Eq, key, ordinal))
-
-  private def literalNull(expr: Expression): Boolean = SqlParams.isNull(expr)
 
   private def onePredicate(
       in: InExpression,

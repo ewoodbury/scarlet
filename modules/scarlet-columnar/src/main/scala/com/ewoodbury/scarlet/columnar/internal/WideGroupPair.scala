@@ -242,6 +242,14 @@ private[scarlet] object WideGroupPair:
       binaries: Array[BinaryBytes] = Array.empty[BinaryBytes],
       present: Array[Boolean] = Array.emptyBooleanArray,
   ): Column =
+    def intsOf(longs: Array[Long], count: Int): Array[Int] =
+      val ints = new Array[Int](count)
+      var row = 0
+      while (row < count) {
+        ints(row) = longs(row).toInt
+        row += 1
+      }
+      ints
     val nullable = present.length == rows
     def validity: Validity =
       if nullable then Validity.pack(rows, row => present(row)) else Validity.allValid(rows)
@@ -253,24 +261,10 @@ private[scarlet] object WideGroupPair:
             Vector.tabulate(rows)(row => Option.when(present(row))(texts(row))),
           )
         else DictUtf8Column.allValid(texts)
-      case ColumnKind.Int32 =>
-        val ints = new Array[Int](rows)
-        var row = 0
-        while (row < rows) {
-          ints(row) = values(row).toInt
-          row += 1
-        }
-        Int32Column.of(ints, validity, rows)
+      case ColumnKind.Int32 => Int32Column.of(intsOf(values, rows), validity, rows)
       case ColumnKind.Int64 =>
         Int64Column.of(values, validity, rows)
-      case ColumnKind.Date =>
-        val days = new Array[Int](rows)
-        var day = 0
-        while (day < rows) {
-          days(day) = values(day).toInt
-          day += 1
-        }
-        DateColumn.of(days, validity, rows)
+      case ColumnKind.Date => DateColumn.of(intsOf(values, rows), validity, rows)
       case ColumnKind.Timestamp =>
         TimestampColumn.of(values, validity, rows)
       case ColumnKind.Time =>

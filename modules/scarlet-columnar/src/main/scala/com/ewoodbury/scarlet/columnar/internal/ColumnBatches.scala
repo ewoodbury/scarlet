@@ -375,36 +375,37 @@ private[scarlet] object ColumnBatches:
     val columns = batch.columns.map(column => copyColumn(column, start, length))
     new ColumnBatch(batch.schema, columns, length)
 
+  /** Copies one numeric array and the validity range of its column. */
+  private inline def copyNumeric[A <: Column, V: scala.reflect.ClassTag](
+      column: A,
+      start: Int,
+      length: Int,
+  )(inline valuesOf: A => Array[V])(inline build: (Array[V], Validity, Int) => A): A =
+    val values = new Array[V](length)
+    System.arraycopy(valuesOf(column), start, values, 0, length)
+    build(values, validityRange(column.validity, start, length), length)
+
   private def copyColumn(column: Column, start: Int, length: Int): Column =
     column match
       case int32: Int32Column =>
-        val values = new Array[Int](length)
-        System.arraycopy(int32.values, start, values, 0, length)
-        val validity = validityRange(int32.validity, start, length)
-        int32.absence match
-          case Some(bits) =>
-            Int32Column.withAbsence(values, validity, validityRange(bits, start, length), length)
-          case None => Int32Column.of(values, validity, length)
+        copyNumeric(int32, start, length)(_.values) { (values, validity, n) =>
+          int32.absence match
+            case Some(bits) =>
+              Int32Column.withAbsence(values, validity, validityRange(bits, start, n), n)
+            case None => Int32Column.of(values, validity, n)
+        }
       case int64: Int64Column =>
-        val values = new Array[Long](length)
-        System.arraycopy(int64.values, start, values, 0, length)
-        val validity = validityRange(int64.validity, start, length)
-        int64.absence match
-          case Some(bits) =>
-            Int64Column.withAbsence(values, validity, validityRange(bits, start, length), length)
-          case None => Int64Column.of(values, validity, length)
+        copyNumeric(int64, start, length)(_.values) { (values, validity, n) =>
+          int64.absence match
+            case Some(bits) =>
+              Int64Column.withAbsence(values, validity, validityRange(bits, start, n), n)
+            case None => Int64Column.of(values, validity, n)
+        }
       case float64: Float64Column =>
-        val values = new Array[Double](length)
-        System.arraycopy(float64.values, start, values, 0, length)
-        Float64Column.of(values, validityRange(float64.validity, start, length), length)
+        copyNumeric(float64, start, length)(_.values)(Float64Column.of)
       case float32: Float32Column =>
-        val values = new Array[Float](length)
-        System.arraycopy(float32.values, start, values, 0, length)
-        Float32Column.of(values, validityRange(float32.validity, start, length), length)
-      case bool: BoolColumn =>
-        val values = new Array[Byte](length)
-        System.arraycopy(bool.values, start, values, 0, length)
-        BoolColumn.of(values, validityRange(bool.validity, start, length), length)
+        copyNumeric(float32, start, length)(_.values)(Float32Column.of)
+      case bool: BoolColumn => copyNumeric(bool, start, length)(_.values)(BoolColumn.of)
       case utf8: DictUtf8Column =>
         val codes = new Array[Int](length)
         System.arraycopy(utf8.codes, start, codes, 0, length)
@@ -416,18 +417,10 @@ private[scarlet] object ColumnBatches:
         )
       case decimal: DecimalColumn =>
         DecimalColumn.slice(decimal, start, length)
-      case date: DateColumn =>
-        val values = new Array[Int](length)
-        System.arraycopy(date.values, start, values, 0, length)
-        DateColumn.of(values, validityRange(date.validity, start, length), length)
+      case date: DateColumn => copyNumeric(date, start, length)(_.values)(DateColumn.of)
       case stamp: TimestampColumn =>
-        val values = new Array[Long](length)
-        System.arraycopy(stamp.values, start, values, 0, length)
-        TimestampColumn.of(values, validityRange(stamp.validity, start, length), length)
-      case time: TimeColumn =>
-        val values = new Array[Long](length)
-        System.arraycopy(time.values, start, values, 0, length)
-        TimeColumn.of(values, validityRange(time.validity, start, length), length)
+        copyNumeric(stamp, start, length)(_.values)(TimestampColumn.of)
+      case time: TimeColumn => copyNumeric(time, start, length)(_.values)(TimeColumn.of)
       case binary: BinaryColumn =>
         BinaryColumn.slice(binary, start, length)
       case uuid: UuidColumn =>
@@ -583,40 +576,13 @@ private[scarlet] object ColumnBatches:
     UuidColumn.of(msbs, lssbs, Validity.fromWords(words, total), total)
 
   private def appendFloat64(columns: Vector[Float64Column], total: Int): Float64Column =
-    val values = new Array[Double](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
-    Float64Column.of(values, Validity.fromWords(words, total), total)
+    appendNumeric(columns, total)(column => column.values)(Float64Column.of)
 
   private def appendFloat32(columns: Vector[Float32Column], total: Int): Float32Column =
-    val values = new Array[Float](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
-    Float32Column.of(values, Validity.fromWords(words, total), total)
+    appendNumeric(columns, total)(column => column.values)(Float32Column.of)
 
   private def appendBool(columns: Vector[BoolColumn], total: Int): BoolColumn =
-    val values = new Array[Byte](total)
-    val words = Validity.allocate(total)
-    val written = columns.foldLeft(0) { (offset, column) =>
-      val length = column.length
-      System.arraycopy(column.values, 0, values, offset, length)
-      copyBits(column.validity, 0, words, offset, length)
-      offset + length
-    }
-    require(written == total, s"copied $written rows into $total")
-    BoolColumn.of(values, Validity.fromWords(words, total), total)
+    appendNumeric(columns, total)(column => column.values)(BoolColumn.of)
 
   private def appendUtf8(
       columns: Vector[DictUtf8Column],
@@ -866,19 +832,28 @@ private[scarlet] object ColumnBatches:
       if (count & 63) != 0 then dst(wordAt) = word
       Validity.fromWords(dst, capacity)
 
+  /** Gathers one numeric array through `gatherValidity`, keeping only present cells. */
+  private inline def gatherNumeric[A <: Column, V: scala.reflect.ClassTag](
+      source: A,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+      whole: Boolean,
+  )(inline valuesOf: A => Array[V])(inline build: (Array[V], Validity, Int) => A): A =
+    val values = new Array[V](capacity)
+    val src = valuesOf(source)
+    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
+      values(slot) = src(row)
+    }
+    build(values, validity, count)
+
   private def gatherInt32(
       source: Int32Column,
       rows: Array[Int],
       count: Int,
       capacity: Int,
       whole: Boolean,
-  ): Int32Column =
-    val values = new Array[Int](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    Int32Column.of(values, validity, count)
+  ): Int32Column = gatherNumeric(source, rows, count, capacity, whole)(_.values)(Int32Column.of)
 
   private def gatherInt64(
       source: Int64Column,
@@ -886,13 +861,7 @@ private[scarlet] object ColumnBatches:
       count: Int,
       capacity: Int,
       whole: Boolean,
-  ): Int64Column =
-    val values = new Array[Long](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    Int64Column.of(values, validity, count)
+  ): Int64Column = gatherNumeric(source, rows, count, capacity, whole)(_.values)(Int64Column.of)
 
   private def gatherFloat64(
       source: Float64Column,
@@ -901,12 +870,7 @@ private[scarlet] object ColumnBatches:
       capacity: Int,
       whole: Boolean,
   ): Float64Column =
-    val values = new Array[Double](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    Float64Column.of(values, validity, count)
+    gatherNumeric(source, rows, count, capacity, whole)(_.values)(Float64Column.of)
 
   private def gatherFloat32(
       source: Float32Column,
@@ -915,12 +879,7 @@ private[scarlet] object ColumnBatches:
       capacity: Int,
       whole: Boolean,
   ): Float32Column =
-    val values = new Array[Float](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    Float32Column.of(values, validity, count)
+    gatherNumeric(source, rows, count, capacity, whole)(_.values)(Float32Column.of)
 
   private def gatherBool(
       source: BoolColumn,
@@ -963,12 +922,9 @@ private[scarlet] object ColumnBatches:
       capacity: Int,
       whole: Boolean,
   ): DictUtf8Column =
-    val codes = new Array[Int](capacity)
-    val src = source.codes
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      codes(slot) = src(row)
+    gatherNumeric(source, rows, count, capacity, whole)(_.codes) { (codes, validity, n) =>
+      DictUtf8Column.of(source.dictionary, codes, validity, n)
     }
-    DictUtf8Column.of(source.dictionary, codes, validity, count)
 
   private def gatherDate(
       source: DateColumn,
@@ -976,13 +932,7 @@ private[scarlet] object ColumnBatches:
       count: Int,
       capacity: Int,
       whole: Boolean,
-  ): DateColumn =
-    val values = new Array[Int](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    DateColumn.of(values, validity, count)
+  ): DateColumn = gatherNumeric(source, rows, count, capacity, whole)(_.values)(DateColumn.of)
 
   private def gatherTimestamp(
       source: TimestampColumn,
@@ -991,12 +941,7 @@ private[scarlet] object ColumnBatches:
       capacity: Int,
       whole: Boolean,
   ): TimestampColumn =
-    val values = new Array[Long](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    TimestampColumn.of(values, validity, count)
+    gatherNumeric(source, rows, count, capacity, whole)(_.values)(TimestampColumn.of)
 
   private def gatherTime(
       source: TimeColumn,
@@ -1004,10 +949,4 @@ private[scarlet] object ColumnBatches:
       count: Int,
       capacity: Int,
       whole: Boolean,
-  ): TimeColumn =
-    val values = new Array[Long](capacity)
-    val src = source.values
-    val validity = gatherValidity(source.validity, rows, count, capacity, whole) { (slot, row) =>
-      values(slot) = src(row)
-    }
-    TimeColumn.of(values, validity, count)
+  ): TimeColumn = gatherNumeric(source, rows, count, capacity, whole)(_.values)(TimeColumn.of)
