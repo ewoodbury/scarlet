@@ -550,7 +550,8 @@ object DuckDbProfile:
       val reference =
         for
           referenceSql <- ProfileCompare.tieReferenceSql(sql)
-          reference <- attempt(duckRows(connection, referenceSql)).toOption
+          // A tie group can hold every row (all counts equal), so the reference is uncapped.
+          reference <- attempt(duckRows(connection, referenceSql, 50000000)).toOption
         yield reference
       reference.flatMap { rows =>
         for
@@ -564,7 +565,10 @@ object DuckDbProfile:
       val reference =
         for
           limit <- ProfileCompare.limitOf(sql)
-          reference <- attempt(duckRows(connection, ProfileCompare.stripLimitOffset(sql))).toOption
+          // The full result can exceed the timed-query cap; validation needs all of it.
+          reference <- attempt(
+            duckRows(connection, ProfileCompare.stripLimitOffset(sql), 50000000),
+          ).toOption
         yield (limit, reference)
       reference.flatMap { (limit, rows) =>
         Option.when(ProfileCompare.unorderedLimit(left, right, rows, limit))("tie-limit")
@@ -818,23 +822,27 @@ object DuckDbProfile:
   private def scalar(connection: Connection, sql: String): String =
     duckRows(connection, sql).flatten.mkString(",")
 
-  private def duckRows(connection: Connection, sql: String): Vector[Vector[String]] =
+  private def duckRows(
+      connection: Connection,
+      sql: String,
+      maxRows: Int = 100000,
+  ): Vector[Vector[String]] =
     val statement = connection.createStatement()
     try
       val rs = statement.executeQuery(sql)
-      try readRows(rs)
+      try readRows(rs, maxRows)
       finally rs.close()
     finally statement.close()
 
-  private def readRows(rs: ResultSet): Vector[Vector[String]] =
+  private def readRows(rs: ResultSet, maxRows: Int = 100000): Vector[Vector[String]] =
     val found = Iterator
       .continually(rs.next())
       .takeWhile(identity)
       .map(_ => readRow(rs))
-      .take(100001)
+      .take(maxRows + 1)
       .toVector
-    if found.length > 100000 then
-      throw new IllegalStateException("result has more than 100000 rows")
+    if found.length > maxRows then
+      throw new IllegalStateException(s"result has more than $maxRows rows")
     found
 
   private def readRow(rs: ResultSet): Vector[String] =
