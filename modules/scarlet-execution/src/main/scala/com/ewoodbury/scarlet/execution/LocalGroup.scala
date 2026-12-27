@@ -269,14 +269,14 @@ private[execution] object LocalGroup:
       (_, run) => run.map(_._1)
     }
 
-  private def groups(fields: Vector[ColumnField], key: Int): Boolean =
+  private[execution] def groups(fields: Vector[ColumnField], key: Int): Boolean =
     fields.lift(key).map(_.kind).exists {
       case ColumnKind.Decimal(_, _) => false
       case kind => KeyHash.supports(kind)
     }
 
   /** Float sums depend on addition order, so they keep the order the exchange gives them. */
-  private def mergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
+  private[execution] def mergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
     val kind = fields.lift(measure.source).map(_.kind)
     val plain = kind.exists {
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
@@ -289,7 +289,7 @@ private[execution] object LocalGroup:
       case Measure.Distinct(_) => false
 
   /** A partial row is the keys, the row count, then one column per measure. */
-  private def mergeOf(keys: Int, measures: Vector[Measure]): Merge =
+  private[execution] def mergeOf(keys: Int, measures: Vector[Measure]): Merge =
     val counted: Measure = Measure.Sum(keys)
     val merged = measures.zipWithIndex.map { (measure, index) =>
       val at = keys + 1 + index
