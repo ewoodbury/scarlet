@@ -13,7 +13,7 @@ test: ## Run tests
 	sbt test
 
 .PHONY: perf-check
-perf-check: ## Run the same performance gate CI runs (columnar path, layout ratios)
+perf-check: ## Run the same perf smoke CI runs (checksums, published batches, layout ratios as a report)
 	sbt "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.PerfCheck"
 
 .PHONY: test-one
