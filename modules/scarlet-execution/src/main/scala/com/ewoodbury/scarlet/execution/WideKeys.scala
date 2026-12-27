@@ -38,3 +38,23 @@ private[execution] object WideKeys:
         values match
           case Vector(single) => Some(single)
           case many => Some(many)
+
+  /**
+   * Like [[keyOf]], but a null cell boxes as [[Cell.Null]] instead of dropping the row, so a
+   * null-key group keeps a first-seen identity. A missing cell still gives [[None]].
+   */
+  def keyOfKeepingNulls(row: Row, keys: Vector[Int]): Option[Any] =
+    if keys.isEmpty then Some(())
+    else
+      val cells = keys.map { ordinal =>
+        row.cells.lift(ordinal) match
+          case None => None
+          case Some(Cell.Null) => Some(Cell.Null)
+          case Some(cell) => Some(cellValue(cell))
+      }
+      if cells.exists(_.isEmpty) then None
+      else
+        val values = cells.collect { case Some(value) => value }
+        values match
+          case Vector(single) => Some(single)
+          case many => Some(many)

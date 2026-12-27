@@ -200,18 +200,13 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
 
   /** Plain Map model of `listed` for Sum, Min, Max and Present, in output order. */
   private def model(
-      fields: Vector[ColumnField],
       keys: Vector[Int],
       measures: Vector[Measure],
       rows: Seq[Row],
   ): Vector[Vector[Option[Val]]] =
-    val keepNull = keys.exists(k =>
-      at(fields, k).kind == ColumnKind.Binary || at(fields, k).kind == ColumnKind.Uuid,
-    )
     val groups = rows.foldLeft(Map.empty[Vector[Option[Val]], Acc]) { (groups, row) =>
       val key = keys.map(k => at(row, k))
-      if !keepNull && key.exists(_.isEmpty) then groups
-      else
+      {
         val acc = groups.getOrElse(
           key,
           Acc(
@@ -238,6 +233,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
           }
         }
         groups.updated(key, acc)
+      }
     }
     groups.map { (key, acc) =>
       key ++ Vector(Some(Val.Num(acc.count))) ++ measures.zipWithIndex.map { (measure, at) =>
@@ -258,7 +254,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
       chunk: Int,
   ): Unit =
     run(fields, keys, measures, batchesOf(fields, rows, chunk)).toSet shouldBe
-      model(fields, keys, measures, rows).toSet
+      model(keys, measures, rows).toSet
 
   private val intTextFields = Vector(
     ColumnField("k", ColumnKind.Int32),
@@ -353,7 +349,7 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     )
   }
 
-  "null keys" should "drop a null part without a binary or uuid key" in {
+  "null keys" should "keep a null part without a binary or uuid key" in {
     val rows = Seq[Row](
       Vector(Some(Val.Num(1)), Some(Val.Text("a")), Some(Val.Num(10))),
       Vector(None, Some(Val.Text("a")), Some(Val.Num(20))),
@@ -435,13 +431,14 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     )
   }
 
-  "empty input" should "give no groups, and all-null keys give no groups" in {
+  "empty input" should "give no groups, and all-null keys give one null group" in {
     val fields = Vector(ColumnField("t", ColumnKind.Utf8), ColumnField("v", ColumnKind.Int32))
     run(fields, Vector(0), Vector(Measure.Sum(1)), Seq.empty) shouldBe Vector
       .empty[Vector[Option[Val]]]
     val rows = (0 until 20).map(_ => Vector[Option[Val]](None, Some(Val.Num(1))))
-    run(fields, Vector(0), Vector(Measure.Sum(1)), batchesOf(fields, rows, 7)) shouldBe Vector
-      .empty[Vector[Option[Val]]]
+    run(fields, Vector(0), Vector(Measure.Sum(1)), batchesOf(fields, rows, 7)) shouldBe Vector(
+      Vector[Option[Val]](None, Some(Val.Num(20)), Some(Val.Num(20))),
+    )
   }
 
   // Independent model of the old hash-slot algorithm: cap 16, grow at 70% load before a probe,
@@ -532,5 +529,5 @@ final class TestWideGroupSlotTable extends AnyFlatSpec with Matchers:
     }
     val got = run(fields, Vector(0), Vector(Measure.Sum(1)), batchesOf(fields, rows, 64))
     got.length shouldBe 500
-    got.toSet shouldBe model(fields, Vector(0), Vector(Measure.Sum(1)), rows).toSet
+    got.toSet shouldBe model(Vector(0), Vector(Measure.Sum(1)), rows).toSet
   }
