@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.internal.EngineConfig
 
 /**
  * Selected rank split for an int or long key sort.
@@ -32,37 +33,17 @@ private[execution] object SelectedSort:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Executor.Columns =
-    val width = PhysicalPlanner.shuffleWidth
-    val workers = PhysicalPlanner.parallelism
-    var selectedOpt = FilterChain.selected(
+    dispatch(
       child,
-      selectedPartition = None,
-      preserveAbsence = true,
       ordinals,
+      RunNarrow.pairsOf,
+      RankSplitRuns.fitsSelected,
+      RankSplit.stageSelected,
+      RankSplit.finishSelected,
+      RankSplitRuns.sortAndSplit,
+      RankSplitRuns.sortAndSplitSelected,
+      Executor.Columns.Pairs.apply,
     )
-    val sorted =
-      if selectedOpt.isEmpty then
-        val batches = RunNarrow.pairsOf(
-          RunColumns.interpretAt(
-            child,
-            selectedPartition = None,
-            preserveAbsence = true,
-            ordinals,
-          ),
-        )
-        RankSplitRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
-      else if RankSplitRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
-        val staged = RankSplit.stageSelected(selectedOpt, workers)
-        selectedOpt = None
-        RankSplit.finishSelected(staged, width)
-      else
-        RankSplitRuns.sortAndSplitSelected(
-          selectedOpt.getOrElse(noSelection),
-          width,
-          workers,
-          PhysicalPlanner.activeConf,
-        )
-    Executor.Columns.Pairs(sorted)
 
   /**
    * Long `sortByLongKey`. Same handoff as [[intKey]]. A null key orders as zero and stays null.
@@ -77,6 +58,31 @@ private[execution] object SelectedSort:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Executor.Columns =
+    dispatch(
+      child,
+      ordinals,
+      RunNarrow.longPairsOf,
+      RankSplitLongRuns.fitsSelected,
+      RankSplitLong.stageSelected,
+      RankSplitLong.finishSelected,
+      RankSplitLongRuns.sortAndSplit,
+      RankSplitLongRuns.sortAndSplitSelected,
+      Executor.Columns.LongPairs.apply,
+    )
+
+  /** The shared selection dispatch: no selection sorts the interpreted batches, a fitting
+    * selection stages and finishes, and the rest sort-and-split the selection. */
+  private def dispatch[K](
+      child: PhysicalOp,
+      ordinals: Set[Int],
+      pairsOf: Executor.Columns => Vector[ColumnBatch],
+      fits: (Option[Vector[Selected]], EngineConfig) => Boolean,
+      stage: (Option[Vector[Selected]], Int) => RankSplitCore.SelectedRun[K],
+      finish: (RankSplitCore.SelectedRun[K], Int) => Vector[ColumnBatch],
+      sortAndSplit: (Vector[ColumnBatch], Int, Int, EngineConfig) => Vector[ColumnBatch],
+      sortAndSplitSelected: (Vector[Selected], Int, Int, EngineConfig) => Vector[ColumnBatch],
+      wrap: Vector[ColumnBatch] => Executor.Columns,
+  ): Executor.Columns =
     val width = PhysicalPlanner.shuffleWidth
     val workers = PhysicalPlanner.parallelism
     var selectedOpt = FilterChain.selected(
@@ -87,27 +93,31 @@ private[execution] object SelectedSort:
     )
     val sorted =
       if selectedOpt.isEmpty then
-        val batches = RunNarrow.longPairsOf(
-          RunColumns.interpretAt(
-            child,
-            selectedPartition = None,
-            preserveAbsence = true,
-            ordinals,
+        sortAndSplit(
+          pairsOf(
+            RunColumns.interpretAt(
+              child,
+              selectedPartition = None,
+              preserveAbsence = true,
+              ordinals,
+            ),
           ),
+          width,
+          workers,
+          PhysicalPlanner.activeConf,
         )
-        RankSplitLongRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
-      else if RankSplitLongRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
-        val staged = RankSplitLong.stageSelected(selectedOpt, workers)
+      else if fits(selectedOpt, PhysicalPlanner.activeConf) then
+        val staged = stage(selectedOpt, workers)
         selectedOpt = None
-        RankSplitLong.finishSelected(staged, width)
+        finish(staged, width)
       else
-        RankSplitLongRuns.sortAndSplitSelected(
+        sortAndSplitSelected(
           selectedOpt.getOrElse(noSelection),
           width,
           workers,
           PhysicalPlanner.activeConf,
         )
-    Executor.Columns.LongPairs(sorted)
+    wrap(sorted)
 
   private def noSelection: Vector[Selected] =
     throw new IllegalArgumentException("sortAndSplitSelected needs at least one batch")

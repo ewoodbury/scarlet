@@ -149,73 +149,37 @@ private[execution] object PlanSort:
       source: Plan[(Int, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByIntKey,
-      "SortByIntKeyOp",
-      acceptsIntKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntKey),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByIntKey, "SortByIntKeyOp", acceptsIntKeyChild, SortForm.SortByIntKey)
 
   def lowerIntValueDesc(
       source: Plan[(Int, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByIntValueDesc,
-      "SortByIntValueDescOp",
-      acceptsValueDescChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByIntValueDesc, "SortByIntValueDescOp", acceptsValueDescChild, SortForm.SortByIntValueDesc)
 
   def lowerLong(
       source: Plan[(Long, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByLongKey,
-      "SortByLongKeyOp",
-      acceptsLongKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByLongKey),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByLongKey, "SortByLongKeyOp", acceptsLongKeyChild, SortForm.SortByLongKey)
 
   def lowerString(
       source: Plan[(String, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByStringKey,
-      "SortByStringKeyOp",
-      acceptsStringKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByStringKey),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByStringKey, "SortByStringKeyOp", acceptsStringKeyChild, SortForm.SortByStringKey)
 
   def lowerLongValue(
       source: Plan[(Long, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByLongValueDesc,
-      "SortByLongValueDescOp",
-      acceptsLongValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByLongValueDesc, "SortByLongValueDescOp", acceptsLongValueChild, SortForm.SortByLongValueDesc)
 
   def lowerStringValue(
       source: Plan[(String, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
-      lowerPlan(source),
-      Operator.SortByStringValueDesc,
-      "SortByStringValueDescOp",
-      acceptsStringValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
-    )
+    lowerKeyedBy(source, lowerPlan, Operator.SortByStringValueDesc, "SortByStringValueDescOp", acceptsStringValueChild, SortForm.SortByStringValueDesc)
 
   /**
    * Bare widening, or filters of it. A second map stays on the row path. `choose` is not called.
@@ -224,24 +188,33 @@ private[execution] object PlanSort:
       source: Plan[(Int, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerWidened(
-      lowerPlan(source),
-      "SortByIntLongKeyOp",
-      intLongKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
-    )
+    lowerWidenedBy(source, lowerPlan, "SortByIntLongKeyOp", intLongKeyChild, SortForm.SortByIntLongKey)
 
   /** The key-sort child, or one `Long => Long` map of it. A filter above that map stays empty. */
   def lowerIntLongValue(
       source: Plan[(Int, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerWidened(
-      lowerPlan(source),
-      "SortByIntLongValueDescOp",
-      intLongValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
-    )
+    lowerWidenedBy(source, lowerPlan, "SortByIntLongValueDescOp", intLongValueChild, SortForm.SortByIntLongValueDesc)
+
+  private def lowerKeyedBy[R](
+      source: Plan[R],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
+      operator: Operator,
+      node: String,
+      accepts: PhysicalOp => Boolean,
+      form: SortForm,
+  ): Option[PhysicalOp] =
+    lowerKeyed(lowerPlan(source), operator, node, accepts, child => PhysicalOp.Sort(child, form))
+
+  private def lowerWidenedBy[R](
+      source: Plan[R],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
+      node: String,
+      accepts: PhysicalOp => Boolean,
+      form: SortForm,
+  ): Option[PhysicalOp] =
+    lowerWidened(lowerPlan(source), node, accepts, child => PhysicalOp.Sort(child, form))
 
   /** Shape check only. [[Output.IntLongPairs]] is not fed to [[PlanInfo.choose]]. */
   private def lowerWidened(
