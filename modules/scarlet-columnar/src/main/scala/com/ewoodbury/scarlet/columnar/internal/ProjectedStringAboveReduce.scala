@@ -43,7 +43,8 @@ private[scarlet] object ProjectedStringAboveReduce:
       ColumnBatches.emptyStringPairs,
       morsel => partial(morsel, mapper, slot, op),
       batch => StringHashReduce.reduce(batch, op),
-      (combined, parts, parallel, size) => StringHashReduce.exchangeReduced(combined, parts, parallel, size, op),
+      (combined, parts, parallel, size) =>
+        StringHashReduce.exchangeReduced(combined, parts, parallel, size, op),
     )
 
   /** The predicate is the function the planner stored, not a second wrapper. */

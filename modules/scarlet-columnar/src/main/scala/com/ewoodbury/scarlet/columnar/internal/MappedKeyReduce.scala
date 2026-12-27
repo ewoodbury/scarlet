@@ -32,7 +32,8 @@ private[scarlet] object MappedKeyReduce:
       ColumnBatches.emptyIntPairs,
       morsel => partial(morsel, mapKey, op),
       batch => HashReduce.int32(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-      (combined, parts, parallel, size) => HashReduce.reduceExchanged(combined, parts, parallel, size, op),
+      (combined, parts, parallel, size) =>
+        HashReduce.reduceExchanged(combined, parts, parallel, size, op),
     )
 
   private def partial(

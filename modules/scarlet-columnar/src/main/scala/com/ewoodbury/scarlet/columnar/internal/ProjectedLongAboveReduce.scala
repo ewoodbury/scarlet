@@ -38,7 +38,8 @@ private[scarlet] object ProjectedLongAboveReduce:
       ColumnBatches.emptyLongPairs,
       morsel => partial(morsel, mapper, under, column, keep, op),
       batch => LongHashReduce.int64(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-      (combined, parts, parallel, size) => LongHashReduce.exchangeReduced(combined, parts, parallel, size, op),
+      (combined, parts, parallel, size) =>
+        LongHashReduce.exchangeReduced(combined, parts, parallel, size, op),
       () => LongHashReduce.releaseOversized(),
     )
 

@@ -70,8 +70,9 @@ private[scarlet] object ProjectedReduceSupport:
     }
 
   /** Combine each bucket on the caller. */
-  def combineHere(buckets: Vector[ColumnBatch])(combine: ColumnBatch => ColumnBatch)
-      : Vector[ColumnBatch] =
+  def combineHere(buckets: Vector[ColumnBatch])(
+      combine: ColumnBatch => ColumnBatch,
+  ): Vector[ColumnBatch] =
     buckets.map { bucket =>
       ColumnMetrics.visit()
       combine(bucket)

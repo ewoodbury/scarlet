@@ -36,7 +36,8 @@ private[scarlet] object MappedAboveReduce:
       ColumnBatches.emptyIntPairs,
       morsel => partial(morsel, mapKey, column, keep, op),
       batch => HashReduce.int32(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-      (combined, parts, parallel, size) => HashReduce.reduceExchanged(combined, parts, parallel, size, op),
+      (combined, parts, parallel, size) =>
+        HashReduce.reduceExchanged(combined, parts, parallel, size, op),
     )
 
   /**

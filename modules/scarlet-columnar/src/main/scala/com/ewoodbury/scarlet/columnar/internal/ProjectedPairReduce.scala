@@ -30,7 +30,8 @@ private[scarlet] object ProjectedPairReduce:
       ColumnBatches.emptyIntPairs,
       morsel => partial(morsel, mapper, op),
       batch => HashReduce.int32(batch, keyOrdinal = 0, valueOrdinal = 1, op),
-      (combined, parts, parallel, size) => HashReduce.reduceExchanged(combined, parts, parallel, size, op),
+      (combined, parts, parallel, size) =>
+        HashReduce.reduceExchanged(combined, parts, parallel, size, op),
     )
 
   private def partial(
