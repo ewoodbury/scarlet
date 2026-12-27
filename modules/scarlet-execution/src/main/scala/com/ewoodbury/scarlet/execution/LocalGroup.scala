@@ -42,15 +42,22 @@ private[execution] object LocalGroup:
   /** Rows per sampled window: the whole sample is about `Windows * WindowRows` rows. */
   private val WindowRows = 512
 
-  /** The most recent sample, reused when `shrinks` and `spreads` judge the same input. */
+  /**
+   * The most recent sample on this thread, reused when `shrinks` and `spreads` judge the same
+   * input. Holds both the full-key hashes and the first-key hashes from the same walk, so a
+   * multi-key decision samples once. Keyed by batch identity: partial batches from a local fold
+   * are a different vector and are sampled afresh.
+   */
   private final case class Sampled(
       batches: Vector[ColumnBatch],
       keys: Vector[Int],
       hashes: Array[Int],
+      firstHashes: Array[Int],
   )
 
-  private val sampleCache =
-    new java.util.concurrent.atomic.AtomicReference[Option[Sampled]](None)
+  private val sampleCache = new ThreadLocal[Option[Sampled]] {
+    override def initialValue(): Option[Sampled] = None
+  }
 
   /** How a list of partial tables becomes final groups. */
   final case class Merge(keys: Vector[Int], measures: Vector[Measure])
@@ -106,7 +113,7 @@ private[execution] object LocalGroup:
    * [[MinShrink]] times each, and at least [[RepeatsPerWorker]] times each worker.
    */
   def shrinks(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int, par: Int): Boolean =
-    val hashes = sample(batches, keys, rows)
+    val hashes = sample(batches, keys, rows)._1
     val need = math.max(MinShrink.toLong, par.toLong * RepeatsPerWorker)
     distinct(hashes).toLong * need <= hashes.length.toLong
 
@@ -116,34 +123,56 @@ private[execution] object LocalGroup:
    */
   def spreads(batches: Vector[ColumnBatch], key: Int, width: Int): Boolean =
     val rows = batches.iterator.map(_.length).sum
-    distinct(sample(batches, Vector(key), rows)).toLong >= width.toLong * MinPerBucket
+    distinct(firstSample(batches, key, rows)).toLong >= width.toLong * MinPerBucket
+
+  /** The first-key hashes from the cached walk when it judged this input, else a fresh walk. */
+  private def firstSample(batches: Vector[ColumnBatch], key: Int, rows: Int): Array[Int] =
+    sampleCache.get() match
+      case Some(cached) if (cached.batches eq batches) && cached.keys.headOption.contains(key) =>
+        cached.firstHashes
+      case _ => sample(batches, Vector(key), rows)._1
 
   private def distinct(hashes: Array[Int]): Int =
     java.util.Arrays.sort(hashes)
     hashes.indices.count(at => at == 0 || hashes(at) != hashes(at - 1))
 
   /**
-   * The key hashes of every row of a small input, else of [[Windows]] evenly spaced windows of
-   * [[WindowRows]] consecutive rows. Consecutive rows keep the repeats of clustered keys visible.
-   * The sample is about 4,096 hashes, gathered in a primitive loop and reused for the next
-   * decision on the same input and keys.
+   * The full-key hashes and first-key hashes of every row of a small input, else of [[Windows]]
+   * evenly spaced windows of [[WindowRows]] consecutive rows. Consecutive rows keep the repeats of
+   * clustered keys visible. The sample is about 4,096 hashes, gathered in a single primitive walk
+   * over both key sets and reused for the next decision on the same input.
    */
-  private def sample(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Array[Int] =
+  private def sample(
+      batches: Vector[ColumnBatch],
+      keys: Vector[Int],
+      rows: Int,
+  ): (Array[Int], Array[Int]) =
     sampleCache.get() match
-      case Some(cached) if (cached.batches eq batches) && cached.keys == keys => cached.hashes
+      case Some(cached) if (cached.batches eq batches) && cached.keys == keys =>
+        (cached.hashes, cached.firstHashes)
       case _ =>
-        val hashes = gather(batches, keys, rows)
-        sampleCache.set(Some(Sampled(batches, keys, hashes)))
-        hashes
+        val (hashes, firstHashes) = gather(batches, keys, rows)
+        sampleCache.set(Some(Sampled(batches, keys, hashes, firstHashes)))
+        (hashes, firstHashes)
 
-  private def gather(batches: Vector[ColumnBatch], keys: Vector[Int], rows: Int): Array[Int] =
+  private def gather(
+      batches: Vector[ColumnBatch],
+      keys: Vector[Int],
+      rows: Int,
+  ): (Array[Int], Array[Int]) =
     val starts = batches.scanLeft(0)(_ + _.length).toArray
     val windows =
       if rows <= Windows * WindowRows then Array((0, rows))
       else Array.tabulate(Windows)(at => (at * (rows / Windows), WindowRows))
-    val hashes = new Array[Int](math.min(rows, Windows * WindowRows))
-    val filled = fillWindows(windows, 0, batches.toArray, starts, keys, hashes, 0)
-    java.util.Arrays.copyOf(hashes, filled)
+    val size = math.min(rows, Windows * WindowRows)
+    val hashes = new Array[Int](size)
+    val firstHashes = if keys.size == 1 then hashes else new Array[Int](size)
+    val first = keys match
+      case head +: _ => head
+      case _ => throw new IllegalArgumentException("a sample needs at least one key")
+    val filled =
+      fillWindows(windows, 0, batches.toArray, starts, keys, first, hashes, firstHashes, 0)
+    (java.util.Arrays.copyOf(hashes, filled), java.util.Arrays.copyOf(firstHashes, filled))
 
   private def fillWindows(
       windows: Array[(Int, Int)],
@@ -151,14 +180,17 @@ private[execution] object LocalGroup:
       batches: Array[ColumnBatch],
       starts: Array[Int],
       keys: Vector[Int],
+      first: Int,
       hashes: Array[Int],
+      firstHashes: Array[Int],
       filled: Int,
   ): Int =
     if at >= windows.length then filled
     else
       val (from, length) = windows(at)
-      val next = fillBatches(batches, starts, 0, from, length, keys, hashes, filled)
-      fillWindows(windows, at + 1, batches, starts, keys, hashes, next)
+      val next =
+        fillBatches(batches, starts, 0, from, length, keys, first, hashes, firstHashes, filled)
+      fillWindows(windows, at + 1, batches, starts, keys, first, hashes, firstHashes, next)
 
   private def fillBatches(
       batches: Array[ColumnBatch],
@@ -167,7 +199,9 @@ private[execution] object LocalGroup:
       from: Int,
       length: Int,
       keys: Vector[Int],
+      first: Int,
       hashes: Array[Int],
+      firstHashes: Array[Int],
       filled: Int,
   ): Int =
     if batchAt >= batches.length then filled
@@ -177,21 +211,45 @@ private[execution] object LocalGroup:
       val high = math.min(from + length - starts(batchAt), batch.length)
       val next =
         if low >= high then filled
-        else fillRows(batch, KeyHash.of(batch, keys), low, high, hashes, filled)
-      fillBatches(batches, starts, batchAt + 1, from, length, keys, hashes, next)
+        else
+          fillRows(
+            batch,
+            KeyHash.of(batch, keys),
+            KeyHash.of(batch, Vector(first)),
+            low,
+            high,
+            hashes,
+            firstHashes,
+            filled,
+          )
+      fillBatches(
+        batches,
+        starts,
+        batchAt + 1,
+        from,
+        length,
+        keys,
+        first,
+        hashes,
+        firstHashes,
+        next,
+      )
 
   private def fillRows(
       batch: ColumnBatch,
       hashAt: Int => Int,
+      firstHashAt: Int => Int,
       row: Int,
       high: Int,
       hashes: Array[Int],
+      firstHashes: Array[Int],
       filled: Int,
   ): Int =
     if row >= high then filled
     else
       hashes(filled) = hashAt(row)
-      fillRows(batch, hashAt, row + 1, high, hashes, filled + 1)
+      firstHashes(filled) = firstHashAt(row)
+      fillRows(batch, hashAt, firstHashAt, row + 1, high, hashes, firstHashes, filled + 1)
 
   /**
    * At most about `par` runs of consecutive batches with near-equal rows. A batch longer than a
