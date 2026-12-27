@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ScanBloom, WideInput}
+import com.ewoodbury.scarlet.core.internal.{ScanBloom, ScanColumnCompare, WideInput}
 
 /**
  * The sequential chunked Parquet read: an iterator of column batches, one per row group, in file
@@ -30,6 +30,7 @@ private[parquet] final class ParquetBatches private[parquet] (
     predicate: Option[TablePredicate],
     bloom: Option[ScanBloom] = None,
     bloomColumn: Option[String] = None,
+    compares: Vector[ScanColumnCompare] = Vector.empty,
 ) extends Iterator[Vector[WideInput]]
     with AutoCloseable:
 
@@ -75,6 +76,7 @@ private[parquet] final class ParquetBatches private[parquet] (
               predicate,
               bloom,
               bloomColumn,
+              compares,
             )
           catch
             case NonFatal(error) =>

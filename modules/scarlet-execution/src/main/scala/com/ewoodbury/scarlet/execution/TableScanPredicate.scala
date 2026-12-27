@@ -52,6 +52,116 @@ private[execution] object TableScanPredicate:
     collectPredicate(rel, leaf, fields).map(TablePredicateSimplify.simplify)
 
   /**
+   * Column-to-column comparisons of `rel` that read leaf `leaf` and may be applied during the
+   * scan. Only the `And` spine of a positively tested computed condition contributes: a compare
+   * under an `Or` is not a necessary condition, so it pushes nothing. Both sides must resolve to
+   * the target leaf with ordered, kind-compatible kinds.
+   */
+  private[execution] def columnCompares(
+      rel: Rel,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Vector[ScanColumnCompare] =
+    rel match
+      case Rel.Filter(input, column, compare) =>
+        val below = columnCompares(input, leaf, fields)
+        val positive = compare match
+          case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) => true
+          case ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) => true
+          case _ => false
+        input match
+          case Rel.Project(inner, spec, None) if positive =>
+            spec.lift(column).flatMap { (expr, _) =>
+              expr match
+                case Expr.Col(_) => None
+                case _ => Some(compareSpine(expr, inner, 0, leaf, fields))
+            } match
+              case Some(own) => below ++ own
+              case None => below
+          case _ => below
+      case Rel.Project(input, _, None) => columnCompares(input, leaf, fields)
+      case Rel.Limit(input, _, _) => columnCompares(input, leaf, fields)
+      case Rel.Sort(input, _, None) => columnCompares(input, leaf, fields)
+      case Rel.Distinct(input) => columnCompares(input, leaf, fields)
+      case Rel.Aggregate(input, _, _, _) => columnCompares(input, leaf, fields)
+      case Rel.Window(input, _, _, _, _) => columnCompares(input, leaf, fields)
+      case Rel.Join(left, right, _, _, _, _, _, _) =>
+        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
+        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Union(left, right) =>
+        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
+        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Intersect(left, right, _) =>
+        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
+        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
+      case Rel.Except(left, right, _) =>
+        if leaf < TableScanProjection.scanCount(left) then columnCompares(left, leaf, fields)
+        else columnCompares(right, leaf - TableScanProjection.scanCount(left), fields)
+      case _ => Vector.empty[ScanColumnCompare]
+
+  private def compareSpine(
+      expr: Expr,
+      rel: Rel,
+      offset: Int,
+      leaf: Int,
+      fields: Vector[ColumnField],
+  ): Vector[ScanColumnCompare] =
+    expr match
+      case Expr.Call(ColumnExpr.And(left, right), args) =>
+        at(args, left)
+          .map(compareSpine(_, rel, offset, leaf, fields))
+          .getOrElse(Vector.empty[ScanColumnCompare]) ++
+          at(args, right)
+            .map(compareSpine(_, rel, offset, leaf, fields))
+            .getOrElse(Vector.empty[ScanColumnCompare])
+      case Expr.Call(ColumnExpr.Compare(op, left, right), args) =>
+        (at(args, left), at(args, right)) match
+          case (Some(Expr.Col(leftOrdinal)), Some(Expr.Col(rightOrdinal))) =>
+            pairCompare(op, rel, offset, leaf, fields, leftOrdinal, rightOrdinal).toVector
+          case _ => Vector.empty[ScanColumnCompare]
+      case _ => Vector.empty[ScanColumnCompare]
+
+  private def pairCompare(
+      op: CompareOp,
+      rel: Rel,
+      offset: Int,
+      leaf: Int,
+      fields: Vector[ColumnField],
+      leftOrdinal: Int,
+      rightOrdinal: Int,
+  ): Option[ScanColumnCompare] =
+    for
+      leftScan <- leafOrdinal(rel, offset, leaf, leftOrdinal)
+      rightScan <- leafOrdinal(rel, offset, leaf, rightOrdinal)
+      leftField <- fields.lift(leftScan)
+      rightField <- fields.lift(rightScan)
+      if compatible(op, leftField.kind, rightField.kind)
+    yield ScanColumnCompare(
+      leftField.name,
+      convertOp(op),
+      rightField.name,
+    )
+
+  /** Same kind, the int32/int64 and float32/float64 pairs, or decimals of the same scale. */
+  private def compatible(op: CompareOp, left: ColumnKind, right: ColumnKind): Boolean =
+    op match
+      case CompareOp.Like | CompareOp.Unlike => false
+      case _ =>
+        (left, right) match
+          case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Int32 | ColumnKind.Int64) => true
+          case (
+                ColumnKind.Float32 | ColumnKind.Float64,
+                ColumnKind.Float32 | ColumnKind.Float64,
+              ) =>
+            true
+          case (ColumnKind.Date, ColumnKind.Date) => true
+          case (ColumnKind.Timestamp, ColumnKind.Timestamp) => true
+          case (ColumnKind.Time, ColumnKind.Time) => true
+          case (ColumnKind.Decimal(_, leftScale), ColumnKind.Decimal(_, rightScale)) =>
+            leftScale == rightScale
+          case _ => false
+
+  /**
    * The predicate pushable into leaf `leaf` (counted over `Rel.Scan` leaves in tree order). Binary
    * nodes descend to the side holding the leaf; a filter above a binary node can only contribute
    * through its input. A filter above `Limit` (count or offset), `Aggregate`, or `Window` never
