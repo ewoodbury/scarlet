@@ -157,14 +157,16 @@ private[scarlet] object ValueSort:
     if (byValue != 0) then byValue
     else
       val byKey = java.lang.Long.compare(left.key, right.key)
-      if (byKey != 0) then byKey else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
+      if (byKey != 0) then byKey
+      else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
 
   private val stringCompare: java.util.Comparator[StringRef] = (left, right) =>
     val byValue = java.lang.Integer.compare(right.value, left.value)
     if (byValue != 0) then byValue
     else
       val byKey = left.key.compareTo(right.key)
-      if (byKey != 0) then byKey else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
+      if (byKey != 0) then byKey
+      else PairSortSupport.inputOrder(left.batch, left.row, right.batch, right.row)
 
   private final class LongRef(val batch: Int, val row: Int, val key: Long, val value: Long)
 

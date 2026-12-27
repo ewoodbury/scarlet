@@ -4,9 +4,9 @@ import java.util.Arrays
 
 /**
  * The skeleton shared by the in-memory pair sorts ([[IntLongSort]], [[ValueSort]]): validate the
- * shape, check every batch even when the input is empty, sort one ref per row, then cut the
- * sorted refs at the [[RankBounds]] partition boundaries. The caller supplies the batch check,
- * the ref builder, the ordering, and the per-partition gather.
+ * shape, check every batch even when the input is empty, sort one ref per row, then cut the sorted
+ * refs at the [[RankBounds]] partition boundaries. The caller supplies the batch check, the ref
+ * builder, the ordering, and the per-partition gather.
  */
 private[scarlet] object PairSortSupport:
 
