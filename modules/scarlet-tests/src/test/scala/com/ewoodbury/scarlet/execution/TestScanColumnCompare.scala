@@ -65,7 +65,8 @@ class TestScanColumnCompare extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def count(sql: String, table: Dataset[Row]): Long =
     Sql.run(sql, Map("t" -> table)) match
-      case QueryResult.Value(value, _) => value
+      case QueryResult.Value(Some(value), _) => value
+      case QueryResult.Value(None, _) => fail(s"expected a count: $sql")
       case QueryResult.Rows(_) => fail(s"expected a count: $sql")
 
   private def ids(sql: String, table: Dataset[Row]): Vector[Int] =
