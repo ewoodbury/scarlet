@@ -74,6 +74,7 @@ object DuckDbProfile:
       allocMb: String = "",
       gcPauses: String = "",
       maxGcMs: String = "",
+      peakRssKb: String = "",
   )
 
   /** Scarlet timing: steady median plus process CPU, GC share, allocation, and GC pauses. */
@@ -514,6 +515,7 @@ object DuckDbProfile:
                     .format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
                   scarlet.gcPauses.toString,
                   java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
+                  PeakRss.peakKb().fold("")(_.toString),
                 )
               } match
                 case scala.util.Success(line) =>
@@ -550,7 +552,7 @@ object DuckDbProfile:
     }
 
   private[execution] val columnsHeader: String =
-    "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs"
+    "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs\tpeakRssKb"
 
   private def report(title: String, rows: Vector[Timed]): Unit =
     gateRows.updateAndGet(_ ++ rows.map(row => (title, row.name, row.status)))
@@ -564,7 +566,7 @@ object DuckDbProfile:
       .foreach(row => println(show(row)))
 
   private[execution] def show(row: Timed): String =
-    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}\t${row.cores}\t${row.gcPct}\t${row.allocMb}\t${row.gcPauses}\t${row.maxGcMs}"
+    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}\t${row.cores}\t${row.gcPct}\t${row.allocMb}\t${row.gcPauses}\t${row.maxGcMs}\t${row.peakRssKb}"
 
   private def hypothesis(sql: String): String =
     val text = sql.toLowerCase(Locale.ROOT)
