@@ -1,6 +1,8 @@
 # Score DuckDbProfile RANKED tables.
 # Exit 0 when the expected queries are present once and any mismatch is known.
 # Exit 3 on a new mismatch, a missing or extra query, a duplicate, or a crash.
+# A query that is unsupported on every pass is reported and does not fail.
+# A head that becomes unsupported or mismatched still fails.
 # Exit 4 when the logs contain no ranked query row.
 #
 # A non-row ends the current table. Progress lines between RANKED TPC-H and
@@ -168,6 +170,27 @@ function head_regressed(k,   sh, sb) {
   return 0
 }
 
+function all_unsupported(k,   i, n, p, st) {
+  n = pass_count()
+  for (i = 1; i <= n; i++) {
+    p = pass_name(i)
+    if (!seen_pass(k, p)) return 0
+    st = status[k SUBSEP p]
+    if (st !~ /^unsupported/) return 0
+    if ((k SUBSEP p) in numeric) return 0
+  }
+  return 1
+}
+
+# Same-SHA check has one pass, and that pass is the result under test.
+# A comparison fails when a head pass disagrees or cannot run.
+function result_is_bad(k) {
+  if (same + 0 == 1) return is_bad_status(status[k SUBSEP "b1"])
+  if (seen_pass(k, "h1") && is_bad_status(status[k SUBSEP "h1"])) return 1
+  if (seen_pass(k, "h2") && is_bad_status(status[k SUBSEP "h2"])) return 1
+  return 0
+}
+
 function any_bad_status(k,   i, n, p) {
   n = pass_count()
   for (i = 1; i <= n; i++) {
@@ -214,7 +237,7 @@ BEGIN {
   }
   if (crashed) fail("crash")
   if (parsed == 0 && !crashed) {
-    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 ok=0"
+    print "SUMMARY scored=0 faster=0 slower=0 noise=0 unstable=0 missing=0 known=0 mismatch=0 duplicate=0 extra=0 unsupported=0 ok=0"
     print "EMPTY no ranked query rows" > "/dev/stderr"
     exit 4
   }
@@ -250,12 +273,20 @@ BEGIN {
       emit("known", k)
       continue
     }
+    if (all_unsupported(k)) {
+      unsupported_n++
+      emit("unsupported", k)
+      continue
+    }
     if (!all_numeric(k) || any_bad_status(k)) {
-      if (any_bad_status(k) && !(k in knownk)) {
+      if (any_bad_status(k) && result_is_bad(k) && !(k in knownk)) {
         mismatch++
         emit("mismatch", k)
         split(k, name, SUBSEP)
         fail("mismatch " name[1] " " name[2])
+      } else if (!result_is_bad(k) && any_bad_status(k)) {
+        ok++
+        emit("ok", k)
       } else {
         unstable++
         emit("unstable", k)
@@ -298,9 +329,9 @@ BEGIN {
       fail("extra " name[1] " " name[2])
     }
   }
-  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d ok=%d\n", \
+  printf "SUMMARY scored=%d faster=%d slower=%d noise=%d unstable=%d missing=%d known=%d mismatch=%d duplicate=%d extra=%d unsupported=%d ok=%d\n", \
     scored + 0, faster + 0, slower + 0, noise + 0, unstable + 0, missing + 0, \
-    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, ok + 0
+    known_n + 0, mismatch + 0, duplicate + 0, extra + 0, unsupported_n + 0, ok + 0
   if (bad) exit 3
   exit 0
 }

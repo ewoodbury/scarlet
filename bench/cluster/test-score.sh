@@ -17,6 +17,10 @@ mismatch_row() {
   printf '%s\t\t\t\tgroup and aggregate\tmismatch different\t\t\t\t\t\n' "$1"
 }
 
+unsupported_row() {
+  printf '%s\t\t\t\tgroup and aggregate\tunsupported overflow\t\t\t\t\t\n' "$1"
+}
+
 score() {
   out=$1
   mode=$2
@@ -270,6 +274,64 @@ if [ "$rc" -ne 3 ]; then
   fail "missing Q22 exited $rc" "$TMP/miss/decision.txt"
 fi
 echo "missing query exits 3"
+
+mkdir -p "$TMP/unsup"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  unsupported_row Q15
+} > "$TMP/unsup/base1.log"
+cp "$TMP/unsup/base1.log" "$TMP/unsup/head1.log"
+cp "$TMP/unsup/base1.log" "$TMP/unsup/base2.log"
+cp "$TMP/unsup/base1.log" "$TMP/unsup/head2.log"
+: > "$TMP/unsup/crash.txt"
+rc=$(score "$TMP/unsup" full click Q15 "" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "standing unsupported exited $rc" "$TMP/unsup/decision.txt"
+fi
+if ! grep -q '^unsupported	ClickBench	Q15' "$TMP/unsup/decision.txt"; then
+  fail "standing unsupported was not reported" "$TMP/unsup/decision.txt"
+fi
+echo "standing unsupported does not fail"
+
+mkdir -p "$TMP/regressed"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  row Q15 10.0 match
+} > "$TMP/regressed/base1.log"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  unsupported_row Q15
+} > "$TMP/regressed/head1.log"
+: > "$TMP/regressed/crash.txt"
+rc=$(score "$TMP/regressed" check click Q15 "" 0)
+if [ "$rc" -ne 3 ]; then
+  fail "head unsupported exited $rc" "$TMP/regressed/decision.txt"
+fi
+echo "head becoming unsupported exits 3"
+
+mkdir -p "$TMP/fixed"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  unsupported_row Q15
+} > "$TMP/fixed/base1.log"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  row Q15 10.0 match
+} > "$TMP/fixed/head1.log"
+: > "$TMP/fixed/crash.txt"
+rc=$(score "$TMP/fixed" check click Q15 "" 0)
+if [ "$rc" -ne 0 ]; then
+  fail "fixed unsupported exited $rc" "$TMP/fixed/decision.txt"
+fi
+if ! grep -q '^ok	ClickBench	Q15' "$TMP/fixed/decision.txt"; then
+  fail "fixed unsupported was not ok" "$TMP/fixed/decision.txt"
+fi
+echo "base unsupported and head match is ok"
 
 sh "$HERE/interference.sh" selftest
 

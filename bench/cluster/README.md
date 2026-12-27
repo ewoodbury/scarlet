@@ -50,7 +50,9 @@ process status.
 Correctness wins over interference, and interference wins over an empty log.
 ClickBench Q32 is listed in `known-mismatch.txt` and may disagree on every
 pass. Any other mismatch fails the run. A known query that matches on the
-base and mismatches on the head also fails.
+base and mismatches on the head also fails. A query that is `unsupported`
+on every pass is reported as `unsupported` and does not fail. A head that
+becomes unsupported fails.
 
 ## Queue
 
