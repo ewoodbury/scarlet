@@ -8,6 +8,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Subtraction,
 }
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
+import net.sf.jsqlparser.expression.operators.relational.Between
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
@@ -64,8 +65,13 @@ private[sql] object SqlGroup:
     if asked.isEmpty then refused()
     if asked.count(isDistinctAsked) > 1 then
       throw ScarletFailure.user("a group has one distinct count")
-    val (boundFrame, bounds) = bindAll(asked, frame)
-    checkKinds(bounds, boundFrame)
+    val (selectFrame, bounds) = bindAll(asked, frame)
+    // HAVING can read an aggregate the select list does not ask for. Bind those too, so a
+    // count-only group computes just what HAVING reads instead of the classic bundle.
+    val countOnlySelect = countOnly(bounds)
+    val having = if countOnlySelect then havingAsked(plain.getHaving) else Nil
+    val (boundFrame, havingBounds) = bindAll(having, selectFrame)
+    checkKinds(bounds ++ havingBounds, boundFrame)
     // A key that is integer arithmetic on a plain-column key and an integer literal is a function
     // of that base key. Group by the base key only, then recompute the derived key from the
     // grouped base column. HAVING still reads key positions, so it keeps every key.
@@ -83,8 +89,9 @@ private[sql] object SqlGroup:
       }
     }.toMap
     val measures =
-      if isClassic(bounds, retainedKeys, boundFrame) then classicMeasures(bounds, retainedKeys)
-      else exactMeasures(bounds)
+      if isClassic(bounds, retainedKeys, boundFrame) && !countOnlySelect then
+        classicMeasures(bounds, retainedKeys)
+      else withHaving(exactMeasures(bounds), havingBounds)
     val grouped =
       boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
     val fields = SqlConvert.schema(grouped)
@@ -332,6 +339,59 @@ private[sql] object SqlGroup:
     val hasMin = bounds.exists(named("min"))
     val hasMax = bounds.exists(named("max"))
     hasSum && bounds.exists(isDistinct) && !(hasMin && hasMax)
+
+  /** Every selected aggregate is `count(*)`, so no measure column is read. */
+  private def countOnly(bounds: List[Bound]): Boolean =
+    bounds.forall(bound => bound.kind == SqlConvert.Aggregate.Count)
+
+  /** The aggregates a HAVING clause reads, as asked items. Unknown functions are left alone. */
+  private def havingAsked(expr: Expression): List[Asked] =
+    if expr == null then Nil
+    else
+      SqlConvert.unwrap(expr) match
+        case function: Function =>
+          val nested = SqlConvert.arguments(function).flatMap(havingAsked)
+          havingAggregate(function).map(kind => Asked(kind, None)).toList ++ nested
+        case binary: BinaryExpression =>
+          havingAsked(binary.getLeftExpression) ++ havingAsked(binary.getRightExpression)
+        case not: NotExpression => havingAsked(not.getExpression)
+        case between: Between =>
+          havingAsked(between.getLeftExpression) ++
+            havingAsked(between.getBetweenExpressionStart) ++
+            havingAsked(between.getBetweenExpressionEnd)
+        case signed: SignedExpression => havingAsked(signed.getExpression)
+        case _ => Nil
+
+  private def havingAggregate(function: Function): Option[SqlConvert.Aggregate] =
+    val name = function.getName
+    if name == null || function.isUnique then None
+    else if function.isDistinct then
+      if name.equalsIgnoreCase("count") && !SqlConvert.countStar(function) then
+        SqlConvert.arguments(function) match
+          case List(only) => Some(SqlConvert.Aggregate.Distinct(only))
+          case _ => None
+      else None
+    else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then
+      Some(SqlConvert.Aggregate.Count)
+    else if name.equalsIgnoreCase("count") then
+      SqlConvert.arguments(function) match
+        case List(only) => Some(SqlConvert.Aggregate.Present(only))
+        case _ => None
+    else if name.equalsIgnoreCase("avg") then
+      SqlConvert.arguments(function) match
+        case List(only) => Some(SqlConvert.Aggregate.Avg(only))
+        case _ => None
+    else if Set("sum", "min", "max").contains(name.toLowerCase(java.util.Locale.ROOT)) then
+      SqlConvert.arguments(function) match
+        case List(only) =>
+          Some(SqlConvert.Aggregate.Of(name.toLowerCase(java.util.Locale.ROOT), only))
+        case _ => None
+    else None
+
+  /** Adds the measures HAVING reads that the select list did not already ask for. */
+  private def withHaving(measures: Vector[Measure], havingBounds: List[Bound]): Vector[Measure] =
+    val extra = exactMeasures(havingBounds).filterNot(measures.contains)
+    measures ++ extra.distinct
 
   private def classicMeasures(bounds: List[Bound], keys: List[Int]): Vector[Measure] =
     val column = shared(bounds).headOption.orElse(keys.headOption).getOrElse(refused())
