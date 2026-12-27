@@ -88,9 +88,8 @@ private[execution] object WideLowering:
   ): Boolean =
     columnKind(left, leftKey).exists { kind =>
       columnKind(right, rightKey).exists { other =>
-        joinKey(kind) && joinKey(other) && (sameKind(kind, other) || (decimal(kind) && decimal(
-          other,
-        )))
+        joinKey(kind) && joinKey(other) &&
+          (sameKind(kind, other) || (decimal(kind) && decimal(other)))
       }
     }
 
