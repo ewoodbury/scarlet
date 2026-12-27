@@ -208,17 +208,24 @@ private[sql] object MinMatch:
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val outerKeys = pairs.map(_._1)
     val innerKeys = pairs.map(_._2)
+    /* When the restriction below applies, the outer frame is evaluated twice unless it is held
+     * once: the distinct keys are built from it, and the aggregate joins back to it. Materialize
+     * it first so both consumers read the same rows, and each table under it is scanned once. */
+    val base =
+      if restrictible(frame, filtered, pairs) && !SqlConvert.explaining.value then
+        frame.copy(rows = SqlShared.materialize(frame.rows))
+      else frame
     val mins = projected(
-      restricted(frame, filtered, pairs),
+      restricted(base, filtered, pairs),
       innerKeys,
       measureOrdinal,
       aggregate,
       coefficient,
     )
-    val width = SqlConvert.schema(frame).size
+    val width = SqlConvert.schema(base).size
     val first = outerKeys.lift(0).getOrElse(refuse())
-    val joinedRows = frame.rows.joinColumns(mins, first, 0)
-    val keyed = secondKey(frame, joinedRows, outerKeys, width)
+    val joinedRows = base.rows.joinColumns(mins, first, 0)
+    val keyed = secondKey(base, joinedRows, outerKeys, width)
     val valueAt = width + outerKeys.size - 1
     val compared = keyed.compute(ColumnExpr.Compare(op, outerValue, valueAt), "m")
     val flag = WideFields
@@ -236,15 +243,23 @@ private[sql] object MinMatch:
    * are simply unused. A null inner key never joins back, so dropping it here changes nothing.
    * Other key kinds keep the unrestricted aggregate.
    */
+  /** The first pair restricts only when both keys are int or long, so `joinColumns` applies. */
+  private def restrictible(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      pairs: Vector[(Int, Int)],
+  ): Boolean =
+    pairs.lift(0).exists { case (outerKey, innerKey) =>
+      intLong(SqlConvert.kindAt(frame, outerKey)) && intLong(SqlConvert.kindAt(filtered, innerKey))
+    }
+
   private def restricted(
       frame: SqlConvert.Frame,
       filtered: SqlConvert.Frame,
       pairs: Vector[(Int, Int)],
   ): SqlConvert.Frame =
     pairs.lift(0) match
-      case Some((outerKey, innerKey))
-          if intLong(SqlConvert.kindAt(frame, outerKey)) &&
-            intLong(SqlConvert.kindAt(filtered, innerKey)) =>
+      case Some((outerKey, innerKey)) if restrictible(frame, filtered, pairs) =>
         val keyRows = frame.rows.projectColumns(Vector((outerKey, "k"))).distinct()
         filtered.copy(rows = filtered.rows.joinColumns(keyRows, innerKey, 0))
       case _ => filtered
