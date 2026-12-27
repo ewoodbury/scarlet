@@ -216,6 +216,13 @@ private[scarlet] final class StageExecutor(
     scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
 
+  /** The erased-cast form of [[executePerPartition]] for per-partition local operators. */
+  private def executePerPartitionErased[A, B](
+      inputPartitions: Seq[Partition[?]],
+      stage: Stage[A, B],
+  ): Seq[Partition[?]] =
+    executePerPartition(inputPartitions.asInstanceOf[Seq[Partition[A]]], stage)
+
   /**
    * Resolves the left/right shuffle ids and partition count for a two-input shuffle stage.
    */
@@ -300,8 +307,7 @@ private[scarlet] final class StageExecutor(
       sortBy: SortByWideOp[A, S],
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(S, A)]]]
-    executePerPartition(typedPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
+    executePerPartitionErased(inputPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
   }
 
   /**
@@ -311,8 +317,7 @@ private[scarlet] final class StageExecutor(
   private def executeGroupByKeyOperation(
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    executePerPartition(typedPartitions, Stage.groupByKeyLocal[Any, Any])
+    executePerPartitionErased(inputPartitions, Stage.groupByKeyLocal[Any, Any])
   }
 
   /**
@@ -322,8 +327,7 @@ private[scarlet] final class StageExecutor(
   private def executeCountByKeyOperation(
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    executePerPartition(typedPartitions, Stage.countByKeyLocal[Any, Any])
+    executePerPartitionErased(inputPartitions, Stage.countByKeyLocal[Any, Any])
   }
 
   /**
@@ -333,8 +337,7 @@ private[scarlet] final class StageExecutor(
   private def executeCountSumByKeyOperation(
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    executePerPartition(typedPartitions, Stage.countSumByKeyLocal)
+    executePerPartitionErased(inputPartitions, Stage.countSumByKeyLocal)
   }
 
   /** Per-partition min or max. Input partitions are already key-hashed. */
@@ -342,8 +345,7 @@ private[scarlet] final class StageExecutor(
       op: ExtremumByKeyWideOp,
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    executePerPartition(typedPartitions, Stage.extremumByKeyLocal(op.minimum))
+    executePerPartitionErased(inputPartitions, Stage.extremumByKeyLocal(op.minimum))
   }
 
   /**
@@ -354,9 +356,8 @@ private[scarlet] final class StageExecutor(
       reduceByKey: ReduceByKeyWideOp[V],
       inputPartitions: Seq[Partition[?]],
   ): Seq[Partition[?]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, V)]]]
-    executePerPartition(
-      typedPartitions,
+    executePerPartitionErased(
+      inputPartitions,
       Stage.reduceByKeyLocal[Any, V](reduceByKey.meta.reduceFunc),
     )
   }
