@@ -128,8 +128,9 @@ private[execution] object JoinRuntimePushdown:
         case Piece.GroupList(keys, measures) if !seenGroup =>
           if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
             val keyArray = keys.toArray
+            // Output is the keys, a count, then one column per measure.
             val next = Array.tabulate(keyArray.length)(at => keyAt(keyArray(at))) ++ Array.fill(
-              measures.length,
+              measures.length + 1,
             )(-1)
             walkGroupPieces(pieces, index + 1, next, true, stream, key)
           else None
