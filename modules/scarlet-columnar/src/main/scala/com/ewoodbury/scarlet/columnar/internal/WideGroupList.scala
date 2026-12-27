@@ -39,6 +39,7 @@ private[scarlet] object WideGroupList:
     ungrouped
       .orElse(averaged(batches, fields, keys, measures, out))
       .orElse(counted(batches, fields, keys, measures, out))
+      .orElse(decimalKeyed(batches, fields, keys, measures, out))
       .getOrElse {
         val folded = GroupList.fold(
           fields,
@@ -68,10 +69,10 @@ private[scarlet] object WideGroupList:
       else
         val flat = kinds.flatten
         val plain = flat.forall {
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-          case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Bool | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-              ColumnKind.Binary | ColumnKind.Uuid =>
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+            true
+          case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Date |
+              ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
             false
         }
         val rows = batches.foldLeft(0) { (sum, batch) =>
@@ -100,10 +101,11 @@ private[scarlet] object WideGroupList:
         case ColumnKind.Int32 => 1
         case ColumnKind.Int64 => 2
         case ColumnKind.Utf8 => 3
+        case ColumnKind.Decimal(_, _) => 4
         case other =>
           throw new IllegalArgumentException(s"count group does not hash $other")
       }.toArray
-      val table = new CountKeys(rows, keys.toArray, tags)
+      val table = new CountKeys(rows, keys.toArray, tags, kinds.toArray)
       batches.foreach(table.absorb)
       (out, table.emit(out))
 
@@ -114,6 +116,8 @@ private[scarlet] object WideGroupList:
           Int32Column.of(new Array[Int](0), Validity.allValid(0), 0)
         case ColumnKind.Int64 =>
           Int64Column.of(new Array[Long](0), Validity.allValid(0), 0)
+        case ColumnKind.Decimal(precision, scale) =>
+          DecimalColumn.of(precision, scale, new Array[Long](0), Validity.allValid(0), 0)
         case ColumnKind.Utf8 => DictUtf8Column.allValid(new Array[String](0))
         case other =>
           throw new IllegalArgumentException(s"count group does not emit $other")
@@ -220,10 +224,20 @@ private[scarlet] object WideGroupList:
         val table = new TextKeys(rows)
         absorbText(batches, keyAt, table, sides, ordinals)
         emit(out, Vector(textKey(table)), sides, table.slots, measures, sources)
+      case Some(ColumnKind.Decimal(precision, scale)) =>
+        val table = new LongKeys(rows)
+        absorbDecimal(batches, keyAt, table, sides, ordinals)
+        emit(
+          out,
+          Vector(decimalKey(table, precision, scale)),
+          sides,
+          table.slots,
+          measures,
+          sources,
+        )
       case Some(
-            ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Decimal(_, _) | ColumnKind.Bool |
-            ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-            ColumnKind.Uuid,
+            ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Date |
+            ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid,
           ) | None =>
         absorbGlobal(batches, sides, ordinals)
         emit(out, Vector.empty, sides, Array(0), measures, sources)
@@ -358,6 +372,80 @@ private[scarlet] object WideGroupList:
   private def textKey(table: TextKeys): Column =
     DictUtf8Column.fromNullable(table.ordered.iterator.map(Some(_)).toSeq)
 
+  /** One decimal key, hashed on its unscaled long, with sum, min, max, or present measures. */
+  private def decimalKeyed(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val keyKind = keys.headOption.flatMap(at => fields.lift(at).map(_.kind))
+    if keys.size != 1 || measures.isEmpty || !keyKind.exists {
+        case ColumnKind.Decimal(_, _) => true
+        case _ => false
+      }
+    then None
+    else if measures.exists { case Measure.Distinct(_) => true; case _ => false } then None
+    else
+      val sources = measures.map(_.source).distinct
+      val kinds = sources.map(at => fields.lift(at).map(_.kind))
+      val flat = kinds.flatten
+      val supported = kinds.forall(_.isDefined) && flat.forall {
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time =>
+          true
+        case ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid => false
+      }
+      val noTextSum = !measures.exists {
+        case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+      }
+      val floatReady = sources.zip(flat).forall { (at, kind) =>
+        kind match
+          case ColumnKind.Float64 | ColumnKind.Float32 =>
+            measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
+          case _ => true
+      }
+      if supported && noTextSum && floatReady then
+        Some(run(batches, keys, measures, sources, flat, keyKind, out))
+      else None
+
+  private def absorbDecimal(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      table: LongKeys,
+      sides: Array[Measures],
+      sources: Array[Int],
+  ): Unit =
+    batches.foreach { batch =>
+      val column = WideGroup.columnAt(batch, key) match
+        case decimal: DecimalColumn => decimal
+        case other =>
+          throw new IllegalArgumentException(s"decimal key $key is $other, expected Decimal")
+      val rows = batch.length
+      val slots = new Array[Int](rows)
+      val words = column.validity.words
+      val values = column.values
+      @tailrec
+      def note(row: Int): Unit =
+        if row < rows then
+          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+          note(row + 1)
+      note(0)
+      feed(sides, sources, batch, slots)
+    }
+
+  private def decimalKey(table: LongKeys, precision: Int, scale: Int): Column =
+    DecimalColumn.of(
+      precision,
+      scale,
+      table.ordered,
+      Validity.allValid(table.ordered.length),
+      table.ordered.length,
+    )
+
   /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
   private def read(
       batch: ColumnBatch,
@@ -471,10 +559,24 @@ private[scarlet] object WideGroupList:
    * Open-addressed count of int, long, and string keys. Groups are dense and first-seen. The hash
    * table is at least twice the input rows, so a probe finds an empty slot.
    */
-  private final class CountKeys(rows: Int, ordinals: Array[Int], tags: Array[Int]):
+  private final class CountKeys(
+      rows: Int,
+      ordinals: Array[Int],
+      tags: Array[Int],
+      kinds: Array[ColumnKind],
+  ):
     private val intTag = 1
     private val longTag = 2
     private val textTag = 3
+    private val decimalTag = 4
+    private val precisions = kinds.map {
+      case ColumnKind.Decimal(precision, _) => precision
+      case _ => 0
+    }
+    private val scales = kinds.map {
+      case ColumnKind.Decimal(_, scale) => scale
+      case _ => 0
+    }
     private val width = ordinals.length
     private val cap = ColumnHash.tableSize(rows)
     private val mask = cap - 1
@@ -600,6 +702,14 @@ private[scarlet] object WideGroupList:
           longs(key) = WideGroup.longColumn(batch, ordinals(key)).values
           dict(key) = emptyText
           codes(key) = emptyInts
+        else if tags(key) == decimalTag then
+          ints(key) = emptyInts
+          longs(key) = WideGroup.columnAt(batch, ordinals(key)) match
+            case decimal: DecimalColumn => decimal.values
+            case other =>
+              throw new IllegalArgumentException(s"count key $key is $other, expected Decimal")
+          dict(key) = emptyText
+          codes(key) = emptyInts
         else
           val text = WideGroupText.textColumn(batch, ordinals(key))
           ints(key) = emptyInts
@@ -617,6 +727,8 @@ private[scarlet] object WideGroupList:
         val ok =
           if tags(key) == intTag then kind == ColumnKind.Int32
           else if tags(key) == longTag then kind == ColumnKind.Int64
+          else if tags(key) == decimalTag then
+            kind == ColumnKind.Decimal(precisions(key), scales(key))
           else kind == ColumnKind.Utf8
         require(ok, s"count output $kind does not match key $key")
         checkFields(out, key + 1)
@@ -635,6 +747,14 @@ private[scarlet] object WideGroupList:
           Int32Column.of(values, Validity.allValid(n), n)
         else if tags(key) == longTag then
           Int64Column.of(Arrays.copyOf(numbers(key), n), Validity.allValid(n), n)
+        else if tags(key) == decimalTag then
+          DecimalColumn.of(
+            precisions(key),
+            scales(key),
+            Arrays.copyOf(numbers(key), n),
+            Validity.allValid(n),
+            n,
+          )
         else DictUtf8Column.allValid(Arrays.copyOf(texts(key), n))
         writeKeys(columns, n, key + 1)
 
