@@ -9,14 +9,13 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * Inner join of wide batches on one int, long, decimal, date, timestamp, time, binary, or uuid
  * key. Int, long, and decimal use the hash join kernel. Binary and uuid hash and compare by value.
  * Each side's value column is the row index, so payload columns are copied by that index. A null
- * key is not inserted and is not probed. A null payload is copied.
- *
- * Hash mode joins each shuffle bucket with itself and returns one output batch per bucket,
- * including an empty one. `eval` runs the per-bucket join; the default is sequential. Spill writes
- * an int or long bucket whose build estimate is over budget and reads it back. Other kinds stay in
- * memory. Broadcast hashes the right side once. Output is every left column, then every right
- * column except the key. A left outer join keeps each present left key. A missing partner is
- * invalid, and a stored zero stays present.
+ * key is not inserted and is not probed. A null payload is copied. Hash mode joins each shuffle
+ * bucket with itself and returns one output batch per bucket, including an empty one. `eval` runs
+ * the per-bucket join; the default is sequential. Spill writes an int or long bucket whose build
+ * estimate is over budget and reads it back. Other kinds stay in memory. Broadcast hashes the
+ * right side once. Output is every left column, then every right column except the key. A left
+ * outer join keeps each present left key; a missing partner is invalid, and a stored zero stays
+ * present.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideJoin:
@@ -95,21 +94,51 @@ private[scarlet] object WideJoin:
       rightKey: Int,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], ColumnBatch) =
+    broadcastBatches(left, right, leftFields, rightFields, leftKey, rightKey, eval) match
+      case (fields, matched) => (fields, concat(matched, leftFields, rightFields, rightKey))
+
+  def broadcastBatches(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      eval: BucketEval = sequential,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
+    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, outer = false)
+
+  private def broadcastCore(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      eval: BucketEval,
+      outer: Boolean,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val build = concat(right, rightFields, Vector.empty, -1)
     val index = buildIndex(build, rightKey, kind)
     val matched = eval(
       left.indices.toVector,
       probeAt =>
-        val probe =
-          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-        if (probe.length == 0 || build.length == 0) then
+        val probe = left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
+        if (probe.length == 0 || (!outer && build.length == 0)) then
           concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
+        else if (outer) then
+          concat(
+            localLeftWith(probe, index, build, leftKey, rightKey, kind),
+            leftFields,
+            rightFields,
+            rightKey,
+          )
         else matchWith(probe, index, build, leftKey, rightKey, kind),
     )
     (
       outputFields(leftFields, rightFields, rightKey),
-      concat(matched, leftFields, rightFields, rightKey),
+      if (matched.isEmpty) then Vector(empty(leftFields, rightFields, rightKey)) else matched,
     )
 
   /**
@@ -179,7 +208,6 @@ private[scarlet] object WideJoin:
       )
       (fields, batches)
 
-  /** Left outer broadcast join. The build is hashed once and probed from every left batch. */
   def broadcastLeft(
       left: Seq[ColumnBatch],
       right: Seq[ColumnBatch],
@@ -189,28 +217,19 @@ private[scarlet] object WideJoin:
       rightKey: Int,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], ColumnBatch) =
-    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val prototype = concat(right, rightFields, Vector.empty, -1)
-    val index = buildIndex(prototype, rightKey, kind)
-    val matched = eval(
-      left.indices.toVector,
-      probeAt =>
-        val probe =
-          left.lift(probeAt).getOrElse(throw new IndexOutOfBoundsException(probeAt))
-        if (probe.length == 0) then
-          concat(Seq.empty[ColumnBatch], leftFields, rightFields, rightKey)
-        else
-          concat(
-            localLeftWith(probe, index, prototype, leftKey, rightKey, kind),
-            leftFields,
-            rightFields,
-            rightKey,
-          ),
-    )
-    (
-      outputFields(leftFields, rightFields, rightKey),
-      concat(matched, leftFields, rightFields, rightKey),
-    )
+    broadcastLeftBatches(left, right, leftFields, rightFields, leftKey, rightKey, eval) match
+      case (fields, matched) => (fields, concat(matched, leftFields, rightFields, rightKey))
+
+  def broadcastLeftBatches(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      eval: BucketEval = sequential,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
+    broadcastCore(left, right, leftFields, rightFields, leftKey, rightKey, eval, outer = true)
 
   /** Left columns, then right columns except the key. */
   def outputFields(
@@ -1129,14 +1148,12 @@ private[scarlet] object WideJoin:
     val kind = WideGroup.fieldKind(leftFields, leftKey)
     val other = WideGroup.fieldKind(rightFields, rightKey)
     (kind, other) match
-      case (ColumnKind.Int32, ColumnKind.Int32) => kind
-      case (ColumnKind.Int64, ColumnKind.Int64) => kind
-      case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
-      case (ColumnKind.Date, ColumnKind.Date) => kind
-      case (ColumnKind.Timestamp, ColumnKind.Timestamp) => kind
-      case (ColumnKind.Time, ColumnKind.Time) => kind
-      case (ColumnKind.Binary, ColumnKind.Binary) => kind
-      case (ColumnKind.Uuid, ColumnKind.Uuid) => kind
+      case (ColumnKind.Int32, ColumnKind.Int32) | (ColumnKind.Int64, ColumnKind.Int64) |
+          (ColumnKind.Date, ColumnKind.Date) | (ColumnKind.Timestamp, ColumnKind.Timestamp) |
+          (ColumnKind.Time, ColumnKind.Time) | (ColumnKind.Binary, ColumnKind.Binary) |
+          (ColumnKind.Uuid, ColumnKind.Uuid) |
+          (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) =>
+        kind
       case _ =>
         throw new IllegalArgumentException(
           "wide join key must be int, long, decimal, date, timestamp, time, binary, " +

@@ -8,9 +8,9 @@ import com.ewoodbury.scarlet.core.internal.Partition
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both
  * sides in memory with the same bucket rule as [[WideJoin.hash]] and emits one partition per
  * [[com.ewoodbury.scarlet.core.internal.EngineConfig.defaultPartitions]] bucket. A broadcast join
- * probes the already-local build and gathers to one partition. Neither path writes through the
- * job-scoped shuffle: on a single node the batches are already local, and a prior both-side
- * shuffle plus a width-1 re-split would be extra work.
+ * probes the already-local build and emits one partition per probe batch. Neither path writes
+ * through the job-scoped shuffle: on a single node the batches are already local, and a prior
+ * both-side shuffle plus a width-1 re-split would be extra work.
  *
  * When [[JoinLiveness]] proves which join output ordinals a consumer reads, each input is first
  * projected to the kept ordinals plus its key (`project` shares column arrays), the join runs
@@ -130,28 +130,26 @@ private[execution] object ColumnJoin:
       query: QueryContext,
   ): (Vector[ColumnField], Seq[ColumnBatch]) =
     if broadcast then
-      val (fields, batch) =
-        if outer then
-          WideJoin.broadcastLeft(
-            leftBatches,
-            rightBatches,
-            leftFields,
-            rightFields,
-            leftKey,
-            rightKey,
-            buckets(query),
-          )
-        else
-          WideJoin.broadcast(
-            leftBatches,
-            rightBatches,
-            leftFields,
-            rightFields,
-            leftKey,
-            rightKey,
-            buckets(query),
-          )
-      (fields, Vector(batch))
+      if outer then
+        WideJoin.broadcastLeftBatches(
+          leftBatches,
+          rightBatches,
+          leftFields,
+          rightFields,
+          leftKey,
+          rightKey,
+          buckets(query),
+        )
+      else
+        WideJoin.broadcastBatches(
+          leftBatches,
+          rightBatches,
+          leftFields,
+          rightFields,
+          leftKey,
+          rightKey,
+          buckets(query),
+        )
     else if outer then
       WideJoin.hashLeft(
         leftBatches,
