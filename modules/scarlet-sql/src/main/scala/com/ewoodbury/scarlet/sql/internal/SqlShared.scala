@@ -106,6 +106,16 @@ private[sql] object SqlShared:
                 case _ => result
       case _ => convert
 
+  /** [[rows]] for a select that must produce rows; a scalar value is unsupported. */
+  private[sql] def rowsOnly(
+      select: Select,
+      tables: Map[String, Dataset[Row]],
+      node: AnyRef,
+  )(convert: => QueryResult): Dataset[Row] =
+    rows(select, tables, SqlConvert.explaining.value)(convert) match
+      case QueryResult.Rows(built) => built
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+
   /**
    * The resolved bindings the select can reference, by dataset identity, sorted by name. Bindings
    * whose name never appears in the select text cannot change its result, so excluding them keeps

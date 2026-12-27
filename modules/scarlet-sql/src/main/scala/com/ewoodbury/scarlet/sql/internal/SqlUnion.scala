@@ -80,25 +80,34 @@ private[sql] object SqlUnion:
       explainOnly: Boolean,
   ): Dataset[Row] =
     select match
-      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
+      case plain: PlainSelect => plainRows(plain, tables, explainOnly)
       case body: ParenthesedSelect =>
         val inner = body.getPlainSelect
-        val nested = body.getSelect
-        if inner != null then rowsOf(SqlConvert.convert(inner, tables, explainOnly), inner)
+        if inner != null then plainRows(inner, tables, explainOnly)
         else
-          nested match
-            case set: SetOperationList =>
-              apply(set, tables, explainOnly) match
-                case QueryResult.Rows(rows) => rows
-                case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
-            case plain: PlainSelect =>
-              rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
+          body.getSelect match
+            case set: SetOperationList => setRows(set, tables, node, explainOnly)
+            case plain: PlainSelect => plainRows(plain, tables, explainOnly)
             case other => SqlConvert.unsupported(other)
-      case set: SetOperationList =>
-        apply(set, tables, explainOnly) match
-          case QueryResult.Rows(rows) => rows
-          case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+      case set: SetOperationList => setRows(set, tables, node, explainOnly)
       case other => SqlConvert.unsupported(other)
+
+  private def plainRows(
+      plain: PlainSelect,
+      tables: Map[String, Dataset[Row]],
+      explainOnly: Boolean,
+  ): Dataset[Row] =
+    rowsOf(SqlConvert.convert(plain, tables, explainOnly), plain)
+
+  private def setRows(
+      set: SetOperationList,
+      tables: Map[String, Dataset[Row]],
+      node: SetOperationList,
+      explainOnly: Boolean,
+  ): Dataset[Row] =
+    apply(set, tables, explainOnly) match
+      case QueryResult.Rows(rows) => rows
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
 
   private def rowsOf(
       result: QueryResult,

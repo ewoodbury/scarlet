@@ -252,6 +252,10 @@ private[sql] object SqlConvert:
   private[sql] def identitySpec(fields: Vector[ColumnField]): Vector[(Int, String)] =
     fields.zipWithIndex.map((field, ordinal) => (ordinal, field.name))
 
+  /** The identity projection of a frame's schema, in ordinal order. */
+  private[sql] def outerSpec(frame: Frame): Vector[(Int, String)] =
+    identitySpec(schema(frame))
+
   /** `count(column)` skips nulls. `count(*)` does not reach here. */
   private def columnCount(items: List[SelectItem[?]]): Option[Expression] = items match
     case List(item) =>
