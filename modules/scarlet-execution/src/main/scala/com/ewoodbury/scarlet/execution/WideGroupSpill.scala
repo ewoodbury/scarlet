@@ -120,7 +120,8 @@ private[execution] object WideGroupSpill:
       metrics: MetricsSink,
       queryId: String,
   ): Option[Piece] =
-    val batchSize = math.max(chunkRows(fields.size, conf), 1)
+    val batchSize =
+      math.max(WideSpillSupport.chunkRows(conf, math.max(retainedBytes(1, fields.size), 1L)), 1)
     var writer = Option.empty[SpillWriter]
     var i = 0
     while i < numbered.length do
@@ -213,7 +214,7 @@ private[execution] object WideGroupSpill:
     writer.flatMap { open =>
       val rows = open.rowCount
       open.finish().map { file =>
-        val bytes = fileSize(file)
+        val bytes = WideSpillSupport.fileSize(file)
         metrics.spillPublished(bytes)
         Piece(file, rows)
       }
@@ -290,7 +291,13 @@ private[execution] object WideGroupSpill:
   ): Vector[(Long, Row)] =
     val batches = piece.file.batches()
     try
-      val rows = batches.flatMap(batch => decode(batch, fields).iterator).toArray
+      val rows = batches
+        .flatMap(batch =>
+          WideSpillSupport
+            .decode(batch, fields, WideColumnExchange.SeenField, "seen index")
+            .iterator,
+        )
+        .toArray
       WideGroupFold.foldNumbered(op, rows, fields)
     finally
       batches.close()
@@ -306,7 +313,13 @@ private[execution] object WideGroupSpill:
       var acc = Vector.empty[(Long, Row)]
       batches.foreach { batch =>
         if batch.length > 0 then
-          val folded = WideGroupFold.foldNumbered(op, decode(batch, fields).toArray, fields)
+          val folded = WideGroupFold.foldNumbered(
+            op,
+            WideSpillSupport
+              .decode(batch, fields, WideColumnExchange.SeenField, "seen index")
+              .toArray,
+            fields,
+          )
           acc = mergePartials(acc, folded, op, fields)
       }
       acc
@@ -322,7 +335,7 @@ private[execution] object WideGroupSpill:
   ): Vector[ColumnBatch] =
     val n = math.max(parts, 1)
     keys match
-      case Vector(ordinal) if scatterable(batch) =>
+      case Vector(ordinal) if WideSpillSupport.scatterable(batch, _ => false) =>
         fields.lift(ordinal).map(_.kind) match
           case Some(ColumnKind.Int32) =>
             HashExchange.partitionAll(Vector(batch), ordinal, n, 1, carryNullKeys = true)
@@ -342,7 +355,7 @@ private[execution] object WideGroupSpill:
   ): Vector[ColumnBatch] =
     val n = math.max(parts, 1)
     keys match
-      case Vector(ordinal) if scatterable(batch) =>
+      case Vector(ordinal) if WideSpillSupport.scatterable(batch, _ => false) =>
         fields.lift(ordinal).map(_.kind) match
           case Some(ColumnKind.Int32) =>
             HashExchange.partitionAllWithin(
@@ -382,7 +395,7 @@ private[execution] object WideGroupSpill:
       within: Boolean,
       parentWidth: Int,
   ): Vector[ColumnBatch] =
-    val rows = decode(batch, fields)
+    val rows = WideSpillSupport.decode(batch, fields, WideColumnExchange.SeenField, "seen index")
     val grouped = Array.fill(parts)(Vector.newBuilder[(Long, Row)])
     rows.foreach { case (at, row) =>
       val dest = destination(row, keys, parts, within, parentWidth)
@@ -419,14 +432,6 @@ private[execution] object WideGroupSpill:
           case Vector(single) => single.hashCode()
           case many => many.hashCode()
 
-  private def scatterable(batch: ColumnBatch): Boolean =
-    batch.columns.forall {
-      case _: Int32Column | _: Int64Column | _: Float64Column | _: Float32Column | _: BoolColumn |
-          _: DictUtf8Column =>
-        true
-      case _ => false
-    }
-
   private def encode(
       numbered: Array[(Long, Row)],
       from: Int,
@@ -438,26 +443,6 @@ private[execution] object WideGroupSpill:
       Row(fields :+ WideColumnExchange.SeenField, row.cells :+ Cell.Int64(at))
     }
     WideBatch.encode(WidePack.columns(rows, fields :+ WideColumnExchange.SeenField))
-
-  private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, Row)] =
-    if batch.length == 0 then Vector.empty[(Long, Row)]
-    else
-      WideBatch
-        .decode(batch, fields :+ WideColumnExchange.SeenField)
-        .iterator
-        .map { row =>
-          val at = row.cells.lift(fields.size) match
-            case Some(Cell.Int64(value)) => value
-            case other =>
-              throw new IllegalStateException(s"expected seen index, found $other")
-          (at, Row(fields, row.cells.take(fields.size)))
-        }
-        .toVector
-
-  private def chunkRows(width: Int, conf: EngineConfig): Int =
-    val perRow = math.max(retainedBytes(1, width), 1L)
-    val n = (math.max(conf.spillBudgetBytes, 1L) / perRow).toInt
-    math.max(n, 1)
 
   private def splitCount(rows: Int, estimated: Long, conf: EngineConfig): Int =
     val room = math.max(1, conf.spillMaxFiles - 1)
@@ -577,7 +562,3 @@ private[execution] object WideGroupSpill:
       if DecimalRules.compare(a, s1, b, s2) >= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take max of $other")
-
-  private def fileSize(file: SpillFile): Long =
-    val path = file.location
-    if java.nio.file.Files.exists(path) then java.nio.file.Files.size(path) else 0L

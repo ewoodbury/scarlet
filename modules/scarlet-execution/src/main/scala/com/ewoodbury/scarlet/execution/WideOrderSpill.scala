@@ -61,7 +61,8 @@ private[execution] object WideOrderSpill:
       queryId: String,
   ): Seq[Partition[Row]] =
     val directory = SpillStore.directory(conf)
-    val chunk = math.max(chunkRows(fields.size, conf), 1)
+    val chunk =
+      math.max(WideSpillSupport.chunkRows(conf, math.max(retainedBytes(1, fields.size), 1L)), 1)
     SpillPublish.using("sort") {
       SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
         var next = 0L
@@ -126,7 +127,9 @@ private[execution] object WideOrderSpill:
     val batches = file.batches()
     try
       WideOrderSupport.packed(
-        batches.flatMap(batch => decode(batch, fields).iterator.map(_._2)),
+        batches.flatMap(batch =>
+          WideSpillSupport.decode(batch, fields, GatherField, "gather index").iterator.map(_._2),
+        ),
         fields,
       )
     finally
@@ -197,7 +200,7 @@ private[execution] object WideOrderSpill:
     writer
       .finish()
       .map { file =>
-        val bytes = fileSize(file)
+        val bytes = WideSpillSupport.fileSize(file)
         metrics.spillPublished(bytes)
         file
       }
@@ -221,7 +224,7 @@ private[execution] object WideOrderSpill:
     writer
       .finish()
       .map { file =>
-        val bytes = fileSize(file)
+        val bytes = WideSpillSupport.fileSize(file)
         metrics.spillPublished(bytes)
         file
       }
@@ -231,7 +234,9 @@ private[execution] object WideOrderSpill:
 
   private def openCursor(file: SpillFile, fields: Vector[ColumnField]): Option[Cursor] =
     val batches = file.batches()
-    val rows = batches.flatMap(batch => decode(batch, fields).iterator)
+    val rows = batches.flatMap(batch =>
+      WideSpillSupport.decode(batch, fields, GatherField, "gather index").iterator,
+    )
     if !rows.hasNext then
       batches.close()
       None
@@ -273,18 +278,6 @@ private[execution] object WideOrderSpill:
     }
     WideBatch.encode(WidePack.columns(packed, schema))
 
-  private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, Row)] =
-    if batch.length == 0 then Vector.empty[(Long, Row)]
-    else
-      WideBatch
-        .decode(batch, fields :+ GatherField)
-        .iterator
-        .map { row =>
-          val at = gatherOf(row, fields)
-          (at, Row(fields, row.cells.take(fields.size)))
-        }
-        .toVector
-
   private def gatherOf(row: Row, fields: Vector[ColumnField]): Long =
     row.cells.lift(fields.size) match
       case Some(Cell.Int64(value)) => value
@@ -314,11 +307,6 @@ private[execution] object WideOrderSpill:
           .grouped(chunk)
           .map(_.toVector)
 
-  private def chunkRows(width: Int, conf: EngineConfig): Int =
-    val perRow = math.max(retainedBytes(1, width), 1L)
-    val n = (math.max(conf.spillBudgetBytes, 1L) / perRow).toInt
-    math.max(n, 1)
-
   private def schemaOf(fields: Vector[ColumnField]): Vector[LogicalType] =
     fields.map {
       case ColumnField(_, ColumnKind.Int32) => LogicalType.Int32
@@ -335,7 +323,3 @@ private[execution] object WideOrderSpill:
       case ColumnField(_, ColumnKind.Binary) => LogicalType.Binary
       case ColumnField(_, ColumnKind.Uuid) => LogicalType.Uuid
     }
-
-  private def fileSize(file: SpillFile): Long =
-    val path = file.location
-    if java.nio.file.Files.exists(path) then java.nio.file.Files.size(path) else 0L

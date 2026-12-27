@@ -179,13 +179,15 @@ private[execution] object WideColumnExchange:
 
   /** [[HashExchange]] can scatter these types; a decimal measure falls back to a row hash. */
   private def scatterable(batch: ColumnBatch): Boolean =
-    batch.columns.forall {
-      case _: Int32Column | _: Int64Column | _: Float64Column | _: Float32Column | _: BoolColumn |
-          _: DictUtf8Column | _: DateColumn | _: TimestampColumn | _: TimeColumn |
-          _: BinaryColumn | _: UuidColumn =>
-        true
-      case _ => false
-    }
+    WideSpillSupport.scatterable(
+      batch,
+      {
+        case _: DateColumn | _: TimestampColumn | _: TimeColumn | _: BinaryColumn |
+            _: UuidColumn =>
+          true
+        case _ => false
+      },
+    )
 
   private def keyedParts(
       batch: ColumnBatch,
