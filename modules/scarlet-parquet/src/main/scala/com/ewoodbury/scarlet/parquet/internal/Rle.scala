@@ -123,6 +123,18 @@ private[parquet] object Rle:
       b += 1
     (value, pos)
 
+  /** Whether a width-one section is a single run of ones covering `count` values. */
+  def allOnes(bytes: Array[Byte], from: Int, count: Int): Boolean =
+    var pos = from
+    var header = 0L
+    var shift = 0
+    while (bytes(pos) & 0x80) != 0 do
+      header |= (bytes(pos) & 0x7f).toLong << shift
+      shift += 7
+      pos += 1
+    header |= (bytes(pos) & 0x7f).toLong << shift
+    (header & 1L) == 0L && (header >>> 1) >= count.toLong && bytes(pos + 1) == 1
+
   /** The bit width a dictionary of `size` entries needs for its indices. */
   def widthFor(size: Int): Int =
     var width = 0
