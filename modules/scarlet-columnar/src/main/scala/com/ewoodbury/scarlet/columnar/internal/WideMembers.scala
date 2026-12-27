@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import scala.reflect.ClassTag
+
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnCompare, ColumnLiteral, CompareOp}
 
@@ -60,38 +62,17 @@ private[scarlet] object WideMembers:
         throw new IllegalArgumentException("a list is not a filter")
 
   /** Keeps rows whose Float32 value passes `predicate`. A null does not, and is not passed in. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def filterFloat(batch: ColumnBatch, ordinal: Int, predicate: Float => Boolean): ColumnBatch =
     val column = typed[Float32Column](ColumnKernel.columnAt(batch, ordinal), ordinal, "Float32")
-    val length = column.length
-    val in = column.values
-    val words = column.validity.words
-    val out = new Array[Float](length)
-    val selection = new Array[Int](length)
-    var count = 0
-    var row = 0
-    while (row < length) {
-      if (Validity.isSet(words, row)) then
-        val value = in(row)
-        if (predicate(value)) then
-          out(count) = value
-          selection(count) = row
-          count += 1
-      row += 1
+    keep(batch, ordinal, column.values, column.validity, column.length, predicate) {
+      (values, count) =>
+        Float32Column.of(values, Validity.prefixValid(column.length, count), count)
     }
-    val filtered = Float32Column.of(out, Validity.prefixValid(length, count), count)
-    if (batch.columns.length == 1) then new ColumnBatch(batch.schema, Vector(filtered), count)
-    else
-      val columns = Vector.tabulate(batch.columns.length) { index =>
-        if (index == ordinal) then filtered
-        else ColumnKernel.compact(ColumnKernel.columnAt(batch, index), selection, count, length)
-      }
-      new ColumnBatch(batch.schema, columns, count)
 
   /** Keeps rows whose date passes `predicate`. A null does not, and is not passed in. */
   def filterDate(batch: ColumnBatch, ordinal: Int, predicate: Int => Boolean): ColumnBatch =
     val column = typed[DateColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Date")
-    keepInts(batch, ordinal, column.values, column.validity, column.length, predicate) {
+    keep(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         DateColumn.of(values, Validity.prefixValid(column.length, count), count)
     }
@@ -104,7 +85,7 @@ private[scarlet] object WideMembers:
   ): ColumnBatch =
     val column =
       typed[TimestampColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Timestamp")
-    keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
+    keep(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         TimestampColumn.of(values, Validity.prefixValid(column.length, count), count)
     }
@@ -112,7 +93,7 @@ private[scarlet] object WideMembers:
   /** Keeps rows whose time passes `predicate`. A null does not, and is not passed in. */
   def filterTime(batch: ColumnBatch, ordinal: Int, predicate: Long => Boolean): ColumnBatch =
     val column = typed[TimeColumn](ColumnKernel.columnAt(batch, ordinal), ordinal, "Time")
-    keepLongs(batch, ordinal, column.values, column.validity, column.length, predicate) {
+    keep(batch, ordinal, column.values, column.validity, column.length, predicate) {
       (values, count) =>
         TimeColumn.of(values, Validity.prefixValid(column.length, count), count)
     }
@@ -174,43 +155,21 @@ private[scarlet] object WideMembers:
     val filtered = build(selection, count)
     replace(batch, ordinal, filtered, selection, count, length)
 
+  /**
+   * Direct primitive scan shared by the int, long, and Float32 keeps. Inlined, so each kind stays
+   * monomorphic; `build` runs once per call, after the scan.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def keepInts(
+  private inline def keep[A: ClassTag](
       batch: ColumnBatch,
       ordinal: Int,
-      in: Array[Int],
+      in: Array[A],
       validity: Validity,
       length: Int,
-      predicate: Int => Boolean,
-  )(build: (Array[Int], Int) => Column): ColumnBatch =
+      predicate: A => Boolean,
+  )(build: (Array[A], Int) => Column): ColumnBatch =
     val words = validity.words
-    val out = new Array[Int](length)
-    val selection = new Array[Int](length)
-    var count = 0
-    var row = 0
-    while (row < length) {
-      if (Validity.isSet(words, row)) then
-        val value = in(row)
-        if (predicate(value)) then
-          out(count) = value
-          selection(count) = row
-          count += 1
-      row += 1
-    }
-    val filtered = build(out, count)
-    replace(batch, ordinal, filtered, selection, count, length)
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def keepLongs(
-      batch: ColumnBatch,
-      ordinal: Int,
-      in: Array[Long],
-      validity: Validity,
-      length: Int,
-      predicate: Long => Boolean,
-  )(build: (Array[Long], Int) => Column): ColumnBatch =
-    val words = validity.words
-    val out = new Array[Long](length)
+    val out = new Array[A](length)
     val selection = new Array[Int](length)
     var count = 0
     var row = 0

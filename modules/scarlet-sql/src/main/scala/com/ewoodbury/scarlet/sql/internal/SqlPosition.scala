@@ -1,12 +1,9 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import scala.jdk.CollectionConverters.*
-
-import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.expression.{Expression, Function}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.ColumnExpr
 
 /**
  * `POSITION`, `STRPOS`, and `INSTR` of two UTF-8 strings.
@@ -33,7 +30,7 @@ private[sql] object SqlPosition:
     val namedArgs = function.getNamedParameters
     if namedArgs == null then SqlConvert.unsupported(function)
     val names = namedArgs.getNames
-    val (needle, source) = expressionsOf(namedArgs) match
+    val (needle, source) = SqlString.namedExpressions(namedArgs) match
       case List(first, second) if names != null && names.size == 2 => (first, second)
       case _ => SqlConvert.unsupported(function)
     val inName = names.get(1)
@@ -58,16 +55,9 @@ private[sql] object SqlPosition:
       val name = function.getName
       val (placed, ordinal) = SqlString.sideText(source, frame)
       val (sought, at) = SqlString.sideText(needle, placed)
-      (SqlConvert.kindAt(placed, ordinal), SqlConvert.kindAt(sought, at)) match
-        case (ColumnKind.Utf8, ColumnKind.Utf8) =>
-          sought.bind(ColumnExpr.Position(ordinal, at))
-        case (other, ColumnKind.Utf8) =>
-          throw ScarletFailure.unsupported(s"$name of $other is not supported")
-        case (_, other) =>
-          throw ScarletFailure.unsupported(s"$name of $other is not supported")
-
-  private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
-    named.asScala.toList.collect { case expression: Expression => expression }
+      SqlString.requireUtf8(placed, ordinal, name)
+      SqlString.requireUtf8(sought, at, name)
+      sought.bind(ColumnExpr.Position(ordinal, at))
 
   private def search(name: String): Boolean =
     SqlString.named(name, "strpos") || SqlString.named(name, "instr")
