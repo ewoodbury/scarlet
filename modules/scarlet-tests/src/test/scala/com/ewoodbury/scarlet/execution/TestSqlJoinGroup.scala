@@ -70,8 +70,17 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
     same("sum(t.v), sum(s.w), min(s.w), max(t.v), count(s.w)")
   }
 
-  it should "wrap a long sum like the pair sum" in {
-    same("sum(t.big), count(*)")
+  it should "refuse a long sum overflow like the pair sum" in {
+    val failure = the[IllegalArgumentException] thrownBy {
+      val _ = rows("select t.k, sum(t.big), count(*) from t join s on t.k = s.k group by t.k")
+    }
+    failure.getMessage should include("sum overflows 64-bit integer")
+    val pairFailure = the[IllegalArgumentException] thrownBy {
+      val _ = rows(
+        "select t.k + 0, sum(t.big), count(*) from t join s on t.k = s.k group by t.k + 0",
+      )
+    }
+    pairFailure.getMessage should include("sum overflows 64-bit integer")
   }
 
   it should "keep filters on both sides" in {
