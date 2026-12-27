@@ -14,7 +14,7 @@ class TestSqlSumOverflow620 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a grouped sum" should "refuse overflow in one group" in {
     val failure = the[IllegalArgumentException] thrownBy {
-      val _ = run(
+      val _ = rows(
         "select k, sum(n) from t group by k",
         table(
           WideInput.ints("k", Array(1, 1, 2)),
