@@ -36,18 +36,10 @@ private[scarlet] object ProjectedStringPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
     else
-      batches.foreach(StringHashCount.requireKey)
-      val rows = batches.iterator.map(_.length.toLong).sum
-      if (StringHashCount.refuseBeforeCombine) then
-        val entries =
-          batches.iterator.map(batch => StringHashCount.dictionaryEntries(batch).toLong).sum
-        val text = batches.iterator.map(batch => StringHashCount.dictionaryBytes(batch)).sum
-        StringHashCount.refuse(rows, entries, text)
+      charge(batches)
       val groups = batches.map(batch => Morsels.of(batch, batchSize))
       val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
         partial(morsel, mapper)
@@ -74,19 +66,11 @@ private[scarlet] object ProjectedStringPairCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
+    ProjectedReduceSupport.requirePositive(numPartitions, parallelism, batchSize)
     val slot = stringSlot(above)
     if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
     else
-      batches.foreach(StringHashCount.requireKey)
-      val rows = batches.iterator.map(_.length.toLong).sum
-      if (StringHashCount.refuseBeforeCombine) then
-        val entries =
-          batches.iterator.map(batch => StringHashCount.dictionaryEntries(batch).toLong).sum
-        val text = batches.iterator.map(batch => StringHashCount.dictionaryBytes(batch)).sum
-        StringHashCount.refuse(rows, entries, text)
+      charge(batches)
       val groups = batches.map(batch => Morsels.of(batch, batchSize))
       val partials = MorselScheduler.map(groups.flatten, parallelism) { (_, morsel) =>
         partialFiltered(morsel, mapper, slot)
@@ -98,6 +82,16 @@ private[scarlet] object ProjectedStringPairCount:
         StringHashCount.addCounts,
       )
       finish(combined, numPartitions, parallelism, batchSize)
+
+  /** Require the key column, then charge the input like [[StringHashCount.byKey]] does. */
+  private def charge(batches: Vector[ColumnBatch]): Unit =
+    batches.foreach(StringHashCount.requireKey)
+    val rows = batches.iterator.map(_.length.toLong).sum
+    if (StringHashCount.refuseBeforeCombine) then
+      val entries =
+        batches.iterator.map(batch => StringHashCount.dictionaryEntries(batch).toLong).sum
+      val text = batches.iterator.map(batch => StringHashCount.dictionaryBytes(batch)).sum
+      StringHashCount.refuse(rows, entries, text)
 
   /** The predicate is the function the planner stored, not a second wrapper. */
   private def stringSlot(step: Selection.Step): StringPairProject.Slot = step match
