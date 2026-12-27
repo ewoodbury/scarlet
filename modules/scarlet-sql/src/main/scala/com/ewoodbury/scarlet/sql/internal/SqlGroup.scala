@@ -72,9 +72,8 @@ private[sql] object SqlGroup:
     val derived: Map[Int, DerivedKey] =
       if plain.getHaving == null then derivedKeys(keyOrdinals, keyExprs, frame)
       else Map.empty[Int, DerivedKey]
-    val retained = keyOrdinals.indices.filterNot(index =>
-      derived.contains(index) || dropped.contains(index)
-    )
+    val retained =
+      keyOrdinals.indices.filterNot(index => derived.contains(index) || dropped.contains(index))
     val retainedKeys = retained.flatMap(keyOrdinals.lift).toList
     val positions = retained.zipWithIndex.map((index, at) => index -> at).toMap
     val groupedDerived = derived.map((index, key) => index -> key.copy(base = positions(key.base)))
