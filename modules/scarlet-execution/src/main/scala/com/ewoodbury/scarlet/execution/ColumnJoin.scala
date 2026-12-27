@@ -16,8 +16,11 @@ import com.ewoodbury.scarlet.core.internal.Partition
  * projected to the kept ordinals plus its key (`project` shares column arrays), the join runs
  * unchanged on the narrower inputs, and only the kept output ordinals are emitted, compacted in
  * ascending order. [[JoinLiveness]] rewrites the pieces above the join to the compact ordinals,
- * and declines the whole pruning when a piece cannot be rewritten. Pruning is skipped when either
- * side is empty, so empty-side and outer-join output stays on the unpruned path.
+ * and declines the whole pruning when a piece cannot be rewritten. A key that the consumer does
+ * not read is still dropped from the output when the inputs were already only that key plus the
+ * kept columns: the rewrite has already moved the pieces onto the compact ordinals. Pruning is
+ * skipped when either side is empty, so empty-side and outer-join output stays on the unpruned
+ * path.
  */
 private[execution] object ColumnJoin:
 
@@ -61,7 +64,7 @@ private[execution] object ColumnJoin:
           outer,
           query,
         )
-        out.map(batch => ColumnSlices.slice(outFields, batch))
+        takeKept(out, outFields, keep)
 
   private case class PrunePlan(
       leftBatches: Seq[ColumnBatch],
@@ -217,6 +220,41 @@ private[execution] object ColumnJoin:
         new ColumnBatch(types, columns, batch.length),
       )
     }
+
+  /**
+   * Drops output columns outside `keep` when input pruning was a no-op. `prunePlan` keeps each
+   * join key, so a consumer that never reads the key still sees it in the full output unless it is
+   * removed here. The pieces above the join already use the compact positions.
+   */
+  private def takeKept(
+      out: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keep: Option[Set[Int]],
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    keep match
+      case Some(wanted) if wanted.nonEmpty =>
+        val kept = wanted.toVector.sorted
+        require(
+          kept.forall(ordinal => ordinal >= 0 && ordinal < fields.size),
+          "a kept ordinal was not produced",
+        )
+        if kept.size == fields.size then out.map(batch => ColumnSlices.slice(fields, batch))
+        else
+          out.map { batch =>
+            val (types, columns) = kept.map { ordinal =>
+              batch.columns
+                .lift(ordinal)
+                .map(column => (column.logicalType, column))
+                .getOrElse(
+                  throw new IllegalStateException(s"join output column $ordinal missing"),
+                )
+            }.unzip
+            ColumnSlices.slice(
+              kept.flatMap(fields.lift),
+              new ColumnBatch(types, columns, batch.length),
+            )
+          }
+      case _ => out.map(batch => ColumnSlices.slice(fields, batch))
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
     (ids, worker) =>
