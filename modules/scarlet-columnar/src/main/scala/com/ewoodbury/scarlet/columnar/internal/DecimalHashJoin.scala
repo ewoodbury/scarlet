@@ -5,10 +5,10 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 /**
  * Inner hash join of decimal keys and `Int64` row indices.
  *
- * The table is [[LongKeyJoinTable]], keyed on the canonical scaled long: equal values at
- * different scales share a slot. A null key is not inserted and is not probed. Output is
- * `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This
- * kernel does not read the spill budget.
+ * The table is [[LongKeyJoinTable]], keyed on the canonical scaled long: equal values at different
+ * scales share a slot. A null key is not inserted and is not probed. Output is
+ * `(unscaled, build, probe)` as longs so [[WideJoin]] can gather by those indices. This kernel
+ * does not read the spill budget.
  */
 private[scarlet] object DecimalHashJoin:
 

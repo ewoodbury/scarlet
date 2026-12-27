@@ -3,17 +3,16 @@ package com.ewoodbury.scarlet.columnar.internal
 /**
  * Inner hash join of an `Int32` key and an `Int64` value on both sides.
  *
- * The table is [[LongKeyJoinTable]]: open addressing on the key, flat key and value arrays,
- * and a chain so duplicate keys emit the full cartesian product. [[shuffled]] hash-partitions
- * both sides on the int key and probes each bucket. Output is `(key, left, right)`. Within a
- * probe row the build chain is newest-first. That walk is a kernel detail, not a public
- * contract.
+ * The table is [[LongKeyJoinTable]]: open addressing on the key, flat key and value arrays, and a
+ * chain so duplicate keys emit the full cartesian product. [[shuffled]] hash-partitions both sides
+ * on the int key and probes each bucket. Output is `(key, left, right)`. Within a probe row the
+ * build chain is newest-first. That walk is a kernel detail, not a public contract.
  *
- * A null key is not inserted and is not probed, so a stored `0` does not match key `0`. A
- * clear value bit is copied. A clear validity bit is a null long, not an absence bit, and the
- * matched row is kept. This kernel does not spill. Output columns keep the grown capacity
- * and `length` is the match count. This is not [[LongHashJoin]]: the key is an int, and the
- * int hash join reads its value as an int.
+ * A null key is not inserted and is not probed, so a stored `0` does not match key `0`. A clear
+ * value bit is copied. A clear validity bit is a null long, not an absence bit, and the matched
+ * row is kept. This kernel does not spill. Output columns keep the grown capacity and `length` is
+ * the match count. This is not [[LongHashJoin]]: the key is an int, and the int hash join reads
+ * its value as an int.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object IntLongHashJoin:

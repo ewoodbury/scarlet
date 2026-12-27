@@ -5,15 +5,15 @@ import java.util.Arrays
 /**
  * Open-addressed hash table for one inner join of long keys and `Int64` values on both sides.
  *
- * The caller supplies how a row's key is read and hashed; the key is stored as a `(key, aux)`
- * pair so a caller can keep a secondary part of the key (a decimal scale) beside the hashed
- * long. A null key is never inserted and never probed. Duplicate keys form a chain, newest
- * first, so every probe row emits the full cartesian product. Output is `(key, build, probe)`
- * where the key is the raw build row's key value, read by the caller's `outKey`.
+ * The caller supplies how a row's key is read and hashed; the key is stored as a `(key, aux)` pair
+ * so a caller can keep a secondary part of the key (a decimal scale) beside the hashed long. A
+ * null key is never inserted and never probed. Duplicate keys form a chain, newest first, so every
+ * probe row emits the full cartesian product. Output is `(key, build, probe)` where the key is the
+ * raw build row's key value, read by the caller's `outKey`.
  *
- * Shared by [[IntLongHashJoin]] (int key, aux 0) and [[DecimalHashJoin]] (canonical scaled
- * long, aux scale). This is not [[LongHashJoin]]: that kernel has dense and packed variants
- * and reads its value as a long key side.
+ * Shared by [[IntLongHashJoin]] (int key, aux 0) and [[DecimalHashJoin]] (canonical scaled long,
+ * aux scale). This is not [[LongHashJoin]]: that kernel has dense and packed variants and reads
+ * its value as a long key side.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class LongKeyJoinTable(
@@ -61,7 +61,15 @@ private[scarlet] final class LongKeyJoinTable(
       buildValues: Int64Column,
       probeValues: Int64Column,
       outKey: Int => Long,
-      publish: (Array[Long], Array[Long], Array[Long], Array[Long], Array[Long], Int, Int) => ColumnBatch,
+      publish: (
+          Array[Long],
+          Array[Long],
+          Array[Long],
+          Array[Long],
+          Array[Long],
+          Int,
+          Int,
+      ) => ColumnBatch,
   ): ColumnBatch =
     var outCapacity = math.max(16, probeRows)
     var filled = 0

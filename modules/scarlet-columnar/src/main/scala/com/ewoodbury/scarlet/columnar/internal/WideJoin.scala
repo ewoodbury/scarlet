@@ -74,8 +74,13 @@ private[scarlet] object WideJoin:
       (fields, batches)
 
   /** Probe each left batch against one built index, then pad to one batch per partition. */
-  private def hashSingleNode(left: Seq[ColumnBatch], leftFields: Vector[ColumnField],
-      rightFields: Vector[ColumnField], rightKey: Int, partitions: Int, eval: BucketEval,
+  private def hashSingleNode(
+      left: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      rightKey: Int,
+      partitions: Int,
+      eval: BucketEval,
       probe: ColumnBatch => Seq[ColumnBatch],
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val probed = eval(
