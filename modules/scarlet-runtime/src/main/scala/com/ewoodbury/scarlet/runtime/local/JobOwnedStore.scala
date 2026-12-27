@@ -27,6 +27,10 @@ private[scarlet] final class JobOwnedStore[Id, Value](wrap: Int => Id):
   def get(id: Id): Option[Value] =
     Option(storage.get(id))
 
+  /** The entry for `id`, or an `IllegalArgumentException` naming `label` when it is absent. */
+  def getOrThrow(id: Id, label: String): Value =
+    Option(storage.get(id)).getOrElse(throw new IllegalArgumentException(s"$label not found"))
+
   def clear(): Unit =
     storage.clear()
     owners.clear()

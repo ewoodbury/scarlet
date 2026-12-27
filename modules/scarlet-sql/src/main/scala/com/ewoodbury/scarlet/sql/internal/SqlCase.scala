@@ -138,13 +138,7 @@ private[sql] object SqlCase:
     }
     val (aligned, castOf) = decimal match
       case None => (frame, Map.empty[Int, Int])
-      case Some(kind) =>
-        present.foldLeft((frame, Map.empty[Int, Int])) { case ((current, casts), ordinal) =>
-          if SqlConvert.kindAt(current, ordinal) == ColumnKind.Int32 then
-            val (next, cast) = current.bind(ColumnExpr.Cast(ordinal, kind))
-            (next, casts.updated(ordinal, cast))
-          else (current, casts)
-        }
+      case Some(kind) => castIntToDecimal(frame, present, kind)
     val remapped = arms.map { (condition, arm) =>
       (condition, arm.map(ordinal => castOf.getOrElse(ordinal, ordinal)))
     }
@@ -162,17 +156,32 @@ private[sql] object SqlCase:
       thenArm: Option[Int],
       elseArm: Option[Int],
   ): (SqlConvert.Frame, Option[Int], Option[Int]) =
-    (thenArm, elseArm) match
-      case (Some(left), Some(right)) =>
-        (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
-          case (ColumnKind.Int32, decimal: ColumnKind.Decimal) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, decimal))
-            (next, Some(cast), Some(right))
-          case (decimal: ColumnKind.Decimal, ColumnKind.Int32) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, decimal))
-            (next, Some(left), Some(cast))
-          case _ => (frame, thenArm, elseArm)
-      case _ => (frame, thenArm, elseArm)
+    val present = Vector(thenArm, elseArm).flatten
+    val decimal = present.map(ordinal => SqlConvert.kindAt(frame, ordinal)).collectFirst {
+      case kind: ColumnKind.Decimal => kind
+    }
+    decimal match
+      case None => (frame, thenArm, elseArm)
+      case Some(kind) =>
+        val (aligned, castOf) = castIntToDecimal(frame, present, kind)
+        (
+          aligned,
+          thenArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+          elseArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+        )
+
+  /** Cast every Int32 ordinal to `decimal`, recording the new ordinal for each cast. */
+  private def castIntToDecimal(
+      frame: SqlConvert.Frame,
+      ordinals: Seq[Int],
+      decimal: ColumnKind.Decimal,
+  ): (SqlConvert.Frame, Map[Int, Int]) =
+    ordinals.foldLeft((frame, Map.empty[Int, Int])) { case ((current, casts), ordinal) =>
+      if SqlConvert.kindAt(current, ordinal) == ColumnKind.Int32 then
+        val (next, cast) = current.bind(ColumnExpr.Cast(ordinal, decimal))
+        (next, casts.updated(ordinal, cast))
+      else (current, casts)
+    }
 
   private[sql] def sameKind(
       thenFrame: SqlConvert.Frame,

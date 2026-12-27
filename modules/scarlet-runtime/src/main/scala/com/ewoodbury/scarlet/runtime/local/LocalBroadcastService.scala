@@ -17,9 +17,7 @@ private[scarlet] final class LocalBroadcastService extends BroadcastService:
     store.put(data)
 
   def getBroadcast[T](id: BroadcastId): Seq[T] =
-    store.get(id) match
-      case Some(data) => data.asInstanceOf[Seq[T]]
-      case None => throw new IllegalArgumentException(s"Broadcast ID ${id.toInt} not found")
+    store.getOrThrow(id, s"Broadcast ID ${id.toInt}").asInstanceOf[Seq[T]]
 
   def clear(): Unit = store.clear()
 

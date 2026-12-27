@@ -488,13 +488,7 @@ private[sql] object SqlConvert:
   /** A column key stays put. A date literal is one compute. Arithmetic appends, then groups. */
   private def keyOrdinal(expression: Expression, frame: Frame): (Frame, Int) =
     plainColumn(expression, frame) match
-      case Some(ordinal) =>
-        kindAt(frame, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-              ColumnKind.Uuid =>
-            (frame, ordinal)
-          case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
+      case Some(ordinal) => checkKeyKind(frame, ordinal)
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
@@ -510,12 +504,15 @@ private[sql] object SqlConvert:
             if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
             else if !referencesColumn(bare) then unsupported(bare)
             else arithmeticKey(bare, frame)
-        kindAt(bound, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
-              ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
-              ColumnKind.Uuid =>
-            (bound, ordinal)
-          case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
+        checkKeyKind(bound, ordinal)
+
+  private def checkKeyKind(frame: Frame, ordinal: Int): (Frame, Int) =
+    kindAt(frame, ordinal) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+          ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary |
+          ColumnKind.Uuid =>
+        (frame, ordinal)
+      case other => throw ScarletFailure.unsupported(s"group key $other is not supported")
 
   private def arithmeticKey(expr: Expression, frame: Frame): (Frame, Int) = expr match
     case add: Addition => binaryKey(add, frame, ColumnExpr.Add.apply)
@@ -529,9 +526,7 @@ private[sql] object SqlConvert:
       frame: Frame,
       op: (Int, Int) => ColumnExpr,
   ): (Frame, Int) =
-    val (leftFrame, left) = keyLeaf(expr.getLeftExpression, frame)
-    val (rightFrame, right) = keyLeaf(expr.getRightExpression, leftFrame)
-    rightFrame.bind(op(left, right))
+    SqlExpr.bindBinary(expr, frame, op, keyLeaf)
 
   private def keyLeaf(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
     case _: JdbcParameter =>
@@ -589,10 +584,9 @@ private[sql] object SqlConvert:
             leftSigned.getExpression,
             rightSigned.getExpression,
           )
-        case (leftAdd: Addition, rightAdd: Addition) => sameBinary(leftAdd, rightAdd)
-        case (leftSub: Subtraction, rightSub: Subtraction) => sameBinary(leftSub, rightSub)
-        case (leftMul: Multiplication, rightMul: Multiplication) => sameBinary(leftMul, rightMul)
-        case (leftDiv: Division, rightDiv: Division) => sameBinary(leftDiv, rightDiv)
+        case (leftBinary: BinaryExpression, rightBinary: BinaryExpression)
+            if arithmetic(leftBinary) && leftBinary.getClass == rightBinary.getClass =>
+          sameBinary(leftBinary, rightBinary)
         case (leftText: StringValue, rightText: StringValue) =>
           val leftValue = leftText.getValue
           val rightValue = rightText.getValue
@@ -650,6 +644,11 @@ private[sql] object SqlConvert:
         case (Some(leftColumn), Some(rightColumn)) => sameExpression(leftColumn, rightColumn)
         case _ => false
       units && columns
+
+  /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
+  private def arithmetic(expr: BinaryExpression): Boolean = expr match
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division => true
+    case _ => false
 
   private def sameBinary(left: BinaryExpression, right: BinaryExpression): Boolean =
     sameExpression(left.getLeftExpression, right.getLeftExpression) &&

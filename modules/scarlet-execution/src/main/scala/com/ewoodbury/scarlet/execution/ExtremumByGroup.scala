@@ -25,9 +25,6 @@ import Executor.Columns
  */
 private[execution] object ExtremumByGroup:
 
-  private val intPairFields: Vector[ColumnField] =
-    Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
-
   private val pairFieldsOut: Vector[ColumnField] =
     Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
 
@@ -66,8 +63,8 @@ private[execution] object ExtremumByGroup:
         RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
           case Columns.Pairs(parts) =>
             val folded = WideGroup
-              .listed(parts, intPairFields, Vector(0), measures)
-              .getOrElse(WideGroupList.aggregate(parts, intPairFields, Vector(0), measures))
+              .listed(parts, pairFieldsOut, Vector(0), measures)
+              .getOrElse(WideGroupList.aggregate(parts, pairFieldsOut, Vector(0), measures))
               ._2
             Columns.Pairs(publish(folded))
           case other =>
@@ -106,9 +103,7 @@ private[execution] object ExtremumByGroup:
           )
         else compact(keys, measure, folded.length - dropped)
       val split = ColumnGroup.splitByKey(Vector(pairs), pairFieldsOut, 0, width, par)
-      (0 until width)
-        .map(index => split.lift(index).getOrElse(ColumnBatches.emptyIntPairs))
-        .toVector
+      ColumnGroup.padded(split, width, ColumnBatches.emptyIntPairs)
 
   /** The rows with a present measure and a present key, as a pair batch of fresh columns. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

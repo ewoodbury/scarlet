@@ -114,6 +114,14 @@ private[execution] object ColumnGroup:
       HashExchange.partitionAllKeys(batches, keys, width, par, carryNullKeys = true)
     else splitByKey(batches, fields, first, width, par, carryNullKeys = true)
 
+  /** One slot per bucket, filling a missing split with `empty`. */
+  private[execution] def padded(
+      split: Vector[ColumnBatch],
+      width: Int,
+      empty: ColumnBatch,
+  ): Vector[ColumnBatch] =
+    (0 until width).map(index => split.lift(index).getOrElse(empty)).toVector
+
   private[execution] def splitByKey(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
