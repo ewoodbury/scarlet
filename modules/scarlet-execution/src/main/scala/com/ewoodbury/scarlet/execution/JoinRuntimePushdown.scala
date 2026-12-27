@@ -81,6 +81,82 @@ private[execution] object JoinRuntimePushdown:
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
 
+  /**
+   * The streamed scan and key field when the tree is a chain over one scan whose single group
+   * piece (a `Group` or `GroupList`) feeds the join key, and `key` names a group key in the final
+   * output. `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for
+   * anything else), through narrow pieces before and after the group. Any other barrier, a second
+   * group, or a join key that is not a group key returns `None`.
+   */
+  def groupScanInfo(
+      tree: Tree,
+      key: Int,
+  ): Option[(Seq[Partition[?]], ColumnField)] =
+    tree match
+      case Tree.Chain(Tree.Scan(scan), pieces) =>
+        scan.partitions match
+          case stream: StreamedPartitions =>
+            val initial = Array.tabulate(stream.schema.length)(index => index)
+            walkGroupPieces(pieces.toArray, 0, initial, seenGroup = false, stream, key)
+          case _ => None
+      case _ => None
+
+  @tailrec
+  private def walkGroupPieces(
+      pieces: Array[Piece],
+      index: Int,
+      keyAt: Array[Int],
+      seenGroup: Boolean,
+      stream: StreamedPartitions,
+      key: Int,
+  ): Option[(Seq[Partition[?]], ColumnField)] =
+    if index >= pieces.length then
+      if seenGroup && key >= 0 && key < keyAt.length && keyAt(key) >= 0 then
+        stream.schema.lift(keyAt(key)).map(field => (stream, field))
+      else None
+    else
+      pieces(index) match
+        case Piece.Narrow(steps) =>
+          walkGroupSteps(steps.toArray, 0, keyAt) match
+            case Some(next) => walkGroupPieces(pieces, index + 1, next, seenGroup, stream, key)
+            case None => None
+        case Piece.Group(groupKey, _, _, _, _) if !seenGroup =>
+          if groupKey >= 0 && groupKey < keyAt.length && keyAt(groupKey) >= 0 then
+            // Group output is key then measure; only the key traces to the scan.
+            walkGroupPieces(pieces, index + 1, Array(keyAt(groupKey), -1), true, stream, key)
+          else None
+        case Piece.GroupList(keys, measures) if !seenGroup =>
+          if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
+            val keyArray = keys.toArray
+            val next = Array.tabulate(keyArray.length)(at => keyAt(keyArray(at))) ++ Array.fill(
+              measures.length,
+            )(-1)
+            walkGroupPieces(pieces, index + 1, next, true, stream, key)
+          else None
+        case _ => None
+
+  @tailrec
+  private def walkGroupSteps(
+      steps: Array[Step],
+      index: Int,
+      keyAt: Array[Int],
+  ): Option[Array[Int]] =
+    if index >= steps.length then Some(keyAt)
+    else
+      steps(index) match
+        case Step.Filter(_, _) => walkGroupSteps(steps, index + 1, keyAt)
+        case Step.Project(spec) =>
+          val specArray = spec.toArray
+          if specArray.forall((source, _) => source >= 0 && source < keyAt.length) then
+            val next = Array.tabulate(specArray.length)(at => keyAt(specArray(at)._1))
+            walkGroupSteps(steps, index + 1, next)
+          else None
+        case Step.Compute(_, _) =>
+          val next = new Array[Int](keyAt.length + 1)
+          System.arraycopy(keyAt, 0, next, 0, keyAt.length)
+          next(keyAt.length) = -1
+          walkGroupSteps(steps, index + 1, next)
+
   def filterProbeParts(
       parts: Seq[Partition[ColumnSlice]],
       key: Int,
