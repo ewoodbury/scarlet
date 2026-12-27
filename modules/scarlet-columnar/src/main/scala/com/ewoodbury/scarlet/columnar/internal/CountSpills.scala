@@ -11,28 +11,22 @@ package com.ewoodbury.scarlet.columnar.internal
  * [[StringHashCount.addCounts]] compares codes. Shared spill, null-key, and refusal policy:
  * `docs/SPILL-AND-NULLS.md`.
  */
+/** One bucket, key ordinal 0, through a `HashExchange` partition function. */
+private[scarlet] def partition(
+    partitionAll: (Vector[ColumnBatch], Int, Int, Int, Boolean) => Vector[ColumnBatch],
+): (ColumnBatch, Int, Int) => Vector[ColumnBatch] =
+  (bucket, parts, parallelism) => partitionAll(Vector(bucket), 0, parts, parallelism, false)
+
 private[scarlet] val HashCountSpill: HashCountSpillCore = HashCountSpillCore(
   bucket => HashCount.inputRowBytes(bucket.length.toLong),
   HashCount.addCounts,
-  (bucket, parts, parallelism) =>
-    HashExchange.partitionAll(
-      Vector(bucket),
-      keyOrdinal = 0,
-      numPartitions = parts,
-      parallelism = parallelism,
-    ),
+  partition(HashExchange.partitionAll),
 )
 
 private[scarlet] val LongHashCountSpill: HashCountSpillCore = HashCountSpillCore(
   bucket => LongHashCount.inputRowBytes(bucket.length.toLong),
   LongHashCount.addCounts,
-  (bucket, parts, parallelism) =>
-    HashExchange.partitionAllInt64(
-      Vector(bucket),
-      keyOrdinal = 0,
-      numPartitions = parts,
-      parallelism = parallelism,
-    ),
+  partition(HashExchange.partitionAllInt64),
 )
 
 private[scarlet] val StringHashCountSpill: HashCountSpillCore = HashCountSpillCore(
@@ -43,11 +37,5 @@ private[scarlet] val StringHashCountSpill: HashCountSpillCore = HashCountSpillCo
       StringHashCount.dictionaryBytes(bucket),
     ),
   StringHashCount.addCounts,
-  (bucket, parts, parallelism) =>
-    HashExchange.partitionAllUtf8(
-      Vector(bucket),
-      keyOrdinal = 0,
-      numPartitions = parts,
-      parallelism = parallelism,
-    ),
+  partition(HashExchange.partitionAllUtf8),
 )

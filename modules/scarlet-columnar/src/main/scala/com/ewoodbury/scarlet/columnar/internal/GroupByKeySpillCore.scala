@@ -92,19 +92,12 @@ private[scarlet] abstract class GroupByKeySpillCore[K, V, G]:
         val bytes = estimate(prepared)
         if (bytes > conf.spillBudgetBytes) then
           throw new ClosedKernelRefusal(rows, bytes, conf.spillBudgetBytes)
-        val file = store.write(Vector(prepared))
-        val _ = filesWritten.incrementAndGet()
-        val grouped = group(readOne(file))
+        val file = SpillShell.write(store, filesWritten, prepared)
+        val grouped = group(SpillShell.single(file))
         file.delete()
         append(accumulator, grouped)
       }
     }
-
-  private def readOne(file: SpillFile): ColumnBatch =
-    file.read() match
-      case Vector(morsel) => morsel
-      case other =>
-        throw new IllegalStateException(s"spill file holds ${other.length} batches")
 
   /** Known keys append values. A new key is added at the end. First-seen order stays put. */
   private def append(base: G, more: G): G =
