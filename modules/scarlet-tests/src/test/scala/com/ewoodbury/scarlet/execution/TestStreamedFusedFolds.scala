@@ -59,8 +59,9 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private def cells(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(found) => found.collect().map(_.cells).toVector
-    case QueryResult.Value(value, _) => Vector(Vector(Cell.Int64(value)))
+    case QueryResult.Value(Some(value), _) => Vector(Vector(Cell.Int64(value)))
 
+    case QueryResult.Value(None, _) => Vector(Vector(Cell.Null))
   private def run(sql: String, table: Dataset[Row]): Vector[Vector[Cell]] =
     cells(Sql.run(sql, Map("t" -> table)))
 

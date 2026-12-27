@@ -178,7 +178,8 @@ class TestJfrEvents
       )
       val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
         case QueryResult.Rows(rows) => rows
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       val (measured, events) = recorded() {
         engine.collectMeasured(wide)
       }

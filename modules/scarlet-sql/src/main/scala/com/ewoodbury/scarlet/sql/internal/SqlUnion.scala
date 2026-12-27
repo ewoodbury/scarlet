@@ -107,7 +107,16 @@ private[sql] object SqlUnion:
     result match
       case QueryResult.Rows(rows) => rows
       case QueryResult.Value(value, _) =>
-        DatasetPlans.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
+        DatasetPlans.ofColumns(
+          Vector(
+            WideInput.nullableLongs(
+              valueName(plain),
+              Array(value.getOrElse(0L)),
+              Array(value.isDefined),
+            ),
+          ),
+          1,
+        )
 
   private def valueName(plain: PlainSelect): String =
     SqlConvert.itemsOf(plain) match

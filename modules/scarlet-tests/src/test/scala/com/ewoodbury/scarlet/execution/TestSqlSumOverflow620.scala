@@ -37,7 +37,7 @@ class TestSqlSumOverflow620 extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "return the same value when the sum fits" in {
     scalar("select sum(n) from t", table(WideInput.longs("n", Array(Long.MaxValue, -1L)))) shouldBe
-      Long.MaxValue - 1L
+      Some(Long.MaxValue - 1L)
     rows(
       "select k, sum(n) from t group by k",
       table(
@@ -58,7 +58,7 @@ class TestSqlSumOverflow620 extends AnyFlatSpec with Matchers with SqlBatch:
     scalar(
       "select sum(n) from t",
       table(WideInput.nullableLongs("n", Array(Long.MaxValue, 0L), Array(true, false))),
-    ) shouldBe Long.MaxValue
+    ) shouldBe Some(Long.MaxValue)
   }
 
   private def table(columns: WideInput*): Map[String, Dataset[Row]] =
@@ -68,7 +68,7 @@ class TestSqlSumOverflow620 extends AnyFlatSpec with Matchers with SqlBatch:
     EngineConfig.set(base.copy(columnarExecution = true))
     Sql.run(sql, input)
 
-  private def scalar(sql: String, input: Map[String, Dataset[Row]]): Long =
+  private def scalar(sql: String, input: Map[String, Dataset[Row]]): Option[Long] =
     run(sql, input) match
       case QueryResult.Value(result, _) => result
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")

@@ -446,11 +446,12 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   ): Long =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case QueryResult.Value(result, rows) =>
+      case QueryResult.Value(Some(result), rows) =>
         val plan = rows.plan
         val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result
+      case QueryResult.Value(None, _) => fail(s"expected a value: $sql")
       case QueryResult.Rows(_) => fail(s"expected a value: $sql")
 
   private def rowsOf(
@@ -473,8 +474,9 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList
-      case QueryResult.Value(_, _) => fail(s"expected rows: $sql")
+      case QueryResult.Value(Some(_), _) => fail(s"expected rows: $sql")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def named(
       sql: String,
       tables: Map[String, Dataset[Row]],

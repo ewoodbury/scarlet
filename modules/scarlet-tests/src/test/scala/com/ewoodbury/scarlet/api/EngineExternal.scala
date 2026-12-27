@@ -92,7 +92,8 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       )
       val wide = Sql.run("select k, sum(v) as s from t group by k", Map("t" -> grouped)) match
         case QueryResult.Rows(rows) => rows
-        case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
+        case QueryResult.Value(None, _) => fail("expected a scalar value")
       val spilled = spilling.collectMeasured(wide)
       spilled.metrics.spillFileCount should be > 0L
       spilled.metrics.spillByteCount should be > 0L
@@ -249,7 +250,7 @@ class TestExternalUserEngine extends AnyFunSuite with Matchers:
       val viaEngine = engine.scoped(Sql.run("select sum(amount) from sales", tables))
       val viaFacade = Sql.run("select sum(amount) from sales", tables)
       (viaEngine, viaFacade) match
-        case (QueryResult.Value(engineTotal, _), QueryResult.Value(facadeTotal, _)) =>
+        case (QueryResult.Value(Some(engineTotal), _), QueryResult.Value(Some(facadeTotal), _)) =>
           engineTotal shouldBe facadeTotal
           engineTotal shouldBe 60L
         case _ => fail("expected scalar results")

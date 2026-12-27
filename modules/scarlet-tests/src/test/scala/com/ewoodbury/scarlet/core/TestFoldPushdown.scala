@@ -311,8 +311,9 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     run(sql, tables, optimize = true) match
       case QueryResult.Rows(rows) =>
         RelOf.fromWide(rows.plan).getOrElse(fail("plan is not wide"))
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def run(
       sql: String,
       tables: Map[String, Dataset[Row]],
@@ -322,13 +323,15 @@ class TestFoldPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     Sql.run(sql, tables)
 
   private def longValue(result: QueryResult): Long = result match
-    case QueryResult.Value(found, _) => found
+    case QueryResult.Value(Some(found), _) => found
+    case QueryResult.Value(None, _) => fail("expected a value")
     case QueryResult.Rows(_) => fail("expected a value")
 
   private def cells(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(_, _) => fail("expected rows")
+    case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def scanCompare(rel: Rel, op: CompareOp): Boolean = rel match
     case Rel.Filter(Rel.Scan(_, _), _, ColumnCompare(found, _)) => found == op
     case Rel.Filter(input, _, _) => scanCompare(input, op)

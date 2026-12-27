@@ -19,8 +19,9 @@ class TestSqlDecimalProfit extends AnyFlatSpec with Matchers with SqlBatch:
   private def run(sql: String, tables: Map[String, Dataset[Row]]): List[Vector[Cell]] =
     Sql.run(sql, tables) match
       case QueryResult.Rows(rows) => rows.collect().toVector.map(_.cells).toList
-      case QueryResult.Value(value, _) => fail(s"expected rows, got $value")
+      case QueryResult.Value(Some(value), _) => fail(s"expected rows, got $value")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   "query 9 with decimals" should "subtract the supply cost from the discounted price" in {
     val tables = Map(
       "part" -> DatasetPlans.ofColumns(

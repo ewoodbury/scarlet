@@ -42,8 +42,9 @@ class TestSqlJoinKey extends AnyFlatSpec with Matchers with SqlBatch:
     EngineConfig.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case QueryResult.Rows(result) => result.collect().toList.map(_.cells)
-      case QueryResult.Value(_, _) => fail("expected rows")
+      case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+      case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def sql: String =
     """select p_partkey, l_qty, ps_cost
       |from part, line, supply

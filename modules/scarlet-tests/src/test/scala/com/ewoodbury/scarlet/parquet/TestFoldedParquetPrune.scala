@@ -61,8 +61,9 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
   private def relOf(result: QueryResult): Rel = result match
     case QueryResult.Rows(rows) =>
       RelOf.fromWide(rows.plan).getOrElse(fail("plan is not wide"))
-    case QueryResult.Value(_, _) => fail("expected rows")
+    case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def scanCompare(rel: Rel): Option[ColumnCompare] = rel match
     case Rel.Filter(Rel.Scan(_, _), _, compare) => Some(compare)
     case Rel.Filter(input, _, _) => scanCompare(input)
@@ -73,8 +74,9 @@ class TestFoldedParquetPrune extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private def cells(result: QueryResult): Vector[Vector[Cell]] = result match
     case QueryResult.Rows(rows) => rows.collect().map(_.cells).toVector
-    case QueryResult.Value(_, _) => fail("expected rows")
+    case QueryResult.Value(Some(_), _) => fail("expected rows")
 
+    case QueryResult.Value(None, _) => fail("expected a scalar value")
   private def withTempPath(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-fold-prune")
     val file = dir.resolve("data.parquet")

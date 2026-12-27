@@ -30,11 +30,14 @@ final class QueryResult private[javaapi] (
       case ScalaResult.Rows(_) => false
 
   /**
-   * The scalar this result computed. Throws `IllegalStateException` when the result projects rows.
+   * The scalar this result computed. Throws `IllegalStateException` when the result projects rows
+   * or when the scalar is SQL NULL (`sum`/`min`/`max` over an empty input).
    */
   def scalarValue(): Long =
     result match
-      case ScalaResult.Value(value, _) => value
+      case ScalaResult.Value(Some(value), _) => value
+      case ScalaResult.Value(None, _) =>
+        throw new IllegalStateException("this scalar is NULL; scalarValue needs a value")
       case ScalaResult.Rows(_) =>
         throw new IllegalStateException("this result projects rows; scalarValue needs a scalar")
 
