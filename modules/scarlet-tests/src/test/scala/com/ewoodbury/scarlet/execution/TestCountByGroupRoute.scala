@@ -119,17 +119,15 @@ class TestCountByGroupRoute
     val sqlOp = PhysicalPlanner
       .lower(sqlPlan(sql).plan, query)
       .getOrElse(fail(s"SQL group did not lower: $sql"))
-    countGroupOf(sqlOp) match
-      case Some(group) => assertCountBundle(group)
-      case None => fail(s"SQL group is not the count bundle: ${sqlOp.shape}")
+    // The SQL count(*) group computes only the count, so it lowers to a listed group with no
+    // measures instead of the classic bundle, and takes the listed path rather than the fold.
+    assertListedCount(sqlOp)
     RunColumns.resetFoldedGroupsForTest()
     counted.collect()
     RunColumns.foldedGroupsForTest shouldBe 1
-    RunColumns.resetFoldedGroupsForTest()
     QueryContext.run(query) { context =>
       Executor.batches(sqlOp, context).map(_.length.toLong).sum
     }
-    RunColumns.foldedGroupsForTest shouldBe 1
 
   /**
    * The classic count bundle on the group key column: the key is the measure, and nothing else is
@@ -147,6 +145,15 @@ class TestCountByGroupRoute
     Sql.run(sql, Map("t" -> table)) match
       case QueryResult.Rows(result) => result
       case other => fail(s"expected rows for $sql, got $other")
+
+  /** A listed group with no measures: a `count(*)` group computes nothing but the count. */
+  private def assertListedCount(op: PhysicalOp): Unit =
+    op match
+      case PhysicalOp.WideGroupList(_, _, measures) => measures shouldBe Vector.empty[Measure]
+      case PhysicalOp.WideProject(child, _, _) => assertListedCount(child)
+      case PhysicalOp.WideSort(child, _) => assertListedCount(child)
+      case PhysicalOp.WideLimit(child, _, _) => assertListedCount(child)
+      case other => fail(s"SQL group is not a listed count group: ${other.shape}")
 
   /** The first [[PhysicalOp.WideGroup]] under the output projection of a lowered tree. */
   private def countGroupOf(op: PhysicalOp): Option[PhysicalOp.WideGroup] = op match

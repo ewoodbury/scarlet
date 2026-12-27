@@ -320,53 +320,31 @@ private[sql] object SqlPred:
         if text == null then SqlConvert.unsupported(value)
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
       case _ =>
-        typedFloat32(expr, peer, frame)
-          .orElse(typedUuid(expr, peer, frame))
-          .orElse(typedTemporal(expr, peer, frame)) match
+        typedPeerLiteral(expr, peer, frame) match
           case Some(literal) => frame.bind(ColumnExpr.Lit(literal))
           case None => SqlExpr.side(expr, frame)
 
-  /** A numeric literal beside a Float32 column. The compare stays in Float32. */
-  private def typedFloat32(
-      expr: Expression,
-      peer: Expression,
-      frame: SqlConvert.Frame,
-  ): Option[ColumnLiteral] =
-    SqlConvert.plainColumn(peer, frame) match
-      case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float32 =>
-        SqlExpr.typedLiteral(expr, ColumnKind.Float32).filter(_.kind == ColumnKind.Float32)
-      case _ => None
-
   /**
-   * A canonical uuid string beside a uuid column stays in Uuid; a malformed one names its text.
+   * A literal beside a typed column, kept in that kind: a numeric beside Float32, a canonical uuid
+   * string beside a uuid column, or a date, timestamp, or time literal beside a temporal column.
+   * Any other shape falls back to [[SqlExpr.side]].
    */
-  private def typedUuid(
-      expr: Expression,
-      peer: Expression,
-      frame: SqlConvert.Frame,
-  ): Option[ColumnLiteral] =
-    SqlConvert.plainColumn(peer, frame) match
-      case Some(ordinal) if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Uuid =>
-        SqlConvert.unwrap(expr) match
-          case value: StringValue =>
-            if value.getValue == null then SqlConvert.unsupported(value)
-            else SqlExpr.typedLiteral(value, ColumnKind.Uuid)
-          case _: JdbcParameter => SqlExpr.typedLiteral(expr, ColumnKind.Uuid)
-          case _ => None
-      case _ => None
-
-  /**
-   * A date, timestamp, or time literal beside a date, timestamp, or time column. The compare stays
-   * in that kind. A numeric literal beside a temporal column is left to the old path, which
-   * refuses it.
-   */
-  private def typedTemporal(
+  private def typedPeerLiteral(
       expr: Expression,
       peer: Expression,
       frame: SqlConvert.Frame,
   ): Option[ColumnLiteral] =
     SqlConvert.plainColumn(peer, frame).flatMap { ordinal =>
       SqlConvert.kindAt(frame, ordinal) match
+        case ColumnKind.Float32 =>
+          SqlExpr.typedLiteral(expr, ColumnKind.Float32).filter(_.kind == ColumnKind.Float32)
+        case ColumnKind.Uuid =>
+          SqlConvert.unwrap(expr) match
+            case value: StringValue =>
+              if value.getValue == null then SqlConvert.unsupported(value)
+              else SqlExpr.typedLiteral(value, ColumnKind.Uuid)
+            case _: JdbcParameter => SqlExpr.typedLiteral(expr, ColumnKind.Uuid)
+            case _ => None
         case kind @ (ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time)
             if SqlDate.binds(expr) || paramExpr(expr) =>
           SqlExpr.typedLiteral(expr, kind).filter(_.kind == kind)

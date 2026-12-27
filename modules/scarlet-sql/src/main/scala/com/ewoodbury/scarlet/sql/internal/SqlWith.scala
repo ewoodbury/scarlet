@@ -9,7 +9,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ScarletFailure, WideFields}
-import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
  * `WITH` clauses. Each item is a named row select. Later items may use earlier ones. One recursive
@@ -38,7 +37,7 @@ private[sql] object SqlWith:
           val built = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
           val rows =
             if !explainOnly && !item.isRecursive && references(listed, select, name) >= 2 then
-              materialize(built)
+              SqlShared.materialize(built)
             else built
           (acc + (name -> rows), seen + name)
         }
@@ -51,9 +50,6 @@ private[sql] object SqlWith:
    * are counted in the main select and in every CTE body; anything the counter cannot see simply
    * keeps the lazy path, which stays correct.
    */
-  private def materialize(rows: Dataset[Row]): Dataset[Row] =
-    SqlShared.materialize(rows)
-
   private def references(items: Vector[WithItem[?]], select: Select, name: String): Int =
     countIn(select, name) +
       items.flatMap(item => Option(item.getSelect)).map(body => countIn(body, name)).sum
@@ -101,7 +97,9 @@ private[sql] object SqlWith:
       item: WithItem[?],
       tables: Map[String, Dataset[Row]],
   ): Dataset[Row] =
-    val rows = body(item, tables)
+    val select = item.getSelect
+    if select == null then SqlConvert.unsupported(item)
+    val rows = rowsOfSelect(select, tables, item)
     val aliases =
       Option(item.getWithItemList).map(_.asScala.toVector).getOrElse(Vector.empty[SelectItem[?]])
     if aliases.isEmpty then rows
@@ -115,14 +113,6 @@ private[sql] object SqlWith:
       }
       rows.projectColumns(spec)
 
-  private def body(
-      item: WithItem[?],
-      tables: Map[String, Dataset[Row]],
-  ): Dataset[Row] =
-    val select = item.getSelect
-    if select == null then SqlConvert.unsupported(item)
-    rowsOfSelect(select, tables, item)
-
   private def rowsOfSelect(
       select: ParenthesedSelect,
       tables: Map[String, Dataset[Row]],
@@ -130,25 +120,21 @@ private[sql] object SqlWith:
   ): Dataset[Row] =
     val inner = select.getPlainSelect
     val nested = select.getSelect
-    val result =
-      if inner != null then
-        SqlShared.rows(inner, tables, SqlConvert.explaining.value) {
-          SqlConvert.convert(inner, tables, explainOnly = SqlConvert.explaining.value)
-        }
-      else
-        nested match
-          case set: SetOperationList =>
-            SqlShared.rows(set, tables, SqlConvert.explaining.value) {
-              SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
-            }
-          case plain: PlainSelect =>
-            SqlShared.rows(plain, tables, SqlConvert.explaining.value) {
-              SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
-            }
-          case other => SqlConvert.unsupported(other)
-    result match
-      case QueryResult.Rows(rows) => rows
-      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+    if inner != null then
+      SqlShared.rowsOnly(inner, tables, node) {
+        SqlConvert.convert(inner, tables, explainOnly = SqlConvert.explaining.value)
+      }
+    else
+      nested match
+        case set: SetOperationList =>
+          SqlShared.rowsOnly(set, tables, node) {
+            SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
+          }
+        case plain: PlainSelect =>
+          SqlShared.rowsOnly(plain, tables, node) {
+            SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
+          }
+        case other => SqlConvert.unsupported(other)
 
   private def aliasName(item: SelectItem[?], node: WithItem[?]): String =
     val alias = item.getAlias

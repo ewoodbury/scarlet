@@ -369,11 +369,16 @@ private[execution] object ProfileCompare:
     else if reference.exists(_.length < width + keyCount) then false
     else
       val keysOf = (row: Vector[String]) => row.slice(width, width + keyCount)
-      val groups = reference.foldLeft(Vector.empty[Vector[Vector[String]]]) { (acc, row) =>
-        acc.lastOption match
-          case Some(last) if last.headOption.exists(head => rowAgree(keysOf(head), keysOf(row))) =>
-            acc.dropRight(1) :+ (last :+ row)
-          case _ => acc :+ Vector(row)
+      // Group boundaries first, then slice: appending a row to a Vector group in a fold
+      // copies the whole tie group per row, which is quadratic on a large tie.
+      val groupStarts = reference.zipWithIndex.foldLeft((Vector(0), Option.empty[Vector[String]])) {
+        case ((acc, previous), (row, index)) =>
+          if previous.isEmpty then (acc, Some(keysOf(row)))
+          else if rowAgree(previous.get, keysOf(row)) then (acc, previous)
+          else (acc :+ index, Some(keysOf(row)))
+      }._1
+      val groups = groupStarts.zipWithIndex.map { case (start, at) =>
+        reference.slice(start, groupStarts.lift(at + 1).getOrElse(reference.length))
       }
       val starts = groups.scanLeft(0)((sum, group) => sum + group.length)
       val total = starts.lastOption.getOrElse(0)

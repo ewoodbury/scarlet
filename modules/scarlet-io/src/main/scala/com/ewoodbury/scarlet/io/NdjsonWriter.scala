@@ -1,12 +1,11 @@
 package com.ewoodbury.scarlet.io
 
-import java.io.{BufferedWriter, OutputStream, OutputStreamWriter}
-import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.io.OutputStream
+import java.nio.file.Path
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.core.Row
-import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec}
+import com.ewoodbury.scarlet.io.internal.{CellStyle, CellText, TextCodec, TextOutput}
 
 /**
  * Streaming NDJSON writer: the collection is collected in partition order and written one JSON
@@ -25,16 +24,14 @@ object NdjsonWriter:
       collection: Dataset[Row],
       path: Path,
   ): Unit =
-    val out = Files.newOutputStream(path)
-    try write(collection, out)
-    finally out.close()
+    TextOutput.withPath(path)(out => write(collection, out))
 
   /** Writes and flushes; `out` stays open — the caller owns it. */
   def write(
       collection: Dataset[Row],
       out: OutputStream,
   ): Unit =
-    val writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))
+    val writer = TextOutput.buffered(out)
     val style = CellStyle(
       nullText = "null",
       plain = identity,

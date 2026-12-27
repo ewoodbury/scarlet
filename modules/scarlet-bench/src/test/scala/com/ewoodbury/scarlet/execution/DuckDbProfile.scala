@@ -113,6 +113,7 @@ object DuckDbProfile:
         runSuite(settings, "embedded")(embedded(connection, settings))
         runSuite(settings, "tpch")(tpch(connection, settings))
         runSuite(settings, "click")(click(connection, settings))
+        if matchGate && !gatePassed(settings) then sys.exit(1)
       finally connection.close()
     finally
       try scheduler.shutdown()
@@ -167,12 +168,61 @@ object DuckDbProfile:
         System.err.println(s"PROFILE_QUERY ${settings.query} matched no query")
       picked
 
+  /** `PROFILE_MATCH_GATE=1`: exit 1 when a TPC-H or ClickBench query errors or stops matching. */
+  private val matchGate: Boolean = sys.env.get("PROFILE_MATCH_GATE").exists(_.trim == "1")
+
+  private val gateRows =
+    new java.util.concurrent.atomic.AtomicReference(Vector.empty[(String, String, String)])
+  private val gateSuiteFailures =
+    new java.util.concurrent.atomic.AtomicReference(Vector.empty[String])
+
+  /**
+   * Statuses that pass the match gate. `tie` and `tie-limit` are accepted LIMIT and order ties.
+   */
+  private val acceptedStatuses: Set[String] = Set("match", "tie", "tie-limit")
+
+  /**
+   * Known mismatches the gate lets through, as (suite, query). Only ClickBench Q32 (assignment
+   * 633). Remove an entry when its query is fixed.
+   */
+  private val knownMismatches: Set[(String, String)] = Set(("ClickBench", "Q32"))
+
+  private def gatePassed(settings: Settings): Boolean =
+    val failures = gateSuiteFailures.get.toList ++ gateRows.get.toList.collect {
+      case (suite, name, status)
+          if !acceptedStatuses.contains(status) &&
+            !(knownMismatches.contains((suite, name)) && status.startsWith("mismatch")) =>
+        s"$suite $name: $status"
+    }
+    val missing =
+      if settings.query.nonEmpty then Nil
+      else
+        List(("TPC-H", 22), ("ClickBench", 43))
+          .collect {
+            case (suite, expected) if wanted(settings, suiteKey(suite)) =>
+              val found = gateRows.get.count((s, _, _) => s == suite)
+              s"$suite ran $found of $expected queries"
+          }
+          .filterNot(_.contains(s"ran 22 of 22"))
+          .filterNot(_.contains("ran 43 of 43"))
+    val problems = failures ++ missing
+    if problems.isEmpty then println("MATCH_GATE pass")
+    else
+      println(s"MATCH_GATE fail: ${problems.mkString("; ")}")
+      System.err.println(s"match gate failed: ${problems.mkString("; ")}")
+    problems.isEmpty
+
+  private def suiteKey(suite: String): String = if suite == "TPC-H" then "tpch" else "click"
+
   private def runSuite(settings: Settings, name: String)(body: => Unit): Unit =
     if wanted(settings, name) then
       attempt(body) match
         case scala.util.Success(_) => ()
         case scala.util.Failure(error) =>
           val message = Option(error.getMessage).getOrElse("")
+          gateSuiteFailures.updateAndGet(
+            _ :+ s"SUITE $name failed: ${error.getClass.getSimpleName}: $message",
+          )
           System.err.println(s"SUITE $name failed: ${error.getClass.getSimpleName}: $message")
           error.printStackTrace(System.err)
 
@@ -503,6 +553,7 @@ object DuckDbProfile:
     "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs"
 
   private def report(title: String, rows: Vector[Timed]): Unit =
+    gateRows.updateAndGet(_ ++ rows.map(row => (title, row.name, row.status)))
     println(s"RANKED $title")
     println(columnsHeader)
     rows
@@ -550,7 +601,8 @@ object DuckDbProfile:
       val reference =
         for
           referenceSql <- ProfileCompare.tieReferenceSql(sql)
-          reference <- attempt(duckRows(connection, referenceSql)).toOption
+          // A tie group can hold every row (all counts equal), so the reference is uncapped.
+          reference <- attempt(duckRows(connection, referenceSql, 50000000)).toOption
         yield reference
       reference.flatMap { rows =>
         for
@@ -564,7 +616,10 @@ object DuckDbProfile:
       val reference =
         for
           limit <- ProfileCompare.limitOf(sql)
-          reference <- attempt(duckRows(connection, ProfileCompare.stripLimitOffset(sql))).toOption
+          // The full result can exceed the timed-query cap; validation needs all of it.
+          reference <- attempt(
+            duckRows(connection, ProfileCompare.stripLimitOffset(sql), 50000000),
+          ).toOption
         yield (limit, reference)
       reference.flatMap { (limit, rows) =>
         Option.when(ProfileCompare.unorderedLimit(left, right, rows, limit))("tie-limit")
@@ -818,23 +873,27 @@ object DuckDbProfile:
   private def scalar(connection: Connection, sql: String): String =
     duckRows(connection, sql).flatten.mkString(",")
 
-  private def duckRows(connection: Connection, sql: String): Vector[Vector[String]] =
+  private def duckRows(
+      connection: Connection,
+      sql: String,
+      maxRows: Int = 100000,
+  ): Vector[Vector[String]] =
     val statement = connection.createStatement()
     try
       val rs = statement.executeQuery(sql)
-      try readRows(rs)
+      try readRows(rs, maxRows)
       finally rs.close()
     finally statement.close()
 
-  private def readRows(rs: ResultSet): Vector[Vector[String]] =
+  private def readRows(rs: ResultSet, maxRows: Int = 100000): Vector[Vector[String]] =
     val found = Iterator
       .continually(rs.next())
       .takeWhile(identity)
       .map(_ => readRow(rs))
-      .take(100001)
+      .take(maxRows + 1)
       .toVector
-    if found.length > 100000 then
-      throw new IllegalStateException("result has more than 100000 rows")
+    if found.length > maxRows then
+      throw new IllegalStateException(s"result has more than $maxRows rows")
     found
 
   private def readRow(rs: ResultSet): Vector[String] =

@@ -206,6 +206,123 @@ private[parquet] object ParquetPredicateEval:
           case _ => selectGeneric(predicate, columns, rows, length)
       case _ => selectGeneric(predicate, columns, rows, length)
 
+  /** One conjunct over candidate rows: writes kept rows to `out`, returns how many. */
+  private[parquet] trait Stage:
+    def keep(in: Array[Int], count: Int, out: Array[Int]): Int
+
+  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private[parquet] def rowStage(eval: RowEval): Stage = new Stage:
+    def keep(in: Array[Int], count: Int, out: Array[Int]): Int =
+      var at = 0
+      var kept = 0
+      while at < count do
+        val row = in(at)
+        if eval.eval(row) != False then
+          out(kept) = row
+          kept += 1
+        at += 1
+      kept
+
+  /** A closed long range for range compares on one ordered column, or None. */
+  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private[parquet] def rangeStage(
+      column: WideColumn,
+      parts: Vector[(TableCompareOp, Cell)],
+  ): Option[Stage] =
+    val kind = column.field.kind
+    def bound(cell: Cell): Option[Long] = (kind, cell) match
+      case (ColumnKind.Int32, Cell.Int32(v)) => Some(v.toLong)
+      case (ColumnKind.Int64, Cell.Int64(v)) => Some(v)
+      case (ColumnKind.Date, Cell.Date(v)) => Some(v.toLong)
+      case (ColumnKind.Timestamp, Cell.Timestamp(v)) => Some(v)
+      case (ColumnKind.Decimal(_, s), Cell.Decimal(_, t, v)) if t <= s =>
+        try Some(Math.multiplyExact(v, DecimalRules.pow10(s - t)))
+        catch case _: ArithmeticException => None
+      case _ => None
+    var low = Long.MinValue
+    var high = Long.MaxValue
+    var ok = true
+    var empty = false
+    parts.foreach { (op, cell) =>
+      bound(cell) match
+        case None => ok = false
+        case Some(v) =>
+          op match
+            case TableCompareOp.Ge => low = math.max(low, v)
+            case TableCompareOp.Le => high = math.min(high, v)
+            case TableCompareOp.Gt =>
+              if v == Long.MaxValue then empty = true else low = math.max(low, v + 1)
+            case TableCompareOp.Lt =>
+              if v == Long.MinValue then empty = true else high = math.min(high, v - 1)
+            case TableCompareOp.Eq =>
+              low = math.max(low, v)
+              high = math.min(high, v)
+            case _ => ok = false
+    }
+    if !ok then None
+    else if empty then Some((_, _, _) => 0)
+    else
+      column match
+        case c: WideInt32 => Some(intRange(c.values, c.present, c.fullyPresent, low, high))
+        case c: WideDate => Some(intRange(c.values, c.present, c.fullyPresent, low, high))
+        case c: WideInt64 => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
+        case c: WideTimestamp => Some(longRange(c.values, c.present, c.fullyPresent, low, high))
+        case _ => None
+
+  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private def intRange(
+      values: Array[Int],
+      present: Array[Boolean],
+      full: Boolean,
+      low: Long,
+      high: Long,
+  ): Stage =
+    (in, count, out) =>
+      var at = 0
+      var kept = 0
+      if full then
+        while at < count do
+          val row = in(at)
+          val v = values(row).toLong
+          out(kept) = row
+          kept += (if v >= low && v <= high then 1 else 0)
+          at += 1
+      else
+        while at < count do
+          val row = in(at)
+          val v = values(row).toLong
+          out(kept) = row
+          kept += (if present(row) && v >= low && v <= high then 1 else 0)
+          at += 1
+      kept
+
+  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private def longRange(
+      values: Array[Long],
+      present: Array[Boolean],
+      full: Boolean,
+      low: Long,
+      high: Long,
+  ): Stage =
+    (in, count, out) =>
+      var at = 0
+      var kept = 0
+      if full then
+        while at < count do
+          val row = in(at)
+          val v = values(row)
+          out(kept) = row
+          kept += (if v >= low && v <= high then 1 else 0)
+          at += 1
+      else
+        while at < count do
+          val row = in(at)
+          val v = values(row)
+          out(kept) = row
+          kept += (if present(row) && v >= low && v <= high then 1 else 0)
+          at += 1
+      kept
+
   private def selectGeneric(
       predicate: TablePredicate,
       columns: Map[String, WideColumn],

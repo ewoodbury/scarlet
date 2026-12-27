@@ -565,6 +565,174 @@ private[parquet] final class ParquetFileReader(
           s"$where: dictionary entries of physical type $other are not supported",
         )
 
+  /** Whether [[readSelected]] covers this leaf. */
+  def selectable(leafIndex: Int): Boolean =
+    val leaf = leafArray(leafIndex)
+    leaf.kind != ColumnKind.Uuid && (leaf.physical match
+      case ParquetFormat.TypeInt32 | ParquetFormat.TypeInt64 | ParquetFormat.TypeDouble |
+          ParquetFormat.TypeFloat | ParquetFormat.TypeByteArray | ParquetFormat.TypeFixed =>
+        true
+      case _ => false)
+
+  /** Decodes only `rows` (ascending, first `count`); a page holding none is not decompressed. */
+  def readSelected(
+      groupIndex: Int,
+      leafIndex: Int,
+      buffer: ColumnBuffer,
+      rows: Array[Int],
+      count: Int,
+  ): Unit =
+    val chunk = chunkArrays(groupIndex)(leafIndex)
+    val leaf = leafArray(leafIndex)
+    val where = s"row group $groupIndex, column '${leaf.name}'"
+    ParquetCompressionCodecs.requireSupported(chunk.codec, where)
+    onDecode(groupIndex, leafIndex)
+    var offset = chunk.dictionaryPageOffset.getOrElse(chunk.dataPageOffset)
+    val chunkEnd =
+      if chunk.totalCompressedSize > 0 then offset + chunk.totalCompressedSize else file.length()
+    var dictionary = Option.empty[Dictionary]
+    var base = 0
+    var next = 0
+    while next < count do
+      val header = readHeader(offset, chunkEnd, where)
+      val start = offset + header.headerBytes
+      header.pageType match
+        case ParquetFormat.DictionaryPage =>
+          dictionary = loadDictionary(groupIndex, leafIndex, chunk, leaf, where)
+        case ParquetFormat.DataPage =>
+          val end = base + header.numValues
+          val from = next
+          while next < count && rows(next) < end do next += 1
+          if next > from then
+            val page = ParquetCompressionCodecs.decompress(
+              chunk.codec,
+              readPagePayload(start, header, where),
+              header.uncompressedSize,
+              where,
+            )
+            pickPage(where, leaf, buffer, page, header, dictionary, rows, from, next, base)
+          base = end
+        case other =>
+          throw new IllegalArgumentException(s"$where: page type $other is not supported")
+      offset = start + header.compressedSize
+    if buffer.rows != count then
+      throw new IllegalArgumentException(s"$where: selected ${buffer.rows} of $count rows")
+
+  private def pickPage(
+      where: String,
+      leaf: LeafSchema,
+      buffer: ColumnBuffer,
+      page: Array[Byte],
+      header: ParquetMeta.PageHeaderInfo,
+      dictionary: Option[Dictionary],
+      rows: Array[Int],
+      from: Int,
+      until: Int,
+      base: Int,
+  ): Unit =
+    val total = header.numValues
+    val n = until - from
+    // Value slot of each picked row, -1 when null.
+    val slots = new Array[Int](n)
+    var values = total
+    var valueStart = 0
+    var full = true
+    if leaf.optional then
+      val length = Cursor(page, 0).littleEndian(4).toInt
+      valueStart = 4 + length
+    if leaf.optional && !Rle.allOnes(page, 4, total) then
+      val levels = Rle.decodeInts(page, 4, total, 1)
+      var row = 0
+      var slot = 0
+      var at = 0
+      while row < total do
+        if at < n && rows(from + at) - base == row then
+          slots(at) = if levels(row) == 1 then slot else -1
+          if levels(row) != 1 then full = false
+          at += 1
+        slot += levels(row)
+        row += 1
+      values = slot
+    else
+      var at = 0
+      while at < n do
+        slots(at) = rows(from + at) - base
+        at += 1
+    val levels =
+      if full then Array.emptyIntArray
+      else
+        val out = new Array[Int](n)
+        var at = 0
+        while at < n do
+          out(at) = if slots(at) >= 0 then 1 else 0
+          at += 1
+        out
+    var live = 0
+    var at = 0
+    while at < n do
+      if slots(at) >= 0 then
+        slots(live) = slots(at)
+        live += 1
+      at += 1
+    header.encoding match
+      case ParquetFormat.RleDictionary | ParquetFormat.PlainDictionary =>
+        val dict = dictionary.getOrElse(
+          throw new IllegalArgumentException(
+            s"$where: a dictionary-encoded page has no dictionary",
+          ),
+        )
+        val picked = new Array[Int](live)
+        if live > 0 then
+          val codes = Rle.decodeInts(page, valueStart + 1, values, page(valueStart) & 0xff)
+          at = 0
+          while at < live do
+            picked(at) = codes(slots(at))
+            at += 1
+        writeDictionary(where, leaf, buffer, dict, picked, levels, full, live)
+      case ParquetFormat.Plain =>
+        val width = leaf.physical match
+          case ParquetFormat.TypeInt32 | ParquetFormat.TypeFloat => 4
+          case ParquetFormat.TypeInt64 | ParquetFormat.TypeDouble => 8
+          case ParquetFormat.TypeFixed => leaf.typeLength.getOrElse(0)
+          case _ => 0
+        val compact =
+          if width > 0 then
+            val out = new Array[Byte](live * width)
+            at = 0
+            while at < live do
+              System.arraycopy(page, valueStart + slots(at) * width, out, at * width, width)
+              at += 1
+            out
+          else
+            val starts = new Array[Int](live)
+            var bytes = 0
+            var pos = valueStart
+            var slot = 0
+            at = 0
+            while at < live do
+              val size = 4 + ((page(pos) & 0xff) | ((page(pos + 1) & 0xff) << 8) |
+                ((page(pos + 2) & 0xff) << 16) | ((page(pos + 3) & 0xff) << 24))
+              if slots(at) == slot then
+                starts(at) = pos
+                bytes += size
+                at += 1
+              pos += size
+              slot += 1
+            val out = new Array[Byte](bytes)
+            var to = 0
+            at = 0
+            while at < live do
+              val p = starts(at)
+              val size = 4 + ((page(p) & 0xff) | ((page(p + 1) & 0xff) << 8) |
+                ((page(p + 2) & 0xff) << 16) | ((page(p + 3) & 0xff) << 24))
+              System.arraycopy(page, p, out, to, size)
+              to += size
+              at += 1
+            out
+        decodePlain(where, leaf, buffer, compact, 0, levels, full, live)
+      case other =>
+        throw new IllegalArgumentException(s"$where: value encoding $other is not supported")
+
   /**
    * One data page: definition levels first (when the leaf is optional), then the values, and the
    * two interleave into the buffer in one pass so null slots land in row order.
@@ -1024,31 +1192,3 @@ private[parquet] final class ParquetFileReader(
     bytes.slice(from, from + 8).foldLeft(0L)((acc, b) => (acc << 8) | (b.toLong & 0xff))
 
 end ParquetFileReader
-
-/** The decoded dictionary page values, by physical kind. */
-private[parquet] enum Dictionary:
-  case Ints(values: Array[Long])
-  case Doubles(values: Array[Double])
-  case Floats(values: Array[Float])
-  case Bools(values: Array[Boolean])
-  case Texts(values: Array[Array[Byte]])
-  case Strings(values: Array[String])
-  case Uuids(msbs: Array[Long], lssbs: Array[Long])
-
-  def size: Int = this match
-    case Ints(values) => values.length
-    case Doubles(values) => values.length
-    case Floats(values) => values.length
-    case Bools(values) => values.length
-    case Texts(values) => values.length
-    case Strings(values) => values.length
-    case Uuids(msbs, _) => msbs.length
-end Dictionary
-
-/**
- * One chunk's page walk: no dictionary, or a decoded dictionary and whether pages are all coded.
- */
-private[parquet] enum ChunkInfo:
-  case Uninspected
-  case NoDictionary
-  case HasDictionary(found: Dictionary, dictionaryOnly: Boolean)
