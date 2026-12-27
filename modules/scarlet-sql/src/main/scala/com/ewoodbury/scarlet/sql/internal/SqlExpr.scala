@@ -35,21 +35,17 @@ private[sql] object SqlExpr:
    */
   private[sql] def factorSide(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
-      case value: DoubleValue =>
-        frame.bind(
-          ColumnExpr.Lit(DecimalLiteral.trimTrailingZeros(fractional(value, negative = false))),
-        )
+      case value: DoubleValue => frame.bind(ColumnExpr.Lit(trimmedFractional(value, negative = false)))
       case value: SignedExpression =>
         val sign = value.getSign
         value.getExpression match
           case inner: DoubleValue if sign == '-' || sign == '+' =>
-            frame.bind(
-              ColumnExpr.Lit(
-                DecimalLiteral.trimTrailingZeros(fractional(inner, sign == '-')),
-              ),
-            )
+            frame.bind(ColumnExpr.Lit(trimmedFractional(inner, sign == '-')))
           case _ => side(expr, frame)
       case _ => side(expr, frame)
+
+  private def trimmedFractional(value: DoubleValue, negative: Boolean): ColumnLiteral =
+    DecimalLiteral.trimTrailingZeros(fractional(value, negative))
 
   private[sql] def side(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
@@ -231,26 +227,24 @@ private[sql] object SqlExpr:
       frame: SqlConvert.Frame,
       op: (Int, Int) => ColumnExpr,
   ): (SqlConvert.Frame, Int) =
-    val (leftFrame, left) = side(expr.getLeftExpression, frame)
-    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    bindBinary(expr, frame, op, side)
+
+  /** Lower a binary node through `leaf` for each side, then bind the compute. */
+  private[sql] def bindBinary(
+      expr: BinaryExpression,
+      frame: SqlConvert.Frame,
+      op: (Int, Int) => ColumnExpr,
+      leaf: (Expression, SqlConvert.Frame) => (SqlConvert.Frame, Int),
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = leaf(expr.getLeftExpression, frame)
+    val (rightFrame, right) = leaf(expr.getRightExpression, leftFrame)
     rightFrame.bind(op(left, right))
 
   private[sql] def typedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     SqlConvert.unwrap(expr) match
       case value: LongValue => Some(literalFor(value.getValue, kind))
-      case value: SignedExpression if value.getSign == '-' =>
-        value.getExpression match
-          case inner: LongValue => Some(literalFor(-inner.getValue, kind))
-          case inner: DoubleValue => signedFraction(inner, kind, negative = true)
-          case inner: JdbcParameter => signedLiteral(inner, negative = true, kind)
-          case _ => None
-      case value: SignedExpression if value.getSign == '+' =>
-        value.getExpression match
-          case inner: DoubleValue => signedFraction(inner, kind, negative = false)
-          case inner: LongValue if kind == ColumnKind.Float32 =>
-            Some(literalFor(inner.getValue, kind))
-          case inner: JdbcParameter => signedLiteral(inner, negative = false, kind)
-          case _ => None
+      case value: SignedExpression if value.getSign == '-' || value.getSign == '+' =>
+        signedTypedLiteral(value, kind, negative = value.getSign == '-')
       case value: DoubleValue =>
         kind match
           case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
@@ -295,6 +289,19 @@ private[sql] object SqlExpr:
   private[sql] def intLiteral(value: Long): ColumnLiteral =
     if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
     else ColumnLiteral.Int64(value)
+
+  private def signedTypedLiteral(
+      value: SignedExpression,
+      kind: ColumnKind,
+      negative: Boolean,
+  ): Option[ColumnLiteral] = value.getExpression match
+    case inner: LongValue =>
+      if negative then Some(literalFor(-inner.getValue, kind))
+      else if kind == ColumnKind.Float32 then Some(literalFor(inner.getValue, kind))
+      else None
+    case inner: DoubleValue => signedFraction(inner, kind, negative)
+    case inner: JdbcParameter => signedLiteral(inner, negative, kind)
+    case _ => None
 
   private def signedLiteral(
       parameter: JdbcParameter,
