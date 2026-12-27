@@ -447,15 +447,25 @@ private[parquet] object ParquetGroupDecode:
   ): Vector[WideInput] =
     val schemaArray = schema.toArray
     val mask = pageSkips(reader, group, predicate)
+    val rows = expectedRows(reader, group)
+    val sparse =
+      mask.isEmpty && count.toLong * 10 < rows.toLong * 9 &&
+        decoded.valuesIterator.forall(_.rows == rows)
     indices.map { index =>
-      val buffer = decoded.getOrElse(
-        index, {
-          val late = bufferFor(reader, group, schemaArray, index)
-          decodeMasked(reader, group, Vector(index), Vector(late), mask)
-          late
-        },
-      )
-      buffer.select(survivors, count)
+      if sparse && !decoded.contains(index) && reader.selectable(index) then
+        val picked =
+          ColumnBuffer.of(schemaArray(index), reader.leafOf(index), expectedRows = count)
+        reader.readSelected(group, index, picked, survivors, count)
+        picked.input
+      else
+        val buffer = decoded.getOrElse(
+          index, {
+            val late = bufferFor(reader, group, schemaArray, index)
+            decodeMasked(reader, group, Vector(index), Vector(late), mask)
+            late
+          },
+        )
+        buffer.select(survivors, count)
     }
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */
