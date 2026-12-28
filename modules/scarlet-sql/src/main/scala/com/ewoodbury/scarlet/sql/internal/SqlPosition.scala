@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import net.sf.jsqlparser.expression.{Expression, Function}
+import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
@@ -18,18 +18,22 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
  * A date part binds to the same `ColumnExpr` node `EXTRACT` uses and accepts the same kinds: a day
  * count, an epoch, a date, or a timestamp, plus a time for `hour`, `second`, and `minute`.
  * `minute` also accepts an epoch. Any other kind names the kind. `datepart` is refused.
+ * `date_part('part', x)` takes a literal part name and binds to the same nodes as the names above;
+ * a non-literal or unknown part stays refused.
  */
 private[sql] object SqlPosition:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    SqlString.named(name, "position") || search(name) || datePartOf(name).isDefined
+    SqlString.named(name, "position") || search(name) || datePartOf(name).isDefined ||
+    SqlString.named(name, "date_part")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
     if !mentioned(function) then SqlConvert.unsupported(function)
     val name = function.getName
     if SqlString.named(name, "position") then bindPosition(function, frame)
+    else if SqlString.named(name, "date_part") then bindDatePartFunction(function, frame)
     else
       datePartOf(name) match
         case Some((builder, partClass)) => bindDatePart(function, frame, builder, partClass)
@@ -75,6 +79,37 @@ private[sql] object SqlPosition:
         val kind = SqlConvert.kindAt(placed, ordinal)
         if partKind(kind, partClass) then placed.bind(builder(ordinal))
         else throw ScarletFailure.unsupported(s"${function.getName} of $kind is not supported")
+      case _ => SqlConvert.unsupported(function)
+
+  /** `date_part('part', x)`: the part is a literal string naming one of the `dateParts` rows. */
+  private def bindDatePartFunction(
+      function: Function,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    if function.getNamedParameters != null then SqlConvert.unsupported(function)
+    SqlConvert.arguments(function) match
+      case List(part, source) =>
+        SqlConvert.unwrap(part) match
+          case value: StringValue =>
+            // `date_part` also takes the EXTRACT short names `dow` and `doy`.
+            val partName = value.getValue match
+              case text if text != null && text.equalsIgnoreCase("dow") => "dayofweek"
+              case text if text != null && text.equalsIgnoreCase("doy") => "dayofyear"
+              case text => text
+            dateParts.collectFirst {
+              case (names, builder, partClass)
+                  if names.exists(n => n.equalsIgnoreCase(partName)) =>
+                val (placed, ordinal) = SqlExpr.side(source, frame)
+                val kind = SqlConvert.kindAt(placed, ordinal)
+                if partKind(kind, partClass) then placed.bind(builder(ordinal))
+                else
+                  throw ScarletFailure.unsupported(
+                    s"${function.getName} of $kind is not supported",
+                  )
+            } match
+              case Some(bound) => bound
+              case None => SqlConvert.unsupported(function)
+          case other => SqlConvert.unsupported(other)
       case _ => SqlConvert.unsupported(function)
 
   /** Minute keeps an int64 epoch and a time. The other parts use [[dateKind]]. */
