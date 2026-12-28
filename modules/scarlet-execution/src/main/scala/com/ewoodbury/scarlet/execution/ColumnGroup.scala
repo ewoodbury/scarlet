@@ -68,6 +68,23 @@ private[execution] object ColumnGroup:
       Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, batch)))
     }
 
+  private[execution] def exchangeDirect(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      query: QueryContext,
+  )(
+      fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = math.max(query.conf.defaultPartitions, 1)
+    val par = math.max(query.conf.threadPoolSize, 1)
+    val split = splitByKeys(batches, fields, keys, width, par)
+    query.mapMorsels((0 until width).toVector, par) { (_, index) =>
+      val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
+      val (outFields, batch) = fold(Seq(bucket), fields)
+      Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
+    }
+
   private def run(
       parts: Seq[Partition[?]],
       keys: Vector[Int],

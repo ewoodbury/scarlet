@@ -548,23 +548,37 @@ private[scarlet] object WideGroupList:
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
     sources.zipWithIndex.foreach { (at, index) =>
-      if !measures.exists { case Measure.Sum(source) => source == at; case _ => false } then
-        sides(index).skipSum()
+      sides(index).restrict(
+        measures.exists { case Measure.Sum(source) => source == at; case _ => false },
+        measures.exists { case Measure.Min(source) => source == at; case _ => false },
+        measures.exists { case Measure.Max(source) => source == at; case _ => false },
+      )
     }
     val rows = batches.map(_.length).sum
-    val width = ColumnHash.tableSize(math.max(rows, 1))
-    if width != 16 then
+    val initialCap = math.min(math.max(16, rows), 1024)
+    if initialCap != 16 then
       val blank = new Array[Int](16)
       Arrays.fill(blank, -1)
-      sides.foreach(_.reindex(blank, 16, width))
-    val table = new MultiKeys(rows, keys.toArray, tags, keyKindsOf(fields, keys))
-    val ordinals = sources.toArray
+      sides.foreach(_.reindex(blank, 16, initialCap))
     val distinctIndexes = measures.zipWithIndex.collect { case (Measure.Distinct(_), index) =>
       index
     }.toArray
     val distinctSets: Option[DistinctSets] =
       if distinctIndexes.isEmpty then None
-      else Some(new DistinctSets(measures, sources, kinds, rows))
+      else Some(new DistinctSets(measures, sources, kinds, initialCap))
+    val table = new MultiKeys(
+      rows,
+      keys.toArray,
+      tags,
+      keyKindsOf(fields, keys),
+      initialCap,
+      (oldCap, newCap) => {
+        val identityMap = Array.tabulate(oldCap)(identity)
+        sides.foreach(_.reindex(identityMap, oldCap, newCap))
+        distinctSets.foreach(_.grow(newCap))
+      },
+    )
+    val ordinals = sources.toArray
     batches.foreach { batch =>
       val slots = table.absorb(batch)
       feed(sides, ordinals, batch, slots)

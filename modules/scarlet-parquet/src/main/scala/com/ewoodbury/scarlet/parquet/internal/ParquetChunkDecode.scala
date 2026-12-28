@@ -166,6 +166,12 @@ private[parquet] object ParquetChunkDecode:
       cursors(c) = new ParquetColumnCursor(reader, group, leafIdx, schemaArray(leafIdx))
       chunks(c) = new ReusableChunk(schemaArray(leafIdx), reader.leafOf(leafIdx), ChunkSize)
       c += 1
+    var stageIndex = 0
+    while stageIndex < stages.length do
+      stages(stageIndex) match
+        case single: SingleColStage => single.armPlainUtf8(chunks(slotOf(single.leaf)))
+        case _ => ()
+      stageIndex += 1
     val projSlots = indices.map(slotOf).toArray
     val decodedInChunk = new Array[Boolean](numCols)
     val selA = new Array[Int](ChunkSize)
@@ -205,7 +211,10 @@ private[parquet] object ParquetChunkDecode:
           case single: SingleColStage =>
             val slot = slotOf(single.leaf)
             if !decodedInChunk(slot) then
+              val chunk = chunks(slot)
+              chunk.likeRequested = chunk.likeCount > 0
               decodeColumn(cursors, chunks, pendingSkip, decodedInChunk, slot, chunkLen, true)
+              chunk.likeRequested = false
             selCount = single.filter(chunks(slot), sel, selCount, alt)
             val tmp = sel; sel = alt; alt = tmp
           case multi: FallbackStage =>
@@ -337,13 +346,34 @@ private[parquet] object ParquetChunkDecode:
     val leaves: Vector[Int] = Vector(leaf)
     private val maskCache = new DictMaskCache
 
+    /** Arms byte matching when every conjunct is `LIKE` or `NOT LIKE` on this UTF-8 column. */
+    def armPlainUtf8(chunk: ReusableChunk): Unit =
+      if field.kind == ColumnKind.Utf8 then
+        val n = parts.length
+        val patterns = new Array[String](n)
+        val negated = new Array[Boolean](n)
+        var i = 0
+        var ok = n > 0
+        while i < n && ok do
+          parts.lift(i) match
+            case Some(TablePredicate.Compare(_, TableCompareOp.Like, Cell.Utf8(lit))) =>
+              patterns(i) = lit
+              negated(i) = false
+            case Some(TablePredicate.Compare(_, TableCompareOp.Unlike, Cell.Utf8(lit))) =>
+              patterns(i) = lit
+              negated(i) = true
+            case _ => ok = false
+          i += 1
+        if ok then chunk.armUtf8Like(patterns, negated)
+
     def filter(
         chunk: ReusableChunk,
         sel: Array[Int],
         selCount: Int,
         out: Array[Int],
     ): Int =
-      if chunk.codesOnly then
+      if chunk.likeMasked then filterByLikeMask(chunk, sel, selCount, out)
+      else if chunk.codesOnly then
         chunk.dictionary.flatMap(d =>
           maskCache.getOrBuild(d)(buildDictMask(field, chunk.leaf, parts, _)),
         ) match
@@ -352,6 +382,23 @@ private[parquet] object ParquetChunkDecode:
             chunk.materialize()
             filterMaterialized(chunk, sel, selCount, out)
       else filterMaterialized(chunk, sel, selCount, out)
+
+    private def filterByLikeMask(
+        chunk: ReusableChunk,
+        sel: Array[Int],
+        selCount: Int,
+        out: Array[Int],
+    ): Int =
+      val mask = chunk.likeMask
+      var kept = 0
+      var i = 0
+      while i < selCount do
+        val row = sel(i)
+        if mask(row) then
+          out(kept) = row
+          kept += 1
+        i += 1
+      kept
 
     private def filterByDictMask(
         mask: Array[Boolean],

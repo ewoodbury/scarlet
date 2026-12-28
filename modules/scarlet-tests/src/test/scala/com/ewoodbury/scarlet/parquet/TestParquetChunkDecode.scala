@@ -208,3 +208,76 @@ class TestParquetChunkDecode extends AnyFlatSpec with Matchers with BeforeAndAft
       finally reader.close()
     }
   }
+
+  it should "selectively decode PLAIN byte-array and dictionary payload columns under sparse bloom filters" in {
+    val wideSchema = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("comment", ColumnKind.Utf8),
+      ColumnField("tag", ColumnKind.Utf8),
+      ColumnField("raw", ColumnKind.Binary),
+      ColumnField("qty", ColumnKind.Decimal(12, 2)),
+    )
+    withTempPath { path =>
+      val n = 10000
+      val ks = Array.tabulate(n)(identity)
+      // Unique long strings force PLAIN TypeByteArray encoding.
+      val comments = Array.tabulate(n)(i => s"unique-comment-payload-row-${i}-café")
+      // Low-cardinality strings use RleDictionary encoding.
+      val tags = Array.tabulate(n)(i => s"TAG_${i % 8}")
+      val raws = Array.tabulate(n)(i =>
+        BinaryBytes(Array[Byte]((i & 0xff).toByte, ((i >>> 8) & 0xff).toByte)),
+      )
+      val qtys = Array.tabulate(n)(i => ((i % 50) + 1).toLong * 100L)
+      ParquetWriter.write(
+        Dataset.fromColumns(
+          Vector(
+            Column.int32("k", ks),
+            Column.utf8("comment", comments),
+            Column.utf8("tag", tags),
+            Column.binary("raw", raws),
+            Column.decimal("qty", 12, 2, qtys),
+          ),
+        ),
+        path,
+        rowGroupRows = 10000,
+      )
+      val wanted = Set(0, 17, 4095, 4096, 5123, 8191, 8192, 9999)
+      val blocks = new Array[Long](1024)
+      wanted.foreach { key =>
+        val hash = ScanBloom.mix64(key.toLong)
+        val block = ScanBloom.blockIndex(hash, blocks.length - 1)
+        blocks(block) = blocks(block) | ScanBloom.bitMask(hash)
+      }
+      val bloom = new ScanBloom(ColumnKind.Int32, blocks)
+      val file = new RandomAccessFile(path.toFile, "r")
+      val meta = ParquetMeta.readFooter(file)
+      val reader = new ParquetFileReader(path, file, meta)
+      try
+        val got = ParquetChunkDecode
+          .batchFor(
+            reader,
+            0,
+            wideSchema,
+            Vector(0, 1, 2, 3, 4),
+            None,
+            Some(bloom),
+            Some(0),
+            Vector.empty,
+          )
+          .getOrElse(fail("expected surviving rows"))
+        val cols = got.map(_.toColumn)
+        val rowCount = cols.headOption.fold(0)(_.length)
+        val rows = (0 until rowCount).map(r => cols.map(_.cell(r))).toVector
+        val expected = wanted.toVector.sorted.map { i =>
+          Vector(
+            Cell.Int32(i),
+            Cell.Utf8(comments(i)),
+            Cell.Utf8(tags(i)),
+            Cell.Binary(raws(i)),
+            Cell.Decimal(12, 2, qtys(i)),
+          )
+        }
+        rows shouldBe expected
+      finally reader.close()
+    }
+  }

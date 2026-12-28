@@ -1,13 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.{
-  Addition,
-  Concat as Pipe,
-  Division,
-  Multiplication,
-  Subtraction,
-}
+import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
 import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
@@ -19,7 +13,7 @@ import com.ewoodbury.scarlet.sql.SqlParam
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
+ * A column stays put. A literal, arithmetic, modulo, minute, year, month, day, hour, second, dow,
  * quarter, week, isodow, isoyear, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`,
  * `CONCAT`, `||`, `LEFT`, `RIGHT`, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`,
  * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A date literal and a month or day interval fold
@@ -64,6 +58,7 @@ private[sql] object SqlExpr:
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
@@ -222,6 +217,23 @@ private[sql] object SqlExpr:
       case _ => SqlConvert.unsupported(function)
     val (placed, ordinal) = side(arg, frame)
     placed.bind(ColumnExpr.Len(ordinal))
+
+  /**
+   * Integer `%` is `a - (a / b) * b`, which truncates toward zero. A zero divisor fails in the
+   * division. A null input stays null. Any other kind stays refused.
+   */
+  private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
+    then SqlConvert.unsupported(expr)
+    val (quoted, quot) = rightFrame.bind(ColumnExpr.Div(left, right))
+    val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
+    product.bind(ColumnExpr.Sub(left, prod))
+
+  private def whole(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case _ => false
 
   private def binary(
       expr: BinaryExpression,
