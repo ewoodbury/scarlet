@@ -39,15 +39,15 @@ private[scarlet] object WideText:
 
   def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>
-      val values = new Array[Option[String]](count)
+      val values = new Array[String](count)
+      val present = new Array[Boolean](count)
       var row = 0
       while row < count do
-        values(row) =
-          if texts.isValid(row) then
-            Some(TextRule.slice(texts.dictionary(texts.codes(row)), start, units))
-          else None
+        if texts.isValid(row) then
+          present(row) = true
+          values(row) = TextRule.slice(texts.dictionary(texts.codes(row)), start, units)
         row += 1
-      DictUtf8Column.fromNullable(values.toSeq)
+      internPresent(values, present, count)
     case other =>
       throw new IllegalArgumentException(s"substring of ${other.logicalType} is not supported")
 
@@ -81,21 +81,19 @@ private[scarlet] object WideText:
   def trim(column: Column, chars: Column, end: TextTrim, count: Int): DictUtf8Column =
     (column, chars) match
       case (texts: DictUtf8Column, cuts: DictUtf8Column) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
         var row = 0
         while row < count do
-          values(row) =
-            if texts.isValid(row) && cuts.isValid(row) then
-              Some(
-                TextRule.trim(
-                  texts.dictionary(texts.codes(row)),
-                  end,
-                  cuts.dictionary(cuts.codes(row)),
-                ),
-              )
-            else None
+          if texts.isValid(row) && cuts.isValid(row) then
+            present(row) = true
+            values(row) = TextRule.trim(
+              texts.dictionary(texts.codes(row)),
+              end,
+              cuts.dictionary(cuts.codes(row)),
+            )
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (other, _) =>
         throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
 
@@ -108,43 +106,55 @@ private[scarlet] object WideText:
   def concat(left: Column, right: Column, skipNull: Boolean, count: Int): DictUtf8Column =
     (left, right) match
       case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
         var row = 0
         while row < count do
           val leftOn = leftText.isValid(row)
           val rightOn = rightText.isValid(row)
-          values(row) =
-            if leftOn && rightOn then
-              Some(
-                TextRule.concat(
-                  leftText.dictionary(leftText.codes(row)),
-                  rightText.dictionary(rightText.codes(row)),
-                ),
-              )
-            else if skipNull && leftOn then Some(leftText.dictionary(leftText.codes(row)))
-            else if skipNull && rightOn then Some(rightText.dictionary(rightText.codes(row)))
-            else if skipNull then Some("")
-            else None
+          if leftOn && rightOn then
+            present(row) = true
+            values(row) = TextRule.concat(
+              leftText.dictionary(leftText.codes(row)),
+              rightText.dictionary(rightText.codes(row)),
+            )
+          else if skipNull && leftOn then
+            present(row) = true
+            values(row) = leftText.dictionary(leftText.codes(row))
+          else if skipNull && rightOn then
+            present(row) = true
+            values(row) = rightText.dictionary(rightText.codes(row))
+          else if skipNull then
+            present(row) = true
+            values(row) = ""
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
 
   def concatWs(sep: Column, parts: Vector[Column], count: Int): DictUtf8Column =
     (sep, utf8Parts(parts, Vector.empty)) match
       case (sepText: DictUtf8Column, Right(texts)) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
+        val picked = new Array[String](texts.length)
         var row = 0
         while row < count do
-          values(row) =
-            if !sepText.isValid(row) then None
-            else
-              val present = texts.flatMap { text =>
-                if text.isValid(row) then Some(text.dictionary(text.codes(row))) else None
-              }
-              Some(TextRule.concatWs(sepText.dictionary(sepText.codes(row)), present))
+          if sepText.isValid(row) then
+            present(row) = true
+            var pickedCount = 0
+            val parts = texts.iterator
+            while parts.hasNext do
+              val text = parts.next()
+              if text.isValid(row) then
+                picked(pickedCount) = text.dictionary(text.codes(row))
+                pickedCount += 1
+            values(row) = TextRule.concatWs(
+              sepText.dictionary(sepText.codes(row)),
+              picked.view.slice(0, pickedCount).toVector,
+            )
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (other, Left(bad)) =>
         val kind =
           if other.isInstanceOf[DictUtf8Column] then bad.logicalType else other.logicalType
@@ -273,6 +283,24 @@ private[scarlet] object WideText:
       mapped(code) = fresh
       fresh
 
+  /**
+   * Dictionary-codes the present rows of `values` in first-seen order, with `present` as the
+   * validity. Present slots are interned once per row; absent slots keep code 0, as `fromNullable`
+   * left them.
+   */
+  private def internPresent(
+      values: Array[String],
+      present: Array[Boolean],
+      count: Int,
+  ): DictUtf8Column =
+    val words = DictUtf8Column.Words.empty
+    val codes = new Array[Int](count)
+    var row = 0
+    while row < count do
+      if present(row) then codes(row) = words.intern(values(row))
+      row += 1
+    DictUtf8Column.of(words.toArray, codes, Validity.packed(present), count)
+
   /** A dense prefix is a new all-valid bitmap. Any other prefix keeps the bits already packed. */
   private def presence(texts: DictUtf8Column, count: Int, allPresent: Boolean): Validity =
     if allPresent then Validity.allValid(count) else Validity.copyPrefix(texts.validity, count)
@@ -336,14 +364,15 @@ private[scarlet] object WideText:
       takeAt: Int => String,
       countOn: Int => Boolean,
   ): DictUtf8Column =
-    val values = new Array[Option[String]](count)
+    val values = new Array[String](count)
+    val present = new Array[Boolean](count)
     var row = 0
     while row < count do
-      values(row) =
-        if texts.isValid(row) && countOn(row) then Some(takeAt(row))
-        else None
+      if texts.isValid(row) && countOn(row) then
+        present(row) = true
+        values(row) = takeAt(row)
       row += 1
-    DictUtf8Column.fromNullable(values.toSeq)
+    internPresent(values, present, count)
 
   private def unitsOf(value: Long): Int =
     if value > Int.MaxValue then Int.MaxValue
@@ -357,14 +386,15 @@ private[scarlet] object WideText:
       map: String => String,
   ): DictUtf8Column = column match
     case texts: DictUtf8Column =>
-      val values = new Array[Option[String]](count)
+      val values = new Array[String](count)
+      val present = new Array[Boolean](count)
       var row = 0
       while row < count do
-        values(row) =
-          if texts.isValid(row) then Some(map(texts.dictionary(texts.codes(row))))
-          else None
+        if texts.isValid(row) then
+          present(row) = true
+          values(row) = map(texts.dictionary(texts.codes(row)))
         row += 1
-      DictUtf8Column.fromNullable(values.toSeq)
+      internPresent(values, present, count)
     case other =>
       throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 
@@ -398,42 +428,38 @@ private[scarlet] object WideText:
   def replace(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
       case (texts: DictUtf8Column, search: DictUtf8Column, put: DictUtf8Column) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
         var row = 0
         while row < count do
-          values(row) =
-            if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
-              Some(
-                TextRule.replace(
-                  texts.dictionary(texts.codes(row)),
-                  search.dictionary(search.codes(row)),
-                  put.dictionary(put.codes(row)),
-                ),
-              )
-            else None
+          if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
+            present(row) = true
+            values(row) = TextRule.replace(
+              texts.dictionary(texts.codes(row)),
+              search.dictionary(search.codes(row)),
+              put.dictionary(put.codes(row)),
+            )
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (other, _, _) =>
         throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
 
   def translate(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
     (column, from, to) match
       case (texts: DictUtf8Column, search: DictUtf8Column, put: DictUtf8Column) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
         var row = 0
         while row < count do
-          values(row) =
-            if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
-              Some(
-                TextRule.translate(
-                  texts.dictionary(texts.codes(row)),
-                  search.dictionary(search.codes(row)),
-                  put.dictionary(put.codes(row)),
-                ),
-              )
-            else None
+          if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
+            present(row) = true
+            values(row) = TextRule.translate(
+              texts.dictionary(texts.codes(row)),
+              search.dictionary(search.codes(row)),
+              put.dictionary(put.codes(row)),
+            )
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (other, _, _) =>
         throw new IllegalArgumentException(s"translate of ${other.logicalType} is not supported")
 
@@ -453,12 +479,15 @@ private[scarlet] object WideText:
 
   def chr(column: Column, count: Int): DictUtf8Column = column match
     case units: Int32Column =>
-      val values = new Array[Option[String]](count)
+      val values = new Array[String](count)
+      val present = new Array[Boolean](count)
       var row = 0
       while row < count do
-        values(row) = if units.isValid(row) then Some(TextRule.chr(units.values(row))) else None
+        if units.isValid(row) then
+          present(row) = true
+          values(row) = TextRule.chr(units.values(row))
         row += 1
-      DictUtf8Column.fromNullable(values.toSeq)
+      internPresent(values, present, count)
     case other =>
       throw new IllegalArgumentException(s"chr of ${other.logicalType} is not supported")
 
@@ -484,21 +513,19 @@ private[scarlet] object WideText:
       index: Int => Long,
       indexOn: Int => Boolean,
   ): DictUtf8Column =
-    val values = new Array[Option[String]](count)
+    val values = new Array[String](count)
+    val present = new Array[Boolean](count)
     var row = 0
     while row < count do
-      values(row) =
-        if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
-          Some(
-            TextRule.splitPart(
-              texts.dictionary(texts.codes(row)),
-              sep.dictionary(sep.codes(row)),
-              index(row),
-            ),
-          )
-        else None
+      if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
+        present(row) = true
+        values(row) = TextRule.splitPart(
+          texts.dictionary(texts.codes(row)),
+          sep.dictionary(sep.codes(row)),
+          index(row),
+        )
       row += 1
-    DictUtf8Column.fromNullable(values.toSeq)
+    internPresent(values, present, count)
 
   def repeat(column: Column, counts: Column, count: Int): DictUtf8Column =
     column match
@@ -535,21 +562,19 @@ private[scarlet] object WideText:
   ): DictUtf8Column =
     (column, width, pad) match
       case (texts: DictUtf8Column, units: Int32Column, fill: DictUtf8Column) =>
-        val values = new Array[Option[String]](count)
+        val values = new Array[String](count)
+        val present = new Array[Boolean](count)
         var row = 0
         while row < count do
-          values(row) =
-            if texts.isValid(row) && units.isValid(row) && fill.isValid(row) then
-              Some(
-                take(
-                  texts.dictionary(texts.codes(row)),
-                  units.values(row),
-                  fill.dictionary(fill.codes(row)),
-                ),
-              )
-            else None
+          if texts.isValid(row) && units.isValid(row) && fill.isValid(row) then
+            present(row) = true
+            values(row) = take(
+              texts.dictionary(texts.codes(row)),
+              units.values(row),
+              fill.dictionary(fill.codes(row)),
+            )
           row += 1
-        DictUtf8Column.fromNullable(values.toSeq)
+        internPresent(values, present, count)
       case (_: DictUtf8Column, _: Int32Column, other) =>
         throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
       case (_: DictUtf8Column, units, _) =>
