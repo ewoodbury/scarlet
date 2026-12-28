@@ -74,12 +74,10 @@ private[sql] object SqlFinish:
     val elements = plain.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
-      val (ready, keys) =
-        elements.asScala.toVector.foldLeft((rows, Vector.empty[(Int, Boolean)])) {
-          case ((current, keys), element) =>
-            val (next, key) = sortKey(plain, element, current, spec)
-            (next, keys :+ key)
-        }
+      val (ready, keys) = SqlOrder.sortKeys(elements.asScala.toVector, rows) {
+        (element, current) =>
+          sortKey(plain, element, current, spec)
+      }
       applySort(ready, keys)
 
   private def sortKey(
@@ -88,8 +86,7 @@ private[sql] object SqlFinish:
       rows: Dataset[Row],
       spec: Vector[(Int, String)],
   ): (Dataset[Row], (Int, Boolean)) =
-    if element.getNullOrdering != null || element.isMysqlWithRollup then
-      SqlConvert.unsupported(element)
+    SqlOrder.refuseTail(element)
     val (next, ordinal) = sortOrdinal(plain, element, rows, spec)
     val fields = fieldsOf(next, element)
     fields.lift(ordinal).map(_.kind) match
@@ -115,21 +112,15 @@ private[sql] object SqlFinish:
       case function: Function =>
         val ordinal = aggregateName(function) match
           case Some(name) =>
-            val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-            if found < 0 then SqlConvert.unsupported(element) else found
+            SqlOrder.namedOrdinal(fields, name).getOrElse(SqlConvert.unsupported(element))
           case None =>
             SqlConvert
               .selectOrdinal(function, SqlConvert.itemsOf(plain), spec)
               .getOrElse(SqlConvert.unsupported(element))
         (rows, ordinal)
       case value: LongValue =>
-        val position = value.getValue
-        val target =
-          if position >= 1L && position <= spec.size then spec.lift(position.toInt - 1)
-          else None
-        target match
-          case Some((ordinal, _)) => (rows, ordinal)
-          case None => SqlConvert.unsupported(element)
+        val index = SqlOrder.positionOrdinal(value, spec.size, element)
+        spec.lift(index).map(pair => (rows, pair._1)).getOrElse(SqlConvert.unsupported(element))
       case _ =>
         val (bound, ordinal) =
           SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
@@ -143,11 +134,7 @@ private[sql] object SqlFinish:
     else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
 
   private def columnOrdinal(column: Column, fields: Vector[ColumnField]): Option[Int] =
-    val name = column.getColumnName
-    if name == null then None
-    else
-      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-      if found < 0 then None else Some(found)
+    Option(column.getColumnName).flatMap(name => SqlOrder.namedOrdinal(fields, name))
 
   private def aggregateName(function: Function): Option[String] =
     val name = function.getName
