@@ -50,10 +50,6 @@ private[sql] object SqlRel:
   def groupOne(rows: Dataset[Row], key: Int, measure: Int): Dataset[Row] =
     group(rows, Vector(key), bundle(measure))
 
-  def groupTwo(rows: Dataset[Row], key: Int, key2: Int, measure: Int): Dataset[Row] =
-    require(key != key2, "group keys must be different columns")
-    group(rows, Vector(key, key2), bundle(measure))
-
   private def bundle(measure: Int): Vector[Measure] =
     Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))
 
