@@ -99,6 +99,7 @@ private[scarlet] enum ColumnExpr:
   case Week(input: Int)
   case Isodow(input: Int)
   case Isoyear(input: Int)
+  case DateDiff(part: Int, left: Int, right: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
@@ -157,6 +158,7 @@ private[scarlet] object ColumnExpr:
     case Week(i) => Week(at(i))
     case Isodow(i) => Isodow(at(i))
     case Isoyear(i) => Isoyear(at(i))
+    case DateDiff(part, l, r) => DateDiff(part, at(l), at(r))
     case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
     case IsNull(i) => IsNull(at(i))
     case IsTrue(i) => IsTrue(at(i))
@@ -238,6 +240,12 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Week(input) => datePartKind(fields, input)
     case ColumnExpr.Isodow(input) => datePartKind(fields, input)
     case ColumnExpr.Isoyear(input) => datePartKind(fields, input)
+    case ColumnExpr.DateDiff(_, left, right) =>
+      for
+        start <- field(fields, left)
+        end <- field(fields, right)
+        if start.kind == ColumnKind.Date && end.kind == ColumnKind.Date
+      yield ColumnKind.Int64
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       for
         cond <- field(fields, condition)

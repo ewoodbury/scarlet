@@ -46,6 +46,35 @@ private[scarlet] object WideDate:
   def isoyear(column: Column, count: Int): Int32Column =
     part(column, count, DateRule.isoyearOfDay, DateRule.isoyearOfEpoch, "isoyear")
 
+  /**
+   * Part boundaries crossed from `start` to `end`: part 0 is days, 1 is calendar months, 2 is
+   * calendar years. A null on either side stays null. Both sides are dates.
+   */
+  def diff(start: Column, end: Column, part: Int, count: Int): Int64Column =
+    (start, end) match
+      case (starts: DateColumn, ends: DateColumn) =>
+        val values = new Array[Long](count)
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if starts.isValid(row) && ends.isValid(row) then
+            present(row) = true
+            values(row) = crossed(starts.values(row), ends.values(row), part)
+          row += 1
+        Int64Column.of(values, Validity.pack(count, at => present(at)), count)
+      case (start, end) =>
+        throw new IllegalArgumentException(
+          s"date_diff of ${start.logicalType} and ${end.logicalType} is not supported",
+        )
+
+  private def crossed(start: Int, end: Int, part: Int): Long =
+    part match
+      case 0 => end.toLong - start.toLong
+      case 1 =>
+        (DateRule.yearOfDay(end) - DateRule.yearOfDay(start)).toLong * 12L +
+          (DateRule.monthOfDay(end) - DateRule.monthOfDay(start)).toLong
+      case _ => (DateRule.yearOfDay(end) - DateRule.yearOfDay(start)).toLong
+
   private def part(
       column: Column,
       count: Int,
