@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
 import com.ewoodbury.scarlet.core.internal.Partition
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.runtime.ScarletLogger
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
@@ -34,10 +34,7 @@ private[scarlet] object Task:
    * behavior.
    */
   private def checkWorkingSet(records: Int, copies: Int): Unit =
-    val estimate = records.toLong * 32L * copies.toLong
-    QueryOptions.current.memoryLimitBytes.foreach { limit =>
-      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
-    }
+    MemoryLimitCheck.check(records.toLong * 32L * copies.toLong)
 
   /** Creates a shuffle-hash left outer join task. */
   def createShuffleHashLeftOuterJoinTask[K, L, R](

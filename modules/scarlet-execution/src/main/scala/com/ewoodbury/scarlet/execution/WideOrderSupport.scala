@@ -66,10 +66,7 @@ private[execution] object WideOrderSupport:
    * zero and succeeds under any limit. No limit keeps today's behavior.
    */
   private def checkWorkingSet(records: Int): Unit =
-    val estimate = records.toLong * 32L * 2L
-    QueryOptions.current.memoryLimitBytes.foreach { limit =>
-      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
-    }
+    MemoryLimitCheck.check(records.toLong * 32L * 2L)
 
   private def orderedKind(
       rows: Vector[Row],
