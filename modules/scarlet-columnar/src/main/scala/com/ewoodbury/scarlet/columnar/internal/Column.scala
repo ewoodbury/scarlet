@@ -273,7 +273,7 @@ private[scarlet] final class DictUtf8Column private (
     val codes: Array[Int],
     val validity: Validity,
     val length: Int,
-    private val hashStore: DictHashes,
+    private[columnar] val hashStore: DictHashes,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Utf8Dict
 
@@ -409,11 +409,39 @@ private[scarlet] object DictUtf8Column:
     private var size = 0
     private var strings = new Array[String](initialStrings)
     private var hashes = new Array[Int](initialStrings)
+    // True after [[adopt]], until a string has to be looked up.
+    private var unindexed = false
+
+    /**
+     * Takes the dictionary of `column` as the first entries of an empty table: the id of each code
+     * is the code. False when the table has entries, or the dictionary may repeat a string. The
+     * arrays are shared and never written, because a new entry finds them full.
+     */
+    def adopt(column: DictUtf8Column): Boolean =
+      val store = column.hashStore
+      if size > 0 || !store.knownDistinct || column.dictionary.length == 0 then false
+      else
+        strings = column.dictionary
+        hashes = store.values
+        size = strings.length
+        unindexed = true
+        true
+
+    private def index(): Unit =
+      unindexed = false
+      val room = Integer.highestOneBit(math.max(size, 8)) * 4
+      mask = room - 1
+      slots = new Array[Int](room)
+      place()
+
+    /** The `hashCode` of the string `code` stands for. */
+    def hashOf(code: Int): Int = hashes(code)
 
     def intern(text: String): Int = intern(text, text.hashCode())
 
     /** [[intern]] of a string whose `hashCode` is already at hand. */
     def intern(text: String, hash: Int): Int =
+      if unindexed then index()
       var slot = mix(hash) & mask
       var code = slots(slot) - 1
       while (
@@ -443,6 +471,9 @@ private[scarlet] object DictUtf8Column:
       val grown = new Array[Int](slots.length * 2)
       mask = grown.length - 1
       slots = grown
+      place()
+
+    private def place(): Unit =
       var code = 0
       while (code < size)
         var slot = mix(hashes(code)) & mask
@@ -456,7 +487,7 @@ private[scarlet] object DictUtf8Column:
 
     /** The dictionary with the hashes it was built from. */
     def hashStore(dictionary: Array[String]): DictHashes =
-      DictHashes.of(dictionary, java.util.Arrays.copyOf(hashes, size))
+      DictHashes.ofDistinct(dictionary, java.util.Arrays.copyOf(hashes, size))
 
     /** A column of codes this table gave. */
     def column(codes: Array[Int], validity: Validity, length: Int): DictUtf8Column =

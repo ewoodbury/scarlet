@@ -46,6 +46,9 @@ private[execution] object FusedScanGroup:
   /** Maximum total partial rows on a worker to trigger an intermediate collapse. */
   private val MaxCollapseRows = 16384
 
+  /** The mean chunk an exchange reads as it is. */
+  private val WholeChunkRows = 1024
+
   /** Rows of the file in one chunk a worker is handed, before any filter. */
   private val ChunkRows = 4096
 
@@ -260,13 +263,12 @@ private[execution] object FusedScanGroup:
 
             def coalescePending(): Unit =
               if pending.nonEmpty then
-                val combined =
-                  if pending.size == 1 then pending(0)
-                  else ColumnBatches.concat(pending.toVector)
+                // The exchange copies every row once more. Joining chunks first is worth another
+                // copy only when the filters left few rows in each.
+                if pendingRows >= pending.size * WholeChunkRows then rawBatches ++= pending
+                else rawBatches += ColumnBatches.concat(pending.toVector)
+                rawRows += pendingRows
                 clearPending()
-                if combined.length > 0 then
-                  rawBatches += combined
-                  rawRows += combined.length
                 updateReservation()
 
             private def clearPending(): Unit =
