@@ -10,28 +10,37 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, ScarletFailure, TextTrim}
 
 /**
- * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, and `REVERSE` of a UTF-8 column.
+ * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, and `REVERSE` of a UTF-8 column,
+ * plus the `LEN`/`CHARACTER_LENGTH` aliases of `length` and the `UCASE`/`LCASE` aliases of
+ * `UPPER`/`LOWER`.
  *
  * Case maps one Unicode code point at a time through [[TextRule]]. Default `TRIM`, `LTRIM`, and
  * `RTRIM` drop Unicode space separators. A second argument, or `TRIM(BOTH 'x' FROM s)`, lists the
  * code points to drop. A null input or a null character list is null. `concat` skips a null
- * argument and is empty if every argument is null. `||` is null if either side is null. A
- * non-string argument names the kind. `reverse` is by Unicode grapheme cluster, matching DuckDB.
- * `isNull` and `named` are also used by the other SQL function binders.
+ * argument and is empty if every argument is null. `||` is null if either side is null. An int,
+ * long, decimal, or bool argument to `concat` or `||` is cast to text, as a varchar cast does; a
+ * float, date, timestamp, or time operand is refused. A non-string argument to the other functions
+ * names the kind. `reverse` is by Unicode grapheme cluster, matching DuckDB. `isNull` and `named`
+ * are also used by the other SQL function binders.
  */
 private[sql] object SqlString:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    named(name, "upper") || named(name, "lower") || named(name, "ltrim") ||
-    named(name, "rtrim") || named(name, "trim") || named(name, "concat") ||
-    named(name, "reverse")
+    named(name, "upper") || named(name, "lower") || named(name, "ucase") ||
+    named(name, "lcase") || named(name, "ltrim") || named(name, "rtrim") ||
+    named(name, "trim") || named(name, "concat") || named(name, "reverse") ||
+    named(name, "len") || named(name, "character_length")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
     val name = function.getName
     if named(name, "upper") then unary(function, frame, ColumnExpr.Upper.apply, "upper")
     else if named(name, "lower") then unary(function, frame, ColumnExpr.Lower.apply, "lower")
+    else if named(name, "ucase") then caseAlias(function, frame, ColumnExpr.Upper.apply, "ucase")
+    else if named(name, "lcase") then caseAlias(function, frame, ColumnExpr.Lower.apply, "lcase")
+    else if named(name, "len") then lengthOf(function, frame, "len")
+    else if named(name, "character_length") then lengthOf(function, frame, "character_length")
     else if named(name, "ltrim") then cut(function, frame, TextTrim.Leading)
     else if named(name, "rtrim") then cut(function, frame, TextTrim.Trailing)
     else if named(name, "trim") then cut(function, frame, TextTrim.Both)
@@ -56,6 +65,31 @@ private[sql] object SqlString:
     SqlConvert.arguments(function) match
       case List(source) if isNull(source) => nullText(frame)
       case _ => unary(function, frame, ColumnExpr.Reverse.apply, "reverse")
+
+  /** `UCASE`/`LCASE` as `UPPER`/`LOWER`, with a null literal staying null. */
+  private def caseAlias(
+      function: Function,
+      frame: SqlConvert.Frame,
+      expr: Int => ColumnExpr,
+      name: String,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(source) if isNull(source) => nullText(frame)
+      case _ => unary(function, frame, expr, name)
+
+  /** `LEN`/`CHARACTER_LENGTH` as `length`: the same `Len` node, a null literal staying null. */
+  private def lengthOf(
+      function: Function,
+      frame: SqlConvert.Frame,
+      name: String,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(only) if isNull(only) => SqlParams.nullColumn(ColumnKind.Int32, frame)
+      case List(only) =>
+        val (placed, ordinal) = sideText(only, frame)
+        requireUtf8(placed, ordinal, name)
+        placed.bind(ColumnExpr.Len(ordinal))
+      case _ => SqlConvert.unsupported(function)
 
   private def unary(
       function: Function,
@@ -105,10 +139,8 @@ private[sql] object SqlString:
   def bindPipe(pipe: Pipe, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if isNull(pipe.getLeftExpression) || isNull(pipe.getRightExpression) then nullText(frame)
     else
-      val (leftFrame, left) = sideText(pipe.getLeftExpression, frame)
-      val (rightFrame, right) = sideText(pipe.getRightExpression, leftFrame)
-      requireUtf8(leftFrame, left, "||")
-      requireUtf8(rightFrame, right, "||")
+      val (leftFrame, left) = asText(pipe.getLeftExpression, frame, "||")
+      val (rightFrame, right) = asText(pipe.getRightExpression, leftFrame, "||")
       rightFrame.bind(ColumnExpr.Concat(left, right, skipNull = false))
 
   private def bindConcat(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -119,11 +151,26 @@ private[sql] object SqlString:
     if present.isEmpty then (emptyFrame, empty)
     else
       present.foldLeft((emptyFrame, empty)) { case ((acc, left), expr) =>
-        val (next, right) = sideText(expr, acc)
-        requireUtf8(acc, left, "concat")
-        requireUtf8(next, right, "concat")
+        val (next, right) = asText(expr, acc, "concat")
         next.bind(ColumnExpr.Concat(left, right, skipNull = true))
       }
+
+  /**
+   * An operand for `concat` or `||`: text stays text, an int, long, decimal, or bool is cast to
+   * text as a varchar cast does, and anything else is refused naming the kind. A cast keeps a null
+   * value null, so `||` still returns null when either side is null.
+   */
+  private def asText(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      name: String,
+  ): (SqlConvert.Frame, Int) =
+    val (placed, ordinal) = sideText(expr, frame)
+    SqlConvert.kindAt(placed, ordinal) match
+      case ColumnKind.Utf8 => (placed, ordinal)
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) | ColumnKind.Bool =>
+        placed.bind(ColumnExpr.Cast(ordinal, ColumnKind.Utf8))
+      case other => throw ScarletFailure.unsupported(s"$name of $other is not supported")
 
   /** The expressions of a named argument list, dropping any non-expression entry. */
   private[sql] def namedExpressions(

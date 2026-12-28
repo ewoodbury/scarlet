@@ -328,7 +328,11 @@ private[sql] object SqlBetween:
   private def timeShaped(text: String): Boolean = DateRule.parseTime(text).isDefined
 
   private def accepted(bound: Kind, column: ColumnKind): Boolean = (bound, column) match
-    case (Kind.Number, ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32) => true
+    case (
+          Kind.Number,
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64,
+        ) =>
+      true
     case (Kind.Text, ColumnKind.Utf8) => true
     case (Kind.Date, ColumnKind.Int32 | ColumnKind.Int64) => true
     case (Kind.Date, ColumnKind.Date | ColumnKind.Timestamp) => true
