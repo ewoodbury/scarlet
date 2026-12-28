@@ -38,6 +38,16 @@ private[scarlet] object Optimize:
       Rel.Project(simplify(input), outer, Some(pick))
     case Rel.Project(input, outer, None) if barrier(outer) =>
       Rel.Project(simplify(input), outer)
+    case Rel.Project(Rel.Project(innerInput, inner, None), outer, None)
+        if !barrier(inner) && outer.forall(o => readsWithin(o._1, inner.size)) =>
+      simplify(
+        Rel.Project(
+          innerInput,
+          outer.map((e, n) =>
+            Expr.substitute(e, o => inner.lift(o).map(_._1).getOrElse(Expr.Col(o))) -> n,
+          ),
+        ),
+      )
     case Rel.Project(input, outer, None) =>
       val known = WideFields.knownRel(input).getOrElse(Vector.empty[ColumnField])
       val spec = distinctColumns(outer, known)
