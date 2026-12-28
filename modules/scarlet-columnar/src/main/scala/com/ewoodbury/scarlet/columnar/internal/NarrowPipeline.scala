@@ -93,14 +93,16 @@ private[scarlet] object NarrowPipeline:
     (names, rows)
 
   /**
-   * [[run]] of the same steps on one small batch after another, as a scan's chunks. The plan and
-   * its scratch columns serve every batch whose columns have the shape of the first one's. For one
-   * thread.
+   * [[run]] of the same steps on one small batch after another, as a scan's chunks. A plan and its
+   * scratch columns serve every batch whose columns have the shape of the first one's. A step that
+   * no plan takes, as one on text, only ends the plan before it. For one thread.
    */
   final class Repeated(fields: Vector[ColumnField], steps: Vector[Step]):
-    private var plan: Plan = null
-    // True once a plan could not take every step.
-    private var split = false
+    // The plan that starts at each step, if one does, and how many steps it takes.
+    private val plans = new Array[Plan](steps.length)
+    private val taken = new Array[Int](steps.length)
+    // The plans that made the last result.
+    private val ran = new Array[Boolean](steps.length)
     // The columns to keep when that is all the steps do.
     private val picks: Option[Vector[Int]] =
       Option.when(picksOnly(steps, 0)) {
@@ -111,18 +113,35 @@ private[scarlet] object NarrowPipeline:
       }
 
     /** Nothing reads the last result again, so the next one may take its arrays. */
-    def reuse(): Unit = if plan != null then plan.reuse()
+    def reuse(): Unit = plans.indices.foreach(at => if ran(at) then plans(at).reuse())
 
     def run(batch: ColumnBatch): ColumnBatch =
-      if picks.isDefined then picks.fold(batch)(WideBatch.project(batch, _))
-      else if plan != null && plan.rebind(batch) then plan.execute()._2
-      else if split || batch.length == 0 || steps.headOption.forall(!opens(fields, _)) then
-        NarrowPipeline.run(fields, batch, steps)._2
+      java.util.Arrays.fill(ran, false)
+      picks.fold(planned(batch))(WideBatch.project(batch, _))
+
+    private def planned(batch: ColumnBatch): ColumnBatch =
+      var names = fields
+      var rows = batch
+      var at = 0
+      while at < steps.length && rows.length > 0 do
+        val plan = planAt(names, rows, at)
+        val next = if plan == null then single(names, rows, steps(at)) else plan.execute()
+        ran(at) = plan != null && (plan eq plans(at))
+        at += (if plan == null then 1 else taken(at))
+        names = next._1
+        rows = next._2
+      if at == steps.length then rows else NarrowPipeline.run(names, rows, steps.drop(at))._2
+
+    /** A plan of the steps from `at` on for `rows`, or null when none takes the first of them. */
+    private def planAt(names: Vector[ColumnField], rows: ColumnBatch, at: Int): Plan =
+      val old = plans(at)
+      if old != null && old.rebind(rows) then old
+      else if !opens(names, steps(at)) || picksOnly(steps, at) then null
       else
-        val next = Plan(fields, batch, 0, batch.length)
-        split = next.take(steps, 0) < steps.length
-        plan = if split || !next.repeats then null else next
-        if split then NarrowPipeline.run(fields, batch, steps)._2 else next.execute()._2
+        val next = Plan(names, rows, 0, rows.length)
+        taken(at) = next.take(steps, at)
+        plans(at) = if taken(at) > 0 && next.repeats then next else null
+        if taken(at) > 0 then next else null
 
   /**
    * Rows of `[from, until)` that survive `steps`, without copying them out, when one chunked pass

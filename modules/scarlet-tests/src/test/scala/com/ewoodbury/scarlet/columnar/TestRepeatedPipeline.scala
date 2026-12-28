@@ -67,6 +67,16 @@ class TestRepeatedPipeline extends AnyFlatSpec with Matchers:
       one,
       Step.Compute(Add(0, 5), "next"),
     ),
+    "tests of text between computes" -> Vector(
+      one,
+      Step.Compute(Add(0, 5), "next"),
+      Step.Compute(Lit(ColumnLiteral.Utf8("cedar")), "word"),
+      Step.Compute(Compare(CompareOp.Eq, 4, 7), "same"),
+      Step.Filter(8, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
+      Step.Compute(Mul(6, 6), "square"),
+      Step.Filter(4, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("cedar"))),
+      Step.Compute(Sub(9, 5), "less"),
+    ),
     "a filter that keeps nothing" -> Vector(
       Step.Filter(1, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(0L))),
       one,

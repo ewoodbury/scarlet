@@ -64,18 +64,27 @@ private[execution] object ChunkPipe:
 
   final class Runner private[ChunkPipe] (parts: Vector[Part]):
 
+    // How many parts made the last result. The others may still have one that is kept.
+    private var ran = 0
+
     /** The rows that are left of `batch`. An empty result may have any columns. */
     def run(batch: ColumnBatch): ColumnBatch =
-      parts.foldLeft(batch)((now, part) => if now.length == 0 then now else part.run(now))
+      ran = 0
+      parts.foldLeft(batch) { (now, part) =>
+        if now.length == 0 then now
+        else
+          ran += 1
+          part.run(now)
+      }
 
     /** The caller has read the last result, and keeps none of it. */
-    def reuse(): Unit = parts.foreach(_.reuse())
+    def reuse(): Unit = parts.take(ran).foreach(_.reuse())
 
     /**
      * The caller keeps the last result. True when it has no array of the batch that went in, so
      * the source may still write there.
      */
     def keep(): Boolean =
-      val last = parts.lastIndexWhere(_.copied)
+      val last = parts.take(ran).lastIndexWhere(_.copied)
       parts.take(last).foreach(_.reuse())
       last >= 0
