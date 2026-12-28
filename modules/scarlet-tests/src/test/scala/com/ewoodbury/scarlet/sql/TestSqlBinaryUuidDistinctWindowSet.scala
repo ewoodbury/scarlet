@@ -654,13 +654,26 @@ class TestSqlBinaryUuidDistinctWindowSet extends AnyFlatSpec with SqlBatch with 
         Vector(Cell.Int32(5), Cell.Null),
       ),
     )
-    refusedAll(
+    // CASE without ELSE yields NULL for the rows whose WHEN is not true, as DuckDB does.
+    checked(
       "select id, case when id = 1 then b end as x from events order by id",
-      "CASE is not supported",
+      List(
+        Vector(Cell.Int32(1), binA),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
-    refusedAll(
+    checked(
       "select id, case when id = 1 then u end as x from events order by id",
-      "CASE is not supported",
+      List(
+        Vector(Cell.Int32(1), cellU1),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Null),
+        Vector(Cell.Int32(4), Cell.Null),
+        Vector(Cell.Int32(5), Cell.Null),
+      ),
     )
     refusedAll(
       "select id, case when id = 1 then b else u end as x from events order by id",
