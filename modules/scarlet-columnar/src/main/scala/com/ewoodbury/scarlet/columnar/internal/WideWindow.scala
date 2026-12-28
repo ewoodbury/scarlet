@@ -416,6 +416,8 @@ private[scarlet] object WideWindow:
         Some(frameColumn(batch, partitions, keys, frame, column, first = true, ignoreNulls))
       case WindowFn.LastValue(column, ignoreNulls) =>
         Some(frameColumn(batch, partitions, keys, frame, column, first = false, ignoreNulls))
+      case WindowFn.NthValue(column, nth, ignoreNulls) =>
+        Some(nthColumn(batch, partitions, keys, frame, column, nth, ignoreNulls))
       case _ => None
 
   private def offsetColumn(
@@ -477,6 +479,41 @@ private[scarlet] object WideWindow:
       first: Boolean,
       ignoreNulls: Boolean,
   ): Column =
+    framePick(
+      batch,
+      partitions,
+      keys,
+      frame,
+      column,
+      (source, lo, hi) => edgeIn(source, lo, hi, first, ignoreNulls),
+    )
+
+  private def nthColumn(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      frame: WindowFrame,
+      column: Int,
+      nth: Int,
+      ignoreNulls: Boolean,
+  ): Column =
+    framePick(
+      batch,
+      partitions,
+      keys,
+      frame,
+      column,
+      (source, lo, hi) => nthIn(source, lo, hi, nth, ignoreNulls),
+    )
+
+  private def framePick(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      frame: WindowFrame,
+      column: Int,
+      pick: (Column, Int, Int) => Int,
+  ): Column =
     val source = WideGroup.columnAt(batch, column)
     val length = batch.length
     val picked = new Array[Int](length)
@@ -488,11 +525,11 @@ private[scarlet] object WideWindow:
       while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
         partEnd += 1
       if WindowFrame.isWholePartition(frame) then
-        val pick = edgeIn(source, partStart, partEnd, first, ignoreNulls)
-        if pick >= 0 then
+        val chosen = pick(source, partStart, partEnd)
+        if chosen >= 0 then
           var at = partStart
           while at < partEnd do
-            picked(at) = pick
+            picked(at) = chosen
             at += 1
       else if frame.units match
           case WindowUnits.Rows => true
@@ -501,8 +538,8 @@ private[scarlet] object WideWindow:
         var at = partStart
         while at < partEnd do
           val (lo, hi) = rowRange(at, frame.start, frame.end, partStart, partEnd)
-          val pick = edgeIn(source, lo, hi, first, ignoreNulls)
-          if pick >= 0 then picked(at) = pick
+          val chosen = pick(source, lo, hi)
+          if chosen >= 0 then picked(at) = chosen
           at += 1
       else
         var group = partStart
@@ -514,15 +551,31 @@ private[scarlet] object WideWindow:
             while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
               groupEnd += 1
           val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
-          val pick = edgeIn(source, lo, hi, first, ignoreNulls)
-          if pick >= 0 then
+          val chosen = pick(source, lo, hi)
+          if chosen >= 0 then
             var at = groupStart
             while at < groupEnd do
-              picked(at) = pick
+              picked(at) = chosen
               at += 1
           group = groupEnd
       row = partEnd
     copyPicked(source, picked, None)
+
+  private def nthIn(source: Column, lo: Int, hi: Int, nth: Int, ignoreNulls: Boolean): Int =
+    if lo >= hi then -1
+    else if !ignoreNulls then
+      val at = lo.toLong + nth.toLong - 1L
+      if at < hi.toLong then at.toInt else -1
+    else
+      var at = lo
+      var seen = 0
+      var found = -1
+      while found < 0 && at < hi do
+        if source.isValid(at) then
+          seen += 1
+          if seen == nth then found = at
+        at += 1
+      found
 
   private def edgeIn(source: Column, lo: Int, hi: Int, first: Boolean, ignoreNulls: Boolean): Int =
     if lo >= hi then -1
@@ -805,7 +858,8 @@ private[scarlet] object WideWindow:
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match
       case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
-          WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) =>
+          WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) |
+          WindowFn.NthValue(_, _, _) =>
         EmptyWriter
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)

@@ -20,13 +20,14 @@ import com.ewoodbury.scarlet.core.internal.*
  * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
  * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
  * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
- * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
- * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named window
- * expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on a
- * single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame on
- * a ranking function or on lag or lead, a non-literal offset, a window that refers to another
- * named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another
- * function, or any other function names the node.
+ * default. `first_value` and `last_value` honor the frame. `nth_value` takes a literal positive
+ * `n` and honors the frame, null when the frame has fewer than `n` rows. `IGNORE NULLS` on lag,
+ * lead, first_value, last_value, and nth_value skips null source rows; the default is RESPECT
+ * NULLS. A named window expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a
+ * value distance on a single numeric ORDER BY key, peers included. A multi-key or non-numeric
+ * RANGE offset, a frame on a ranking function or on lag or lead, a non-literal offset, a window
+ * that refers to another named window or adds clauses to a name, `DISTINCT`, `FILTER`,
+ * `IGNORE NULLS` on another function, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -98,6 +99,7 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("lead") then shiftOf(analytic, frame, lag = false)
     else if name.equalsIgnoreCase("first_value") then edgeOf(analytic, frame, first = true)
     else if name.equalsIgnoreCase("last_value") then edgeOf(analytic, frame, first = false)
+    else if name.equalsIgnoreCase("nth_value") then nthOf(analytic, frame)
     else SqlConvert.unsupported(analytic)
 
   private def countOf(
@@ -295,6 +297,8 @@ private[sql] object SqlWindow:
   private def refuseOffsetDefault(analytic: AnalyticExpression, fn: WindowFn): Unit =
     fn match
       case WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) => ()
+      case WindowFn.NthValue(_, _, _) =>
+        if analytic.getDefaultValue != null then SqlConvert.unsupported(analytic)
       case _ =>
         if analytic.getOffset != null || analytic.getDefaultValue != null then
           SqlConvert.unsupported(analytic)
@@ -311,6 +315,8 @@ private[sql] object SqlWindow:
           WindowFn.FirstValue(column, ignoreNulls = true)
         case WindowFn.LastValue(column, _) =>
           WindowFn.LastValue(column, ignoreNulls = true)
+        case WindowFn.NthValue(column, nth, _) =>
+          WindowFn.NthValue(column, nth, ignoreNulls = true)
         case _ => SqlConvert.unsupported(analytic)
 
   private def shiftOf(
@@ -338,6 +344,20 @@ private[sql] object SqlWindow:
       SqlConvert.unsupported(analytic)
     val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
     val fn = if first then WindowFn.FirstValue(ordinal) else WindowFn.LastValue(ordinal)
+    val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
+    (next, fn)
+
+  private def nthOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, WindowFn) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    if analytic.getOffset == null then SqlConvert.unsupported(analytic)
+    val nth = literalLong(analytic.getOffset, analytic)
+    if nth <= 0 then SqlConvert.unsupported(analytic)
+    val fn = WindowFn.NthValue(ordinal, nth)
     val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
 

@@ -12,7 +12,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * `count(*)` counts rows. `count` of a column counts non-null values. `lag` and `lead` read a
  * literal offset from the current row in the partition order, default 1, and may name a literal
  * default when that row is outside the partition. `first_value` and `last_value` use the window
- * frame. `IGNORE NULLS` on lag, lead, first_value, and last_value skips null source rows; the
+ * frame. `nth_value` reads the nth row of the frame, null when the frame has fewer than `n` rows.
+ * `IGNORE NULLS` on lag, lead, first_value, last_value, and nth_value skips null source rows; the
  * default is RESPECT NULLS.
  */
 private[scarlet] enum WindowFn:
@@ -27,6 +28,7 @@ private[scarlet] enum WindowFn:
   case Lead(column: Int, offset: Int, default: Option[ColumnLiteral], ignoreNulls: Boolean = false)
   case FirstValue(column: Int, ignoreNulls: Boolean = false)
   case LastValue(column: Int, ignoreNulls: Boolean = false)
+  case NthValue(column: Int, nth: Int, ignoreNulls: Boolean = false)
 
   def defaultName: String = this match
     case RowNumber => "row_number"
@@ -39,6 +41,7 @@ private[scarlet] enum WindowFn:
     case Lead(_, _, _, _) => "lead"
     case FirstValue(_, _) => "first_value"
     case LastValue(_, _) => "last_value"
+    case NthValue(_, _, _) => "nth_value"
 
 private[scarlet] object WindowFn:
 
@@ -53,6 +56,7 @@ private[scarlet] object WindowFn:
     case WindowFn.Lead(column, _, _, _) => kindAt(fields, column, "lead")
     case WindowFn.FirstValue(column, _) => kindAt(fields, column, "first_value")
     case WindowFn.LastValue(column, _) => kindAt(fields, column, "last_value")
+    case WindowFn.NthValue(column, _, _) => kindAt(fields, column, "nth_value")
 
   def fieldOf(call: WindowCall, fields: Vector[ColumnField]): ColumnField =
     ColumnField(call.name, outputKind(call.fn, fields))
