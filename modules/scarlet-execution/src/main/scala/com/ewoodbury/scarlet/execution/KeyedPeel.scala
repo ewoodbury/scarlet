@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnarFallback, Selected, Selection}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnarFallback, Selected, Selection}
 
 /**
  * One keyed aggregate arm's input: the plan and operator, the take selector, the scan demand, and
@@ -106,6 +106,90 @@ private[execution] object KeyedPeel:
       case project @ PhysicalOp.Project(under, fn) if StringPairSlot.oneProject(project) =>
         (under, fn)
     }
+
+  /**
+   * One slot above one matched project or map, and no second map under it. The slot check runs
+   * only after that match.
+   */
+  private def above[F](
+      project: Option[(PhysicalOp, F)],
+      slot: => Option[Selection.Step],
+  ): Option[(PhysicalOp, F, Selection.Step)] =
+    project.flatMap { (under, fn) =>
+      if deeperMap(under) then None
+      else slot.map(step => (under, fn, step))
+    }
+
+  /** One int slot above one int-pair project. */
+  def aboveIntProject(child: PhysicalOp): Option[(PhysicalOp, AnyRef, Selection.Step)] =
+    above(intProjectUnderSlot(child), oneIntSlot(child))
+
+  /** One long slot above one long-pair project. */
+  def aboveLongProject(child: PhysicalOp): Option[(PhysicalOp, AnyRef, Selection.Step)] =
+    above(longProjectUnderSlot(child), oneLongSlot(child))
+
+  /** One string key or int value above one string-pair project. */
+  def aboveStringProject(child: PhysicalOp): Option[(PhysicalOp, AnyRef, Selection.Step)] =
+    above(stringProjectUnderSlot(child), oneStringSlot(child))
+
+  /** One int slot above one int key map. */
+  def aboveIntMap(child: PhysicalOp): Option[(PhysicalOp, Int => Int, Selection.Step)] =
+    val matched = underSlot(child).collect {
+      case PhysicalOp.MapKey(under, fn) if intPairs(child) => (under, fn)
+    }
+    above(matched, oneIntSlot(child))
+
+  /** The plan under a pair project and the function the interpreter would adapt. */
+  def bareProject(child: PhysicalOp): Option[(PhysicalOp, AnyRef)] =
+    child match
+      case PhysicalOp.Project(under, fn) => Some((under, fn))
+      case _ => None
+
+  /** The operator's columns, or a row-path fallback when a pair component is null. */
+  def readUnder(action: String, under: PhysicalOp, in: KeyedIn): Executor.Columns =
+    nullPairs(action)(
+      RunColumns.interpretAt(under, in.selectedPartition, in.preserveAbsence, in.ordinals),
+    )
+
+  /** Int-pair batches, or `expected` when the columns are another kind. */
+  def readIntBatches(
+      action: String,
+      under: PhysicalOp,
+      in: KeyedIn,
+      expected: String,
+  ): Vector[ColumnBatch] =
+    readUnder(action, under, in) match
+      case Executor.Columns.Pairs(batches) => batches
+      case _ => throw new IllegalStateException(expected)
+
+  /** Long-pair batches, or `expected` when the columns are another kind. */
+  def readLongBatches(
+      action: String,
+      under: PhysicalOp,
+      in: KeyedIn,
+      expected: String,
+  ): Vector[ColumnBatch] =
+    readUnder(action, under, in) match
+      case Executor.Columns.LongPairs(batches) => batches
+      case _ => throw new IllegalStateException(expected)
+
+  /** String-pair batches, or `expected` when the columns are another kind. */
+  def readStringBatches(
+      action: String,
+      under: PhysicalOp,
+      in: KeyedIn,
+      expected: String,
+  ): Vector[ColumnBatch] =
+    readUnder(action, under, in) match
+      case Executor.Columns.StringPairs(batches) => batches
+      case _ => throw new IllegalStateException(expected)
+
+  /**
+   * A reduce refuses an empty partition vector. A count does not ask: an empty count is a result.
+   */
+  def occupied(batches: Vector[ColumnBatch]): Vector[ColumnBatch] =
+    if batches.nonEmpty then batches
+    else throw new IllegalStateException("columnar pairs have no partitions")
 
   /** Runs body. A null pair component becomes a row-path fallback named for the action. */
   inline def nullPairs[A](inline action: String)(inline body: A): A =
