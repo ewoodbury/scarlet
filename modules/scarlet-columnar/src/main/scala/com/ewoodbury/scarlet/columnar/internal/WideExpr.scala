@@ -862,8 +862,8 @@ private[scarlet] object WideExpr:
     case values: Int64Column => values.values(row).toString
     case values: DecimalColumn => WideDecimal.decimalText(values.scale, values.values(row))
     case values: BoolColumn => (values.values(row) != 0).toString
-    case values: Float32Column => values.values(row).toString
-    case values: Float64Column => values.values(row).toString
+    case values: Float32Column => FloatText.float(values.values(row))
+    case values: Float64Column => FloatText.double(values.values(row))
     case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
     case values: DateColumn =>
       val days = values.values(row)

@@ -80,6 +80,56 @@ final class TestSqlConcatWs856 extends AnyFlatSpec with SqlBatch with SqlQueryCh
         ),
         2,
       ),
+      "v" -> DatasetPlans.ofColumns(
+        Vector(
+          input(
+            "k",
+            ColumnKind.Int32,
+            Vector.tabulate(14)(i => Cell.Int32(i + 1)),
+          ),
+          input(
+            "fd",
+            ColumnKind.Float64,
+            Vector(
+              Cell.Float64(10000000.0),
+              Cell.Float64(0.0001),
+              Cell.Float64(-0.0),
+              Cell.Float64(Double.NaN),
+              Cell.Float64(1e20),
+              Cell.Float64(1e-5),
+              Cell.Float64(1e15),
+              Cell.Float64(1e16),
+              Cell.Float64(0.1),
+              Cell.Float64(3.141592653589793),
+              Cell.Float64(5e-324),
+              Cell.Float64(1.7976931348623157e308),
+              Cell.Float64(Double.PositiveInfinity),
+              Cell.Float64(Double.NegativeInfinity),
+            ),
+          ),
+          input(
+            "ff",
+            ColumnKind.Float32,
+            Vector(
+              Cell.Float32(10000000.0f),
+              Cell.Float32(0.0001f),
+              Cell.Float32(-0.0f),
+              Cell.Float32(Float.NaN),
+              Cell.Float32(1e20f),
+              Cell.Float32(1e-5f),
+              Cell.Float32(1e15f),
+              Cell.Float32(1e16f),
+              Cell.Float32(0.1f),
+              Cell.Float32(3.1415927f),
+              Cell.Float32(1.4e-45f),
+              Cell.Float32(3.4028235e38f),
+              Cell.Float32(Float.PositiveInfinity),
+              Cell.Float32(Float.NegativeInfinity),
+            ),
+          ),
+        ),
+        2,
+      ),
     )
 
   private def agree(sql: String): Unit =
@@ -96,6 +146,13 @@ final class TestSqlConcatWs856 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     agree("select k, concat_ws('-', s, d) from w order by k")
     agree("select k, concat_ws('-', ts, tm) from w order by k")
     agree("select k, concat_ws('-', d, ts, tm) from w order by k")
+  }
+
+  it should "format float and double values as DuckDB does, not Java toString" in {
+    agree("select k, concat_ws('-', fd) from v order by k")
+    agree("select k, concat_ws('-', ff) from v order by k")
+    agree("select k, concat_ws('-', fd, ff) from v order by k")
+    agree("select k, concat_ws('-', ff, fd) from v order by k")
   }
 
   it should "skip null values among the new kinds" in {
