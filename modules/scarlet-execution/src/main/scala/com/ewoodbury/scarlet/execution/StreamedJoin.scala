@@ -17,9 +17,9 @@ import com.ewoodbury.scarlet.execution.WideColumnExchange.ColumnSlice
 
 /**
  * Groups over inner joins whose left-most input is a scan. The right sides are read and hashed
- * first. Then each scan worker takes one small batch at a time through the filters, the probes
- * and its own group table, while the CPU cache still holds the batch. Nothing between the scan
- * and the group is written out for a whole table.
+ * first. Then each scan worker takes one small batch at a time through the filters, the probes and
+ * its own group table, while the CPU cache still holds the batch. Nothing between the scan and the
+ * group is written out for a whole table.
  */
 private[execution] object StreamedJoin:
 
@@ -121,7 +121,10 @@ private[execution] object StreamedJoin:
       .foldLeft(start) {
         case ((pipe, left), Stage.Narrow(steps)) => (pipe.narrow(steps), left)
         case ((pipe, left), Stage.Probe(join)) =>
-          (probed(pipe, join, left.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])), left.drop(1))
+          (
+            probed(pipe, join, left.headOption.getOrElse(Vector.empty[Partition[ColumnSlice]])),
+            left.drop(1),
+          )
       }
       ._1
 
@@ -177,8 +180,7 @@ private[execution] object StreamedJoin:
     val _ = runs.incrementAndGet()
     val groups = workers.flatMap(_.finish()).groupMap(_._1)(_._2).toVector.sortBy(_._1)
     if groups.isEmpty then ColumnSlices.one(pipe.fields, ColumnSlices.empty(pipe.fields))
-    else
-      groups.map((_, batches) => Partition(batches.map(new ColumnSlice(pipe.fields, _))))
+    else groups.map((_, batches) => Partition(batches.map(new ColumnSlice(pipe.fields, _))))
 
   /** Rows a worker puts into one batch when the joins leave few of each batch they get. */
   private val FullRows = 4096
@@ -211,7 +213,12 @@ private[execution] object StreamedJoin:
 
     private def join(): Unit =
       if smallRows > 0 then
-        done += ((group, small.headOption.filter(_ => small.sizeIs == 1).getOrElse(ColumnBatches.concat(small.toVector))))
+        done += ((
+          group,
+          small.headOption
+            .filter(_ => small.sizeIs == 1)
+            .getOrElse(ColumnBatches.concat(small.toVector)),
+        ))
         small.clear()
         smallRows = 0
 

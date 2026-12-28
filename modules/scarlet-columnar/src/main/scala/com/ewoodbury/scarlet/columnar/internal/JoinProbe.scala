@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * The right side of an inner join, hashed once, for left batches that come one at a time. It is
  * only read after it is built, so several workers can probe it.
  *
- * A result has the left columns `leftOut` and then the right columns `rightOut`, by their
- * ordinals in the two inputs. Its rows are those of [[WideJoin.broadcastBatches]].
+ * A result has the left columns `leftOut` and then the right columns `rightOut`, by their ordinals
+ * in the two inputs. Its rows are those of [[WideJoin.broadcastBatches]].
  */
 private[scarlet] final class JoinProbe private (
     index: JoinIndex,

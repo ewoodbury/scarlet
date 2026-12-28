@@ -311,7 +311,15 @@ private[scarlet] object WideJoin:
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
   ): ColumnBatch =
-    matchWith(probe, JoinIndex.of(build, buildKey, kind, None), build, probeKey, buildKey, kind, hit)
+    matchWith(
+      probe,
+      JoinIndex.of(build, buildKey, kind, None),
+      build,
+      probeKey,
+      buildKey,
+      kind,
+      hit,
+    )
 
   private[columnar] def gather(
       probe: ColumnBatch,
@@ -725,7 +733,11 @@ private[scarlet] object WideJoin:
       DictUtf8Column.of(dictionaries(part), outputs(part), validity, totals(part))
     }
 
-  private[columnar] def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
+  private[columnar] def indexed(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      kind: ColumnKind,
+  ): ColumnBatch =
     val rows = batch.length
     kind match
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
