@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.api.internal.ColumnPlans
 import com.ewoodbury.scarlet.api.{Column, Dataset}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlBatch
-import com.ewoodbury.scarlet.sql.internal.SqlShared
+import com.ewoodbury.scarlet.sql.internal.{SqlMentions, SqlShared}
 
 /**
  * Assignment 768: the shared subquery result cache counts its retained row results against
@@ -67,14 +67,15 @@ class TestSharedSubqueryCacheMemoryLimit768 extends AnyFlatSpec with Matchers wi
   /** Runs `select` through [[SqlShared.rows]] twice under `options`, counting source scans. */
   private def runTwice(
       sql: String,
-      rendering: String,
+      statementSql: String,
       options: QueryOptions = QueryOptions.default,
   ): (List[Vector[Cell]], List[Vector[Cell]], Int) =
     val source = new CountingSource(data)
     val tables = Map("t" -> Dataset.fromSource(source))
     val select = parseSelect(sql)
     QueryOptions.using(options) {
-      SqlShared.cache.withValue(Option(new SqlShared.Cache(rendering))) {
+      val mentions = SqlMentions.of(CCJSqlParserUtil.parse(statementSql))
+      SqlShared.cache.withValue(Option(new SqlShared.Cache(mentions))) {
         def convert(): QueryResult = QueryResult.Rows(Dataset.fromSource(source))
         val first = SqlShared.rows(select, tables, explainOnly = false)(convert())
         val second = SqlShared.rows(select, tables, explainOnly = false)(convert())
@@ -86,10 +87,10 @@ class TestSharedSubqueryCacheMemoryLimit768 extends AnyFlatSpec with Matchers wi
       }
     }
 
-  private val text = parseSelect("select k, v from t").toString
+  private val twiceSql = "(select k, v from t) union all (select k, v from t)"
 
   "a repeated subquery" should "scan once with no limit" in {
-    val (first, second, scans) = runTwice("select k, v from t", s"$text $text")
+    val (first, second, scans) = runTwice("select k, v from t", twiceSql)
     first shouldBe expected
     second shouldBe expected
     scans shouldBe 1
@@ -99,7 +100,7 @@ class TestSharedSubqueryCacheMemoryLimit768 extends AnyFlatSpec with Matchers wi
     val (first, second, scans) =
       runTwice(
         "select k, v from t",
-        s"$text $text",
+        twiceSql,
         QueryOptions(memoryLimitBytes = Some(1L << 40)),
       )
     first shouldBe expected
@@ -109,21 +110,26 @@ class TestSharedSubqueryCacheMemoryLimit768 extends AnyFlatSpec with Matchers wi
 
   it should "recompute instead of caching under a tiny limit, with the same rows" in {
     val (first, second, scans) =
-      runTwice("select k, v from t", s"$text $text", QueryOptions(memoryLimitBytes = Some(1L)))
+      runTwice("select k, v from t", twiceSql, QueryOptions(memoryLimitBytes = Some(1L)))
     first shouldBe expected
     second shouldBe expected
     scans shouldBe 2
   }
 
   it should "count results already held by the cache" in {
-    val otherText = parseSelect("select k, v as w from t").toString
+    val bothTwice = SqlMentions.of(
+      CCJSqlParserUtil.parse(
+        "(select k, v from t) union all (select k, v from t) union all " +
+          "(select k, v as w from t) union all (select k, v as w from t)",
+      ),
+    )
     val source = new CountingSource(data)
     val tables = Map("t" -> Dataset.fromSource(source))
     val firstSelect = parseSelect("select k, v from t")
     val secondSelect = parseSelect("select k, v as w from t")
     val scans = QueryOptions.using(QueryOptions(memoryLimitBytes = Some(129L))) {
       SqlShared.cache.withValue(
-        Option(new SqlShared.Cache(s"$text $text $otherText $otherText")),
+        Option(new SqlShared.Cache(bothTwice)),
       ) {
         def convert(): QueryResult = QueryResult.Rows(Dataset.fromSource(source))
         def collected(result: QueryResult): List[Vector[Cell]] =
