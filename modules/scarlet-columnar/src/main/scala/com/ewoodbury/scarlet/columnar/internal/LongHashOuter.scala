@@ -29,22 +29,18 @@ private[scarlet] object LongHashOuter:
     if (total == 0) then LongBuild.empty
     else
       val estimate = LongHashJoin.retainedBuildBytes(total)
-      if (estimate > buildBudgetBytes) then refuseBuild(total, estimate, buildBudgetBytes)
+      if (estimate > buildBudgetBytes) then
+        HashOuterGen.refuseBuild("broadcast build table", total, estimate, buildBudgetBytes)
       else
         val flat = copyBuild(checked, total)
         val table = LongBuild(flat)
         table.insert()
         table
 
-  private def refuseBuild(rows: Int, estimate: Long, budget: Long): Nothing =
-    throw new IllegalStateException(
-      s"broadcast build table retains about $estimate bytes for $rows rows, above the budget of $budget bytes",
-    )
-
   private def checkedSide(side: HashJoin.JoinSide): CheckedSide =
     val keys = ColumnHash.int64At(side.batch, side.key)
     val values = ColumnHash.int64At(side.batch, side.value)
-    require(keys.length == values.length, "build key and value columns differ in length")
+    HashOuterGen.requirePaired(keys.length, values.length, "build")
     CheckedSide(keys, values)
 
   private def copyBuild(sides: Vector[CheckedSide], total: Int): FlatBuild =
@@ -132,10 +128,7 @@ private[scarlet] object LongHashOuter:
     def probe(side: HashJoin.JoinSide, preserveProbe: Boolean): ColumnBatch =
       val probeKeys = ColumnHash.int64At(side.batch, side.key)
       val probeValues = ColumnHash.int64At(side.batch, side.value)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
+      HashOuterGen.requirePaired(probeKeys.length, probeValues.length, "probe")
       if (probeKeys.length == 0 || (rows == 0 && !preserveProbe)) then ColumnBatches.emptyLongJoin
       else writeRows(probeKeys, probeValues, preserveProbe, matched = None)
 
@@ -151,10 +144,7 @@ private[scarlet] object LongHashOuter:
       )
       val probeKeys = ColumnHash.int64At(side.batch, side.key)
       val probeValues = ColumnHash.int64At(side.batch, side.value)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
+      HashOuterGen.requirePaired(probeKeys.length, probeValues.length, "probe")
       if (probeKeys.length == 0 || rows == 0) then probe(side, preserveProbe = true)
       else writeRows(probeKeys, probeValues, preserveProbe = true, matched = Some(matched))
 
@@ -171,13 +161,10 @@ private[scarlet] object LongHashOuter:
       var clear = 0
       var row = 0
       while (row < rows) {
-        if (presentUnmatched(row, matched)) then clear += 1
+        if (HashOuterGen.presentUnmatched(buildKeyWords, matched, row)) then clear += 1
         row += 1
       }
       if (clear == 0) then None else Some(writeUnmatched(matched, clear))
-
-    private def presentUnmatched(row: Int, matched: Array[Long]): Boolean =
-      Validity.isSet(buildKeyWords, row) && !Validity.isSet(matched, row)
 
     private def slotOf(key: Long): Int =
       ColumnHash.mix(java.lang.Long.hashCode(key)) & mask
@@ -303,19 +290,18 @@ private[scarlet] object LongHashOuter:
     val columns = sides.map { side =>
       val keys = ColumnHash.int64At(side.batch, side.key)
       val values = ColumnHash.int64At(side.batch, side.value)
-      require(keys.length == values.length, "build key and value columns differ in length")
+      HashOuterGen.requirePaired(keys.length, values.length, "build")
       (keys, values)
     }
-    val nullRows = columns.foldLeft(0L) { (total, column) =>
-      val keys = column._1
-      total + (keys.length - Validity.countSet(keys.validity.words, keys.length)).toLong
-    }
-    require(nullRows <= Int.MaxValue.toLong, s"null build keys has $nullRows rows")
+    val nullRows = HashOuterGen.nullRowCount(
+      columns.map(column => (column._1.length, column._1.validity.words)),
+    )
+    HashOuterGen.requireRowCount("null build keys", nullRows)
     if (nullRows == 0L) then (sides, None)
     else
       val presentRows =
         columns.foldLeft(0L)((total, column) => total + column._1.length.toLong) - nullRows
-      require(presentRows <= Int.MaxValue.toLong, s"present build keys has $presentRows rows")
+      HashOuterGen.requireRowCount("present build keys", presentRows)
       val carried = copyBuildRows(columns, keepNullKeys = true, nullRows.toInt)
       val present: Vector[HashJoin.JoinSide] =
         if (presentRows == 0L) then Vector.empty
@@ -337,7 +323,7 @@ private[scarlet] object LongHashOuter:
   private[scarlet] def emitNullBuildKeys(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int64At(batch, 0)
     val values = ColumnHash.int64At(batch, 1)
-    require(keys.length == values.length, "build key and value columns differ in length")
+    HashOuterGen.requirePaired(keys.length, values.length, "build")
     val count = keys.length
     if (count == 0) then ColumnBatches.emptyLongJoin
     else
@@ -348,13 +334,14 @@ private[scarlet] object LongHashOuter:
       val probeWords = Validity.allocate(count)
       val buildWords = Validity.allocate(count)
       val probeAbsence = Validity.allocate(count)
-      var row = 0
-      while (row < count) {
-        if (Validity.isSet(keys.validity.words, row)) then Validity.setBit(keyWords, row)
-        if (Validity.isSet(values.validity.words, row)) then Validity.setBit(buildWords, row)
-        Validity.setBit(probeAbsence, row)
-        row += 1
-      }
+      HashOuterGen.markEmitted(
+        count,
+        keyWords,
+        buildWords,
+        probeAbsence,
+        row => Validity.isSet(keys.validity.words, row),
+        row => Validity.isSet(values.validity.words, row),
+      )
       publish(
         outKeys,
         outProbe,
