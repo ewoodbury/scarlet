@@ -10,10 +10,12 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
  * `substring` and `substr` of a UTF-8 column.
  *
  * The FROM / FOR form, the comma form, and a missing length (FROM without FOR, or one start
- * argument) share [[ColumnExpr.Substr]]. Start is a 1-based literal at least 1. Length, when
- * present, is a non-negative literal. Both count UTF-16 code units. A missing length returns the
- * rest of the string. A start below 1, a negative length, or a non-literal bound names that value.
- * `substring(s FOR n)` without FROM says that substring has no FROM.
+ * argument) share [[ColumnExpr.Substr]]. Start and length are literals; a negative start counts
+ * from the end of the string, a start of 0 is just before the first character, and a negative
+ * length takes the range ending just before the start. Both count UTF-16 code units. A missing
+ * length returns the rest of the string. A non-literal bound names that value, as does a negative
+ * start together with a negative length. `substring(s FOR n)` without FROM says that substring has
+ * no FROM.
  */
 private[sql] object SqlSubstring:
 
@@ -65,9 +67,9 @@ private[sql] object SqlSubstring:
   ): (SqlConvert.Frame, Int) =
     args match
       case List(source, startExpr) =>
-        place(function, source, bound(startExpr, lower = 1L), Int.MaxValue, frame)
+        place(function, source, bound(startExpr), Int.MaxValue, frame)
       case List(source, startExpr, lengthExpr) =>
-        place(function, source, bound(startExpr, lower = 1L), bound(lengthExpr, lower = 0L), frame)
+        place(function, source, bound(startExpr), bound(lengthExpr), frame)
       case _ => SqlConvert.unsupported(function)
 
   private def place(
@@ -80,14 +82,43 @@ private[sql] object SqlSubstring:
     val (placed, ordinal) = SqlString.sideText(source, frame)
     val name = Option(function.getName).getOrElse("substring")
     SqlString.requireUtf8(placed, ordinal, name)
-    placed.bind(ColumnExpr.Substr(ordinal, start, units))
+    if start < 0 then
+      if units < 0 then SqlConvert.unsupported(function)
+      // A negative start counts from the end: the suffix of -start characters, then the
+      // first `units` of it when a length was given.
+      val (counted, countOrdinal) =
+        placed.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-start.toLong)))
+      val (suffixed, suffixOrdinal) = counted.bind(ColumnExpr.Right(ordinal, countOrdinal))
+      if units == Int.MaxValue then (suffixed, suffixOrdinal)
+      else suffixed.bind(ColumnExpr.Substr(suffixOrdinal, 1, units))
+    else
+      val (first, taken) = normalize(start, units)
+      placed.bind(ColumnExpr.Substr(ordinal, first, taken))
 
-  private def bound(expr: Expression, lower: Long): Int =
+  /**
+   * A start of 0 is just before the first character, and a negative length takes the range ending
+   * just before the start. Both rewrite to a start at least 1 and a length at least 0.
+   */
+  private def normalize(start: Int, units: Int): (Int, Int) =
+    if units < 0 then
+      val first = start + units
+      val taken = -units
+      if first >= 1 then (first, taken)
+      else (1, math.max(0, taken - (1 - first)))
+    else if start == 0 then (1, math.max(0, units - 1))
+    else (start, units)
+
+  private def bound(expr: Expression): Int =
     val node = SqlConvert.unwrap(expr)
     val value = node match
       case literal: LongValue => literal.getValue
+      case signed: SignedExpression if signed.getSign == '-' =>
+        signed.getExpression match
+          case literal: LongValue => -literal.getValue
+          case other => SqlConvert.unsupported(other)
       case other => SqlConvert.unsupported(other)
-    if value < lower || value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
+    if value < -Int.MaxValue.toLong || value > Int.MaxValue.toLong then
+      SqlConvert.unsupported(node)
     value.toInt
 
   private val call = "(?i)substring\\s*\\(([^)]*)\\)".r
