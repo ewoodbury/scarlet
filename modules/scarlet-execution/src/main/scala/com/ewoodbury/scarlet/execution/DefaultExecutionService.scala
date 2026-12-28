@@ -114,6 +114,16 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     noteRuntimeFallback(query, plan)
     row
 
+  /** Runs `action` on columns, or notes a runtime fallback and runs `row` on a decline. */
+  private def actOrFallback[R](
+      bound: Plan[?],
+      query: QueryContext,
+      action: Executor.TypedAction[R],
+  )(
+      row: => R,
+  ): R =
+    Executor.act(bound, query, action).getOrElse(fallback(query, bound)(row))
+
   /**
    * The input rows of one run: every row present in the plan's leaf source partitions when the run
    * starts, summed across every source, so a join counts both sides. Reading a non-materialized
@@ -247,12 +257,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           .getOrElse(fallback(query, bound)(runRow(bound, query)))
 
       case Plan.MapOp(source, f) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            RowBoundary.map(source, f, query).getOrElse(runRow(bound, query))
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          RowBoundary.map(source, f, query).getOrElse(runRow(bound, query)),
+        )
 
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(mapFunction, _, _, _), _)), Some(ColumnPick.Value)),
@@ -260,12 +267,9 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
           ) =>
         // A `mapValues` keeps the pair distribution. Executor first, then the decoded-child row
         // path, then the row plan.
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(bound, query))
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(bound, query)),
+        )
 
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw ScarletFailure.unsupported("Rel is not executed")
@@ -274,59 +278,37 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
       // element scans; a SQL union keeps wide rel inputs and stays on [[PhysicalPlanner]].
       case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            runRow(bound, query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(runRow(bound, query))
 
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query))
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query)),
+        )
 
       // A typed set op stores the kindless node over two element scans; the wide branch keeps wide
       // rel inputs and stays on [[PhysicalPlanner]].
       case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            rowSet(left, right, query, present = true, all)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          rowSet(left, right, query, present = true, all),
+        )
 
       case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            rowSet(left, right, query, present = false, all)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          rowSet(left, right, query, present = false, all),
+        )
 
       case bound if JoinedSum.matches(bound) =>
         // The join sum stores the wide join and group shape SQL runs. Executor acts on that tree;
         // a decline runs the witnessed row plan the move replaced.
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            joinedSumRows[A](bound, query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(joinedSumRows[A](bound, query))
 
       case Plan.RelOp(rel, sources) =>
         relPartitions(rel, sources, query)
 
       case _ =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Collect())
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query))
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Collect())(
+          RowBoundary.joinOneSide(bound, query).getOrElse(runRow(bound, query)),
+        )
     }
   }
 
@@ -511,35 +493,17 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(rel, _)
           if PhysicalPlanner.isElement(rel) || typedColumnar(rel) ||
             typedSet(rel) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Count)
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            countAfterMiss(bound, query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Count)(countAfterMiss(bound, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Count)
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            countAfterMiss(bound, query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Count)(countAfterMiss(bound, query))
       case bound if JoinedSum.matches(bound) =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Count)
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            countBound(JoinedSum.rowPlan(bound), query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Count)(
+          countBound(JoinedSum.rowPlan(bound), query),
+        )
       case Plan.RelOp(rel, sources) =>
         PhysicalPlanner.rowCount(rel, sources, query)
       case _ =>
-        Executor
-          .act(bound, query, Executor.TypedAction.Count)
-          .getOrElse {
-            noteRuntimeFallback(query, bound)
-            countAfterMiss(bound, query)
-          }
+        actOrFallback(bound, query, Executor.TypedAction.Count)(countAfterMiss(bound, query))
 
   /**
    * Count when no columnar count exists. `repartition`, `coalesce`, and `partitionBy` keep every
@@ -562,22 +526,32 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
       case Plan.PartitionByOp(source, _) => Some(source)
       case _ => None
 
+  /**
+   * Folds every row of `plan` into `zero` with `add`. Inlined, so call sites keep one fold loop.
+   */
+  private inline def rowSum[T, Z](plan: Plan[T], query: QueryContext, zero: Z)(
+      inline add: (Z, T) => Z,
+  ): Z =
+    rowPartitions(plan, query).foldLeft(zero) { (total, partition) =>
+      partition.data.foldLeft(total)((acc, value) => add(acc, value))
+    }
+
   def sumInt(plan: Plan[Int]): Long =
     runPublic(plan) { query =>
-      Executor.act(plan, query, Executor.TypedAction.SumInt).getOrElse {
-        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-          partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
-        }
-      }
+      Executor
+        .act(plan, query, Executor.TypedAction.SumInt)
+        .getOrElse(
+          rowSum(plan, query, 0L)((acc, value) => acc + value.toLong),
+        )
     }
 
   def sumLong(plan: Plan[Long]): Long =
     runPublic(plan) { query =>
-      Executor.act(plan, query, Executor.TypedAction.SumLong).getOrElse {
-        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-          partition.data.foldLeft(total)((acc, value) => acc + value)
-        }
-      }
+      Executor
+        .act(plan, query, Executor.TypedAction.SumLong)
+        .getOrElse(
+          rowSum(plan, query, 0L)((acc, value) => acc + value),
+        )
     }
 
   def sumWideLong(plan: Plan[Row], ordinal: Int): Long =
@@ -712,20 +686,20 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
 
   def sumDouble(plan: Plan[Double]): Double =
     runPublic(plan) { query =>
-      Executor.act(plan, query, Executor.TypedAction.SumDouble).getOrElse {
-        rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
-          partition.data.foldLeft(total)((acc, value) => acc + value)
-        }
-      }
+      Executor
+        .act(plan, query, Executor.TypedAction.SumDouble)
+        .getOrElse(
+          rowSum(plan, query, 0.0)((acc, value) => acc + value),
+        )
     }
 
   def sumFloat(plan: Plan[Float]): Float =
     runPublic(plan) { query =>
-      Executor.act(plan, query, Executor.TypedAction.SumFloat).getOrElse {
-        rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
-          partition.data.foldLeft(total)((acc, value) => acc + value)
-        }
-      }
+      Executor
+        .act(plan, query, Executor.TypedAction.SumFloat)
+        .getOrElse(
+          rowSum(plan, query, 0.0f)((acc, value) => acc + value),
+        )
     }
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
@@ -846,16 +820,14 @@ private[scarlet] class DefaultExecutionService extends ExecutionService {
     else
       runPublic(plan) { query =>
         TableScanRun.withBound(plan, Some(n)) { bound =>
-          val rows = Executor.act(bound, query, Executor.TypedAction.Take[A](n)) match
-            case Some(result) => result
-            case None =>
-              noteRuntimeFallback(query, bound)
-              // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
-              // the root opaque, and the row scheduler then publishes no child batch.
-              if JoinedSum.matches(bound) then
-                joinedSumRows[A](bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-              else
-                RowBoundary.afterMiss(bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          val rows = actOrFallback(bound, query, Executor.TypedAction.Take[A](n)) {
+            // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes
+            // the root opaque, and the row scheduler then publishes no child batch.
+            if JoinedSum.matches(bound) then
+              joinedSumRows[A](bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+            else
+              RowBoundary.afterMiss(bound, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          }
           refuseResult(rows.size.toLong, query)
           rows
         }
