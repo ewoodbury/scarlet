@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
-import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
+import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
@@ -16,11 +17,12 @@ import com.ewoodbury.scarlet.sql.SqlParam
  * A column stays put. A literal, arithmetic, modulo, minute, year, month, day, hour, second, dow,
  * quarter, week, isodow, isoyear, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`,
  * `CONCAT`, `||`, `LEFT`, `RIGHT`, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`,
- * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A date literal and a month or day interval fold
- * to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
- * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
- * ordinal is the one just appended. [[scalar]] is the same set [[SqlConvert.aggregate]] excludes,
- * so a listed scalar is not classified as an aggregate.
+ * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A comparison, `BETWEEN`, `IN` list, `AND`, `OR`,
+ * and `NOT` append a boolean compute through [[SqlPred]]. A date literal and a month or day
+ * interval fold to one literal. A fractional token is a scaled decimal. An exponent is refused. An
+ * integer literal stays an integer. An integer compared with a scaled decimal gains that scale.
+ * The new ordinal is the one just appended. [[scalar]] is the same set [[SqlConvert.aggregate]]
+ * excludes, so a listed scalar is not classified as an aggregate.
  */
 private[sql] object SqlExpr:
 
@@ -75,6 +77,14 @@ private[sql] object SqlExpr:
           )
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
       case like: LikeExpression => SqlPred.condition(like, frame)
+      case and: AndExpression => SqlPred.condition(and, frame)
+      case or: OrExpression => SqlPred.condition(or, frame)
+      case not: NotExpression => SqlPred.condition(not, frame)
+      case between: Between => SqlPred.condition(between, frame)
+      case in: InExpression => SqlPred.condition(in, frame)
+      case _: EqualsTo | _: NotEqualsTo | _: GreaterThan | _: GreaterThanEquals | _: MinorThan |
+          _: MinorThanEquals =>
+        SqlPred.condition(expr, frame)
       case other => SqlConvert.unsupported(other)
 
   private val extractParts: Vector[(Vector[String], Int => ColumnExpr, String)] = Vector(
