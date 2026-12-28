@@ -27,7 +27,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  * that project, one [[PhysicalOp.MapKey]] on that scan or filter stack, one key or value filter
  * immediately above that map, or one int [[PhysicalOp.MapValue]] on that scan or filter stack, to
  * [[SortForm.SortByIntValueDesc]]. [[pairProjectOnScan]] names that project.
- * [[intSlotAboveProject]] names the slot above it. [[pairMapKeyOnScan]] names the key map.
+ * [[slotAboveProject]] names the slot above it. [[pairMapKeyOnScan]] names the key map.
  * [[slotAboveMapKey]] names that filter. [[pairMapValueOnScan]] names the value map. Neither
  * function is read. [[com.ewoodbury.scarlet.columnar.internal.IntTopN]] orders the published
  * pairs, value descending then key ascending. One key or value filter immediately above that
@@ -149,72 +149,72 @@ private[execution] object PlanSort:
       source: Plan[(Int, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByIntKey,
+      Some(Operator.SortByIntKey),
       "SortByIntKeyOp",
       acceptsIntKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntKey),
+      SortForm.SortByIntKey,
     )
 
   def lowerIntValueDesc(
       source: Plan[(Int, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByIntValueDesc,
+      Some(Operator.SortByIntValueDesc),
       "SortByIntValueDescOp",
       acceptsValueDescChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
+      SortForm.SortByIntValueDesc,
     )
 
   def lowerLong(
       source: Plan[(Long, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByLongKey,
+      Some(Operator.SortByLongKey),
       "SortByLongKeyOp",
       acceptsLongKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByLongKey),
+      SortForm.SortByLongKey,
     )
 
   def lowerString(
       source: Plan[(String, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByStringKey,
+      Some(Operator.SortByStringKey),
       "SortByStringKeyOp",
       acceptsStringKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByStringKey),
+      SortForm.SortByStringKey,
     )
 
   def lowerLongValue(
       source: Plan[(Long, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByLongValueDesc,
+      Some(Operator.SortByLongValueDesc),
       "SortByLongValueDescOp",
       acceptsLongValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
+      SortForm.SortByLongValueDesc,
     )
 
   def lowerStringValue(
       source: Plan[(String, Int)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerKeyed(
+    lowerSorted(
       lowerPlan(source),
-      Operator.SortByStringValueDesc,
+      Some(Operator.SortByStringValueDesc),
       "SortByStringValueDescOp",
       acceptsStringValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
+      SortForm.SortByStringValueDesc,
     )
 
   /**
@@ -224,11 +224,12 @@ private[execution] object PlanSort:
       source: Plan[(Int, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerWidened(
+    lowerSorted(
       lowerPlan(source),
+      None,
       "SortByIntLongKeyOp",
       intLongKeyChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
+      SortForm.SortByIntLongKey,
     )
 
   /** The key-sort child, or one `Long => Long` map of it. A filter above that map stays empty. */
@@ -236,28 +237,13 @@ private[execution] object PlanSort:
       source: Plan[(Int, Long)],
       lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    lowerWidened(
+    lowerSorted(
       lowerPlan(source),
+      None,
       "SortByIntLongValueDescOp",
       intLongValueChild,
-      child => PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
+      SortForm.SortByIntLongValueDesc,
     )
-
-  /** Shape check only. [[Output.IntLongPairs]] is not fed to [[PlanInfo.choose]]. */
-  private def lowerWidened(
-      lowered: Option[PhysicalOp],
-      node: String,
-      accepts: PhysicalOp => Boolean,
-      build: PhysicalOp => PhysicalOp,
-  ): Option[PhysicalOp] =
-    lowered match
-      case Some(child) if accepts(child) => Some(build(child))
-      case Some(child) =>
-        LoweringTrace.note(node, child.kind, "SortLowering")
-        None
-      case None =>
-        LoweringTrace.noteIfEmpty(node, "SortLowering")
-        None
 
   /**
    * [[PhysicalOp.IntLongMapValue]], or a filter stack on it. A map of that widening is refused.
@@ -273,20 +259,22 @@ private[execution] object PlanSort:
     case other => intLongKeyChild(other)
 
   /**
-   * Ask [[PlanInfo]] before building. [[scala.None]] from the binder stays [[scala.None]]. A tag
-   * the sort accepts still has to pass the shape check, which refuses a second map, a second slot,
-   * and a whole-row filter. Those shapes share a layout with a scan the sort already runs.
+   * Ask [[PlanInfo]] before building, when `operator` names a tagged sort. [[scala.None]] from
+   * the binder stays [[scala.None]]. A tag the sort accepts still has to pass the shape check,
+   * which refuses a second map, a second slot, and a whole-row filter. Those shapes share a
+   * layout with a scan the sort already runs. The widening sorts pass [[scala.None]]: `choose`
+   * is not called, and the shape check alone decides.
    */
-  private def lowerKeyed(
+  private def lowerSorted(
       lowered: Option[PhysicalOp],
-      operator: Operator,
+      operator: Option[Operator],
       node: String,
       accepts: PhysicalOp => Boolean,
-      build: PhysicalOp => PhysicalOp,
+      form: SortForm,
   ): Option[PhysicalOp] =
     lowered match
-      case Some(child) if tagged(child, operator) && accepts(child) =>
-        Some(build(child))
+      case Some(child) if operator.forall(tagged(child, _)) && accepts(child) =>
+        Some(PhysicalOp.Sort(child, form))
       case Some(child) =>
         LoweringTrace.note(node, child.kind, "SortLowering")
         None
@@ -318,173 +306,97 @@ private[execution] object PlanSort:
       case Output.IntLongPairs(_) | Output.Opaque(_) => None
 
   /** True when `tag` is the sort `operator` names. Any other tag is a refusal. */
+  private val sortTags: Map[Operator, KernelChoice] = Map(
+    Operator.SortByIntKey -> KernelChoice.SortByIntKey,
+    Operator.SortByIntValueDesc -> KernelChoice.SortByIntValueDesc,
+    Operator.SortByLongKey -> KernelChoice.SortByLongKey,
+    Operator.SortByStringKey -> KernelChoice.SortByStringKey,
+    Operator.SortByLongValueDesc -> KernelChoice.SortByLongValueDesc,
+    Operator.SortByStringValueDesc -> KernelChoice.SortByStringValueDesc,
+  )
+
   private def sameSort(operator: Operator, tag: KernelChoice): Boolean =
-    (operator, tag) match
-      case (Operator.SortByIntKey, KernelChoice.SortByIntKey) => true
-      case (Operator.SortByIntValueDesc, KernelChoice.SortByIntValueDesc) => true
-      case (Operator.SortByLongKey, KernelChoice.SortByLongKey) => true
-      case (Operator.SortByStringKey, KernelChoice.SortByStringKey) => true
-      case (Operator.SortByLongValueDesc, KernelChoice.SortByLongValueDesc) => true
-      case (Operator.SortByStringValueDesc, KernelChoice.SortByStringValueDesc) => true
-      case _ => false
+    sortTags.get(operator).contains(tag)
 
-  /**
-   * A scan of int pairs, filters over that scan, one pair [[PhysicalOp.Project]] on that scan or
-   * filter stack, one key or value filter immediately above that project, one
-   * [[PhysicalOp.MapKey]] on that scan or filter stack, or one key or value filter immediately
-   * above that map. [[pairMapKeyOnScan]] names the map. [[slotAboveMapKey]] names that filter.
-   * Neither function is read. A second project is not a scan or a filter. A second slot, a
-   * whole-row filter, a second map, and `mapValues` are not this shape. A long or string project
-   * has another kind.
-   */
+  /** [[keyChild]] for int pairs, or one [[PhysicalOp.MapKey]] and its slot. Neither is read. */
   private def acceptsIntKeyChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.Pairs) || pairProjectOnScan(op) ||
-      intSlotAboveProject(op) || pairMapKeyOnScan(op) || slotAboveMapKey(op)
+    keyChild(op, PhysicalOp.Kind.Pairs, pairProjectOnScan) || pairMapKeyOnScan(op) ||
+      slotAboveMapKey(op)
 
-  /**
-   * A scan of int pairs, filters over that scan, one int-pair project on that scan or filter
-   * stack, one key or value filter immediately above that project, one [[PhysicalOp.MapKey]] on
-   * that scan or filter stack, one key or value filter immediately above that map, or one int
-   * [[PhysicalOp.MapValue]] on that scan or filter stack. [[pairProjectOnScan]] names the project.
-   * [[intSlotAboveProject]] names the slot above it. [[pairMapKeyOnScan]] names the key map.
-   * [[slotAboveMapKey]] names the filter. [[pairMapValueOnScan]] names the value map. Neither
-   * function is read. A second slot, a whole-row filter, a second project, a second map, a slot
-   * above the value map, and a project under the map are not this shape.
-   */
+  /** [[acceptsIntKeyChild]], or one int [[PhysicalOp.MapValue]] on the scan or filter stack. */
   private def acceptsValueDescChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.Pairs) || pairProjectOnScan(op) ||
-      intSlotAboveProject(op) || pairMapKeyOnScan(op) || slotAboveMapKey(op) ||
-      pairMapValueOnScan(op)
+    acceptsIntKeyChild(op) || pairMapValueOnScan(op)
 
-  /**
-   * One int-pair project whose child is a scan or an int-pair filter stack. The function is not
-   * read. [[FilterChain.selected]] returns `None` for this shape so a value sort does not index
-   * the scan under the project.
-   */
-  private[execution] def pairProjectOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(child, _)
-        if (op.kind eq PhysicalOp.Kind.Pairs) &&
-          acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
-      true
+  /** A scan of `kind`, filters over it, one project, or one slot above that project. */
+  private def keyChild(
+      op: PhysicalOp,
+      kind: PhysicalOp.Kind,
+      oneProject: PhysicalOp => Boolean,
+  ): Boolean =
+    acceptsScanOrFilters(op, kind) || oneProject(op) || slotAboveProject(op, oneProject)
+
+  /** [[keyChild]], or one [[PhysicalOp.MapValue]] on the scan or filter stack. */
+  private def valueChild(
+      op: PhysicalOp,
+      kind: PhysicalOp.Kind,
+      oneProject: PhysicalOp => Boolean,
+  ): Boolean =
+    keyChild(op, kind, oneProject) || mapValueOnScan(kind)(op)
+
+  /** One key or value slot whose child satisfies `oneProject`. The predicate is not read. */
+  private def slotAboveProject(
+      op: PhysicalOp,
+      oneProject: PhysicalOp => Boolean,
+  ): Boolean = op match
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
+      oneProject(child)
     case _ => false
 
-  /**
-   * One [[PhysicalOp.MapKey]] whose child is a scan or an int-pair filter stack. The function is
-   * not read. [[FilterChain.selected]] returns `None` because [[MapIntKey.inTree]], so a key sort
-   * and a value sort do not index the scan under the map.
-   * [[com.ewoodbury.scarlet.columnar.internal.RankSplit]] orders the published pairs for the key
-   * sort. A second map and a project under the map are not this shape. One key or value filter
-   * above the map is [[slotAboveMapKey]], and that slot is a key-sort child.
-   */
+  /** One [[PhysicalOp.MapValue]] on a scan or filter stack of `kind`. */
+  private def mapValueOnScan(kind: PhysicalOp.Kind): PhysicalOp => Boolean = op =>
+    op match
+      case PhysicalOp.MapValue(child, _)
+          if (op.kind eq kind) && acceptsScanOrFilters(child, kind) =>
+        true
+      case _ => false
+
+  private def oneProject(kind: PhysicalOp.Kind): PhysicalOp => Boolean = op =>
+    op match
+      case PhysicalOp.Project(child, _)
+          if (op.kind eq kind) && acceptsScanOrFilters(child, kind) =>
+        true
+      case _ => false
+
+  private[execution] def pairProjectOnScan(op: PhysicalOp): Boolean =
+    oneProject(PhysicalOp.Kind.Pairs)(op)
+
+  /** One [[PhysicalOp.MapKey]] on an int-pair scan or filter stack. The function is not read. */
   private[execution] def pairMapKeyOnScan(op: PhysicalOp): Boolean = op match
     case PhysicalOp.MapKey(child, _) if acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
       true
     case _ => false
 
-  /**
-   * One int [[PhysicalOp.MapValue]] whose child is a scan or an int-pair filter stack. The
-   * function is not read. [[FilterChain.selected]] returns `None` for this shape so a value sort
-   * does not index the scan under the map. A slot above the map is not this shape.
-   */
-  private[execution] def pairMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child, _)
-        if (op.kind eq PhysicalOp.Kind.Pairs) &&
-          acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
-      true
-    case _ => false
+  /** One int [[PhysicalOp.MapValue]] on a scan or filter stack; [[FilterChain.selected]] is `None`. */
+  private[execution] def pairMapValueOnScan(op: PhysicalOp): Boolean =
+    mapValueOnScan(PhysicalOp.Kind.Pairs)(op)
 
-  /**
-   * One key or value slot whose child is [[pairMapKeyOnScan]]. The predicate is not read. A
-   * whole-row slot, a second slot, and a filter above anything else are not this shape.
-   */
+  /** One key or value slot whose child is [[pairMapKeyOnScan]]. */
   private[execution] def slotAboveMapKey(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
       pairMapKeyOnScan(child)
     case _ => false
 
-  /**
-   * One key or value slot whose child is [[pairProjectOnScan]]. The predicate is not read. A
-   * whole-row slot, a second slot, and a filter above anything else are not this shape. A key sort
-   * and a value sort both admit this slot. The value sort keeps the index when it names the
-   * projected rows.
-   */
-  private def intSlotAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
-      pairProjectOnScan(child)
-    case _ => false
-
-  /**
-   * A scan of long pairs, filters over that scan, one long-pair project on that scan or filter
-   * stack, or one key or value filter immediately above that project. [[LongPairSlot.oneProject]]
-   * names the project. Neither function is read. A second project is not a scan or a filter.
-   * `mapValues` is not a project. A second slot, a whole-row filter above the project, and
-   * [[PhysicalOp.MapKey]] are not this shape.
-   */
   private def acceptsLongKeyChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.LongPairs) || LongPairSlot.oneProject(op) ||
-      longSlotAboveProject(op)
+    keyChild(op, PhysicalOp.Kind.LongPairs, LongPairSlot.oneProject)
 
-  /**
-   * A scan of long pairs, filters over that scan, one long-pair project, one key or value filter
-   * above that project, or one long [[PhysicalOp.MapValue]] on that scan or filter stack. A slot
-   * above the value map, a second map, and a whole-row filter above the project are not this
-   * shape.
-   */
   private def acceptsLongValueChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.LongPairs) || LongPairSlot.oneProject(op) ||
-      longSlotAboveProject(op) || longMapValueOnScan(op)
+    valueChild(op, PhysicalOp.Kind.LongPairs, LongPairSlot.oneProject)
 
-  /** One long [[PhysicalOp.MapValue]] on a scan or a long-pair filter stack. */
-  private def longMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child, _)
-        if (op.kind eq PhysicalOp.Kind.LongPairs) &&
-          acceptsScanOrFilters(child, PhysicalOp.Kind.LongPairs) =>
-      true
-    case _ => false
-
-  /**
-   * One key or value slot whose child is [[LongPairSlot.oneProject]]. The predicate is not read.
-   */
-  private def longSlotAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
-      LongPairSlot.oneProject(child)
-    case _ => false
-
-  /**
-   * A scan of string pairs, filters over that scan, one string-pair project on that scan or filter
-   * stack, or one key or value filter immediately above that project. Neither function is read. A
-   * second project is not a scan or a filter. `mapValues` is not a project. A second slot, a
-   * whole-row filter above the project, and a filter above anything else are not this shape.
-   */
   private def acceptsStringKeyChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.StringPairs) || StringPairSlot.oneProject(op) ||
-      slotFilterAboveProject(op)
+    keyChild(op, PhysicalOp.Kind.StringPairs, StringPairSlot.oneProject)
 
-  /**
-   * A scan of string pairs, filters over that scan, one string-pair project, one key or value
-   * filter above that project, or one string [[PhysicalOp.MapValue]] on that scan or filter stack.
-   * A slot above the value map, a second map, and a whole-row filter above the project are not
-   * this shape.
-   */
   private def acceptsStringValueChild(op: PhysicalOp): Boolean =
-    acceptsScanOrFilters(op, PhysicalOp.Kind.StringPairs) || StringPairSlot.oneProject(op) ||
-      slotFilterAboveProject(op) || stringMapValueOnScan(op)
-
-  /** One string [[PhysicalOp.MapValue]] on a scan or a string-pair filter stack. */
-  private def stringMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child, _)
-        if (op.kind eq PhysicalOp.Kind.StringPairs) &&
-          acceptsScanOrFilters(child, PhysicalOp.Kind.StringPairs) =>
-      true
-    case _ => false
-
-  /**
-   * One key or value slot whose child is [[StringPairSlot.oneProject]]. The predicate is not read.
-   */
-  private def slotFilterAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
-      StringPairSlot.oneProject(child)
-    case _ => false
+    valueChild(op, PhysicalOp.Kind.StringPairs, StringPairSlot.oneProject)
 
   /**
    * A scan of `kind`, or filters over that scan. A map, aggregate, or join is not a sort child.
@@ -497,17 +409,21 @@ private[execution] object PlanSort:
     case _ => false
 
   def info(shuffleWidth: Int, layout: Layout): PartitioningInfo =
-    PartitioningInfo(
-      Distribution.Range(shuffleWidth, PartitioningInfo.RowKeyOrdinals),
-      OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true)),
-      layout,
-    )
+    infoOf(shuffleWidth, PartitioningInfo.RowKeyOrdinals, Seq(true), layout)
 
   /** Range width is the shuffle width. Order is value descending, then key ascending. */
   def infoValueDesc(shuffleWidth: Int, layout: Layout): PartitioningInfo =
+    infoOf(shuffleWidth, Seq(1, 0), Seq(false, true), layout)
+
+  private def infoOf(
+      shuffleWidth: Int,
+      ordinals: Seq[Int],
+      ascending: Seq[Boolean],
+      layout: Layout,
+  ): PartitioningInfo =
     PartitioningInfo(
-      Distribution.Range(shuffleWidth, Seq(1, 0)),
-      OrderingTag.Sorted(Seq(1, 0), Seq(false, true)),
+      Distribution.Range(shuffleWidth, ordinals),
+      OrderingTag.Sorted(ordinals, ascending),
       layout,
     )
 
