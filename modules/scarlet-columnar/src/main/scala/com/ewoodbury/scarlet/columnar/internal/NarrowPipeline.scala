@@ -988,6 +988,11 @@ private[scarlet] object NarrowPipeline:
       regs(r) match
         case Reg.Src(column, _, nulls) =>
           bind(s, r, column)
+          column match
+            // One chunk is the whole column, which remembers its magnitude.
+            case whole: DecimalColumn if from == 0 && until == whole.length && until <= m =>
+              s.whole(r) = whole
+            case _ => ()
           if nulls && read(r) then s.pres(r) = new Array[Boolean](m)
         case Reg.Lit(kind, bits) =>
           if read(r) || !literals(r) then bind(s, r, filled(kind, bits, m, digits(r)))
@@ -1006,6 +1011,7 @@ private[scarlet] object NarrowPipeline:
       s.dense = true
       var r = 0
       while r < regs.length do
+        s.high(r) = 0L
         regs(r) match
           case Reg.Src(column, _, _) =>
             s.off(r) = base

@@ -135,9 +135,10 @@ private[columnar] final class Measures(
       val added = WideGroup.columnAt(batch, ordinal) match
         case column if !Validity.livePresent(column.validity, rows) => false
         case column: DecimalColumn if decimal =>
-          addLongs(column.values, found, rows, tally, DecimalGroup.MaxSum)
+          addLongs(column.values, column.magnitude, found, rows, tally, DecimalGroup.MaxSum)
         case column: Int64Column if keepLong && !decimal =>
-          addLongs(column.values, found, rows, tally, Long.MaxValue)
+          val magnitude = DecimalGroup.magnitude(column.values, rows)
+          addLongs(column.values, magnitude, found, rows, tally, Long.MaxValue)
         case column: Int32Column if keepInt =>
           val next = DecimalGroup.reach(held, 1L << 31, rows, Long.MaxValue)
           if next >= 0L then
@@ -168,12 +169,12 @@ private[columnar] final class Measures(
   /** Adds present values, or nothing when some sum might then pass `limit`. */
   private def addLongs(
       values: Array[Long],
+      magnitude: Long,
       found: Array[Int],
       rows: Int,
       tally: SlotTally,
       limit: Long,
   ): Boolean =
-    val magnitude = DecimalGroup.magnitude(values, rows)
     val next = DecimalGroup.reach(held, magnitude, rows, limit)
     if next >= 0L then
       // The high half of a small long is zero in every row, so there is nothing to add.
@@ -295,8 +296,7 @@ private[columnar] final class Measures(
         doubleSums(0) = ZeroSums.doubles(doubles.values, words, length, whole, doubleSums(0))
         Some(-1L)
       case decimals: DecimalColumn if decimal && whole =>
-        val magnitude = DecimalGroup.magnitude(decimals.values, length)
-        val next = DecimalGroup.reach(held, magnitude, length, DecimalGroup.MaxSum)
+        val next = DecimalGroup.reach(held, decimals.magnitude, length, DecimalGroup.MaxSum)
         Option.when(next >= 0L) {
           longSums(0) += ZeroSums.plain(decimals.values, length)
           next

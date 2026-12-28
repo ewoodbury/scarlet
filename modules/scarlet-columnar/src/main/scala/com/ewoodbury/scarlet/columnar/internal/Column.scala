@@ -514,6 +514,7 @@ private[scarlet] object DictUtf8Column:
  * integer, multiplied by `10^scale`. A present value that does not fit the precision is refused.
  * There is no absence bitmap: a decimal is not an outer-join key.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] final class DecimalColumn private (
     val precision: Int,
     val scale: Int,
@@ -522,6 +523,19 @@ private[scarlet] final class DecimalColumn private (
     val length: Int,
 ) extends Column:
   def logicalType: LogicalType = LogicalType.Decimal(precision, scale)
+
+  /** Zero until asked for. Threads that race store the same number. */
+  @volatile private var largest = 0L
+
+  /** At least the magnitude of every value, or negative when that needs 64 bits. */
+  private[columnar] def magnitude: Long =
+    if largest == 0L then largest = DecimalGroup.magnitude(values, length)
+    largest
+
+  /** This column, whose maker knows that no value has a magnitude above `bound`. */
+  private[columnar] def bounded(bound: Long): DecimalColumn =
+    if bound > 0L then largest = bound
+    this
 
 private[scarlet] object DecimalColumn:
 
