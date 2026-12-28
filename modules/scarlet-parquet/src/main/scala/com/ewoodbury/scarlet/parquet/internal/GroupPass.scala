@@ -221,9 +221,10 @@ private[parquet] object GroupPass:
   ): GroupPass =
     val stages = buildStages(predicate.map(conjuncts).getOrElse(Vector.empty), schema).toVector
     val pairs = resolveCompares(compares, schema)
-    val joins = bloom.zip(bloomLeaf).toVector ++ bloom.toVector.flatMap(_.others).flatMap {
-      (name, found) =>
-        ParquetGroupDecode.resolveBloomLeaf(schema.toVector, Some(found), Some(name)).map((found, _))
+    val joins = bloom
+      .zip(bloomLeaf)
+      .toVector ++ bloom.toVector.flatMap(_.others).flatMap { (name, found) =>
+      ParquetGroupDecode.resolveBloomLeaf(schema.toVector, Some(found), Some(name)).map((found, _))
     }
     val leaves = (joins.map(_._2) ++ stages.flatMap(_.leaves) ++
       pairs.flatMap((left, right, _) => Vector(left, right)) ++ indices).distinct

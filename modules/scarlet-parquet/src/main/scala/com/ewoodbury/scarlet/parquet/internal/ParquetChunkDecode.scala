@@ -84,9 +84,10 @@ private[parquet] object ParquetChunkDecode:
         .of(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares, handed)
         .run()
 
-  private[parquet] def conjuncts(predicate: TablePredicate): Vector[TablePredicate] = predicate match
-    case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)
-    case other => Vector(other)
+  private[parquet] def conjuncts(predicate: TablePredicate): Vector[TablePredicate] =
+    predicate match
+      case TablePredicate.And(left, right) => conjuncts(left) ++ conjuncts(right)
+      case other => Vector(other)
 
   private def predicateNames(pushed: TablePredicate): Vector[String] = pushed match
     case TablePredicate.Compare(column, _, _) => Vector(column)
