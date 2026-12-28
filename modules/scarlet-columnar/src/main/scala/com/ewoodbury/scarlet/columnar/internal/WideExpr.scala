@@ -130,6 +130,10 @@ private[scarlet] object WideExpr:
         WideDate.isodow(at(batch, input), length)
       case ColumnExpr.Isoyear(input) =>
         WideDate.isoyear(at(batch, input), length)
+      case ColumnExpr.MakeDate(year, month, day) =>
+        WideDate.makeDate(at(batch, year), at(batch, month), at(batch, day), length)
+      case ColumnExpr.LastDay(input) =>
+        WideDate.lastDay(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>

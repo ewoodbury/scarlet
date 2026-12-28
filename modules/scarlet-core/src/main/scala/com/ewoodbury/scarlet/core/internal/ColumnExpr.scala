@@ -107,6 +107,15 @@ private[scarlet] enum ColumnExpr:
    */
   case IsTrue(input: Int)
 
+  /**
+   * The date of `year`, `month`, and `day`, from int or long parts. A part that makes no calendar
+   * date refuses.
+   */
+  case MakeDate(year: Int, month: Int, day: Int)
+
+  /** The last day of the month of a date or timestamp. */
+  case LastDay(input: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -160,6 +169,8 @@ private[scarlet] object ColumnExpr:
     case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
     case IsNull(i) => IsNull(at(i))
     case IsTrue(i) => IsTrue(at(i))
+    case MakeDate(y, m, d) => MakeDate(at(y), at(m), at(d))
+    case LastDay(i) => LastDay(at(i))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -250,6 +261,16 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Bool)
         .map(_ => ColumnKind.Bool)
+    case ColumnExpr.MakeDate(year, month, day) =>
+      for
+        _ <- field(fields, year).filter(column => integerKind(column.kind))
+        _ <- field(fields, month).filter(column => integerKind(column.kind))
+        _ <- field(fields, day).filter(column => integerKind(column.kind))
+      yield ColumnKind.Date
+    case ColumnExpr.LastDay(input) =>
+      field(fields, input)
+        .filter(column => column.kind == ColumnKind.Date || column.kind == ColumnKind.Timestamp)
+        .map(_ => ColumnKind.Date)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -587,6 +608,9 @@ private[scarlet] object ColumnExpr:
     field(fields, input)
       .filter(column => dateKind(column.kind, clock))
       .map(_ => ColumnKind.Int32)
+
+  private def integerKind(kind: ColumnKind): Boolean =
+    kind == ColumnKind.Int32 || kind == ColumnKind.Int64
 
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
