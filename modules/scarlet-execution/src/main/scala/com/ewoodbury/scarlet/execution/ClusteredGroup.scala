@@ -17,6 +17,9 @@ private[execution] object ClusteredGroup:
   /** Partial rows that may need a merge, as a share of all: one in this many. */
   private val SharedShare = 4
 
+  /** How much more of a key's span than of the file's rows a sample may cover. */
+  private val SampleSlack = 4.0
+
   /** Rows below which an exchange costs too little to avoid. */
   private val MinRows = 8192L
 
@@ -31,6 +34,24 @@ private[execution] object ClusteredGroup:
           ranges.sizeIs == held.size && KeyRanges.narrow(ranges)
         }
       }
+
+  /**
+   * Whether `rows` sampled rows cover about as small a part of a key's whole `span` as they are of
+   * the file's `total` rows. A filter makes them come from more of the file, so some slack is
+   * allowed.
+   */
+  def follows(
+      sample: Vector[ColumnBatch],
+      at: Int,
+      rows: Int,
+      span: Double,
+      total: Long,
+  ): Boolean =
+    val ranges = sample.flatMap(_.columns.lift(at).flatMap(KeyRanges.of))
+    val low = ranges.foldLeft(Long.MaxValue)((least, range) => math.min(least, range.low))
+    val high = ranges.foldLeft(Long.MinValue)((most, range) => math.max(most, range.high))
+    ranges.nonEmpty &&
+    (high.toDouble - low.toDouble + 1.0) * total.toDouble <= span * rows.toDouble * SampleSlack
 
   /**
    * Finishes partial tables whose leading columns are the group keys. None when too many keys are

@@ -129,6 +129,20 @@ private[execution] object FusedScanGroup:
           val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
           val modeLock = new Object
 
+          // Rows can follow a key for a while and then start over, as users do within each day of a
+          // log. The footer tells that apart from a key the whole file is ordered by.
+          def followsFile(sampleBatches: Vector[ColumnBatch], sampleRows: Int): Boolean =
+            ClusteredGroup.key(sampleBatches, keys).exists { at =>
+              val whole = for
+                field <- postFields.lift(at)
+                (low, high) <- sp.footerRange(schema.indexWhere(_.name == field.name))
+                rows <- sp.footerRows
+              yield (high - low + 1.0, rows)
+              whole.exists((span, rows) =>
+                ClusteredGroup.follows(sampleBatches, at, sampleRows, span, rows),
+              )
+            }
+
           def decideMode(sampleBatches: Vector[ColumnBatch], sampleRows: Int): Int =
             val current = mode.get()
             if current != ModeUndecided then current
@@ -139,7 +153,7 @@ private[execution] object FusedScanGroup:
                 else
                   val chosen =
                     if LocalGroup.shrinks(sampleBatches, keys, sampleRows, par) then ModeLocal
-                    else if ClusteredGroup.key(sampleBatches, keys).isDefined then ModeClustered
+                    else if followsFile(sampleBatches, sampleRows) then ModeClustered
                     else ModeDirect
                   mode.set(chosen)
                   chosen
