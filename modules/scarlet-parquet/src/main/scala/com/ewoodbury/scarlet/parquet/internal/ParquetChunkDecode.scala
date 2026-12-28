@@ -162,7 +162,14 @@ private[parquet] object ParquetChunkDecode:
     val predParts = predicate.map(conjuncts).getOrElse(Vector.empty[TablePredicate])
     val stages = buildStages(predParts, schemaArray)
     val compareArray = resolveCompares(compares, schemaArray).toArray
-    val activeLeaves = (bloomLeaf.toVector ++
+    // Filters of more joins, each with its column and the masks it made of dictionaries.
+    val others = bloom.toVector.flatMap(_.others).flatMap { (name, found) =>
+      ParquetGroupDecode
+        .resolveBloomLeaf(schemaArray.toVector, Some(found), Some(name))
+        .map(leaf => (found, leaf, new DictMaskCache))
+    }
+    val otherLeaves = others.map(_._2)
+    val activeLeaves = (bloomLeaf.toVector ++ otherLeaves ++
       stages.flatMap(_.leaves) ++
       compareArray.flatMap { case (l, r, _) => Vector(l, r) } ++
       indices).distinct.toArray
@@ -188,6 +195,7 @@ private[parquet] object ParquetChunkDecode:
           val chunk = chunks(slotOf(single.leaf))
           single.armPlainUtf8(chunk)
           chunk.likeOnly = !indices.contains(single.leaf) && !bloomLeaf.contains(single.leaf) &&
+            !otherLeaves.contains(single.leaf) &&
             !compareArray.exists((l, r, _) => l == single.leaf || r == single.leaf) &&
             stages.count(_.leaves.contains(single.leaf)) == 1
         case _ => ()
@@ -219,6 +227,17 @@ private[parquet] object ParquetChunkDecode:
           selCount = filterBloom(b, chunks(bloomSlot), bloomCache, sel, selCount, alt)
           swap()
         }
+      others.foreach { (found, leaf, cache) =>
+        if selCount > 0 then
+          val slot = slotOf(leaf)
+          if !decodedInChunk(slot) then
+            flushSkip(cursors, pendingSkip, slot)
+            cursors(slot)
+              .decodeChunkAt(chunkLen, sel, selCount, chunks(slot), codesOnlyIfDict = true)
+            decodedInChunk(slot) = true
+          selCount = filterBloom(found, chunks(slot), cache, sel, selCount, alt)
+          swap()
+      }
       var s = 0
       while s < stages.length && selCount > 0 do
         stages(s) match

@@ -28,7 +28,7 @@ private[execution] object TableScanStream:
     private val rows = new AtomicLong(0L)
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
-    private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
+    private val runtime = new AtomicReference[Vector[TableScanRun.ScanRuntimeFilter]](Vector.empty)
     private val replay = new AtomicReference[Option[(Vector[WideColumns], Int)]](None)
     private val populating = new AtomicReference[Boolean](false)
     private val fallback = new AtomicReference[Boolean](false)
@@ -64,13 +64,13 @@ private[execution] object TableScanStream:
           if !claimed.compareAndSet(false, true) then
             throw new IllegalStateException("a table scan can be read only once")
           val totalRows = new AtomicLong(0L)
-          val activeRuntime = runtime.get()
+          val activeBlooms = blooms
           try
             val states = chunked.foldChunks(
               projection,
               combinedPredicate(),
-              activeRuntime.map(_.filter.scanBloom),
-              activeRuntime.map(_.columnName),
+              activeBlooms.map(_._1),
+              activeBlooms.map(_._2),
               compares,
               workers,
               newState,
@@ -95,8 +95,14 @@ private[execution] object TableScanStream:
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else
-        runtime.set(Some(TableScanRun.ScanRuntimeFilter(filter, columnName)))
+        // The join next to the scan comes last. It is the one the plan put first.
+        val _ = runtime.updateAndGet(TableScanRun.ScanRuntimeFilter(filter, columnName) +: _)
         true
+
+    /** The bloom of the first runtime filter, carrying those of the others, and its column. */
+    private def blooms: Option[(ScanBloom, String)] =
+      val found = runtime.get().map(entry => (entry.columnName, entry.filter.scanBloom))
+      found.headOption.map((name, first) => (first.and(found.drop(1)), name))
 
     override def close(): Unit =
       if closed.compareAndSet(false, true) then cursor.getAndSet(None).foreach(_.close())
@@ -107,16 +113,16 @@ private[execution] object TableScanStream:
         case None =>
           if closed.get() then None
           else
-            val opened = runtime.get() match
-              case Some(entry) =>
+            val opened = blooms match
+              case Some((bloom, column)) =>
                 source match
                   case bloomSource: BloomTableSource =>
                     bloomSource.scanFiltered(
                       projection,
                       limit,
                       combinedPredicate(),
-                      Some(entry.filter.scanBloom),
-                      Some(entry.columnName),
+                      Some(bloom),
+                      Some(column),
                       compares,
                     )
                   case _ => openWithCompares()
@@ -133,9 +139,10 @@ private[execution] object TableScanStream:
       case _ => source.scan(projection, limit, combinedPredicate())
 
     private def combinedPredicate(): Option[TablePredicate] =
-      val runtimePredicate = runtime.get().flatMap { entry =>
-        entry.filter.tablePredicate(entry.columnName)
-      }
+      val runtimePredicate = runtime
+        .get()
+        .flatMap(entry => entry.filter.tablePredicate(entry.columnName))
+        .reduceOption(TablePredicate.And(_, _))
       (basePredicate, runtimePredicate) match
         case (Some(left), Some(right)) => Some(TablePredicate.And(left, right))
         case (Some(one), None) => Some(one)

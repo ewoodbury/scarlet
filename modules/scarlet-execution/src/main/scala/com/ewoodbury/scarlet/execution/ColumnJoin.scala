@@ -45,7 +45,16 @@ private[execution] object ColumnJoin:
     val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
     val leftBatches = ColumnSlices.batches(left)
     val rightBatches = ColumnSlices.batches(right)
-    prunePlan(keep, leftFields, rightFields, leftKey, rightKey, second, leftBatches, rightBatches) match
+    prunePlan(
+      keep,
+      leftFields,
+      rightFields,
+      leftKey,
+      rightKey,
+      second,
+      leftBatches,
+      rightBatches,
+    ) match
       case Some(plan) =>
         val (_, out) = joinBatches(
           plan.leftBatches,

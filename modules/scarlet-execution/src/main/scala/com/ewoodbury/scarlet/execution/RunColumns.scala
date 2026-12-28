@@ -866,7 +866,8 @@ private[execution] object RunColumns:
   private def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
     case Tree.Chain(input, _) => containsStreamed(input)
-    case Tree.Join(left, right, _, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Join(left, right, _, _, _, _, _, _) =>
+      containsStreamed(left) || containsStreamed(right)
     case Tree.Union(left, right) => containsStreamed(left) || containsStreamed(right)
     case Tree.Distinct(input) => containsStreamed(input)
     case Tree.Intersect(left, right, _) => containsStreamed(left) || containsStreamed(right)

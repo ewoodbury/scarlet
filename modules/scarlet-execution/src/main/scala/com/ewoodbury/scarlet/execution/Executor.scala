@@ -761,14 +761,21 @@ private[execution] object Executor:
           if !outer && JoinRuntimePushdown.having(right) &&
             JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
           then None
-          else JoinRuntimePushdown.groupScanInfo(right, rightKey)
+          else
+            JoinRuntimePushdown
+              .groupScanInfo(right, rightKey)
+              .orElse(JoinRuntimePushdown.largeTable(right, rightKey, left))
         val (probeParts, buildParts) =
           sideways match
             case Some((parts, field)) =>
               val leftParts = eval(left, query)
               val slices = leftParts.iterator.flatMap(_.data.iterator).toVector
               val leftKind = slices.headOption.flatMap(_.fields.lift(leftKey)).map(_.kind)
-              if leftKind.contains(field.kind) then
+              val leftRows = slices.iterator.map(_.batch.length.toLong).sum
+              // A filter of most of the table's keys would cost more than it saves.
+              if leftKind.contains(field.kind) &&
+                TableScanRun.streamedRows(parts).forall(_ > leftRows * 2L)
+              then
                 val built = RuntimeFilter.build(slices.map(_.batch), leftKey, field.kind)
                 built.foreach { found =>
                   val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)
