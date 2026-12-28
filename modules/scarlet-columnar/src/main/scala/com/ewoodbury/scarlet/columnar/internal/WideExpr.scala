@@ -50,6 +50,8 @@ private[scarlet] object WideExpr:
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = false)
       case ColumnExpr.Div(left, right) =>
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = true)
+      case ColumnExpr.Round(input, digits) =>
+        round(at(batch, input), digits, kind, length)
       case ColumnExpr.Lit(value) =>
         literal(value, length)
       case ColumnExpr.Compare(op, left, right) =>
@@ -138,6 +140,158 @@ private[scarlet] object WideExpr:
         isTrue(at(batch, input), length)
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
+
+  /** Half away from zero to `digits` fractional digits; a negative count rounds to tens. */
+  private def round(column: Column, digits: Int, kind: ColumnKind, length: Int): Column =
+    column match
+      case values: Int32Column if kind == ColumnKind.Int32 => roundInts(values, digits, length)
+      case values: Int64Column if kind == ColumnKind.Int64 => roundLongs(values, digits, length)
+      case values: Float32Column if kind == ColumnKind.Float32 =>
+        roundFloats(values, digits, length)
+      case values: Float64Column if kind == ColumnKind.Float64 =>
+        roundDoubles(values, digits, length)
+      case values: DecimalColumn =>
+        kind match
+          case ColumnKind.Decimal(precision, _) =>
+            roundDecimal(values, digits, precision, values.scale, length)
+          case other => throw new IllegalArgumentException(s"round result $other")
+      case _ => throw new IllegalArgumentException(s"round result $kind")
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundInts(column: Int32Column, digits: Int, length: Int): Column =
+    if digits >= 0 then Int32Column.of(column.values.clone(), column.validity, length)
+    else
+      val live = presence(column, length)
+      val out = new Array[Int](length)
+      var row = 0
+      while (row < length) {
+        if (live(row)) then
+          out(row) =
+            try roundToPower(column.values(row).toLong, -digits).intValueExact()
+            catch
+              case _: ArithmeticException =>
+                throw new IllegalArgumentException(
+                  s"round of ${column.values(row)} to tens does not fit an int",
+                )
+        row += 1
+      }
+      Int32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundLongs(column: Int64Column, digits: Int, length: Int): Column =
+    if digits >= 0 then Int64Column.of(column.values.clone(), column.validity, length)
+    else
+      val live = presence(column, length)
+      val out = new Array[Long](length)
+      var row = 0
+      while (row < length) {
+        if (live(row)) then
+          out(row) =
+            try roundToPower(column.values(row), -digits).longValueExact()
+            catch
+              case _: ArithmeticException =>
+                throw new IllegalArgumentException(
+                  s"round of ${column.values(row)} to tens does not fit a long",
+                )
+        row += 1
+      }
+      Int64Column.of(out, Validity.packed(live), length)
+
+  /** `value` rounded half away from zero to a multiple of `10^places`, in exact arithmetic. */
+  private def roundToPower(value: Long, places: Int): java.math.BigInteger =
+    val factor = java.math.BigInteger.TEN.pow(places)
+    val whole = java.math.BigInteger.valueOf(value)
+    val parts = whole.divideAndRemainder(factor)
+    val quotient = parts(0)
+    val remainder = parts(1)
+    val half = factor.divide(java.math.BigInteger.TWO)
+    val adjusted =
+      if remainder.abs().compareTo(half) >= 0 then
+        if whole.signum() < 0 then quotient.subtract(java.math.BigInteger.ONE)
+        else quotient.add(java.math.BigInteger.ONE)
+      else quotient
+    adjusted.multiply(factor)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundFloats(column: Float32Column, digits: Int, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Float](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        val value = column.values(row)
+        out(row) =
+          if !java.lang.Float.isFinite(value) then value
+          else
+            java.math.BigDecimal
+              .valueOf(value.toDouble)
+              .setScale(digits, java.math.RoundingMode.HALF_UP)
+              .floatValue()
+      row += 1
+    }
+    Float32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundDoubles(column: Float64Column, digits: Int, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Double](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        val value = column.values(row)
+        out(row) =
+          if !java.lang.Double.isFinite(value) then value
+          else
+            java.math.BigDecimal
+              .valueOf(value)
+              .setScale(digits, java.math.RoundingMode.HALF_UP)
+              .doubleValue()
+      row += 1
+    }
+    Float64Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def roundDecimal(
+      column: DecimalColumn,
+      digits: Int,
+      precision: Int,
+      scale: Int,
+      length: Int,
+  ): Column =
+    val targetScale = math.min(scale, math.max(digits, 0))
+    if digits >= scale then
+      DecimalColumn.of(precision, scale, column.values.clone(), column.validity, length)
+    else
+      val gap = scale - targetScale
+      val live = presence(column, length)
+      val out = new Array[Long](length)
+      if gap > DecimalRules.MaxPrecision then
+        // Every stored value is below half a step of the target power, so it rounds to zero.
+        var row = 0
+        while (row < length) {
+          out(row) = 0L
+          row += 1
+        }
+      else
+        val divisor = DecimalRules.pow10(gap)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            val value = column.values(row)
+            val quotient = value / divisor
+            val remainder = value % divisor
+            val adjusted =
+              if (math.abs(remainder) * 2L >= divisor) then
+                if value < 0 then quotient - 1L else quotient + 1L
+              else quotient
+            if !DecimalRules.fits(adjusted, precision) then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision $precision",
+              )
+            out(row) = adjusted
+          row += 1
+        }
+      DecimalColumn.of(precision, targetScale, out, Validity.packed(live), length)
 
   private def arithmetic(
       batch: ColumnBatch,

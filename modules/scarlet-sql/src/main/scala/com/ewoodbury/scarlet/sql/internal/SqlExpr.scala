@@ -154,6 +154,7 @@ private[sql] object SqlExpr:
       (SqlTextCall.mentioned, SqlTextCall.bind),
       (SqlPosition.mentioned, SqlPosition.bind),
       (SqlConcatWs.mentioned, SqlConcatWs.bind),
+      (SqlRound.mentioned, SqlRound.bind),
       (length, lengthOf),
     )
 
