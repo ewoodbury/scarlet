@@ -157,6 +157,7 @@ private[sql] object SqlExpr:
   ] =
     Vector(
       (dateTrunc, truncMinute),
+      (SqlTrunc.mentioned, SqlTrunc.bind),
       (exactHost, replaceHost),
       (SqlSubstring.mentioned, SqlSubstring.bind),
       (SqlCoalesce.mentioned, SqlCoalesce.bind),
