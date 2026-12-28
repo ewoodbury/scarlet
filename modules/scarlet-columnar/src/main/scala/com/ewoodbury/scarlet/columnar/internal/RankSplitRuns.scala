@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.Arrays
 
-import RankRunsCore.{clearWords, closeCursors, openCursors, trimWords}
+
+import RankRunsCore.{clearWords, trimWords}
 
 /**
  * Spills an int-pair rank split whose input does not fit in the budget. The gate, run writes, and
@@ -18,9 +19,29 @@ import RankRunsCore.{clearWords, closeCursors, openCursors, trimWords}
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object RankSplitRuns
-    extends RankRunsCore("rank-split spill write failed", "rank-split spill failed", true):
+    extends RankRunsCore[RankSplitRuns.RunCursor, OrderedRunHeap, Int, RankScatter.Sink](
+      "rank-split spill write failed",
+      "rank-split spill failed",
+      true,
+    ):
 
   protected def rowBytes(batch: ColumnBatch, rows: Int): Long = rows.toLong * (4L + 4L + 1L)
+
+  protected def makeCursor(id: Int, file: SpillFile): RunCursor = new RunCursor(id, file)
+  protected def makeHeap(length: Int): (OrderedRunHeap, Array[Int]) =
+    val keys = new Array[Int](length)
+    (new OrderedRunHeap(keys), keys)
+  protected def effectiveKey(cursor: RunCursor): Int = cursor.effectiveKey
+  protected def push(heap: OrderedRunHeap, id: Int): Unit = heap.push(id)
+  protected def scatterRun(rows: Int, partitions: Int, ready: () => Boolean)(
+      write: RankScatter.Sink => Unit,
+  ): Vector[ColumnBatch] =
+    RankScatter.scatter(rows, partitions, ready)(write)
+  protected def writeScatter(cursor: RunCursor, sink: RankScatter.Sink): Unit =
+    val keyOn = cursor.keyPresent
+    val valueOn = cursor.valuePresent
+    sink.write(keyOn, if (keyOn) cursor.key else 0, valueOn, if (valueOn) cursor.value else 0)
+    cursor.advance()
 
   protected def inMemory(
       batches: Vector[ColumnBatch],
@@ -38,42 +59,7 @@ private[scarlet] object RankSplitRuns
 
   protected def runSchema: Vector[LogicalType] = RankScatter.pairSchema
 
-  protected def mergeGroup(
-      store: SpillStore,
-      files: Vector[SpillFile],
-      batchSize: Int,
-      pass: Long,
-  ): SpillFile =
-    val cursors = openCursors(files)(new RunCursor(_, _))
-    try
-      val keys = new Array[Int](cursors.length)
-      val heap = new OrderedRunHeap(keys)
-      var id = 0
-      while (id < cursors.length) {
-        if (cursors(id).ready) then
-          keys(id) = cursors(id).effectiveKey
-          heap.push(id)
-        id += 1
-      }
-      val merged = store.writeStreaming(RankScatter.pairSchema) { sink =>
-        failIfPass(pass)
-        writeSorted(heap, keys, cursors, sink, batchSize)
-      }
-      recorded(merged)
-    finally closeCursors(cursors)
-
-  protected def scatter(file: SpillFile, rows: Int, partitions: Int): Vector[ColumnBatch] =
-    val cursor = new RunCursor(0, file)
-    try
-      RankScatter.scatter(rows, partitions, () => cursor.ready) { sink =>
-        val keyOn = cursor.keyPresent
-        val valueOn = cursor.valuePresent
-        sink.write(keyOn, if (keyOn) cursor.key else 0, valueOn, if (valueOn) cursor.value else 0)
-        cursor.advance()
-      }
-    finally cursor.close()
-
-  private def writeSorted(
+  protected def writeSorted(
       heap: OrderedRunHeap,
       keys: Array[Int],
       cursors: Array[RunCursor],
@@ -126,7 +112,7 @@ private[scarlet] object RankSplitRuns
     )
 
   /** A null key orders as zero and is not read from the payload. */
-  private final class RunCursor(id: Int, file: SpillFile) extends RankRunsCore.Cursor(id, file):
+  private[scarlet] final class RunCursor(id: Int, file: SpillFile) extends RankRunsCore.Cursor(id, file):
     private var keys: Array[Int] = Array.emptyIntArray
     private var values: Array[Int] = Array.emptyIntArray
 
