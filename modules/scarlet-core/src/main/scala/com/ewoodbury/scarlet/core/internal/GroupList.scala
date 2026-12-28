@@ -40,15 +40,14 @@ private[scarlet] object GroupList:
       }
     }
     groups.iterator.map { (key, acc) =>
-      key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map {
-        (measure, index) =>
-          value(acc, index, measure, fields)
+      key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map { (measure, index) =>
+        value(acc, index, measure, fields)
       }
     }.toVector
 
   /**
-   * One pass over the key columns: the first-seen display cells and the canonical identity
-   * cells, in key order. The first ungroupable or out-of-width key throws, as before.
+   * One pass over the key columns: the first-seen display cells and the canonical identity cells,
+   * in key order. The first ungroupable or out-of-width key throws, as before.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def keyOf(row: Vector[Cell], keys: Vector[Int], fields: Vector[ColumnField]): Key =
@@ -87,7 +86,7 @@ private[scarlet] object GroupList:
     override def equals(other: Any): Boolean = other match
       case that: Key =>
         identity.length == that.identity.length &&
-          identity.zip(that.identity).forall((left, right) => left == right)
+        identity.zip(that.identity).forall((left, right) => left == right)
       case _ => false
 
     override def hashCode: Int =

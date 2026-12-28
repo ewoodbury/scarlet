@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.core.internal.{GroupList, Measure}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 
 /** Direct coverage of the `GroupList.fold` fallback key path: multi-key, null components, decimal canonicalization, empty keys. */
 final class TestGroupListFold_741 extends AnyFlatSpec with Matchers:
