@@ -6,7 +6,7 @@ package com.ewoodbury.scarlet.columnar.internal
  * clear, so every all-null column of the same kind and length can share one array per kind. The
  * shared capacity may exceed a column's live length; a column's capacity is at least its length.
  */
-private[scarlet] final class AbsentColumns(capacity: Int):
+private[scarlet] final class AbsentColumns(val capacity: Int):
   require(capacity >= 0, s"capacity must be >= 0, got $capacity")
 
   private lazy val intsArray: Array[Int] = new Array[Int](capacity)

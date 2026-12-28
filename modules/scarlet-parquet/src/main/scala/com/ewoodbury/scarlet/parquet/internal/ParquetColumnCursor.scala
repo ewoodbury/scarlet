@@ -231,10 +231,7 @@ private[parquet] final class ParquetColumnCursor(
           var p = plainPos
           var i = 0
           while i < nonNull do
-            val len = (page(p) & 0xff) |
-              ((page(p + 1) & 0xff) << 8) |
-              ((page(p + 2) & 0xff) << 16) |
-              ((page(p + 3) & 0xff) << 24)
+            val len = Rle.IntView.get(page, p): Int
             p += 4 + len
             i += 1
           plainPos = p
@@ -297,6 +294,41 @@ private[parquet] final class ParquetColumnCursor(
           decodePlainSlice(out, filled, take)
         pageRow += take
         filled += take
+
+  /**
+   * [[decodeChunk]] for a caller that reads only rows `sel(0 until selCount)`. A few rows of one
+   * dictionary page are decoded alone; the other rows then hold some valid entry of that
+   * dictionary, or an old value once expanded.
+   */
+  def decodeChunkAt(
+      count: Int,
+      sel: Array[Int],
+      selCount: Int,
+      out: ReusableChunk,
+      codesOnlyIfDict: Boolean,
+  ): Unit =
+    if selCount > 0 && sparse(count, selCount) then
+      if pageRemaining == 0 then loadNextPage()
+      if count <= pageRemaining && pageAllPresent && isDictPage then
+        val dict = dictionary.getOrElse(
+          throw new IllegalArgumentException(
+            s"$where: a dictionary-encoded page has no dictionary",
+          ),
+        )
+        out.reset(count)
+        val codes = out.ensureCodes()
+        java.util.Arrays.fill(codes, 0, count, 0)
+        dictCursor.decodeAt(codes, sel, selCount, count)
+        validateCodes(codes, 0, count, dict.size)
+        out.dictionary = dictionary
+        out.codesOnly = true
+        if !codesOnlyIfDict then out.materializeAt(sel, selCount)
+        pageRow += count
+      else decodeChunk(count, out, codesOnlyIfDict)
+    else decodeChunk(count, out, codesOnlyIfDict)
+
+  /** Whether reading the selected codes one by one costs less than unpacking all of them. */
+  private def sparse(count: Int, selCount: Int): Boolean = selCount <= count / 3
 
   private def isDictPage: Boolean =
     pageEncoding == ParquetFormat.RleDictionary || pageEncoding == ParquetFormat.PlainDictionary
@@ -363,8 +395,19 @@ private[parquet] final class ParquetColumnCursor(
     else out.expandDictionary(dict, outCodes, dstOffset, take, out.allPresent)
 
   private def validateCodes(codes: Array[Int], from: Int, count: Int, size: Int): Unit =
-    var i = from
+    // The sign bit of `outside` is set when any code is negative or past the last entry.
+    val last = size - 1
     val end = from + count
+    var outside = 0
+    var at = from
+    while at < end do
+      val c = codes(at)
+      outside |= c | (last - c)
+      at += 1
+    if outside < 0 then failOutside(codes, from, end, size)
+
+  private def failOutside(codes: Array[Int], from: Int, end: Int, size: Int): Unit =
+    var i = from
     while i < end do
       val c = codes(i)
       if java.lang.Integer.compareUnsigned(c, size) >= 0 then
@@ -422,10 +465,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = (page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)
+          arr(at) = Rle.IntView.get(page, pos): Int
           at += 1
           pos += 4
         plainPos = pos
@@ -436,10 +476,7 @@ private[parquet] final class ParquetColumnCursor(
         var at = dstOffset
         var pos = p
         while at < end do
-          arr(at) = ((page(pos) & 0xff) |
-            ((page(pos + 1) & 0xff) << 8) |
-            ((page(pos + 2) & 0xff) << 16) |
-            ((page(pos + 3) & 0xff) << 24)).toLong
+          arr(at) = (Rle.IntView.get(page, pos): Int).toLong
           at += 1
           pos += 4
         plainPos = pos
@@ -770,10 +807,7 @@ private[parquet] final class ParquetColumnCursor(
     target match
       case typed: Utf8Buffer =>
         while row < count do
-          val len = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val len = Rle.IntView.get(page, p): Int
           p += 4
           if si < selCount && row == sel(si) then
             typed.add(new String(page, p, len, StandardCharsets.UTF_8))
@@ -782,10 +816,7 @@ private[parquet] final class ParquetColumnCursor(
           row += 1
       case typed: BinaryBuffer =>
         while row < count do
-          val len = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val len = Rle.IntView.get(page, p): Int
           p += 4
           if si < selCount && row == sel(si) then
             typed.add(BinaryBytes.ofStored(java.util.Arrays.copyOfRange(page, p, p + len)))
@@ -809,7 +840,8 @@ private[parquet] final class ParquetColumnCursor(
     )
     val dictSize = dict.size
     val sc = ensureScratchCodes(count)
-    dictCursor.decode(sc, 0, count)
+    if sparse(count, selCount) then dictCursor.decodeAt(sc, sel, selCount, count)
+    else dictCursor.decode(sc, 0, count)
     (dict, target) match
       case (Dictionary.Ints(values, _), typed: IntValueBuffer) =>
         var i = 0
@@ -937,10 +969,7 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val v = Rle.IntView.get(page, p): Int
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt32, typed: DecimalBuffer) =>
@@ -950,48 +979,28 @@ private[parquet] final class ParquetColumnCursor(
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val v = ((page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)).toLong
+          val v = (Rle.IntView.get(page, p): Int).toLong
           if valid then typed.addValidated(v) else typed.add(v)
           i += 1
       case (ParquetFormat.TypeInt64, typed: LongValueBuffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val v = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val v = Rle.LongView.get(page, p): Long
           typed.add(v)
           i += 1
       case (ParquetFormat.TypeDouble, typed: Float64Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 8
-          val bits = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
+          val bits = Rle.LongView.get(page, p): Long
           typed.add(java.lang.Double.longBitsToDouble(bits))
           i += 1
       case (ParquetFormat.TypeFloat, typed: Float32Buffer) =>
         var i = 0
         while i < selCount do
           val p = basePos + sel(i) * 4
-          val bits = (page(p) & 0xff) |
-            ((page(p + 1) & 0xff) << 8) |
-            ((page(p + 2) & 0xff) << 16) |
-            ((page(p + 3) & 0xff) << 24)
+          val bits = Rle.IntView.get(page, p): Int
           typed.add(java.lang.Float.intBitsToFloat(bits))
           i += 1
       case (ParquetFormat.TypeFixed, typed: LongValueBuffer) =>

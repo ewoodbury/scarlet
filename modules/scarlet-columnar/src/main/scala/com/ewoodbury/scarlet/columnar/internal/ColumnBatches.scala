@@ -140,6 +140,7 @@ private[columnar] final class DictionaryMemo:
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object ColumnBatches:
+  import DictUtf8Column.hashAt
 
   def slice(batch: ColumnBatch, batchSize: Int): Vector[ColumnBatch] =
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
@@ -409,8 +410,7 @@ private[scarlet] object ColumnBatches:
       case utf8: DictUtf8Column =>
         val codes = new Array[Int](length)
         System.arraycopy(utf8.codes, start, codes, 0, length)
-        DictUtf8Column.of(
-          utf8.dictionary,
+        utf8.withCodes(
           codes,
           validityRange(utf8.validity, start, length),
           length,
@@ -602,7 +602,7 @@ private[scarlet] object ColumnBatches:
         offset + length
       }
       require(written == total, s"copied $written rows into $total")
-      DictUtf8Column.of(head.dictionary, codes, Validity.fromWords(words, total), total)
+      head.withCodes(codes, Validity.fromWords(words, total), total)
     else remapUtf8(columns, codes, words, total)
 
   /**
@@ -659,8 +659,12 @@ private[scarlet] object ColumnBatches:
       total: Int,
   ): DictUtf8Column =
     val pieces = columns.toArray
-    val distinctBound = columns.iterator.map(_.dictionary.length).sum
-    val acc = DictUtf8Column.Words.withExpected(distinctBound)
+    // Batches of one dictionary follow each other, so a repeat is counted once.
+    val distinctBound = pieces.indices.iterator
+      .filter(at => at == 0 || !(pieces(at).dictionary eq pieces(at - 1).dictionary))
+      .map(at => pieces(at).dictionary.length.toLong)
+      .sum
+    val acc = DictUtf8Column.Words.withExpected(math.min(distinctBound, total.toLong).toInt)
     val seenDicts = new Array[Array[String]](pieces.length)
     val seenRemaps = new Array[Array[Int]](pieces.length)
     var seenCount = 0
@@ -672,6 +676,7 @@ private[scarlet] object ColumnBatches:
       val live = column.length
       if (live > 0) then
         val dictionary = column.dictionary
+        val hashes = column.hashesFor(live)
         var remap: Array[Int] = null
         var k = 0
         while (k < seenCount && (remap eq null)) {
@@ -690,7 +695,7 @@ private[scarlet] object ColumnBatches:
             val oldCode = src(row)
             var mapped = remap(oldCode)
             if (mapped == 0) then
-              mapped = acc.intern(dictionary(oldCode)) + 1
+              mapped = acc.intern(dictionary(oldCode), hashAt(hashes, dictionary, oldCode)) + 1
               remap(oldCode) = mapped
             codes(offset + row) = mapped - 1
             row += 1
@@ -704,7 +709,7 @@ private[scarlet] object ColumnBatches:
               val oldCode = src(row)
               var mapped = remap(oldCode)
               if (mapped == 0) then
-                mapped = acc.intern(dictionary(oldCode)) + 1
+                mapped = acc.intern(dictionary(oldCode), hashAt(hashes, dictionary, oldCode)) + 1
                 remap(oldCode) = mapped
               codes(offset + row) = mapped - 1
             row += 1
@@ -715,7 +720,7 @@ private[scarlet] object ColumnBatches:
     require(offset == total, s"copied $offset rows into $total")
     val validity =
       if (allValid) then Validity.allValid(total) else Validity.fromWords(dstWords, total)
-    DictUtf8Column.of(acc.toArray, codes, validity, total)
+    acc.column(codes, validity, total)
 
   private def validityRange(from: Validity, start: Int, length: Int): Validity =
     val words = Validity.allocate(length)
@@ -923,7 +928,7 @@ private[scarlet] object ColumnBatches:
       whole: Boolean,
   ): DictUtf8Column =
     gatherNumeric(source, rows, count, capacity, whole)(_.codes) { (codes, validity, n) =>
-      DictUtf8Column.of(source.dictionary, codes, validity, n)
+      source.withCodes(codes, validity, n)
     }
 
   private def gatherDate(

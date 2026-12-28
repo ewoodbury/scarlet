@@ -234,8 +234,10 @@ class TestFusedGlobalAggregate738
           |FROM hits
           |WHERE UserID = 0""".stripMargin
       FusedScanGroup.resetFusedRunsForTest()
+      RunColumns.resetFoldedAffineSumsForTest()
       val got = cells(sql, path, columnar = true, threads = 4)
-      FusedScanGroup.fusedRunsForTest should be > 0
+      // 778: a single ungrouped sum takes the affine fold before the fused fold.
+      RunColumns.foldedAffineSumsForTest + FusedScanGroup.fusedRunsForTest should be > 0
       cells(sql, path, columnar = false, threads = 1) shouldBe got
       sameAsDuck(got, duck(sql, path))
     }

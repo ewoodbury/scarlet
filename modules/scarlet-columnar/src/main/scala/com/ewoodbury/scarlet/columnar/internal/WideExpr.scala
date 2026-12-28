@@ -136,7 +136,8 @@ private[scarlet] object WideExpr:
         isNull(at(batch, input), length)
       case ColumnExpr.IsTrue(input) =>
         isTrue(at(batch, input), length)
-      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) =>
+      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) |
+          ColumnExpr.Half(_, _) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
 
   private def arithmetic(

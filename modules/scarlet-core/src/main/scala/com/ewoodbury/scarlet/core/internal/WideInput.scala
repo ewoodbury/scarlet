@@ -245,7 +245,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new IntInput(name, values, present, fullyPresent)
 
   def longs(name: String, values: Array[Long]): WideInput =
@@ -477,7 +477,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new LongInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableLongs]]. */
@@ -510,7 +510,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new DoubleInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableDoubles]]. */
@@ -543,7 +543,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new BoolInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableBools]]. */
@@ -589,10 +589,24 @@ private[scarlet] object WideInput:
       coded: Option[Utf8Codes],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     coded.foreach(view => requireLength(name, values.length, view.codes.length))
     requireNoNull(name, values)
     new StringInput(name, values, present, fullyPresent, coded)
+
+  /**
+   * Text held only as dictionary codes, for a reader that never asks for a row's string. `blank`
+   * stands in for the strings and may be any length.
+   */
+  private[scarlet] def codedText(
+      name: String,
+      coded: Utf8Codes,
+      blank: Array[String],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
+    requireRows(name, coded.codes.length, present.length, fullyPresent)
+    new StringInput(name, blank, present, fullyPresent, Some(coded))
 
   /** Alias for [[ownedNullableStrings]]. */
   def ownedStrings(
@@ -628,7 +642,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new FloatInput(name, values, present, fullyPresent)
 
   /** Alias for [[ownedNullableFloats]]. */
@@ -682,7 +696,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     DecimalRules.check(precision, scale)
     if fullyPresent then
       if !decimalsFitDense(values, precision) then
@@ -730,7 +744,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     DecimalRules.check(precision, scale)
     new DecimalInput(name, precision, scale, values, present, fullyPresent)
 
@@ -748,7 +762,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new DateInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Timestamp` column. Takes both arrays without copying. */
@@ -765,7 +779,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     new TimestampInput(name, values, present, fullyPresent)
 
   /** Owned nullable `Binary` column. Takes both arrays without copying. */
@@ -782,7 +796,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, values.length, present.length)
+    requireRows(name, values.length, present.length, fullyPresent)
     requireNoNull(name, values)
     new BinaryInput(name, values, present, fullyPresent)
 
@@ -802,7 +816,7 @@ private[scarlet] object WideInput:
       present: Array[Boolean],
       fullyPresent: Boolean,
   ): WideInput =
-    requireLength(name, msbs.length, present.length)
+    requireRows(name, msbs.length, present.length, fullyPresent)
     require(msbs.length == lssbs.length, s"column $name msb and lsb lengths differ")
     new UuidInput(name, msbs, lssbs, present, fullyPresent)
 
@@ -883,6 +897,10 @@ private[scarlet] object WideInput:
       s"decimal value does not fit precision $precision",
     )
 
+  /** The presence flags of a fully present column can be a shared array longer than its rows. */
+  private def requireRows(name: String, values: Int, present: Int, fullyPresent: Boolean): Unit =
+    requireLength(name, values, if fullyPresent && present > values then values else present)
+
   private def requireLength(name: String, values: Int, present: Int): Unit =
     require(name.nonEmpty, "column name must not be empty")
     require(values == present, s"column $name presence length $present does not match $values")
@@ -939,7 +957,7 @@ private[scarlet] object WideInput:
       val fullyPresent: Boolean = false,
       coded: Option[Utf8Codes] = None,
   ) extends WideInput:
-    def length: Int = values.length
+    def length: Int = coded.fold(values.length)(_.codes.length)
     private[scarlet] def toColumn: WideColumn =
       new WideUtf8(ColumnField(name, ColumnKind.Utf8), values, present, fullyPresent, coded)
 

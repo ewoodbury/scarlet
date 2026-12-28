@@ -50,8 +50,11 @@ private[sql] object SqlWith:
    * keeps the lazy path, which stays correct.
    */
   private def references(items: Vector[WithItem[?]], select: Select, name: String): Int =
-    SqlCte.references(select, name) +
-      items.flatMap(item => Option(item.getSelect)).map(body => SqlCte.references(body, name)).sum
+    SqlCte.references(select, name, deep = true) +
+      items
+        .flatMap(item => Option(item.getSelect))
+        .map(body => SqlCte.references(body, name, deep = true))
+        .sum
 
   private def rowsOf(
       item: WithItem[?],

@@ -5,12 +5,11 @@ import java.util.Locale
 import scala.annotation.tailrec
 import scala.reflect.ClassTag
 
-import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.statement.select.Select
-import net.sf.jsqlparser.util.deparser.{ExpressionDeParser, SelectDeParser, StatementDeParser}
 
 import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ExecutionService, WideInput}
 import com.ewoodbury.scarlet.sql.QueryResult
@@ -27,7 +26,8 @@ import com.ewoodbury.scarlet.sql.QueryResult
  */
 private[sql] object SqlShared:
 
-  private[sql] final class Cache(val rendering: String):
+  private[sql] final class Cache(val mentions: SqlMentions):
+    val rendering: String = mentions.rendering
     private val rows = new java.util.LinkedHashMap[String, QueryResult]()
 
     def get(key: String): Option[QueryResult] = Option(rows.get(key))
@@ -46,17 +46,6 @@ private[sql] object SqlShared:
 
   private[sql] val cache: scala.util.DynamicVariable[Option[Cache]] =
     scala.util.DynamicVariable(None)
-
-  /** The statement rendered the way the parser prints it, for occurrence counting. */
-  private[sql] def renderingOf(statement: Statement): String =
-    val buffer = new java.lang.StringBuilder
-    val expressions = new ExpressionDeParser()
-    val selects = new SelectDeParser(expressions, buffer)
-    expressions.setSelectVisitor(selects)
-    expressions.setBuilder(buffer)
-    val statements = new StatementDeParser(expressions, selects, buffer)
-    val _ = statement.accept(statements)
-    buffer.toString
 
   private val volatileFragments: Vector[String] = Vector(
     "rand(",
@@ -142,15 +131,36 @@ private[sql] object SqlShared:
       .find()
 
   /**
-   * Executes `rows` once and caches it as column arrays. When the plan lowers to the column
-   * executor, the batches become `WideInput`s directly, with no `Cell` round trip; any other shape
-   * falls back to filling one preallocated primitive array per column in a single pass over the
-   * collected rows, so no per-column `Vector` of boxed `Cell`s is built during the rebuild.
+   * Executes `rows` once and caches it as column arrays. A table column the statement never names
+   * is not read. It stays in its place as nulls, so every ordinal keeps its meaning.
    */
   private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
+    val fields = SqlConvert.fieldsOf(rows)
+    val unread = cache.value.fold(Set.empty[Int])(_.mentions.unread(rows))
+    if unread.isEmpty then DatasetPlans.ofColumns(columnsOf(rows), 1)
+    else
+      val unnamed = fields.indices.filterNot(unread.contains).toVector
+      // Something has to carry the row count.
+      val kept = if unnamed.isEmpty then Vector(0) else unnamed
+      val read = columnsOf(rows.projectColumns(kept.flatMap { ordinal =>
+        fields.lift(ordinal).map(field => (ordinal, field.name))
+      }))
+      val length = read.headOption.map(_.length).getOrElse(0)
+      val nulls = Vector.fill[Cell](length)(Cell.Null)
+      val columns = fields.zipWithIndex.map { (field, ordinal) =>
+        read.lift(kept.indexOf(ordinal)).getOrElse(WideInput.ofCells(field, nulls))
+      }
+      DatasetPlans.ofColumns(columns, 1)
+
+  /**
+   * When the plan lowers to the column executor, the batches become `WideInput`s directly, with no
+   * `Cell` round trip; any other shape falls back to filling one preallocated primitive array per
+   * column in a single pass over the collected rows, so no per-column `Vector` of boxed `Cell`s is
+   * built during the rebuild.
+   */
+  private def columnsOf(rows: Dataset[Row]): Vector[WideInput] =
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
-      .map(inputs => DatasetPlans.ofColumns(inputs, 1))
       .getOrElse {
         val collected = rows.collect()
         val fields = SqlConvert.fieldsOf(rows)
@@ -167,10 +177,7 @@ private[sql] object SqlShared:
             fill(0)
             fillRows(iterator, row + 1)
         fillRows(collected.iterator, 0)
-        DatasetPlans.ofColumns(
-          columns.zip(fields).map { (column, field) => column.build(field) }.toVector,
-          1,
-        )
+        columns.zip(fields).map((column, field) => column.build(field)).toVector
       }
 
   /** One fallback column under construction: primitive values plus a presence flag per row. */

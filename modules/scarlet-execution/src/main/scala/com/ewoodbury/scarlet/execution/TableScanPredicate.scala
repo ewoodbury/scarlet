@@ -65,12 +65,8 @@ private[execution] object TableScanPredicate:
     rel match
       case Rel.Filter(input, column, compare) =>
         val below = columnCompares(input, leaf, fields)
-        val positive = compare match
-          case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) => true
-          case ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) => true
-          case _ => false
         input match
-          case Rel.Project(inner, spec, None) if positive =>
+          case Rel.Project(inner, spec, None) if positive(compare) =>
             spec.lift(column).flatMap { (expr, _) =>
               expr match
                 case Expr.Col(_) => None
@@ -247,11 +243,7 @@ private[execution] object TableScanPredicate:
       leaf: Int,
       fields: Vector[ColumnField],
   ): Option[TablePredicate] =
-    val positive = compare match
-      case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) => true
-      case ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) => true
-      case _ => false
-    if !positive then None
+    if !positive(compare) then None
     else
       input match
         case Rel.Project(inner, spec, None) =>
@@ -455,6 +447,21 @@ private[execution] object TableScanPredicate:
       ordinal: Int,
       compare: ColumnCompare,
   ): Option[TablePredicate] =
+    // A `NOT LIKE` pattern with a leading `%` is a substring test that passes almost every
+    // row and cannot prune row groups or dictionaries by bounds, so evaluating it as a hint
+    // inside the scan and again above it costs more than the post-scan filter alone. Prefix and
+    // suffix patterns can still prune, so only the leading-wildcard form is gated.
+    val unprunableNotLike = compare.op == CompareOp.Unlike && (compare.literal match
+      case ColumnLiteral.Utf8(pattern) => pattern.startsWith("%")
+      case _ => false)
+    if unprunableNotLike then None else convertCompare(fields, ordinal, compare)
+
+  /** `compare` on scan column `ordinal` as a source predicate, when it has one. */
+  private[execution] def convertCompare(
+      fields: Vector[ColumnField],
+      ordinal: Int,
+      compare: ColumnCompare,
+  ): Option[TablePredicate] =
     fields.lift(ordinal).flatMap { field =>
       if !compare.allows(field.kind) then None
       else
@@ -462,16 +469,15 @@ private[execution] object TableScanPredicate:
         val literal = compare.literal
         val absence = literal == ColumnLiteral.Bool(false) && compare.op == CompareOp.Ne &&
           field.kind != ColumnKind.Bool
-        // A `NOT LIKE` pattern with a leading `%` is a substring test that passes almost every
-        // row and cannot prune row groups or dictionaries by bounds, so evaluating it inside the
-        // scan costs more than the vectorized post-scan filter. Prefix and suffix patterns can
-        // still prune, so only the leading-wildcard form is gated.
-        val unprunableNotLike = compare.op == CompareOp.Unlike && (literal match
-          case ColumnLiteral.Utf8(pattern) => pattern.startsWith("%")
-          case _ => false)
-        if absence || unprunableNotLike then None
+        if absence then None
         else convertLiteral(literal).map(value => TablePredicate.Compare(field.name, op, value))
     }
+
+  /** True for the two ways a plan keeps the rows whose computed flag is true. */
+  private[execution] def positive(compare: ColumnCompare): Boolean = compare match
+    case ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)) => true
+    case ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)) => true
+    case _ => false
 
   private def convertOp(op: CompareOp): TableCompareOp = op match
     case CompareOp.Gt => TableCompareOp.Gt

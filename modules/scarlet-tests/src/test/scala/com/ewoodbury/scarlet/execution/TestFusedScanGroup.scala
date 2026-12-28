@@ -290,7 +290,8 @@ class TestFusedScanGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     )
     withTempPath("scarlet-fused-q18-hicard") { path =>
       val n = 40000
-      val keys = Array.tabulate(n)(i => (i / 4).toLong)
+      // Four rows of each key, spread over the file. Keys in file order group without an exchange.
+      val keys = Array.tabulate(n)(i => (i.toLong * 7919L % n) / 4L)
       val keyPres = Array.tabulate(n)(i => i % 997 != 0)
       val qty = Array.tabulate(n)(i => ((i % 50) + 1).toLong)
       ParquetWriter.write(

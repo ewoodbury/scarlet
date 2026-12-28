@@ -514,24 +514,16 @@ private[parquet] final class ParquetFileReader(
 
     leaf.physical match
       case ParquetFormat.TypeInt32 =>
-        val values = new Array[Long](entries)
-        var at = 0
-        PlainCodecs.readInt32(cursor, entries, v => { values(at) = v.toLong; at += 1 })
+        val values = PlainCodecs.widenedInts(page, 0, entries)
         Dictionary.Ints(values, decimalFits(values))
       case ParquetFormat.TypeInt64 =>
-        val values = new Array[Long](entries)
-        var at = 0
-        PlainCodecs.readInt64(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.longs(page, 0, entries)
         Dictionary.Ints(values, decimalFits(values))
       case ParquetFormat.TypeDouble =>
-        val values = new Array[Double](entries)
-        var at = 0
-        PlainCodecs.readDouble(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.doubles(page, 0, entries)
         Dictionary.Doubles(values)
       case ParquetFormat.TypeFloat =>
-        val values = new Array[Float](entries)
-        var at = 0
-        PlainCodecs.readFloat(cursor, entries, v => { values(at) = v; at += 1 })
+        val values = PlainCodecs.floats(page, 0, entries)
         Dictionary.Floats(values)
       case ParquetFormat.TypeBoolean =>
         val values = new Array[Boolean](entries)

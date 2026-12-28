@@ -58,11 +58,14 @@ private[scarlet] object WideDecimal:
         scale,
       )
     if (leftWhole && rightWhole) then
-      var row = 0
-      while (row < length) {
-        out(row) = applyAt(row)
-        row += 1
-      }
+      // The tight loop computes the same values. A row it cannot store is found again below, so
+      // the refusal is raised by the one rule.
+      if (!whole(op, leftColumn, rightColumn, precision, scale, out, length)) then
+        var row = 0
+        while (row < length) {
+          out(row) = applyAt(row)
+          row += 1
+        }
       // `DecimalRules.apply` already refused a result that does not fit, so no rescan.
       DecimalColumn.trusted(precision, scale, out, Validity.prefixValid(length, length), length)
     else
@@ -86,6 +89,57 @@ private[scarlet] object WideDecimal:
       }
       if ((length & 63) != 0) then words(length >>> 6) = word
       DecimalColumn.trusted(precision, scale, out, Validity.fromWords(words, length), length)
+
+  /**
+   * Add, subtract, or multiply every row, with no null. False when some row does not fit
+   * `precision`, or when aligning the scales could itself pass 64 bits; `out` is then undefined.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def whole(
+      op: DecimalRules.Op,
+      left: DecimalColumn,
+      right: DecimalColumn,
+      precision: Int,
+      scale: Int,
+      out: Array[Long],
+      length: Int,
+  ): Boolean =
+    val a = left.values
+    val b = right.values
+    val limit = DecimalRules.pow10(precision)
+    // Negative once a result is outside `(-limit, limit)`.
+    var room = 0L
+    var row = 0
+    op match
+      case DecimalRules.Op.Multiply =>
+        var spilled = 0L
+        while (row < length) {
+          val low = a(row) * b(row)
+          spilled |= Math.multiplyHigh(a(row), b(row)) ^ (low >> 63)
+          room |= (limit - 1L - low) | (limit - 1L + low)
+          out(row) = low
+          row += 1
+        }
+        spilled == 0L && room >= 0L
+      case DecimalRules.Op.AddCapped | DecimalRules.Op.SubtractCapped =>
+        val leftGap = scale - left.scale
+        val rightGap = scale - right.scale
+        // Each aligned side is then below 10^18, so neither it nor the sum passes 64 bits.
+        if left.precision + leftGap > DecimalRules.MaxPrecision ||
+          right.precision + rightGap > DecimalRules.MaxPrecision
+        then false
+        else
+          val leftFactor = DecimalRules.pow10(leftGap)
+          val factor = DecimalRules.pow10(rightGap)
+          val rightFactor = if op == DecimalRules.Op.AddCapped then factor else -factor
+          while (row < length) {
+            val sum = a(row) * leftFactor + b(row) * rightFactor
+            room |= (limit - 1L - sum) | (limit - 1L + sum)
+            out(row) = sum
+            row += 1
+          }
+          room >= 0L
+      case DecimalRules.Op.Divide => false
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =
