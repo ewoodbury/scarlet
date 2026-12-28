@@ -520,19 +520,37 @@ private[parquet] object ParquetPredicateEval:
     val out = new Array[Int](count)
     (out, keep(0, out, 0))
 
+  /** Column-to-column compare over `Int` arrays: a null on either side never matches. */
+  private def intPair(
+      leftValues: Array[Int],
+      leftPresent: Array[Boolean],
+      rightValues: Array[Int],
+      rightPresent: Array[Boolean],
+      op: TableCompareOp,
+  ): Int => Byte = row =>
+    if !leftPresent(row) || !rightPresent(row) then False
+    else orderedByte(op, Integer.compare(leftValues(row), rightValues(row)))
+
+  /** Column-to-column compare over `Long` arrays: a null on either side never matches. */
+  private def longPair(
+      leftValues: Array[Long],
+      leftPresent: Array[Boolean],
+      rightValues: Array[Long],
+      rightPresent: Array[Boolean],
+      op: TableCompareOp,
+  ): Int => Byte = row =>
+    if !leftPresent(row) || !rightPresent(row) then False
+    else orderedByte(op, java.lang.Long.compare(leftValues(row), rightValues(row)))
+
   private def pairEval(
       compare: ScanColumnCompare,
       columns: Map[String, WideColumn],
   ): Int => Byte =
     (columns.get(compare.left), columns.get(compare.right)) match
       case (Some(left: WideInt32), Some(right: WideInt32)) =>
-        row =>
-          if !left.present(row) || !right.present(row) then False
-          else orderedByte(compare.op, Integer.compare(left.values(row), right.values(row)))
+        intPair(left.values, left.present, right.values, right.present, compare.op)
       case (Some(left: WideInt64), Some(right: WideInt64)) =>
-        row =>
-          if !left.present(row) || !right.present(row) then False
-          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+        longPair(left.values, left.present, right.values, right.present, compare.op)
       case (Some(left: WideInt32), Some(right: WideInt64)) =>
         row =>
           if !left.present(row) || !right.present(row) then False
@@ -550,17 +568,11 @@ private[parquet] object ParquetPredicateEval:
               java.lang.Long.compare(left.values(row), right.values(row).toLong),
             )
       case (Some(left: WideDate), Some(right: WideDate)) =>
-        row =>
-          if !left.present(row) || !right.present(row) then False
-          else orderedByte(compare.op, Integer.compare(left.values(row), right.values(row)))
+        intPair(left.values, left.present, right.values, right.present, compare.op)
       case (Some(left: WideTimestamp), Some(right: WideTimestamp)) =>
-        row =>
-          if !left.present(row) || !right.present(row) then False
-          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+        longPair(left.values, left.present, right.values, right.present, compare.op)
       case (Some(left: WideTime), Some(right: WideTime)) =>
-        row =>
-          if !left.present(row) || !right.present(row) then False
-          else orderedByte(compare.op, java.lang.Long.compare(left.values(row), right.values(row)))
+        longPair(left.values, left.present, right.values, right.present, compare.op)
       case (Some(left: WideFloat64), Some(right: WideFloat64)) =>
         row =>
           if !left.present(row) || !right.present(row) then False
@@ -700,39 +712,37 @@ private[parquet] object ParquetPredicateEval:
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else orderedByte(op, Integer.compare(values(row), constant))
+            presentResult(present, row, orderedByte(op, Integer.compare(values(row), constant)))
       case (ColumnKind.Int64, found: WideInt64, Cell.Int64(constant)) =>
         val values = found.values
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else orderedByte(op, java.lang.Long.compare(values(row), constant))
+            presentResult(
+              present,
+              row,
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
       case (ColumnKind.Float64, found: WideFloat64, Cell.Float64(constant)) =>
-        val values = found.values
-        val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else
-              val value = values(row)
-              if java.lang.Double.isNaN(value) || java.lang.Double.isNaN(constant) then Unknown
-              else floatByte(op, value, constant)
+            presentResult(
+              found.present,
+              row,
+              if java.lang.Double.isNaN(found.values(row)) || java.lang.Double.isNaN(constant)
+              then Unknown
+              else floatByte(op, found.values(row), constant),
+            )
       case (ColumnKind.Float32, found: WideFloat32, Cell.Float32(constant)) =>
-        val values = found.values
-        val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else
-              val value = values(row)
-              if java.lang.Float.isNaN(value) || java.lang.Float.isNaN(constant) then Unknown
-              else floatByte(op, value.toDouble, constant.toDouble)
+            presentResult(
+              found.present,
+              row,
+              if java.lang.Float.isNaN(found.values(row)) || java.lang.Float.isNaN(constant)
+              then Unknown
+              else floatByte(op, found.values(row).toDouble, constant.toDouble),
+            )
       case (ColumnKind.Bool, found: WideBool, Cell.Bool(constant)) =>
         val values = found.values
         val present = found.present
@@ -774,25 +784,27 @@ private[parquet] object ParquetPredicateEval:
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else orderedByte(op, Integer.compare(values(row), constant))
+            presentResult(present, row, orderedByte(op, Integer.compare(values(row), constant)))
       case (ColumnKind.Timestamp, found: WideTimestamp, Cell.Timestamp(constant)) =>
         val values = found.values
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else orderedByte(op, java.lang.Long.compare(values(row), constant))
+            presentResult(
+              present,
+              row,
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
       case (ColumnKind.Time, found: WideTime, Cell.Time(constant)) =>
         val values = found.values
         val present = found.present
         new RowEval:
           def eval(row: Int): Byte =
-            if !present(row) then nullResult
-            else if absence then False
-            else orderedByte(op, java.lang.Long.compare(values(row), constant))
+            presentResult(
+              present,
+              row,
+              orderedByte(op, java.lang.Long.compare(values(row), constant)),
+            )
       case (ColumnKind.Binary, found: WideBinary, Cell.Binary(constant)) =>
         val values = found.values
         val present = found.present
