@@ -16,17 +16,18 @@ import com.ewoodbury.scarlet.core.internal.*
  * Ranking and running-aggregate windows in a select list.
  *
  * `row_number`, `rank`, and `dense_rank` over `PARTITION BY` / `ORDER BY` append one Int64 column.
- * `rank` and `dense_rank` need an `ORDER BY`. `sum`, `count`, and `avg` use the whole partition
- * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
- * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
- * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
- * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
- * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named window
- * expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on a
- * single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame on
- * a ranking function or on lag or lead, a non-literal offset, a window that refers to another
- * named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another
- * function, or any other function names the node.
+ * `ntile(n)` splits each partition into `n` buckets as evenly as possible, numbered 1-based, and
+ * needs a literal positive `n`. `rank` and `dense_rank` need an `ORDER BY`. `sum`, `count`, and
+ * `avg` use the whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding to
+ * the current row, with peers included. An explicit ROWS frame may name unbounded, current row, or
+ * a literal N preceding or following. `lag` and `lead` take an optional literal offset, default 1,
+ * and an optional literal default. `first_value` and `last_value` honor the frame. `IGNORE NULLS`
+ * on lag, lead, first_value, and last_value skips null source rows; the default is RESPECT NULLS.
+ * A named window expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value
+ * distance on a single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE
+ * offset, a frame on a ranking function or on lag or lead, a non-literal offset, a window that
+ * refers to another named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS`
+ * on another function, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -98,7 +99,18 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("lead") then shiftOf(analytic, frame, lag = false)
     else if name.equalsIgnoreCase("first_value") then edgeOf(analytic, frame, first = true)
     else if name.equalsIgnoreCase("last_value") then edgeOf(analytic, frame, first = false)
+    else if name.equalsIgnoreCase("ntile") then ntileOf(analytic, frame)
     else SqlConvert.unsupported(analytic)
+
+  private def ntileOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, WindowFn) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    val buckets = literalLong(analytic.getExpression, analytic)
+    if buckets <= 0 then SqlConvert.unsupported(analytic)
+    (frame, WindowFn.Ntile(buckets))
 
   private def countOf(
       analytic: AnalyticExpression,
@@ -221,8 +233,8 @@ private[sql] object SqlWindow:
     if element == null then WindowFrame.default(keys)
     else
       fn match
-        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
-            WindowFn.Lead(_, _, _, _) =>
+        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Ntile(_) |
+            WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) =>
           SqlConvert.unsupported(analytic)
         case _ =>
           parseFrame(element, analytic)

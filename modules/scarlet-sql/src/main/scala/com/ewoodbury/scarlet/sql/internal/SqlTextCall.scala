@@ -3,7 +3,13 @@ package com.ewoodbury.scarlet.sql.internal
 import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  DecimalRules,
+  ScarletFailure,
+}
 
 /**
  * Fixed-arity text functions, bound from one table.
@@ -25,12 +31,13 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp
  *
  * `GREATEST`, `LEAST`, `ABS`, and `CHAR_LENGTH` are bound separately below: the first two take two
  * or more arguments of one kind and ignore a null argument, `ABS` is a `0 - x` under a `x < 0`
- * case, and `CHAR_LENGTH` is `length`. A mixed int and long `GREATEST` or `LEAST` stays refused,
- * as a `CASE` arm is not widened to long. `FLOOR`, `CEIL`/`CEILING`, and `SIGN` are bound as
- * `Floor`, `Ceil`, and `Sign` nodes: rounding keeps a float or double kind and drops a decimal's
- * scale, an int rounds as a double, and `SIGN` is an int32, the closest kind to DuckDB's TINYINT.
- * `MAKE_DATE` and `LAST_DAY` are also bound separately: `MAKE_DATE` takes three int or long parts
- * and `LAST_DAY` a date or timestamp, each as a `MakeDate` or `LastDay` node. A null argument is a
+ * case, and `CHAR_LENGTH` is `length`. Mixed numeric `GREATEST` or `LEAST` arms widen in
+ * `widenPair`: int to long, a long beside a decimal to the maximum precision, and a decimal or int
+ * beside a float to double. `FLOOR`, `CEIL`/`CEILING`, and `SIGN` are bound as `Floor`, `Ceil`,
+ * and `Sign` nodes: rounding keeps a float or double kind and drops a decimal's scale, an int
+ * rounds as a double, and `SIGN` is an int32, the closest kind to DuckDB's TINYINT. `MAKE_DATE`
+ * and `LAST_DAY` are also bound separately: `MAKE_DATE` takes three int or long parts and
+ * `LAST_DAY` a date or timestamp, each as a `MakeDate` or `LastDay` node. A null argument is a
  * null date, and a part triple that makes no calendar date refuses at run time.
  */
 private[sql] object SqlTextCall:
@@ -285,7 +292,10 @@ private[sql] object SqlTextCall:
       pairOf(aligned, leftAt, rightAt, thenAt, elseAt, greater)
     else widenPair(aligned, leftAt, rightAt, greater, node)
 
-  /** A lossless widening of one arm onto the other: int to long, or float32 to float64. */
+  /**
+   * A widening of one arm onto the other: int to long, a long beside a decimal to the maximum
+   * precision, or a decimal or int beside a float to float64.
+   */
   private def widenPair(
       frame: SqlConvert.Frame,
       left: Int,
@@ -300,13 +310,64 @@ private[sql] object SqlTextCall:
       case (ColumnKind.Int64, ColumnKind.Int32) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Int64))
         pairOf(next, left, widened, Some(left), Some(widened), greater)
+      case (ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
+        widenLongDecimal(frame, left, right, precision, scale, intFirst = true, greater)
+      case (ColumnKind.Decimal(precision, scale), ColumnKind.Int64) =>
+        widenLongDecimal(frame, right, left, precision, scale, intFirst = false, greater)
       case (ColumnKind.Float32, ColumnKind.Float64) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
         pairOf(next, widened, right, Some(widened), Some(right), greater)
       case (ColumnKind.Float64, ColumnKind.Float32) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
         pairOf(next, left, widened, Some(left), Some(widened), greater)
+      case (
+            ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64,
+            ColumnKind.Float32 | ColumnKind.Float64,
+          ) =>
+        val (withLeft, leftAt) = toFloat64(frame, left)
+        val (withRight, rightAt) = toFloat64(withLeft, right)
+        pairOf(withRight, leftAt, rightAt, Some(leftAt), Some(rightAt), greater)
+      case (
+            ColumnKind.Float32 | ColumnKind.Float64,
+            ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64,
+          ) =>
+        val (withLeft, leftAt) = toFloat64(frame, left)
+        val (withRight, rightAt) = toFloat64(withLeft, right)
+        pairOf(withRight, leftAt, rightAt, Some(leftAt), Some(rightAt), greater)
       case _ => SqlConvert.unsupported(node)
+
+  /** A long beside a decimal becomes the maximum-precision decimal at the decimal's scale. */
+  private def widenLongDecimal(
+      frame: SqlConvert.Frame,
+      intOrd: Int,
+      decimalOrd: Int,
+      precision: Int,
+      scale: Int,
+      intFirst: Boolean,
+      greater: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    val target = ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+    val (casted, cast) = frame.bind(ColumnExpr.Cast(intOrd, target))
+    val (done, widened) =
+      if DecimalRules.MaxPrecision > precision then
+        widenDecimal(casted, decimalOrd, DecimalRules.MaxPrecision - precision)
+      else (casted, decimalOrd)
+    if intFirst then pairOf(done, cast, widened, Some(cast), Some(widened), greater)
+    else pairOf(done, widened, cast, Some(widened), Some(cast), greater)
+
+  /** One multiply by 1 raises a decimal's precision by `gap`, keeping its value and scale. */
+  private def widenDecimal(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      gap: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (withOne, one) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+    withOne.bind(ColumnExpr.Mul(ordinal, one))
+
+  /** An ordinal already a double stays; every other numeric kind casts to double. */
+  private def toFloat64(frame: SqlConvert.Frame, ordinal: Int): (SqlConvert.Frame, Int) =
+    if SqlConvert.kindAt(frame, ordinal) == ColumnKind.Float64 then (frame, ordinal)
+    else frame.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
 
   private def pairOf(
       frame: SqlConvert.Frame,
