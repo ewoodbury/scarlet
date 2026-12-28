@@ -81,19 +81,31 @@ private[execution] object JoinRuntimePushdown:
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
 
-  /** False for a scan with only projections and computes on it: every row of the table is read. */
-  def narrows(tree: Tree): Boolean = tree match
-    case Tree.Scan(_) => false
-    case Tree.Chain(input, pieces) =>
-      narrows(input) || pieces.exists {
-        case Piece.Narrow(steps) =>
-          steps.exists {
-            case Step.Filter(_, _) => true
-            case Step.Project(_) | Step.Compute(_, _) => false
-          }
-        case _ => true
+  /** True for a table of more than `least` rows with only projections and computes on it. */
+  def wholeTable(tree: Tree, least: Long): Boolean = tree match
+    case Tree.Scan(scan) => TableScanRun.streamedRows(scan.partitions).exists(_ > least)
+    case Tree.Chain(input, pieces) => wholeTable(input, least) && pieces.forall(keepsRows)
+    case _ => false
+
+  /** True when the groups are filtered after they are made. */
+  def having(tree: Tree): Boolean = tree match
+    case Tree.Chain(_, pieces) =>
+      pieces
+        .dropWhile {
+          case _: Piece.Group | _: Piece.GroupList => false
+          case _ => true
+        }
+        .drop(1)
+        .exists(!keepsRows(_))
+    case _ => false
+
+  private def keepsRows(piece: Piece): Boolean = piece match
+    case Piece.Narrow(steps) =>
+      steps.forall {
+        case Step.Filter(_, _) => false
+        case Step.Project(_) | Step.Compute(_, _) => true
       }
-    case _ => true
+    case _ => false
 
   /**
    * The streamed scan and key field when the tree is a chain over one scan whose single group
