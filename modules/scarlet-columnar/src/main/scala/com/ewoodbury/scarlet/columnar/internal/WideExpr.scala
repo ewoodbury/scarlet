@@ -487,6 +487,18 @@ private[scarlet] object WideExpr:
   private def cast(column: Column, to: ColumnKind, length: Int): Column =
     val live = presence(column, length)
     to match
+      case ColumnKind.Int32 =>
+        packedInts(column, length)
+      case ColumnKind.Int64 =>
+        packedLongs(column, length)
+      case ColumnKind.Float64 =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then out(row) = castDouble(column, row)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
         var row = 0
@@ -625,6 +637,7 @@ private[scarlet] object WideExpr:
   private def castText(column: Column, row: Int): String = column match
     case values: Int32Column => values.values(row).toString
     case values: Int64Column => values.values(row).toString
+    case values: DecimalColumn => WideDecimal.decimalText(values.scale, values.values(row))
     case values: BoolColumn => (values.values(row) != 0).toString
     case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
     case values: DateColumn =>
@@ -638,13 +651,14 @@ private[scarlet] object WideExpr:
         )
     case values: TimestampColumn =>
       val micros = values.values(row)
-      DateRule
+      val text = DateRule
         .microsText(micros)
         .getOrElse(
           throw new IllegalArgumentException(
             s"$micros has no TIMESTAMP text, its year is outside 0001..9999",
           ),
         )
+      timestampText(text)
     case values: TimeColumn =>
       val micros = values.values(row)
       DateRule
@@ -681,7 +695,102 @@ private[scarlet] object WideExpr:
     case values: Int64Column => values.values(row).toFloat
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
+    case texts: DictUtf8Column => floatOf(texts.dictionary(texts.codes(row)))
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to float")
+
+  private def castDouble(column: Column, row: Int): Double = column match
+    case values: Int32Column => values.values(row).toDouble
+    case values: Int64Column => values.values(row).toDouble
+    case values: Float32Column => values.values(row).toDouble
+    case values: Float64Column => values.values(row)
+    case texts: DictUtf8Column => doubleOf(texts.dictionary(texts.codes(row)))
+    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
+
+  /**
+   * `DateRule.microsText` writes `T` and a six-digit fraction. This cast uses a space, and drops
+   * trailing zeros in that fraction, which is the text DuckDB prints. Other timestamp formatters
+   * stay on `T`.
+   */
+  private def timestampText(text: String): String =
+    val spaced = text.replace("T", " ")
+    val dot = spaced.indexOf('.')
+    if dot < 0 then spaced
+    else
+      val end = fractionEnd(spaced, dot, spaced.length)
+      if end == dot then spaced.substring(0, dot) else spaced.substring(0, end)
+
+  @scala.annotation.tailrec
+  private def fractionEnd(text: String, dot: Int, end: Int): Int =
+    if end > dot + 1 && text.charAt(end - 1) == '0' then fractionEnd(text, dot, end - 1) else end
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def packedInts(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Int](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = intOf(textAt(column, row))
+      row += 1
+    }
+    Int32Column.of(out, Validity.packed(live), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def packedLongs(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Long](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then out(row) = longOf(textAt(column, row))
+      row += 1
+    }
+    Int64Column.of(out, Validity.packed(live), length)
+
+  private def textAt(column: Column, row: Int): String = column match
+    case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case other =>
+      throw new IllegalArgumentException(s"cannot cast ${other.logicalType} to an integer")
+
+  private def intOf(text: String): Int =
+    try whole(text).intValueExact()
+    catch case _: ArithmeticException => outOfRange(text, "INT32")
+
+  private def longOf(text: String): Long =
+    try whole(text).longValueExact()
+    catch case _: ArithmeticException => outOfRange(text, "INT64")
+
+  private def whole(text: String): java.math.BigDecimal =
+    val body = trimmed(text)
+    if body.isEmpty then notNumber(text)
+    try new java.math.BigDecimal(body).setScale(0, java.math.RoundingMode.HALF_UP)
+    catch
+      case _: NumberFormatException => notNumber(text)
+      case _: ArithmeticException => notNumber(text)
+
+  private def doubleOf(text: String): Double =
+    try java.lang.Double.parseDouble(bodyOf(text))
+    catch case _: NumberFormatException => notNumber(text)
+
+  private def floatOf(text: String): Float =
+    try java.lang.Float.parseFloat(bodyOf(text))
+    catch case _: NumberFormatException => notNumber(text)
+
+  private def bodyOf(text: String): String =
+    val body = trimmed(text)
+    if body.isEmpty then notNumber(text) else body
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def trimmed(text: String): String =
+    var start = 0
+    var end = text.length
+    while start < end && Character.isWhitespace(text.charAt(start)) do start += 1
+    while end > start && Character.isWhitespace(text.charAt(end - 1)) do end -= 1
+    if start == 0 && end == text.length then text else text.substring(start, end)
+
+  private def notNumber(text: String): Nothing =
+    throw new IllegalArgumentException(s"$text is not a number")
+
+  private def outOfRange(text: String, kind: String): Nothing =
+    throw new IllegalArgumentException(s"$text does not fit in an $kind")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match
