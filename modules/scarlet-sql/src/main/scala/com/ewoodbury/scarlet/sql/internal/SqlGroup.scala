@@ -8,7 +8,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Subtraction,
 }
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
-import net.sf.jsqlparser.expression.operators.relational.Between
+import net.sf.jsqlparser.expression.operators.relational.{Between, IsNullExpression}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
 
@@ -62,15 +62,13 @@ private[sql] object SqlGroup:
         SqlFormula.sums(formula).map(expr => Asked(SqlConvert.Aggregate.Of("sum", expr), None))
       case Slot.Key(_, _) | Slot.Const(_, _) => Nil
     }
-    if asked.isEmpty then refused()
-    if asked.count(isDistinctAsked) > 1 then
+    val havingAsk = havingAsked(plain.getHaving)
+    if asked.isEmpty && havingAsk.isEmpty then refused()
+    if keyOrdinals.nonEmpty && (asked ::: havingAsk).count(isDistinctAsked) > 1 then
       throw ScarletFailure.user("a group has one distinct count")
     val (selectFrame, bounds) = bindAll(asked, frame)
-    // HAVING can read an aggregate the select list does not ask for. Bind those too, so a
-    // count-only group computes just what HAVING reads instead of the classic bundle.
     val countOnlySelect = countOnly(bounds)
-    val having = if countOnlySelect then havingAsked(plain.getHaving) else Nil
-    val (boundFrame, havingBounds) = bindAll(having, selectFrame)
+    val (boundFrame, havingBounds) = bindAll(havingAsk, selectFrame)
     checkKinds(bounds ++ havingBounds, boundFrame)
     // A key that is integer arithmetic on a plain-column key and an integer literal is a function
     // of that base key. Group by the base key only, then recompute the derived key from the
@@ -88,10 +86,15 @@ private[sql] object SqlGroup:
         SqlConvert.schema(boundFrame).lift(ordinal).map(field => index -> field.name)
       }
     }.toMap
-    val measures =
+    val exact = exactMeasures(bounds)
+    val classic =
       if isClassic(bounds, retainedKeys, boundFrame) && !countOnlySelect then
-        classicMeasures(bounds, retainedKeys)
-      else withHaving(exactMeasures(bounds), havingBounds)
+        Some(classicMeasures(bounds, retainedKeys))
+      else None
+    val hidden = exactMeasures(havingBounds)
+    val measures = classic match
+      case Some(bundle) if hidden.forall(bundle.contains) => bundle
+      case _ => withHaving(exact, havingBounds)
     val grouped =
       boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
     val fields = SqlConvert.schema(grouped)
@@ -352,6 +355,7 @@ private[sql] object SqlGroup:
         case function: Function =>
           val nested = SqlConvert.arguments(function).flatMap(havingAsked)
           havingAggregate(function).map(kind => Asked(kind, None)).toList ++ nested
+        case isNull: IsNullExpression => havingAsked(isNull.getLeftExpression)
         case binary: BinaryExpression =>
           havingAsked(binary.getLeftExpression) ++ havingAsked(binary.getRightExpression)
         case not: NotExpression => havingAsked(not.getExpression)
@@ -870,8 +874,8 @@ private[sql] object SqlGroup:
         pre,
         at,
       )
-    case or: OrExpression =>
-      val (built, ordinal) = havingBool(or, frame, pre, at)
+    case flag: (OrExpression | NotExpression | IsNullExpression) =>
+      val (built, ordinal) = havingBool(flag, frame, pre, at)
       built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     case other => compare(other, frame, pre, at)
 
@@ -890,6 +894,9 @@ private[sql] object SqlGroup:
       val (leftFrame, leftAt) = havingBool(or.getLeftExpression, frame, pre, at)
       val (rightFrame, rightAt) = havingBool(or.getRightExpression, leftFrame, pre, at)
       rightFrame.bind(ColumnExpr.Or(leftAt, rightAt))
+    case not: NotExpression =>
+      val (built, ordinal) = havingBool(not.getExpression, frame, pre, at)
+      built.bind(ColumnExpr.Not(ordinal))
     case other => compareBool(other, frame, pre, at)
 
   private def compareBool(
@@ -898,13 +905,28 @@ private[sql] object SqlGroup:
       pre: SqlConvert.Frame,
       at: AggAt,
   ): (SqlConvert.Frame, Int) =
-    SqlPred.comparison(expr) match
-      case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
-      case None =>
-        SqlConvert.unwrap(expr) match
-          case _: net.sf.jsqlparser.expression.JdbcParameter =>
-            throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
-          case other => SqlConvert.unsupported(other)
+    SqlConvert.unwrap(expr) match
+      case isNull: IsNullExpression => nullFlag(isNull, frame, pre, at)
+      case _ =>
+        SqlPred.comparison(expr) match
+          case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
+          case None =>
+            SqlConvert.unwrap(expr) match
+              case _: net.sf.jsqlparser.expression.JdbcParameter =>
+                throw ScarletFailure.unsupported("a sql parameter is not supported in HAVING")
+              case other => SqlConvert.unsupported(other)
+
+  private def nullFlag(
+      isNull: IsNullExpression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) =
+    val inner = isNull.getLeftExpression
+    if inner == null then SqlConvert.unsupported(isNull)
+    val ordinal = resolveAgg(inner, pre, frame, at).getOrElse(SqlConvert.unsupported(isNull))
+    val (flagged, flag) = frame.bind(ColumnExpr.IsNull(ordinal))
+    if isNull.isNot then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
 
   private def oneBool(
       op: CompareOp,
