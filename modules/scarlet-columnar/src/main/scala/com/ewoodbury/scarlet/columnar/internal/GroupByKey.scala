@@ -4,6 +4,7 @@ import java.util.Arrays
 import java.util.concurrent.atomic.AtomicLong
 
 import com.ewoodbury.scarlet.core.internal.EngineConfig
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 
 /**
  * Groups pair batches by key.
@@ -225,8 +226,10 @@ private[scarlet] object GroupByKey:
     val keys = ColumnHash.int32At(batch, 0)
     val values = ColumnHash.int32At(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    if (keys.length == 0) then GroupedIntBatch.empty
-    else fill(keys, values, ColumnHash.fullyPresent(keys))
+    withReservation(intEstimate(keys.length)) {
+      if (keys.length == 0) then GroupedIntBatch.empty
+      else fill(keys, values, ColumnHash.fullyPresent(keys))
+    }
 
   private def fill(
       keys: Int32Column,
@@ -254,8 +257,10 @@ private[scarlet] object GroupByKey:
     val keys = utf8At(batch, 0)
     val values = ColumnHash.int32At(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    if (keys.length == 0) then GroupedStringBatch.empty
-    else fillStrings(keys, values, ColumnHash.fullyPresent(keys))
+    withReservation(intEstimate(keys.length)) {
+      if (keys.length == 0) then GroupedStringBatch.empty
+      else fillStrings(keys, values, ColumnHash.fullyPresent(keys))
+    }
 
   private def fillStrings(
       keys: DictUtf8Column,
@@ -345,8 +350,10 @@ private[scarlet] object GroupByKey:
     val keys = ColumnHash.int64At(batch, 0)
     val values = ColumnHash.int64At(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    if (keys.length == 0) then GroupedLongBatch.empty
-    else fillLongs(keys, values, ColumnHash.fullyPresent(keys))
+    withReservation(longEstimate(keys.length)) {
+      if (keys.length == 0) then GroupedLongBatch.empty
+      else fillLongs(keys, values, ColumnHash.fullyPresent(keys))
+    }
 
   private def fillLongs(
       keys: Int64Column,
@@ -414,8 +421,46 @@ private[scarlet] object GroupByKey:
     val keys = ColumnHash.int32At(batch, 0)
     val values = ColumnHash.int64At(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    if (keys.length == 0) then GroupedIntLongBatch.empty
-    else fillIntLong(keys, values, ColumnHash.fullyPresent(keys))
+    withReservation(intLongEstimate(keys.length)) {
+      if (keys.length == 0) then GroupedIntLongBatch.empty
+      else fillIntLong(keys, values, ColumnHash.fullyPresent(keys))
+    }
+
+  /**
+   * Holds one bucket's table and grouped-output working set against
+   * `QueryOptions.current.memoryLimitBytes`, when a limit is bound on this thread. The execution
+   * module's query account is not visible from this module, so the reservation is a local
+   * per-thread held-bytes total: buckets grouped on the same thread accumulate, and every
+   * reservation is released in `finally`, on success and on failure. It bounds only what this
+   * object holds, not the query's other working sets.
+   */
+  private val heldBytes = new ThreadLocal[Long]:
+    override def initialValue(): Long = 0L
+
+  /** Bytes currently held by reservations on this thread; zero outside a group. */
+  private[scarlet] def heldBytesForTest: Long = heldBytes.get()
+
+  private def withReservation[A](bytes: Long)(body: => A): A =
+    val next = heldBytes.get() + bytes
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if next > limit then throw new MemoryLimitExceededException(limit, next)
+    }
+    heldBytes.set(next)
+    try body
+    finally heldBytes.set(heldBytes.get() - bytes)
+
+  // Floor estimates, not heap measurements. The table capacity is at least twice the row count;
+  // each int table costs 17 bytes per slot (four int arrays plus the state byte), each long
+  // table 21 (three int arrays, the long key array, plus state), and the grouped output adds
+  // offsets, gathered values, and output keys.
+  private def intEstimate(rows: Int): Long =
+    if (rows == 0) then 0L else 17L * ColumnHash.tableSize(rows) + 12L * rows + 16L
+
+  private def longEstimate(rows: Int): Long =
+    if (rows == 0) then 0L else 21L * ColumnHash.tableSize(rows) + 20L * rows + 16L
+
+  private def intLongEstimate(rows: Int): Long =
+    if (rows == 0) then 0L else 17L * ColumnHash.tableSize(rows) + 16L * rows + 16L
 
   private def fillIntLong(
       keys: Int32Column,
