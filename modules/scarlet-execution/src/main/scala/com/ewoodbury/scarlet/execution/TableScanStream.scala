@@ -225,6 +225,9 @@ private[execution] object TableScanStream:
                 close()
                 None
               else if skip.get() > 0L then
+                // Discard the batches this scan already replayed from the cache, so the
+                // remainder decoded here starts after them instead of repeating them.
+                val _ = active.next()
                 val _ = skip.addAndGet(-1L)
                 pull()
               else
