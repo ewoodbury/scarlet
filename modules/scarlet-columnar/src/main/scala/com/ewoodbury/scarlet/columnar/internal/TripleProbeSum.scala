@@ -177,188 +177,16 @@ private[scarlet] object TripleProbeSum:
       "a projected join count over the spill budget stays on the row path",
     )
 
-  private def walk(
-      slots: JoinSlots,
-      columns: Sides,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-  ): Unit =
-    val probeRows = columns.probeKeys.length
-    val present =
-      Validity.livePresent(columns.probeKeys.validity, probeRows) &&
-        Validity.livePresent(columns.probeValues.validity, probeRows) &&
-        Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
-    if (present) then walkPresent(slots, columns, probeRows, mapper, sink)
-    else walkSparse(slots, columns, probeRows, mapper, sink)
-
-  /** Every live probe key, probe value, and build value is present. No bit test in the loop. */
-  private def walkPresent(
+  /**
+   * Every live probe key, probe value, and build value is present. No bit test in the loop. `emit`
+   * is inlined into the loop, so sharing the walk adds no call inside it. The callers differ only
+   * in what `emit` does with a hit: plain offer, `keep` then offer, or `offerSlot`.
+   */
+  private inline def walkPresent(
       slots: JoinSlots,
       columns: Sides,
       probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-  ): Unit =
-    val left = columns.buildValues.values
-    val probeKeys = columns.probeKeys.values
-    val right = columns.probeValues.values
-    var row = 0
-    while (row < probeRows) {
-      val key = probeKeys(row)
-      val slot = slots.locate(key)
-      if (slot >= 0) then
-        val probe = right(row)
-        var buildRow = slots.headRow(slot)
-        while (buildRow >= 0) {
-          TripleToIntLong.offer(mapper(key, left(buildRow), probe), sink)
-          buildRow = slots.nextRow(buildRow)
-        }
-      row += 1
-    }
-
-  /** A null probe key is not a hit. A null value on a hit declines before the function runs. */
-  private def walkSparse(
-      slots: JoinSlots,
-      columns: Sides,
-      probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-  ): Unit =
-    val probeKeys = columns.probeKeys.values
-    val probeKeyWords = columns.probeKeys.validity.words
-    val left = columns.buildValues.values
-    val leftWords = columns.buildValues.validity.words
-    val right = columns.probeValues.values
-    val rightWords = columns.probeValues.validity.words
-    val probeKeysDense = Validity.livePresent(columns.probeKeys.validity, probeRows)
-    val leftDense = Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
-    val rightDense = Validity.livePresent(columns.probeValues.validity, probeRows)
-    var row = 0
-    while (row < probeRows) {
-      val keyOk = probeKeysDense || Validity.isSet(probeKeyWords, row)
-      if (keyOk) then
-        val key = probeKeys(row)
-        val slot = slots.locate(key)
-        if (slot >= 0) then
-          val probeOk = rightDense || Validity.isSet(rightWords, row)
-          var buildRow = slots.headRow(slot)
-          while (buildRow >= 0) {
-            val buildOk = leftDense || Validity.isSet(leftWords, buildRow)
-            if (!probeOk || !buildOk) then TripleToIntLong.rejectNull()
-            TripleToIntLong.offer(mapper(key, left(buildRow), right(row)), sink)
-            buildRow = slots.nextRow(buildRow)
-          }
-      row += 1
-    }
-
-  private def walkKept(
-      slots: JoinSlots,
-      columns: Sides,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-      keep: PairKernel.IntTriplePredicate,
-      dropNull: Boolean,
-  ): Unit =
-    val probeRows = columns.probeKeys.length
-    val present =
-      Validity.livePresent(columns.probeKeys.validity, probeRows) &&
-        Validity.livePresent(columns.probeValues.validity, probeRows) &&
-        Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
-    if (present) then walkKeptPresent(slots, columns, probeRows, mapper, sink, keep)
-    else walkKeptSparse(slots, columns, probeRows, mapper, sink, keep, dropNull)
-
-  /** Every live probe key, probe value, and build value is present. No bit test in the loop. */
-  private def walkKeptPresent(
-      slots: JoinSlots,
-      columns: Sides,
-      probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-      keep: PairKernel.IntTriplePredicate,
-  ): Unit =
-    val left = columns.buildValues.values
-    val probeKeys = columns.probeKeys.values
-    val right = columns.probeValues.values
-    var row = 0
-    while (row < probeRows) {
-      val key = probeKeys(row)
-      val slot = slots.locate(key)
-      if (slot >= 0) then
-        val probe = right(row)
-        var buildRow = slots.headRow(slot)
-        while (buildRow >= 0) {
-          val build = left(buildRow)
-          if (keep(key, build, probe)) then TripleToIntLong.offer(mapper(key, build, probe), sink)
-          buildRow = slots.nextRow(buildRow)
-        }
-      row += 1
-    }
-
-  /** A null component is dropped, or declined, before [[keep]] and the map. */
-  private def walkKeptSparse(
-      slots: JoinSlots,
-      columns: Sides,
-      probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      sink: TripleToIntLong.LongSink,
-      keep: PairKernel.IntTriplePredicate,
-      dropNull: Boolean,
-  ): Unit =
-    val probeKeys = columns.probeKeys.values
-    val probeKeyWords = columns.probeKeys.validity.words
-    val left = columns.buildValues.values
-    val leftWords = columns.buildValues.validity.words
-    val right = columns.probeValues.values
-    val rightWords = columns.probeValues.validity.words
-    val probeKeysDense = Validity.livePresent(columns.probeKeys.validity, probeRows)
-    val leftDense = Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
-    val rightDense = Validity.livePresent(columns.probeValues.validity, probeRows)
-    var row = 0
-    while (row < probeRows) {
-      val keyOk = probeKeysDense || Validity.isSet(probeKeyWords, row)
-      if (keyOk) then
-        val key = probeKeys(row)
-        val slot = slots.locate(key)
-        if (slot >= 0) then
-          val probeOk = rightDense || Validity.isSet(rightWords, row)
-          var buildRow = slots.headRow(slot)
-          while (buildRow >= 0) {
-            val buildOk = leftDense || Validity.isSet(leftWords, buildRow)
-            if (dropNull) then
-              if (probeOk && buildOk && keep(key, left(buildRow), right(row))) then
-                TripleToIntLong.offer(mapper(key, left(buildRow), right(row)), sink)
-            else
-              if (!probeOk || !buildOk) then TripleToIntLong.rejectNull()
-              if (keep(key, left(buildRow), right(row))) then
-                TripleToIntLong.offer(mapper(key, left(buildRow), right(row)), sink)
-            buildRow = slots.nextRow(buildRow)
-          }
-      row += 1
-    }
-
-  /** [[walk]] plus one slot on the projected pair. The input null check is unchanged. */
-  private def walkSlot(
-      slots: JoinSlots,
-      columns: Sides,
-      mapper: TripleToIntLong.TripleMap,
-      slot: TripleToIntLong.IntLongSlot,
-      sink: TripleToIntLong.LongSink,
-  ): Unit =
-    val probeRows = columns.probeKeys.length
-    val present =
-      Validity.livePresent(columns.probeKeys.validity, probeRows) &&
-        Validity.livePresent(columns.probeValues.validity, probeRows) &&
-        Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
-    if (present) then walkSlotPresent(slots, columns, probeRows, mapper, slot, sink)
-    else walkSlotSparse(slots, columns, probeRows, mapper, slot, sink)
-
-  private def walkSlotPresent(
-      slots: JoinSlots,
-      columns: Sides,
-      probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      slot: TripleToIntLong.IntLongSlot,
-      sink: TripleToIntLong.LongSink,
+      inline emit: (Int, Int, Int) => Unit,
   ): Unit =
     val left = columns.buildValues.values
     val probeKeys = columns.probeKeys.values
@@ -371,19 +199,23 @@ private[scarlet] object TripleProbeSum:
         val probe = right(row)
         var buildRow = slots.headRow(located)
         while (buildRow >= 0) {
-          TripleToIntLong.offerSlot(mapper(key, left(buildRow), probe), slot, sink)
+          emit(key, left(buildRow), probe)
           buildRow = slots.nextRow(buildRow)
         }
       row += 1
     }
 
-  private def walkSlotSparse(
+  /**
+   * A null probe key is not a hit. On a hit, a null value declines with
+   * [[TripleToIntLong.rejectNull]] unless `dropNull` drops the hit before `emit` runs. `emit` is
+   * inlined into the loop, as in [[walkPresent]].
+   */
+  private inline def walkSparse(
       slots: JoinSlots,
       columns: Sides,
       probeRows: Int,
-      mapper: TripleToIntLong.TripleMap,
-      slot: TripleToIntLong.IntLongSlot,
-      sink: TripleToIntLong.LongSink,
+      dropNull: Boolean,
+      inline emit: (Int, Int, Int) => Unit,
   ): Unit =
     val probeKeys = columns.probeKeys.values
     val probeKeyWords = columns.probeKeys.validity.words
@@ -405,12 +237,71 @@ private[scarlet] object TripleProbeSum:
           var buildRow = slots.headRow(located)
           while (buildRow >= 0) {
             val buildOk = leftDense || Validity.isSet(leftWords, buildRow)
-            if (!probeOk || !buildOk) then TripleToIntLong.rejectNull()
-            TripleToIntLong.offerSlot(mapper(key, left(buildRow), right(row)), slot, sink)
+            if (probeOk && buildOk) then emit(key, left(buildRow), right(row))
+            else if (!dropNull) then TripleToIntLong.rejectNull()
             buildRow = slots.nextRow(buildRow)
           }
       row += 1
     }
+
+  /** Dispatches on whether every live probe key, probe value, and build value is present. */
+  private inline def walkAll(
+      slots: JoinSlots,
+      columns: Sides,
+      dropNull: Boolean,
+      inline emit: (Int, Int, Int) => Unit,
+  ): Unit =
+    val probeRows = columns.probeKeys.length
+    val present =
+      Validity.livePresent(columns.probeKeys.validity, probeRows) &&
+        Validity.livePresent(columns.probeValues.validity, probeRows) &&
+        Validity.livePresent(columns.buildValues.validity, columns.buildValues.length)
+    if (present) then walkPresent(slots, columns, probeRows, emit)
+    else walkSparse(slots, columns, probeRows, dropNull, emit)
+
+  private def walk(
+      slots: JoinSlots,
+      columns: Sides,
+      mapper: TripleToIntLong.TripleMap,
+      sink: TripleToIntLong.LongSink,
+  ): Unit =
+    walkAll(
+      slots,
+      columns,
+      dropNull = false,
+      (key, build, probe) => TripleToIntLong.offer(mapper(key, build, probe), sink),
+    )
+
+  private def walkKept(
+      slots: JoinSlots,
+      columns: Sides,
+      mapper: TripleToIntLong.TripleMap,
+      sink: TripleToIntLong.LongSink,
+      keep: PairKernel.IntTriplePredicate,
+      dropNull: Boolean,
+  ): Unit =
+    walkAll(
+      slots,
+      columns,
+      dropNull,
+      (key, build, probe) =>
+        if (keep(key, build, probe)) then TripleToIntLong.offer(mapper(key, build, probe), sink),
+    )
+
+  /** [[walk]] plus one slot on the projected pair. The input null check is unchanged. */
+  private def walkSlot(
+      slots: JoinSlots,
+      columns: Sides,
+      mapper: TripleToIntLong.TripleMap,
+      slot: TripleToIntLong.IntLongSlot,
+      sink: TripleToIntLong.LongSink,
+  ): Unit =
+    walkAll(
+      slots,
+      columns,
+      dropNull = false,
+      (key, build, probe) => TripleToIntLong.offerSlot(mapper(key, build, probe), slot, sink),
+    )
 
   private object Drop extends TripleToIntLong.LongSink:
     def add(@unused key: Int, @unused value: Long): Unit = ()
