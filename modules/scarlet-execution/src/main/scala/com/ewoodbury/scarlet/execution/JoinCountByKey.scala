@@ -15,8 +15,10 @@ import Executor.Columns
  */
 private[execution] object JoinCountByKey:
 
-  /** One table at its starting capacity: 4096 slots of key/count/state/occupied (17 bytes) plus
-    * the 4096-entry window counter array of longs. Tables grow from here, so this is a floor. */
+  /**
+   * One table at its starting capacity: 4096 slots of key/count/state/occupied (17 bytes) plus the
+   * 4096-entry window counter array of longs. Tables grow from here, so this is a floor.
+   */
   private val tableEstimate: Long = 4096L * 17L + 4096L * 8L
 
   /** The two product output arrays, at the same starting capacity as the tables. */
@@ -33,7 +35,9 @@ private[execution] object JoinCountByKey:
         // Both tables stay live while the product pairs are published, and the output
         // arrays are built beside them. Reserve the estimate against the active query's
         // memory account for the call; withReservation releases it on return or failure.
-        PhysicalPlanner.activeQueryContext.memory.withReservation(tableEstimate * 2L + outputEstimate) {
+        PhysicalPlanner.activeQueryContext.memory.withReservation(
+          tableEstimate * 2L + outputEstimate,
+        ) {
           Columns.Pairs(Vector(pairs(build, probe)))
         }
       case None =>

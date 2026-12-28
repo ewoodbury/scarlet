@@ -23,8 +23,8 @@ import com.ewoodbury.scarlet.columnar.internal.{
  * value when a value filter keeps it, the same rule as
  * [[com.ewoodbury.scarlet.columnar.internal.DistinctKernel]]. A key or row step drops a null
  * before the distinct. A string key and a bare scan stay on the published path. An over-budget
- * table returns `None`, and that published path runs. The distinct-key table is reserved
- * against the query's memory account once, before it is built, and released on return.
+ * table returns `None`, and that published path runs. The distinct-key table is reserved against
+ * the query's memory account once, before it is built, and released on return.
  */
 private[execution] object DistinctKeyCount:
 
@@ -36,9 +36,10 @@ private[execution] object DistinctKeyCount:
       case Some(child) =>
         // Reserve on the query's own account, not the active-context one, so a refused
         // reservation propagates as MemoryLimitExceededException instead of falling back.
-        try Some(
-          query.memory.withReservation(floorEstimate) { counted(child, query) },
-        )
+        try
+          Some(
+            query.memory.withReservation(floorEstimate) { counted(child, query) },
+          )
         catch case _: ClosedKernelRefusal => None
 
   /** One-row floor for the distinct-key table: the batch lengths are built inside the fold. */

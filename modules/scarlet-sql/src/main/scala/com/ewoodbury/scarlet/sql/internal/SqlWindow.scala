@@ -182,7 +182,8 @@ private[sql] object SqlWindow:
             // Nulls already sort last for ascending and descending keys, so NULLS LAST asks for
             // the order Scarlet already produces. NULLS FIRST stays refused.
             if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) ||
-              element.isMysqlWithRollup then SqlConvert.unsupported(element)
+              element.isMysqlWithRollup
+            then SqlConvert.unsupported(element)
             val expr = element.getExpression
             if expr == null then SqlConvert.unsupported(element)
             val (next, ordinal) = SqlExpr.side(expr, current)

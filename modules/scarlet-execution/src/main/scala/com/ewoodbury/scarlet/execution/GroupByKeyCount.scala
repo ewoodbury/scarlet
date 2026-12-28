@@ -15,9 +15,9 @@ import Executor.Columns
  * table otherwise. That cardinality is the number of keys
  * [[com.ewoodbury.scarlet.columnar.internal.GroupByKeyKeys]] would emit. A null key is dropped. A
  * null value still leaves its key. [[DistinctKeyCount]] adds a kept null back for `distinct`; this
- * count does not. The count holds little beyond its input, so it reserves a one-row floor for
- * the count table's retained working set against the active query's memory account, and
- * releases it on return.
+ * count does not. The count holds little beyond its input, so it reserves a one-row floor for the
+ * count table's retained working set against the active query's memory account, and releases it on
+ * return.
  */
 private[execution] object GroupByKeyCount:
 

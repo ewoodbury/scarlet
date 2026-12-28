@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Assignment 788: `JoinCountByKey` reserves an estimate of both `JoinKeyCount` tables plus the
- * output arrays against the active query's memory account. With no limit the counts are
- * unchanged; a 1-byte limit fails with [[MemoryLimitExceededException]] and never spills.
+ * output arrays against the active query's memory account. With no limit the counts are unchanged;
+ * a 1-byte limit fails with [[MemoryLimitExceededException]] and never spills.
  */
 class TestJoinCountByKeyMemoryLimit788 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -44,7 +44,9 @@ class TestJoinCountByKeyMemoryLimit788 extends AnyFlatSpec with Matchers with Be
   }
 
   it should "fail with MemoryLimitExceededException under a 1-byte limit" in {
-    val thrown = intercept[MemoryLimitExceededException] { val _ = count(QueryOptions(memoryLimitBytes = Some(1L))) }
+    val thrown = intercept[MemoryLimitExceededException] {
+      val _ = count(QueryOptions(memoryLimitBytes = Some(1L)))
+    }
     thrown.limitBytes shouldBe 1L
   }
 

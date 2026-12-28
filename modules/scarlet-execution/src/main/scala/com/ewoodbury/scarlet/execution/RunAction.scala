@@ -293,8 +293,8 @@ private[execution] object RunAction:
 
   /**
    * The scan, element-filter, and pipeline arms shared by the int and long sums. The kind's
-   * `scan`, `filter`, `piped`, and `fallback` supply the per-kind bodies; the filter and
-   * pipeline arms fold morsels. The int sum's pair-projection arms are its fallback.
+   * `scan`, `filter`, `piped`, and `fallback` supply the per-kind bodies; the filter and pipeline
+   * arms fold morsels. The int sum's pair-projection arms are its fallback.
    */
   private def sumArms(
       plan: Plan[?],
@@ -311,7 +311,9 @@ private[execution] object RunAction:
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if child.kind eq kind =>
         foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child)))(filter(op))
       case (_, PhysicalOp.Pipeline(child, steps)) if child.kind eq kind =>
-        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child)))(morsel => piped(morsel, steps))
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child)))(morsel =>
+          piped(morsel, steps),
+        )
       case _ => fallback(plan, op)
 
   private[execution] def sumInt(plan: Plan[?], op: PhysicalOp): Long =
@@ -382,7 +384,8 @@ private[execution] object RunAction:
       case (
             Plan.RelOp(Rel.Project(_, spec, Some(pick)), Vector(_)),
             PhysicalOp.Column(child, ordinal),
-          ) if spec.isEmpty &&
+          )
+          if spec.isEmpty &&
             (((pick eq ColumnPick.Key) && ordinal == 0) ||
               ((pick eq ColumnPick.Value) && ordinal == 1 &&
                 (child.kind ne PhysicalOp.Kind.StringPairs))) =>
@@ -437,14 +440,16 @@ private[execution] object RunAction:
    * measure adds nothing and a null filter slot still fails the row. Steps keep the logical
    * ordinals of the two source columns. A shape that admission rejects returns `None`, so the
    * caller falls back rather than throwing. Admission is [[countsFilteredPairs]]'s: an int-pair
-   * stack whose steps are all int slots or int pairs, with `ordinal` a pair column the op
-   * projects (0 for keys, 1 for values).
+   * stack whose steps are all int slots or int pairs, with `ordinal` a pair column the op projects
+   * (0 for keys, 1 for values).
    */
   private def sumFilteredPairs(op: PhysicalOp, ordinal: Int): Option[Long] =
     if (ordinal != 0 && ordinal != 1) then None
     else
       pairStack(op)
-        .filter((steps, _) => steps.forall(pairCountStep) && ColumnUse.ordinals(op).contains(ordinal))
+        .filter((steps, _) =>
+          steps.forall(pairCountStep) && ColumnUse.ordinals(op).contains(ordinal),
+        )
         .map { case (steps, partitions) =>
           pairSum(partitions, steps, ordinal, batchSize, parallelism)
         }
@@ -473,8 +478,8 @@ private[execution] object RunAction:
     RunNarrow.batchesOf(RunColumns.interpret(op))
 
   /**
-   * Map `fn` over the pieces `cut` makes from `parts`, on the scheduler, then fold the partials
-   * in piece order. An empty input folds to `zero` without dispatching.
+   * Map `fn` over the pieces `cut` makes from `parts`, on the scheduler, then fold the partials in
+   * piece order. An empty input folds to `zero` without dispatching.
    */
   private def foldPieces[A, P](parts: Vector[ColumnBatch])(
       cut: Vector[ColumnBatch] => Vector[P],
@@ -495,7 +500,11 @@ private[execution] object RunAction:
    * and long element folds use [[foldMorsels]].
    */
   private def foldSliced(parts: Vector[ColumnBatch])(fn: ColumnBatch => Long): Long =
-    foldPieces(parts)(parts => parts.flatMap(part => ColumnBatches.slice(part, batchSize)), fn, 0L)(_ + _)
+    foldPieces(parts)(
+      parts => parts.flatMap(part => ColumnBatches.slice(part, batchSize)),
+      fn,
+      0L,
+    )(_ + _)
 
   private def foldDouble(parts: Vector[ColumnBatch])(fn: ColumnBatch => Double): Double =
     // One left fold per partition. Double addition is not associative, so morsel totals

@@ -23,11 +23,27 @@ final class TestNotInLiteralList_794 extends AnyFlatSpec with SqlBatch with SqlQ
         Vector(
           WideInput.ofCells(
             ColumnField("k", ColumnKind.Int32),
-            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Int32(5), Cell.Int32(6), Cell.Int32(7)),
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Int32(5),
+              Cell.Int32(6),
+              Cell.Int32(7),
+            ),
           ),
           WideInput.ofCells(
             ColumnField("i", ColumnKind.Int32),
-            Vector(Cell.Int32(1), Cell.Int32(2), Cell.Int32(3), Cell.Int32(4), Cell.Null, Cell.Int32(6), Cell.Int32(7)),
+            Vector(
+              Cell.Int32(1),
+              Cell.Int32(2),
+              Cell.Int32(3),
+              Cell.Int32(4),
+              Cell.Null,
+              Cell.Int32(6),
+              Cell.Int32(7),
+            ),
           ),
           WideInput.ofCells(
             ColumnField("s", ColumnKind.Utf8),

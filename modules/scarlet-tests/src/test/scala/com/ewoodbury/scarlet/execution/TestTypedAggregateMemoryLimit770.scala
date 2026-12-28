@@ -10,13 +10,16 @@ import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
 
 /**
  * Assignment 770: the typed int-long count, reduce, and group kernels, plus the scalar
- * `groupByKey` count and the distinct-key count, reserve their retained working set against
- * the query's memory account once per call. With no limit the results are unchanged; a
- * one-byte limit with spilling off fails with [[MemoryLimitExceededException]] naming the
- * limit instead of spilling or falling back; a generous limit succeeds; and a failed call
- * releases its reservation, so the same plan runs again afterwards.
+ * `groupByKey` count and the distinct-key count, reserve their retained working set against the
+ * query's memory account once per call. With no limit the results are unchanged; a one-byte limit
+ * with spilling off fails with [[MemoryLimitExceededException]] naming the limit instead of
+ * spilling or falling back; a generous limit succeeds; and a failed call releases its reservation,
+ * so the same plan runs again afterwards.
  */
-class TestTypedAggregateMemoryLimit770 extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
+class TestTypedAggregateMemoryLimit770
+    extends AnyFlatSpec
+    with Matchers
+    with SingleThreadColumnarLifecycle:
 
   private val tiny = QueryOptions(memoryLimitBytes = Some(1L))
   private val generous = QueryOptions(memoryLimitBytes = Some(1L << 40))
@@ -26,9 +29,9 @@ class TestTypedAggregateMemoryLimit770 extends AnyFlatSpec with Matchers with Si
     ex.getMessage should include("limit is 1 bytes")
 
   private def widened =
-    DatasetPlans.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2).mapValues((value: Int) =>
-      value.toLong,
-    )
+    DatasetPlans
+      .ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
+      .mapValues((value: Int) => value.toLong)
 
   "an int-long countByKey" should "match today with no limit and with a generous limit" in {
     val counted = widened.countByKey
@@ -47,7 +50,12 @@ class TestTypedAggregateMemoryLimit770 extends AnyFlatSpec with Matchers with Si
   }
 
   it should "drop null keys with no limit" in {
-    nullKeys.mapValues((value: Int) => value.toLong).countByKey.collect().toSeq.sortBy(_._1) shouldBe
+    nullKeys
+      .mapValues((value: Int) => value.toLong)
+      .countByKey
+      .collect()
+      .toSeq
+      .sortBy(_._1) shouldBe
       Seq((1, 2), (2, 2))
   }
 

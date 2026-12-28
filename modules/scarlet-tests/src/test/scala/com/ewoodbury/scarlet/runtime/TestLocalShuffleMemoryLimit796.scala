@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.runtime.local.{HashPartitioner, LocalShuffleService
 
 /**
  * Assignment 796: `LocalShuffleService.partitionByKey` bounds its copied partition buffers by
- * `QueryOptions.current.memoryLimitBytes`. With no limit, partition contents, ids, and order
- * stay as before; a refused estimate fails with [[MemoryLimitExceededException]].
+ * `QueryOptions.current.memoryLimitBytes`. With no limit, partition contents, ids, and order stay
+ * as before; a refused estimate fails with [[MemoryLimitExceededException]].
  */
 class TestLocalShuffleMemoryLimit796 extends AnyFlatSpec with Matchers:
 
@@ -62,7 +62,9 @@ class TestLocalShuffleMemoryLimit796 extends AnyFlatSpec with Matchers:
   }
 
   it should "keep today's behavior for zero partitions on empty input" in {
-    service.partitionByKey(Seq.empty[Partition[(String, Int)]], 0, partitioner).partitionedData
+    service
+      .partitionByKey(Seq.empty[Partition[(String, Int)]], 0, partitioner)
+      .partitionedData
       .isEmpty shouldBe true
   }
 

@@ -19,9 +19,9 @@ import com.ewoodbury.scarlet.core.internal.*
 /**
  * `GROUP BY GROUPING SETS (...)`, `ROLLUP(...)`, and `CUBE(...)` lower to one grouped query per
  * grouping set, combined with `UNION ALL`. A key a set leaves out is NULL in that set's rows.
- * Duplicate sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here.
- * A top-level `GROUPING(...)` select item is rewritten per set to a bound constant key holding
- * that set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
+ * Duplicate sets keep their duplicates, as in DuckDB. Plain `GROUP BY` never reaches here. A
+ * top-level `GROUPING(...)` select item is rewritten per set to a bound constant key holding that
+ * set's 0/1 (or bit-mask) value, so `SqlGroup` sees a plain key.
  */
 private[sql] object SqlGroupingSets:
 
@@ -162,23 +162,39 @@ private[sql] object SqlGroupingSets:
         case ((current, acc), call) =>
           val (next, ordinal) =
             current.bind(ColumnExpr.Lit(SqlExpr.intLiteral(groupingMask(call, set))))
-          val name = SqlConvert.schema(next).lift(ordinal).map(_.name).getOrElse(
-            throw ScarletFailure.user("a grouping constant did not append"),
-          )
+          val name = SqlConvert
+            .schema(next)
+            .lift(ordinal)
+            .map(_.name)
+            .getOrElse(
+              throw ScarletFailure.user("a grouping constant did not append"),
+            )
           (next, acc :+ (ordinal, name))
       }
       val names = pseudo.map(_._2)
       val rewritten = new PlainSelect()
       rewritten.setHaving(plain.getHaving)
       rewritten.setSelectItems(
-        SqlConvert.itemsOf(plain).zipWithIndex.map { case (item, at) =>
-          calls.indexWhere(_.at == at) match
-            case found if found >= 0 =>
-              names.lift(found).map(name => SelectItem.from(new Column(name), item.getAlias)).getOrElse(item)
-            case _ => item
-        }.asJava,
+        SqlConvert
+          .itemsOf(plain)
+          .zipWithIndex
+          .map { case (item, at) =>
+            calls.indexWhere(_.at == at) match
+              case found if found >= 0 =>
+                names
+                  .lift(found)
+                  .map(name => SelectItem.from(new Column(name), item.getAlias))
+                  .getOrElse(item)
+              case _ => item
+          }
+          .asJava,
       )
-      (rewritten, frame, ordinals ++ pseudo.map(_._1), resolved ++ names.map(name => new Column(name)))
+      (
+        rewritten,
+        frame,
+        ordinals ++ pseudo.map(_._1),
+        resolved ++ names.map(name => new Column(name)),
+      )
 
   /** Each `ROLLUP` or `CUBE` argument, flattening a parenthesised group of arguments. */
   private def flattenArgs(function: Function): List[Expression] =

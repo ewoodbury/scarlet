@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 import com.ewoodbury.scarlet.parquet.internal.ParquetReaderInternal
 
 /**
- * Assignment 785: `ParallelParquetBatches` captures `memoryLimitBytes` on the consumer thread
- * and fails the read with [[MemoryLimitExceededException]] when the decoded groups held in
- * `arrived` would exceed it, instead of holding them outside the limit.
+ * Assignment 785: `ParallelParquetBatches` captures `memoryLimitBytes` on the consumer thread and
+ * fails the read with [[MemoryLimitExceededException]] when the decoded groups held in `arrived`
+ * would exceed it, instead of holding them outside the limit.
  */
 class TestParallelParquetMemoryLimit785 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

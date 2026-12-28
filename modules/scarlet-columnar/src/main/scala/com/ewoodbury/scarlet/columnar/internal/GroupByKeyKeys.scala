@@ -89,11 +89,29 @@ private[scarlet] object GroupByKeyKeys:
       ColumnBatch,
   ) = kind match
     case LogicalType.Int32 =>
-      ((keys, column, parts, parallel) => HashExchange.partitionAll(keys, column, parts, parallel), distinct, presentKeys, emptyInts)
+      (
+        (keys, column, parts, parallel) =>
+          HashExchange.partitionAll(keys, column, parts, parallel),
+        distinct,
+        presentKeys,
+        emptyInts,
+      )
     case LogicalType.Int64 =>
-      ((keys, column, parts, parallel) => HashExchange.partitionAllInt64(keys, column, parts, parallel), distinctLong, presentLongKeys, emptyLongs)
+      (
+        (keys, column, parts, parallel) =>
+          HashExchange.partitionAllInt64(keys, column, parts, parallel),
+        distinctLong,
+        presentLongKeys,
+        emptyLongs,
+      )
     case LogicalType.Utf8Dict =>
-      ((keys, column, parts, parallel) => HashExchange.partitionAllUtf8(keys, column, parts, parallel), distinctUtf8, presentStringKeys, emptyStrings)
+      (
+        (keys, column, parts, parallel) =>
+          HashExchange.partitionAllUtf8(keys, column, parts, parallel),
+        distinctUtf8,
+        presentStringKeys,
+        emptyStrings,
+      )
     case other => throw new IllegalArgumentException(s"groupByKey keys has no kind for $other")
 
   /**
@@ -112,7 +130,12 @@ private[scarlet] object GroupByKeyKeys:
     else
       require(batches.forall(isKind(_, kind)), expects(kind, column = true))
       distinctBuckets(
-        exchange(batches.map(batch => ColumnBatches.takeColumn(batch, 0)), 0, partitions, parallelism),
+        exchange(
+          batches.map(batch => ColumnBatches.takeColumn(batch, 0)),
+          0,
+          partitions,
+          parallelism,
+        ),
         parallelism,
         one,
       )

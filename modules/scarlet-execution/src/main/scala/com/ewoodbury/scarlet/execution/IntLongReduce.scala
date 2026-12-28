@@ -21,8 +21,8 @@ import RunColumns.interpretAt
  *
  * The reducer has to be addition. Any other `(Long, Long) => Long` declines before a sum is
  * published, after the map has run. A map result that is not `(Int, Long)` declines first, with
- * that name. Each call reserves its retained working set against the active query's memory
- * account once, before the hash tables are built, and releases it on return.
+ * that name. Each call reserves its retained working set against the active query's memory account
+ * once, before the hash tables are built, and releases it on return.
  */
 private[execution] object IntLongReduce:
 

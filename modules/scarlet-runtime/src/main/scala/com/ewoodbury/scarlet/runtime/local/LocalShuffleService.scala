@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.runtime.local
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.{Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
 /**

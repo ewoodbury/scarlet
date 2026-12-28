@@ -24,8 +24,8 @@ import com.ewoodbury.scarlet.core.internal.*
  * binds tighter than IN, so a following conjunct arrives on this node and is applied after the
  * list. A subquery is one key or a pair. `NOT IN` of one present literal is inequality, except a
  * float or double column, which stays `NOT` of equality so a NaN is kept. Any other `NOT IN` of a
- * literal list names the node. Several literals are `NOT` of the disjunction of their
- * equalities, so a NaN is kept there too, and a null list member keeps no row.
+ * literal list names the node. Several literals are `NOT` of the disjunction of their equalities,
+ * so a NaN is kept there too, and a null list member keeps no row.
  */
 private[sql] object SqlIn:
 
@@ -189,9 +189,9 @@ private[sql] object SqlIn:
       case None => filtered
 
   /**
-   * One present literal is inequality. A float stays `NOT` of equality. Several literals are
-   * `NOT` of the disjunction of their equalities, so a NaN is kept for floats too. A null list
-   * member keeps no row.
+   * One present literal is inequality. A float stays `NOT` of equality. Several literals are `NOT`
+   * of the disjunction of their equalities, so a NaN is kept for floats too. A null list member
+   * keeps no row.
    */
   private def notIn(
       frame: SqlConvert.Frame,
