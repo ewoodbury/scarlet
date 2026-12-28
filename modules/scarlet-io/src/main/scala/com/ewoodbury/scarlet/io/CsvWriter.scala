@@ -43,7 +43,7 @@ object CsvWriter:
     TextCodec.requireCsvDelimiter(delimiter)
     val writer = TextOutput.buffered(out)
     val rows = collection.collect()
-    val quote = (value: String) => TextCodec.csvField(value, delimiter, absent = false)
+    val quote = (value: String) => TextCodec.csvField(value, delimiter)
     val style = CellStyle(
       nullText = "",
       plain = quote,

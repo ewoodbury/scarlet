@@ -66,6 +66,3 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
 
   /** Shuffle datasets currently stored. A count of a width change leaves this at zero. */
   def storedCount: Int = store.storedCount
-
-  /** Shuffle writes since construction or the last [[clear]]. Not decreased by release. */
-  def writeCount: Int = store.writeCount
