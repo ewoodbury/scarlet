@@ -8,10 +8,9 @@ package com.ewoodbury.scarlet.io.internal
  */
 private[io] object TextCodec:
 
-  /** One CSV field, quoted and escaped when it needs it. A null renders as the empty field. */
-  def csvField(text: String, delimiter: Char, absent: Boolean): String =
-    if absent then ""
-    else if needsCsvQuoting(text, delimiter) then "\"" + text.replace("\"", "\"\"") + "\""
+  /** One CSV field, quoted and escaped when it needs it. */
+  def csvField(text: String, delimiter: Char): String =
+    if needsCsvQuoting(text, delimiter) then "\"" + text.replace("\"", "\"\"") + "\""
     else text
 
   private def needsCsvQuoting(text: String, delimiter: Char): Boolean =
