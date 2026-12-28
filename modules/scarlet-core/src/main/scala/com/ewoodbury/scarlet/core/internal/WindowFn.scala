@@ -6,19 +6,23 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * One window function. Ranking results are Int64 and never null.
  *
  * `row_number` is the 1-based offset in the partition, after the window order. `rank` shares a
- * number on a tie and then skips. `dense_rank` shares a number and does not skip. `sum`, `count`,
- * and `avg` use the whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding
- * to the current row, with peers included. A sum or average is null when no value was present.
- * `count(*)` counts rows. `count` of a column counts non-null values. `lag` and `lead` read a
- * literal offset from the current row in the partition order, default 1, and may name a literal
- * default when that row is outside the partition. `first_value` and `last_value` use the window
- * frame. `IGNORE NULLS` on lag, lead, first_value, and last_value skips null source rows; the
- * default is RESPECT NULLS.
+ * number on a tie and then skips. `dense_rank` shares a number and does not skip. `percent_rank`
+ * is `(rank - 1) / (partition size - 1)`, or 0 for a single-row partition. `cume_dist` is the
+ * number of rows in the partition up to and including the peer group, divided by the partition
+ * size. Both are Float64 and never null, and need no ORDER BY. `sum`, `count`, and `avg` use the
+ * whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current
+ * row, with peers included. A sum or average is null when no value was present. `count(*)` counts
+ * rows. `count` of a column counts non-null values. `lag` and `lead` read a literal offset from
+ * the current row in the partition order, default 1, and may name a literal default when that row
+ * is outside the partition. `first_value` and `last_value` use the window frame. `IGNORE NULLS` on
+ * lag, lead, first_value, and last_value skips null source rows; the default is RESPECT NULLS.
  */
 private[scarlet] enum WindowFn:
   case RowNumber
   case Rank
   case DenseRank
+  case PercentRank
+  case CumeDist
   case Sum(column: Int)
   case Count(column: Int)
   case CountStar
@@ -32,6 +36,8 @@ private[scarlet] enum WindowFn:
     case RowNumber => "row_number"
     case Rank => "rank"
     case DenseRank => "dense_rank"
+    case PercentRank => "percent_rank"
+    case CumeDist => "cume_dist"
     case Sum(_) => "sum"
     case Count(_) | CountStar => "count"
     case Avg(_) => "avg"
@@ -47,6 +53,7 @@ private[scarlet] object WindowFn:
     case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Count(_) |
         WindowFn.CountStar =>
       ColumnKind.Int64
+    case WindowFn.PercentRank | WindowFn.CumeDist => ColumnKind.Float64
     case WindowFn.Sum(column) => summed(kindAt(fields, column, "sum"))
     case WindowFn.Avg(column) => averaged(kindAt(fields, column, "avg"))
     case WindowFn.Lag(column, _, _, _) => kindAt(fields, column, "lag")

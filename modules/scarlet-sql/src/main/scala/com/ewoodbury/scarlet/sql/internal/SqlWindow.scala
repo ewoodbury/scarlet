@@ -16,15 +16,16 @@ import com.ewoodbury.scarlet.core.internal.*
  * Ranking and running-aggregate windows in a select list.
  *
  * `row_number`, `rank`, and `dense_rank` over `PARTITION BY` / `ORDER BY` append one Int64 column.
- * `rank` and `dense_rank` need an `ORDER BY`. `sum`, `count`, and `avg` use the whole partition
- * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
- * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
- * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
- * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
- * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named window
- * expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on a
- * single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame on
- * a ranking function or on lag or lead, a non-literal offset, a window that refers to another
+ * `rank` and `dense_rank` need an `ORDER BY`. `percent_rank` and `cume_dist` append one Float64
+ * column, need no `ORDER BY`, and use the rank peer logic. `sum`, `count`, and `avg` use the whole
+ * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
+ * with peers included. An explicit ROWS frame may name unbounded, current row, or a literal N
+ * preceding or following. `lag` and `lead` take an optional literal offset, default 1, and an
+ * optional literal default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag,
+ * lead, first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named
+ * window expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on
+ * a single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame
+ * on a ranking function or on lag or lead, a non-literal offset, a window that refers to another
  * named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another
  * function, or any other function names the node.
  */
@@ -91,6 +92,12 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("dense_rank") then
       refuseArgument(analytic)
       (frame, WindowFn.DenseRank)
+    else if name.equalsIgnoreCase("percent_rank") then
+      refuseArgument(analytic)
+      (frame, WindowFn.PercentRank)
+    else if name.equalsIgnoreCase("cume_dist") then
+      refuseArgument(analytic)
+      (frame, WindowFn.CumeDist)
     else if name.equalsIgnoreCase("count") then countOf(analytic, frame)
     else if name.equalsIgnoreCase("sum") then aggregateOf(analytic, frame, sum = true)
     else if name.equalsIgnoreCase("avg") then aggregateOf(analytic, frame, sum = false)
@@ -221,8 +228,8 @@ private[sql] object SqlWindow:
     if element == null then WindowFrame.default(keys)
     else
       fn match
-        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
-            WindowFn.Lead(_, _, _, _) =>
+        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+            WindowFn.CumeDist | WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) =>
           SqlConvert.unsupported(analytic)
         case _ =>
           parseFrame(element, analytic)

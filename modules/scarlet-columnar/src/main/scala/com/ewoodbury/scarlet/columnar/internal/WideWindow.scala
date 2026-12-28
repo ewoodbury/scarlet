@@ -11,14 +11,17 @@ import com.ewoodbury.scarlet.core.internal.*
  * keys compare as their stored days or microseconds. Binary keys compare as unsigned bytes,
  * shorter prefix first; uuid keys compare both halves as unsigned longs. `row_number` is the
  * 1-based offset in that partition. `rank` shares a number when the window keys compare equal and
- * then skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the
- * whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current
- * row, with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
- * preceding or following. A RANGE literal offset is a value distance on a single numeric ORDER BY
- * key, peers included. A sum or average is null when no value was present. `lag` and `lead` use a
- * literal offset in the partition order. `first_value` and `last_value` use the frame, and are
- * null when the frame is empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value,
- * and last_value. This does not spill.
+ * then skips. `dense_rank` shares a number and does not skip. `percent_rank` is `(rank - 1)` over
+ * the partition size less one (0 for a single-row partition). `cume_dist` is the rows up to and
+ * including the peer group over the partition size. Both are Float64, never null, and need no
+ * ORDER BY. `sum`, `count`, and `avg` use the whole partition when there is no ORDER BY, otherwise
+ * RANGE unbounded preceding to the current row, with peers included. An explicit ROWS frame can
+ * use unbounded, current row, or a literal N preceding or following. A RANGE literal offset is a
+ * value distance on a single numeric ORDER BY key, peers included. A sum or average is null when
+ * no value was present. `lag` and `lead` use a literal offset in the partition order.
+ * `first_value` and `last_value` use the frame, and are null when the frame is empty.
+ * `IGNORE NULLS` skips null source rows on lag, lead, first_value, and last_value. This does not
+ * spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideWindow:
@@ -37,7 +40,8 @@ private[scarlet] object WideWindow:
     val ranks = numbering(sorted, partitions, keys, calls)
     val aggregates = measures(sorted, partitions, keys, calls, frame)
     val shifted = values(sorted, partitions, keys, calls, frame)
-    append(sorted, calls, ranks, aggregates, shifted)
+    val ratios = ratiosOf(sorted, partitions, keys, calls)
+    append(sorted, calls, ranks, aggregates, shifted, ratios)
 
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
     val indexed = batches.toIndexedSeq
@@ -109,6 +113,71 @@ private[scarlet] object WideWindow:
         fn += 1
       row += 1
     values.toVector
+
+  /** `percent_rank` and `cume_dist` columns, aligned with `calls`. */
+  private def ratiosOf(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+  ): Vector[Option[Column]] =
+    if !calls.exists(call => call.fn == WindowFn.PercentRank || call.fn == WindowFn.CumeDist) then
+      Vector.fill(calls.size)(None)
+    else
+      val sizes = partitionSizes(batch, partitions)
+      val percents = new Array[Double](batch.length)
+      val cumes = new Array[Double](batch.length)
+      var row = 0
+      while row < batch.length do
+        val start = row
+        var peerStart = row
+        while row < batch.length && compareOrdinals(batch, partitions, row, start) == 0 do
+          if row > peerStart && compareKeys(batch, keys, row, row - 1) != 0 then
+            fillCume(cumes, peerStart, row, start, sizes(start))
+            peerStart = row
+          if sizes(start) <= 1 then percents(row) = 0.0
+          else percents(row) = (peerStart - start).toDouble / (sizes(start) - 1).toDouble
+          row += 1
+        fillCume(cumes, peerStart, row, start, sizes(start))
+      val percentColumn =
+        Float64Column.of(percents, Validity.allValid(batch.length), batch.length)
+      val cumeColumn = Float64Column.of(cumes, Validity.allValid(batch.length), batch.length)
+      calls.map {
+        case WindowCall(WindowFn.PercentRank, _) => Some(percentColumn)
+        case WindowCall(WindowFn.CumeDist, _) => Some(cumeColumn)
+        case _ => None
+      }
+
+  /** Partition size for every row, filled in one pass over the sorted batch. */
+  private def partitionSizes(batch: ColumnBatch, partitions: Vector[Int]): Array[Int] =
+    val sizes = new Array[Int](batch.length)
+    var start = 0
+    var row = 0
+    while row < batch.length do
+      if row > start && compareOrdinals(batch, partitions, row, start) != 0 then
+        fillSize(sizes, start, row)
+        start = row
+      row += 1
+    fillSize(sizes, start, batch.length)
+    sizes
+
+  private def fillSize(sizes: Array[Int], start: Int, end: Int): Unit =
+    var at = start
+    while at < end do
+      sizes(at) = end - start
+      at += 1
+
+  private def fillCume(
+      cumes: Array[Double],
+      peerStart: Int,
+      end: Int,
+      start: Int,
+      size: Int,
+  ): Unit =
+    var at = peerStart
+    while at < end do
+      cumes(at) = (end - start).toDouble / size.toDouble
+      at += 1
 
   private def measures(
       batch: ColumnBatch,
@@ -804,8 +873,9 @@ private[scarlet] object WideWindow:
 
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
-          WindowFn.Lead(_, _, _, _) | WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) =>
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+          WindowFn.CumeDist | WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) |
+          WindowFn.FirstValue(_, _) | WindowFn.LastValue(_, _) =>
         EmptyWriter
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)
@@ -861,13 +931,16 @@ private[scarlet] object WideWindow:
       ranks: Vector[Array[Long]],
       aggregates: Vector[Option[Column]],
       shifted: Vector[Option[Column]],
+      ratios: Vector[Option[Column]],
   ): ColumnBatch =
     val added = shifted
       .lazyZip(aggregates)
       .lazyZip(ranks)
-      .map { (shift, aggregate, rank) =>
+      .lazyZip(ratios)
+      .map { (shift, aggregate, rank, ratio) =>
         shift
           .orElse(aggregate)
+          .orElse(ratio)
           .getOrElse(Int64Column.of(rank, Validity.allValid(batch.length), batch.length))
       }
       .take(calls.size)
