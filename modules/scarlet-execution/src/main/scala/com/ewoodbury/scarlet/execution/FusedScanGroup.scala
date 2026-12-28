@@ -47,7 +47,7 @@ private[execution] object FusedScanGroup:
   private val MaxCollapseRows = 16384
 
   /** Rows of the file in one chunk a worker is handed, before any filter. */
-  private val ChunkRows = 4096L
+  private val ChunkRows = 4096
 
   private val ModeUndecided = 0
   private val ModeLocal = 1
@@ -121,6 +121,8 @@ private[execution] object FusedScanGroup:
           val names = sp.projection.getOrElse(schema.map(_.name))
           val byName = names.zipWithIndex.toMap
           val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
+          // What a column that is not read looks like, without its rows.
+          val blanks = WideBatch.encode(WideColumns(schema.map(WideInput.allNull(_, 0)))).columns
           // Float addition is not associative, so an ordered float sum folds its surviving
           // chunks in file order. Decode and narrow steps still run on the normal number of
           // workers; each ordered batch is tagged with its (row group, chunk) position and the
@@ -141,7 +143,7 @@ private[execution] object FusedScanGroup:
               .valuesIterator
               .map { chunks =>
                 val first = chunks.foldLeft(Long.MaxValue)(math.min(_, _))
-                (chunks.foldLeft(first)(math.max(_, _)) - first + 1L) * ChunkRows
+                (chunks.foldLeft(first)(math.max(_, _)) - first + 1L) * ChunkRows.toLong
               }
               .sum
             ClusteredGroup.key(sampleBatches, keys).exists { at =>
@@ -181,7 +183,7 @@ private[execution] object FusedScanGroup:
           val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
 
           final class WorkerAcc:
-            val nulls = new TableScanStream.NullPool()
+            var absent = new AbsentColumns(ChunkRows)
             val pending = new ArrayBuffer[ColumnBatch](16)
             val pendingPositions = new ArrayBuffer[Long](16)
             var pendingRows: Int = 0
@@ -212,19 +214,15 @@ private[execution] object FusedScanGroup:
                 reservedBytes = 0L
 
             def alignChunk(inputs: Vector[WideInput], count: Int): ColumnBatch =
-              val pool = if sp.projection.isEmpty then None else Some(nulls.at(count))
-              val aligned = new Array[WideInput](schema.length)
-              var i = 0
-              while i < schema.length do
-                val slot = schemaSlot(i)
-                aligned(i) =
-                  if slot >= 0 then inputs(slot)
-                  else
-                    pool match
-                      case Some(arrays) => arrays.input(schema(i))
-                      case None => WideInput.allNull(schema(i), count)
-                i += 1
-              WideBatch.encode(WideColumns(aligned.toVector))
+              val read = WideBatch.encode(WideColumns(inputs))
+              if sp.projection.isEmpty then read
+              else
+                if absent.capacity < count then absent = new AbsentColumns(count)
+                val aligned = Vector.tabulate(schema.length) { i =>
+                  val slot = schemaSlot(i)
+                  if slot >= 0 then read.columns(slot) else absent.column(blanks(i), count)
+                }
+                new ColumnBatch(aligned.map(_.logicalType), aligned, count)
 
             def addChunk(
                 inputs: Vector[WideInput],

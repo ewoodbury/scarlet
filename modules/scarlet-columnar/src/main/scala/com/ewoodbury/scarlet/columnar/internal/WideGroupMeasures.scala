@@ -114,24 +114,72 @@ private[columnar] final class Measures(
     textMin = Array.empty[String]
     textMax = Array.empty[String]
 
-  // No decimal sum is further from zero than this. Negative when another path has added since.
+  // No long sum is further from zero than this. Negative when another path has added since.
   private var sumBound = 0L
 
-  /** [[take]] for slots already found, so no key table grows while the rows are read. */
-  def takeFound(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
-    val onlySum = decimal && sumWanted && !wantMin && !wantMax && !countOnly
-    WideGroup.columnAt(batch, ordinal) match
-      case column: DecimalColumn
-          if onlySum && Validity.livePresent(column.validity, batch.length) =>
-        val rows = batch.length
-        val held = if (sumBound >= 0L) then sumBound else DecimalGroup.magnitude(longSums, cap)
-        val next = DecimalGroup.reach(held, DecimalGroup.magnitude(column.values, rows), rows)
-        if (next < 0L) then take(batch, ordinal)(found(_))
-        else
-          DecimalGroup.addAll(column.values, found, rows, counts, seen, longSums)
-          if (keepPresent) then DecimalGroup.countAll(found, rows, presents)
-          sumBound = next
-      case _ => take(batch, ordinal)(found(_))
+  /** Group slots this side has room for. */
+  def capacity: Int = cap
+
+  /**
+   * [[take]] for slots already found, so no key table grows while the rows are read. `tally`
+   * counts the same slots.
+   */
+  def takeFound(batch: ColumnBatch, ordinal: Int, found: Array[Int], tally: SlotTally): Unit =
+    val rows = batch.length
+    if countOnly && tally.usable then countFound(tally, notes = false)
+    else if countOnly || !longSum || !sumWanted || wantMin || wantMax then
+      take(batch, ordinal)(found(_))
+    else
+      val added = WideGroup.columnAt(batch, ordinal) match
+        case column if !Validity.livePresent(column.validity, rows) => false
+        case column: DecimalColumn if decimal =>
+          addLongs(column.values, found, rows, tally, DecimalGroup.MaxSum)
+        case column: Int64Column if keepLong && !decimal =>
+          addLongs(column.values, found, rows, tally, Long.MaxValue)
+        case column: Int32Column if keepInt && tally.usable =>
+          val next = DecimalGroup.reach(held, 1L << 31, rows, Long.MaxValue)
+          if next >= 0L then
+            tally.addInts(column.values, longSums)
+            countFound(tally, notes = true)
+            sumBound = next
+          next >= 0L
+        case _ => false
+      if !added then take(batch, ordinal)(found(_))
+
+  private def held: Long =
+    if sumBound >= 0L then sumBound else DecimalGroup.magnitude(longSums, cap)
+
+  /** Adds present values, or nothing when some sum might then pass `limit`. */
+  private def addLongs(
+      values: Array[Long],
+      found: Array[Int],
+      rows: Int,
+      tally: SlotTally,
+      limit: Long,
+  ): Boolean =
+    val next = DecimalGroup.reach(held, DecimalGroup.magnitude(values, rows), rows, limit)
+    if next >= 0L then
+      if tally.usable then
+        tally.add(values, longSums)
+        countFound(tally, notes = true)
+      else
+        DecimalGroup.addAll(values, found, rows, counts, seen, longSums)
+        if keepPresent then DecimalGroup.countAll(found, rows, presents)
+      sumBound = next
+    next >= 0L
+
+  /** Counts a batch's rows by slot; `notes` when each of them also had a value. */
+  private def countFound(tally: SlotTally, notes: Boolean): Unit =
+    val rowsOf = tally.counts
+    var slot = 0
+    while slot < rowsOf.length do
+      val more = rowsOf(slot)
+      if more > 0 then
+        counts(slot) += more
+        if notes then
+          seen(slot) = true
+          if keepPresent then presents(slot) += more
+      slot += 1
 
   /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
   inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
@@ -195,6 +243,7 @@ private[columnar] final class Measures(
    * an unseen sum. Decimal sums stay on [[take]] so a 19th digit still refuses.
    */
   def sumIntoZero(batch: ColumnBatch, ordinal: Int): Unit =
+    sumBound = -1L
     if decimal || !sumWanted then take(batch, ordinal)(_ => 0)
     else
       val length = batch.length
@@ -352,6 +401,7 @@ private[columnar] final class Measures(
 
   /** An int or long value as a long. */
   def noteBits(slot: Int, value: Long): Unit =
+    sumBound = -1L
     if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
 
   /**
@@ -411,6 +461,7 @@ private[columnar] final class Measures(
   inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
     counts(slot) += 1L
     if present then
+      sumBound = -1L
       noteLong(slot, value)
       if keepPresent then presents(slot) += 1L
 

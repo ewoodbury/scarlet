@@ -75,7 +75,10 @@ private[scarlet] object WideGroupPair:
         if slots.length < batch.length then slots = new Array[Int](batch.length)
         find(left, right, slots, batch.length)
         val found = slots
-        sides.lazyZip(ordinals).foreach((side, ordinal) => side.takeFound(batch, ordinal, found))
+        val tally = new SlotTally(found, batch.length, sides.headOption.fold(0)(_.capacity))
+        sides
+          .lazyZip(ordinals)
+          .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
       }
 
     private def find(left: KeyLongs, right: KeyLongs, slots: Array[Int], rows: Int): Unit =

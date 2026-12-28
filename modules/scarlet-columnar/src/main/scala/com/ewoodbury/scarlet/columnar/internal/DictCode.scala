@@ -239,6 +239,7 @@ private[columnar] final class DictIntern:
   // The last few dictionaries [[idsOf]] mapped, and the ids found so far for each.
   private val mapped = new Array[Array[String]](DictIntern.Remembered)
   private val mappedIds = new Array[Array[Int]](DictIntern.Remembered)
+  private val mappedWhole = new Array[Boolean](DictIntern.Remembered)
   private var nextMapped = 0
 
   def idOf(text: String): Int = idOf(text, StringHash.hash(text))
@@ -266,9 +267,13 @@ private[columnar] final class DictIntern:
         val made = new Array[Int](dictionary.length)
         mapped(nextMapped) = dictionary
         mappedIds(nextMapped) = made
+        mappedWhole(nextMapped) = false
         nextMapped = (nextMapped + 1) % DictIntern.Remembered
         made
-    if known < 0 && dictionary.length <= column.length then
+    // A dictionary no longer than its batch gets every id the first time it is seen.
+    if known >= 0 && mappedWhole(known) then ()
+    else if known < 0 && dictionary.length <= column.length then
+      mappedWhole((nextMapped + DictIntern.Remembered - 1) % DictIntern.Remembered) = true
       var code = 0
       while code < dictionary.length do
         out(code) = idOf(dictionary(code), hashes(code))

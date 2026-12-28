@@ -339,10 +339,11 @@ private[scarlet] object WideGroupList:
       batch: ColumnBatch,
       slots: Array[Int],
   ): Unit =
+    val tally = new SlotTally(slots, batch.length, sides.headOption.fold(0)(_.capacity))
     @tailrec
     def take(index: Int): Unit =
       if index < sides.length then
-        sides(index).takeFound(batch, sources(index), slots)
+        sides(index).takeFound(batch, sources(index), slots, tally)
         take(index + 1)
     take(0)
 

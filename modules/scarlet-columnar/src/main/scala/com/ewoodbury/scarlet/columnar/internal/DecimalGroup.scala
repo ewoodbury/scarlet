@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 )
 private[columnar] object DecimalGroup:
 
-  /** The 18-digit limit, resolved once instead of per row. */
-  private val maxLimit: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
+  /** The 18-digit limit, resolved once instead of per row. A sum stays below it. */
+  val MaxSum: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
 
   inline def rows(
       batch: ColumnBatch,
@@ -42,7 +42,7 @@ private[columnar] object DecimalGroup:
         )
     val words = column.validity.words
     val values = column.values
-    val limit = maxLimit
+    val limit = MaxSum
     var row = 0
     while (row < batch.length) {
       val slot = slotAt(row)
@@ -87,10 +87,12 @@ private[columnar] object DecimalGroup:
     bits + 1L
 
   /**
-   * The most any of `sums` can be after `rows` more values of `magnitude`, or -1 past the limit.
+   * The most a sum that is at most `held` can be after `rows` more values of `magnitude`, or -1
+   * when that is not below `limit`.
    */
-  def reach(held: Long, magnitude: Long, rows: Int): Long =
-    if (magnitude < 0L || magnitude > (maxLimit - held) / math.max(rows, 1) - 1L) then -1L
+  def reach(held: Long, magnitude: Long, rows: Int, limit: Long): Long =
+    if (held < 0L || magnitude < 0L || magnitude > (limit - held) / math.max(rows, 1) - 1L) then
+      -1L
     else held + magnitude * rows
 
   /** Sums present values into slots already found. The caller knows that no sum can overflow. */
