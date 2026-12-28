@@ -81,7 +81,9 @@ private[execution] object SourceEncode:
    * `Option` per cell. A fully present buffer takes the dense builder; a null row takes the
    * validity-packed column. A later cell of the wrong kind rejects with [[ColumnarFallback]].
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
+  )
   private def nullableLongs(values: Iterable[Any]): ColumnBatch =
     val cells = values.toArray
     val buffer = new Array[Long](cells.length)
@@ -102,7 +104,9 @@ private[execution] object SourceEncode:
       val column = Int64Column.of(buffer, Validity.packed(present), buffer.length)
       new ColumnBatch(Vector(LogicalType.Int64), Vector(column), buffer.length)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
+  )
   private def nullableDoubles(values: Iterable[Any]): ColumnBatch =
     val cells = values.toArray
     val buffer = new Array[Double](cells.length)
@@ -123,7 +127,9 @@ private[execution] object SourceEncode:
       val column = Float64Column.of(buffer, Validity.packed(present), buffer.length)
       new ColumnBatch(Vector(LogicalType.Float64), Vector(column), buffer.length)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
+  )
   private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
     val cells = values.toArray
     val buffer = new Array[Float](cells.length)
