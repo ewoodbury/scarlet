@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.internal.*
 @SuppressWarnings(Array("org.wartremover.warts.All"))
 object OpTrace:
   /** The JFR commit flips this. */
-  val Jfr: Boolean = false
+  val Jfr: Boolean = true
   val Rounds: Int = 40
   @volatile var on: Boolean = false
   private val lines = new java.lang.StringBuilder
