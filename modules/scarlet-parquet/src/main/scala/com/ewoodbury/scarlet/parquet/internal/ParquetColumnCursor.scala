@@ -60,6 +60,7 @@ private[parquet] final class ParquetColumnCursor(
 
   /** Loads the next DataPage (decompressing it) and positions at row 0 of that page. */
   private def loadNextPage(): Unit =
+    java.util.Arrays.fill(likeHits, -1)
     notifyDecodeOnce()
     var loaded = false
     while !loaded do
@@ -253,6 +254,7 @@ private[parquet] final class ParquetColumnCursor(
       pageRow += count
     else if plainUtf8Gate(out, count) then
       val _ = out.ensureLikeMask()
+      if likeHits.length < out.likeCount then likeHits = Array.fill(out.likeCount)(-1)
       out.likeApply = true
       decodePlainSlice(out, 0, count)
       out.likeApply = false
@@ -440,6 +442,9 @@ private[parquet] final class ParquetColumnCursor(
           out.allPresent = false
         decodePlainNullable(out, dstOffset, take, lv)
 
+  /** Where each `LIKE` text was last found in this page; see [[ReusableChunk.likeKeep]]. */
+  private var likeHits = Array.emptyIntArray
+
   /** One PLAIN UTF-8 value. A gated row keeps its `String` only when every `LIKE` passes. */
   private def acceptPlainUtf8(
       cur: Cursor,
@@ -449,9 +454,10 @@ private[parquet] final class ParquetColumnCursor(
   ): Unit =
     val len = cur.littleEndian(4).toInt
     if out.likeApply then
-      val pass = out.likeKeep(cur.bytes, cur.position, len)
+      val pass = out.likeKeep(cur.bytes, cur.position, len, likeHits)
       out.likeMask(at) = pass
-      if pass then arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
+      if pass && !out.likeOnly then
+        arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
       else arr(at) = ""
     else arr(at) = new String(cur.bytes, cur.position, len, StandardCharsets.UTF_8)
     cur.advance(len)

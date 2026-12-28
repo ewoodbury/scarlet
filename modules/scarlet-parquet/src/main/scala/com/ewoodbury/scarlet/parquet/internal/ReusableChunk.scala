@@ -2,7 +2,13 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.{LikeMatch, Utf8Codes, WideColumn, WideInput}
+import com.ewoodbury.scarlet.core.internal.{
+  ByteSearch,
+  LikeMatch,
+  Utf8Codes,
+  WideColumn,
+  WideInput,
+}
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**
@@ -44,6 +50,12 @@ private[parquet] final class ReusableChunk(
   var likeMasked: Boolean = false
   var likeMask: Array[Boolean] = Array.emptyBooleanArray
 
+  /** Nothing but the `LIKE` reads this column, so no `String` is made for a row that passes. */
+  var likeOnly: Boolean = false
+
+  /** The text a value must contain to match pattern `i`, or empty when that is not known. */
+  private var likeFirst: Array[String] = Array.empty[String]
+
   var ints: Array[Int] = Array.emptyIntArray
   var longs: Array[Long] = Array.emptyLongArray
   var doubles: Array[Double] = Array.emptyDoubleArray
@@ -70,6 +82,7 @@ private[parquet] final class ReusableChunk(
     likeNegated = negated
     likeCount = n
     if likeFast.length < n then likeFast = new Array[Boolean](n)
+    likeFirst = patterns.map(firstText)
     var i = 0
     while i < n do
       likeFast(i) = LikeMatch.asciiNoUnderscore(patterns(i))
@@ -79,20 +92,60 @@ private[parquet] final class ReusableChunk(
     if likeMask.length < capacity then likeMask = new Array[Boolean](capacity)
     likeMask
 
-  /** Every armed pattern must pass. A null row never reaches this. */
-  def likeKeep(bytes: Array[Byte], offset: Int, length: Int): Boolean =
+  /** The text between a leading `%` and the next one, for a pattern searched as bytes. */
+  private def firstText(pattern: String): String =
+    val from = pattern.indexWhere(_ != '%')
+    if from <= 0 || !LikeMatch.asciiNoUnderscore(pattern) then ""
+    else
+      val until = pattern.indexOf('%', from)
+      pattern.substring(from, if until < 0 then pattern.length else until)
+
+  /**
+   * Every armed pattern must pass. A null row never reaches this. `hits(i)` is where pattern `i`'s
+   * first text was last found in this page: the page is searched once from end to end, and a value
+   * that ends before the next hit cannot match.
+   */
+  def likeKeep(bytes: Array[Byte], offset: Int, length: Int, hits: Array[Int]): Boolean =
     var i = 0
     var pass = true
     while i < likeCount && pass do
-      val pattern = likePatterns(i)
+      val first = likeFirst(i)
       val hit =
-        if likeFast(i) then LikeMatch.matchesAsciiUtf8(bytes, offset, length, pattern)
-        else
-          val text = new String(bytes, offset, length, StandardCharsets.UTF_8)
-          LikeMatch.matches(text, pattern)
+        if first.length > 0 && nextHit(
+            bytes,
+            offset,
+            first,
+            hits,
+            i,
+          ) > offset + length - first.length
+        then false
+        else likeHit(bytes, offset, length, i)
       pass = if likeNegated(i) then !hit else hit
       i += 1
     pass
+
+  private def nextHit(
+      bytes: Array[Byte],
+      offset: Int,
+      first: String,
+      hits: Array[Int],
+      i: Int,
+  ): Int =
+    val known = hits(i)
+    if known >= offset then known
+    else
+      val n = first.length
+      val last = bytes.length - n
+      val found =
+        if offset > last then -1 else ByteSearch.indexOf(bytes, offset, last, first, 0, n)
+      val next = if found < 0 then Int.MaxValue else found
+      hits(i) = next
+      next
+
+  private def likeHit(bytes: Array[Byte], offset: Int, length: Int, i: Int): Boolean =
+    val pattern = likePatterns(i)
+    if likeFast(i) then LikeMatch.matchesAsciiUtf8(bytes, offset, length, pattern)
+    else LikeMatch.matches(new String(bytes, offset, length, StandardCharsets.UTF_8), pattern)
 
   def ensurePresent(): Array[Boolean] =
     if present.length < capacity then present = new Array[Boolean](capacity)

@@ -184,7 +184,12 @@ private[parquet] object ParquetChunkDecode:
     var stageIndex = 0
     while stageIndex < stages.length do
       stages(stageIndex) match
-        case single: SingleColStage => single.armPlainUtf8(chunks(slotOf(single.leaf)))
+        case single: SingleColStage =>
+          val chunk = chunks(slotOf(single.leaf))
+          single.armPlainUtf8(chunk)
+          chunk.likeOnly = !indices.contains(single.leaf) && !bloomLeaf.contains(single.leaf) &&
+            !compareArray.exists((l, r, _) => l == single.leaf || r == single.leaf) &&
+            stages.count(_.leaves.contains(single.leaf)) == 1
         case _ => ()
       stageIndex += 1
     val projSlots = indices.map(slotOf).toArray

@@ -156,7 +156,8 @@ private[scarlet] object PhysicalPlanner:
     case Rel.Aggregate(_, _, _, Some(_)) => (None, sources)
     case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = physical(input, sources)
-      (child.flatMap(op => group(op, keys, measures)), rest)
+      val below = child.flatMap(op => GroupBelowJoin(op, keys, measures, belowJoin))
+      (below.orElse(child.flatMap(op => group(op, keys, measures))), rest)
     case Rel.Sort(_, _, Some(_)) => (None, sources)
     case Rel.Sort(input, keys, None) =>
       val (child, rest) = physical(input, sources)
@@ -434,6 +435,15 @@ private[scarlet] object PhysicalPlanner:
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }
+
+  private object belowJoin extends GroupBelowJoin.Lower:
+    def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
+      PhysicalPlanner.project(child, spec)
+    def group(
+        child: PhysicalOp,
+        keys: Vector[Int],
+        measures: Vector[Measure],
+    ): Option[PhysicalOp] = PhysicalPlanner.group(child, keys, measures)
 
   private def group(
       child: PhysicalOp,

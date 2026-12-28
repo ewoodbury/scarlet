@@ -14,22 +14,7 @@ private[columnar] final class SlotTally(found: Array[Int], rows: Int, val slots:
   /** Rows per slot; empty when there are too many slots, or a row has none. */
   val counts: Array[Int] =
     if slots > SmallSlots || rows < slots * Lanes then Array.emptyIntArray
-    else
-      val out = new Array[Int](slots * Lanes)
-      var dropped = 0
-      var row = 0
-      while row < rows do
-        val slot = found(row)
-        if slot < 0 then dropped = -1 else out(slot * Lanes + (row & (Lanes - 1))) += 1
-        row += 1
-      if dropped < 0 then Array.emptyIntArray
-      else
-        var slot = 0
-        while slot < slots do
-          val at = slot * Lanes
-          out(slot) = out(at) + out(at + 1) + out(at + 2) + out(at + 3)
-          slot += 1
-        java.util.Arrays.copyOf(out, slots)
+    else SlotTally.count(found, rows, slots)
 
   def usable: Boolean = counts.length > 0
 
@@ -76,7 +61,26 @@ private[columnar] final class SlotTally(found: Array[Int], rows: Int, val slots:
       slot += 1
     java.util.Arrays.fill(lane, 0L)
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] object SlotTally:
   /** With more slots than this, neighbouring rows seldom share one. */
   private inline val SmallSlots = 256
   private inline val Lanes = 4
+
+  /** A method of its own: a loop in the constructor stays interpreted when it runs seldom. */
+  private def count(found: Array[Int], rows: Int, slots: Int): Array[Int] =
+    val out = new Array[Int](slots * Lanes)
+    var dropped = 0
+    var row = 0
+    while row < rows do
+      val slot = found(row)
+      if slot < 0 then dropped = -1 else out(slot * Lanes + (row & (Lanes - 1))) += 1
+      row += 1
+    if dropped < 0 then Array.emptyIntArray
+    else
+      var slot = 0
+      while slot < slots do
+        val at = slot * Lanes
+        out(slot) = out(at) + out(at + 1) + out(at + 2) + out(at + 3)
+        slot += 1
+      java.util.Arrays.copyOf(out, slots)
