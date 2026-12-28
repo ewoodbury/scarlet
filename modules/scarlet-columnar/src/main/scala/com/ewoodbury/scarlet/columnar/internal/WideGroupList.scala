@@ -388,14 +388,15 @@ private[scarlet] object WideGroupList:
 
   private def textKey(table: TextKeys): Column =
     val ordered = table.ordered
-    if (table.nullPosition < 0) then
-      DictUtf8Column.fromNullable(ordered.iterator.map(Some(_)).toSeq)
-    else
-      DictUtf8Column.fromNullable(
-        Vector.tabulate(ordered.length)(row =>
-          if (row == table.nullPosition) then None else Some(ordered(row)),
-        ),
-      )
+    val out = new Array[String](ordered.length)
+    // `out` starts all-null; the null group stays null and is absent.
+    @tailrec
+    def copy(row: Int): Unit =
+      if row < ordered.length then
+        if row != table.nullPosition then out(row) = ordered(row)
+        copy(row + 1)
+    copy(0)
+    DictUtf8Column.fromIterable(out)
 
   /** One decimal key, hashed on its unscaled long, with sum, min, max, or present measures. */
   private def decimalKeyed(
@@ -548,23 +549,37 @@ private[scarlet] object WideGroupList:
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
     sources.zipWithIndex.foreach { (at, index) =>
-      if !measures.exists { case Measure.Sum(source) => source == at; case _ => false } then
-        sides(index).skipSum()
+      sides(index).restrict(
+        measures.exists { case Measure.Sum(source) => source == at; case _ => false },
+        measures.exists { case Measure.Min(source) => source == at; case _ => false },
+        measures.exists { case Measure.Max(source) => source == at; case _ => false },
+      )
     }
     val rows = batches.map(_.length).sum
-    val width = ColumnHash.tableSize(math.max(rows, 1))
-    if width != 16 then
+    val initialCap = math.min(math.max(16, rows), 1024)
+    if initialCap != 16 then
       val blank = new Array[Int](16)
       Arrays.fill(blank, -1)
-      sides.foreach(_.reindex(blank, 16, width))
-    val table = new MultiKeys(rows, keys.toArray, tags, keyKindsOf(fields, keys))
-    val ordinals = sources.toArray
+      sides.foreach(_.reindex(blank, 16, initialCap))
     val distinctIndexes = measures.zipWithIndex.collect { case (Measure.Distinct(_), index) =>
       index
     }.toArray
     val distinctSets: Option[DistinctSets] =
       if distinctIndexes.isEmpty then None
-      else Some(new DistinctSets(measures, sources, kinds, rows))
+      else Some(new DistinctSets(measures, sources, kinds, initialCap))
+    val table = new MultiKeys(
+      rows,
+      keys.toArray,
+      tags,
+      keyKindsOf(fields, keys),
+      initialCap,
+      (oldCap, newCap) => {
+        val identityMap = Array.tabulate(oldCap)(identity)
+        sides.foreach(_.reindex(identityMap, oldCap, newCap))
+        distinctSets.foreach(_.grow(newCap))
+      },
+    )
+    val ordinals = sources.toArray
     batches.foreach { batch =>
       val slots = table.absorb(batch)
       feed(sides, ordinals, batch, slots)
@@ -995,10 +1010,16 @@ private[scarlet] object WideGroupList:
             n,
           )
         else
-          DictUtf8Column.fromNullable(
-            Vector.tabulate(n)(row => Option.when(presents(key)(row))(texts(key)(row))),
-          )
+          val out = new Array[String](n)
+          copyTexts(key, out, n, 0)
+          DictUtf8Column.fromIterable(out)
         writeKeys(columns, n, key + 1)
+
+    @tailrec
+    private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+      if row < n then
+        if presents(key)(row) then into(row) = texts(key)(row)
+        copyTexts(key, into, n, row + 1)
 
     @tailrec
     private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =
