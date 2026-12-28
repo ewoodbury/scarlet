@@ -85,9 +85,17 @@ private[parquet] final class ReusableChunk(
   /**
    * Every armed pattern must pass. A null row never reaches this. `hits(i)` is where pattern `i`'s
    * first text was last found in this page: the page is searched once from end to end, and a value
-   * that ends before the next hit cannot match.
+   * that ends before the next hit cannot match. Only the bytes before `ready` are known yet, and
+   * they hold the whole value. Without a hit there, the next one starts at the first index where
+   * the text would pass `ready`, or later.
    */
-  def likeKeep(bytes: Array[Byte], offset: Int, length: Int, hits: Array[Int]): Boolean =
+  def likeKeep(
+      bytes: Array[Byte],
+      ready: Int,
+      offset: Int,
+      length: Int,
+      hits: Array[Int],
+  ): Boolean =
     var i = 0
     var pass = true
     while i < likeCount && pass do
@@ -96,7 +104,7 @@ private[parquet] final class ReusableChunk(
           like.first match
             case Some(text) =>
               // The pattern starts with `%`, so it matches from its first text on.
-              val from = nextHit(bytes, offset, text, hits, i)
+              val from = nextHit(bytes, ready, offset, text, hits, i)
               val end = offset + length
               from <= end - text.length && like.matches(bytes, from, end - from)
             case None => like.matches(bytes, offset, length)
@@ -109,6 +117,7 @@ private[parquet] final class ReusableChunk(
 
   private def nextHit(
       bytes: Array[Byte],
+      ready: Int,
       offset: Int,
       first: ByteSearch,
       hits: Array[Int],
@@ -117,9 +126,12 @@ private[parquet] final class ReusableChunk(
     val known = hits(i)
     if known >= offset then known
     else
-      val last = bytes.length - first.length
+      val last = ready - first.length
       val found = if offset > last then -1 else first.indexOf(bytes, offset, last)
-      val next = if found < 0 then Int.MaxValue else found
+      val next =
+        if found >= 0 then found
+        else if ready == bytes.length then Int.MaxValue
+        else math.max(last + 1, offset)
       hits(i) = next
       next
 

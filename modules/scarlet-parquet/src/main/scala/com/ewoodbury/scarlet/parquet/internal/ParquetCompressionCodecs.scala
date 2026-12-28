@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.parquet.internal
 
-import io.airlift.compress.snappy.{SnappyCompressor, SnappyDecompressor}
+import io.airlift.compress.snappy.SnappyCompressor
 import io.airlift.compress.zstd.{ZstdCompressor, ZstdDecompressor}
 import io.airlift.compress.{Compressor, Decompressor}
 
@@ -64,13 +64,36 @@ private[parquet] object ParquetCompressionCodecs:
       uncompressedSize: Int,
       where: String,
   ): Unit =
-    val decompressor: Decompressor = codec match
-      case ParquetFormat.Snappy => new SnappyDecompressor
-      case ParquetFormat.Zstd => new ZstdDecompressor
+    codec match
+      case ParquetFormat.Snappy =>
+        named(where) {
+          val block = new SnappyPage
+          block.open(input, size, out, at, uncompressedSize)
+          block.fill(at + uncompressedSize)
+        }
+      case ParquetFormat.Zstd =>
+        unpack(new ZstdDecompressor, input, size, out, at, uncompressedSize, where)
       case other =>
         throw new IllegalArgumentException(
           s"$where: compression codec ${ParquetFormat.codecName(other)} ($other) is not supported",
         )
+
+  /** Runs `step` of a Snappy page. What it refuses is reported with `where`. */
+  def named(where: String)(step: => Unit): Unit =
+    try step
+    catch
+      case error: RuntimeException =>
+        throw new IllegalArgumentException(s"$where: ${error.getMessage}", error)
+
+  private def unpack(
+      decompressor: Decompressor,
+      input: Array[Byte],
+      size: Int,
+      out: Array[Byte],
+      at: Int,
+      uncompressedSize: Int,
+      where: String,
+  ): Unit =
     val written =
       try decompressor.decompress(input, 0, size, out, at, uncompressedSize)
       catch

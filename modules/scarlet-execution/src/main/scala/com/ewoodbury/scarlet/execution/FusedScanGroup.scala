@@ -38,6 +38,9 @@ private[execution] object FusedScanGroup:
   /** Rows accumulated on the first worker before sampling key shrinkage for keyed groups. */
   private val SampleRows = 16384
 
+  /** Up to this many rows, a fold per worker is worth it when keys repeat a few times. */
+  private val MergedRows = 32768
+
   /**
    * Collapse accumulated partials on a worker once this many low-cardinality partials build up.
    */
@@ -493,10 +496,21 @@ private[execution] object FusedScanGroup:
               if allRaw.isEmpty then emptyKeyed(postFields, query, fold)
               else
                 val totalRaw = allRaw.iterator.map(_.length).sum
-                if finalMode == ModeUndecided && LocalGroup.shrinks(allRaw, keys, totalRaw, par)
+                if finalMode == ModeUndecided && totalRaw <= ColumnGroup.FewRows then
+                  val (f, done) = fold(allRaw, postFields)
+                  ColumnGroup.splitDone(allRaw, keys, f, done, query)
+                else if finalMode == ModeUndecided &&
+                  (LocalGroup.shrinks(allRaw, keys, totalRaw, par) ||
+                    totalRaw <= MergedRows && LocalGroup.repeats(allRaw, keys, totalRaw))
                 then
-                  val (f, partial) = fold(allRaw, postFields)
-                  ColumnGroup.finishPartials(Vector(partial), f, keys, measures, query)
+                  val folded =
+                    query.mapMorsels(LocalGroup.split(allRaw, totalRaw, par), par)((_, run) =>
+                      fold(run, postFields),
+                    )
+                  val f = folded.headOption
+                    .map(_._1)
+                    .getOrElse(throw new IllegalStateException("a fused scan has no run"))
+                  ColumnGroup.finishPartials(folded.map(_._2), f, keys, measures, query)
                 else
                   val _ = directExchangeRuns.incrementAndGet()
                   ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)

@@ -434,6 +434,19 @@ private[parquet] final class ParquetFileReader(
     fillPage(codec, pageStart, header, out, where)
     out
 
+  /** A page array that nothing reads yet, for [[recycle]] later. */
+  private[parquet] def blank(size: Int, label: String, where: String): Array[Byte] =
+    ParquetCompressionCodecs.requirePageSize(size, label, where)
+    spares.take(size)
+
+  /** Reads the first `size` bytes of a page as they are in the file. */
+  private[parquet] def readPacked(
+      pageStart: Long,
+      into: Array[Byte],
+      size: Int,
+      where: String,
+  ): Unit = readBytes(pageStart, into, 0, size, where)
+
   /** One page's bytes after decompression, in an array of exactly their length. */
   private def readPage(
       codec: Int,
