@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Files
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -18,7 +17,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, Sql}
  * Shapes the affine fold declines still take the fused fold, and results match the row path.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-class TestAffineSumsBeforeFusedScan778 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestAffineSumsBeforeFusedScan778 extends AnyFlatSpec with Matchers with ConfLifecycle:
 
   private val rows = 40000
   private val schema = Vector(
