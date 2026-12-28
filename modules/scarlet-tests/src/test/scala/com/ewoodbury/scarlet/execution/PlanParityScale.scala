@@ -19,9 +19,6 @@ object PlanParityScale:
 
   private val SourcePartitions: Int = 4
   private val ShufflePartitions: Int = 4
-  // ClusteredGroup folds ordered keys (k = 0 until rows across 4 non-overlapping batches) in
-  // threadPoolSize = 2 runs without a shuffle exchange, yielding 2 output partitions.
-  private val ClusteredGroupPartitions: Int = 2
 
   def main(args: Array[String]): Unit =
     ExecutionModuleSupport.initialize()
@@ -41,7 +38,7 @@ object PlanParityScale:
           "group-1e5",
           group(100000),
           false,
-          ClusteredGroupPartitions,
+          ShufflePartitions,
           PlanParityChecksums.ScaleGroup1e5,
           PlanParityChecksums.ScaleGroupShape,
         ),
@@ -49,7 +46,7 @@ object PlanParityScale:
           "group-1e6",
           group(1000000),
           false,
-          ClusteredGroupPartitions,
+          ShufflePartitions,
           PlanParityChecksums.ScaleGroup1e6,
           PlanParityChecksums.ScaleGroupShape,
         ),
