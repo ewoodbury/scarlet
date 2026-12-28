@@ -463,7 +463,6 @@ private[scarlet] object WideGroup:
     private var limit = 11
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
-    private var keyIsNull = new Array[Boolean](cap)
     private var nullSlot = -1
     private var size = 0
     private var dense = false
@@ -625,7 +624,6 @@ private[scarlet] object WideGroup:
         cap = next
         keys = new Array[Long](next)
         used = new Array[Boolean](next)
-        keyIsNull = new Array[Boolean](next)
         nullSlot = -1
         distinctCounts = new Array[Long](next)
         contiguous = true
@@ -847,7 +845,7 @@ private[scarlet] object WideGroup:
       // marks the null slot absent in the emitted key column.
       val presentKeys =
         if (contiguous || nullSlot < 0) then Validity.allValid(rows)
-        else Validity.pack(rows, row => !keyIsNull(slots(row)))
+        else Validity.pack(rows, row => slots(row) != nullSlot)
       val keyColumn: Column = temporalKey match
         case Some(ColumnKind.Date) => DateColumn.of(narrow, presentKeys, rows)
         case Some(ColumnKind.Timestamp) => TimestampColumn.of(wide, presentKeys, rows)
@@ -901,10 +899,10 @@ private[scarlet] object WideGroup:
       var index = 0
       while (index < other.cap) {
         if (other.used(index)) then
-          if (!keepNullKeys && other.keyIsNull(index)) then ()
+          if (!keepNullKeys && index == other.nullSlot) then ()
           else
             val target =
-              if (other.keyIsNull(index)) then nullSlotOf() else slotOf(other.keys(index))
+              if (index == other.nullSlot) then nullSlotOf() else slotOf(other.keys(index))
             measures.merge(other.measures, index, target)
         index += 1
       }
@@ -964,7 +962,6 @@ private[scarlet] object WideGroup:
         limit = cap * 7 / 10
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
-        keyIsNull = new Array[Boolean](cap)
         nullSlot = -1
         base = if denseFit then exactLow - (cap - span) / 2L else 0L
         dense = denseFit
@@ -1057,9 +1054,10 @@ private[scarlet] object WideGroup:
       var index = ColumnHash.mixLong(key) & mask
       // Two probes per iteration. The first empty or equal slot is still the one returned. The
       // null slot stores 0L but is never a match for a real key, including a real 0.
-      while (used(index) && (keyIsNull(index) || keys(index) != key)) {
+      val ns = nullSlot
+      while (used(index) && (index == ns || keys(index) != key)) {
         val next = (index + 1) & mask
-        if (!used(next) || (!keyIsNull(next) && keys(next) == key)) then index = next
+        if (!used(next) || (next != ns && keys(next) == key)) then index = next
         else index = (index + 2) & mask
       }
       if (!used(index)) then
@@ -1073,7 +1071,7 @@ private[scarlet] object WideGroup:
       val oldCap = cap
       val oldKeys = keys
       val oldUsed = used
-      val oldKeyIsNull = keyIsNull
+      val oldNullSlot = nullSlot
       val oldDistinct = distinctSets
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
@@ -1082,7 +1080,6 @@ private[scarlet] object WideGroup:
       limit = cap * 7 / 10
       keys = new Array[Long](cap)
       used = new Array[Boolean](cap)
-      keyIsNull = new Array[Boolean](cap)
       nullSlot = -1
       if hasDistinct then distinctSets = new Array[LongSet](cap)
       size = 0
@@ -1090,14 +1087,13 @@ private[scarlet] object WideGroup:
       while (row < oldCap) {
         if (oldUsed(row)) then
           val mapped =
-            if (oldKeyIsNull(row)) then
+            if (row == oldNullSlot) then
               // The null slot carries no key value, so it must not probe by hash: a real 0
               // key would match its stored 0L. Take the first free slot instead.
               var free = 0
               while (used(free)) free += 1
               used(free) = true
               keys(free) = 0L
-              keyIsNull(free) = true
               size += 1
               nullSlot = free
               free
@@ -1120,7 +1116,6 @@ private[scarlet] object WideGroup:
         while (used(index)) index += 1
         used(index) = true
         keys(index) = 0L
-        keyIsNull(index) = true
         size += 1
         lastSlot = -1
         nullSlot = index
