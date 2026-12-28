@@ -39,8 +39,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.regionHits()),
     )
-    shape shouldBe
-      "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(WideCompute(Scan))))))"
+    // The int average sums the column itself, so nothing is computed below the group.
+    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(Scan)))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 5
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)

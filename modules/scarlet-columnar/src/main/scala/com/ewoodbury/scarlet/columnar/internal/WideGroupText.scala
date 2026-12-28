@@ -50,6 +50,26 @@ private[scarlet] object WideGroupText:
       val present: Array[Array[Boolean]],
   )
 
+  private object BatchKeys:
+    def empty(width: Int): BatchKeys = new BatchKeys(
+      textCols = new Array[DictUtf8Column](width),
+      textIds = new Array[Array[Int]](width),
+      values = new Array[Array[Long]](width),
+      seconds = new Array[Array[Long]](width),
+      binaries = new Array[Array[BinaryBytes]](width),
+      present = new Array[Array[Boolean]](width),
+    )
+
+  /** The most code combinations [[ManyKeys.absorbSmall]] gives an entry each. */
+  private val SmallCombinations = 4096L
+
+  /**
+   * 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd multiply; keys
+   * 0..2 keep the two-key and one-key hashes.
+   */
+  private inline def spread(hash: Int, k: Int): Int =
+    if k <= 2 then hash else hash * (0x9e3779b1 + 2 * k)
+
   private final class ManyKeys(sides: Vector[Measures], kinds: Vector[ColumnKind]):
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val intern = new DictIntern
@@ -84,7 +104,79 @@ private[scarlet] object WideGroupText:
         case Vector(key) if text(0) =>
           batches.foreach(batch => absorbDict(batch, key, ordinals))
         case _ =>
-          batches.foreach(batch => absorbMixed(batch, keys, ordinals))
+          batches.foreach { batch =>
+            if !absorbSmall(batch, keys, ordinals) then absorbMixed(batch, keys, ordinals)
+          }
+
+    /**
+     * Two or more string keys whose dictionaries are small. Every combination of codes has one
+     * entry in `found`, so a row hashes and compares its key only when it is the first of its
+     * combination in the batch. False when a key is not a string or the combinations would not be
+     * far fewer than the rows.
+     */
+    private def absorbSmall(
+        batch: ColumnBatch,
+        keys: Vector[Int],
+        ordinals: Vector[Int],
+    ): Boolean =
+      if !text.forall(identity) then false
+      else
+        val rows = batch.length
+        val columns = keys.map(textColumn(batch, _)).toArray
+        // One more value per key than its dictionary, for null.
+        val combinations = columns.foldLeft(1L) { (total, column) =>
+          if total > SmallCombinations then total
+          else total * (column.dictionary.length.toLong + 1L)
+        }
+        if combinations > SmallCombinations || combinations * 4 > rows then false
+        else
+          val at = new Array[Int](rows)
+          var k = 0
+          while k < width do
+            val codes = columns(k).codes
+            val words = columns(k).validity.words
+            val span = columns(k).dictionary.length + 1
+            if Validity.livePresent(words, rows) then
+              var row = 0
+              while row < rows do
+                at(row) = at(row) * span + codes(row) + 1
+                row += 1
+            else
+              var row = 0
+              while row < rows do
+                val code = if Validity.isSet(words, row) then codes(row) + 1 else 0
+                at(row) = at(row) * span + code
+                row += 1
+            k += 1
+          val found = new Array[Int](combinations.toInt)
+          val read = BatchKeys.empty(width)
+          k = 0
+          while k < width do
+            read.textCols(k) = columns(k)
+            read.textIds(k) = DictCode.map(columns(k), 0)(intern.idOf)
+            k += 1
+          rowSlots.feed(batch, ordinals) { row =>
+            val known = found(at(row))
+            if known != 0 then known - 1
+            else
+              val slot = slotOfMixed(read, row, textHash(read, row))
+              found(at(row)) = slot + 1
+              slot
+          }
+          true
+
+    /** The row hash [[absorbMixed]] gives a key list of strings. */
+    private def textHash(read: BatchKeys, row: Int): Int =
+      var hash = 0
+      var k = 0
+      while k < width do
+        val column = read.textCols(k)
+        val one =
+          if !Validity.isSet(column.validity.words, row) then ColumnHash.mixLong(0L)
+          else intern.hashOf(read.textIds(k)(column.codes(row)))
+        hash ^= Integer.rotateLeft(spread(one, k), 13 * k)
+        k += 1
+      hash
 
     /**
      * One string key. Dictionary ids and hashes are computed once. Only codes on valid rows open a
@@ -145,15 +237,7 @@ private[scarlet] object WideGroupText:
       val keyOrds = keys.toArray
       val kindAt = kinds.toArray
       val rowHash = new Array[Int](rows)
-      val absent = new Array[Boolean](rows)
-      val read = new BatchKeys(
-        textCols = new Array[DictUtf8Column](width),
-        textIds = new Array[Array[Int]](width),
-        values = new Array[Array[Long]](width),
-        seconds = new Array[Array[Long]](width),
-        binaries = new Array[Array[BinaryBytes]](width),
-        present = new Array[Array[Boolean]](width),
-      )
+      val read = BatchKeys.empty(width)
       var k = 0
       while k < width do
         if text(k) then
@@ -166,14 +250,9 @@ private[scarlet] object WideGroupText:
           var row = 0
           while row < rows do
             val one =
-              if !Validity.isSet(words, row) then
-                absent(row) = true
-                ColumnHash.mixLong(0L)
+              if !Validity.isSet(words, row) then ColumnHash.mixLong(0L)
               else intern.hashOf(ids(codes(row)))
-            // 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd
-            // multiply; keys 0..2 keep the two-key and one-key hashes.
-            val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
-            rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
+            rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
             row += 1
         else
           val side = WideGroupPair.readKeys(batch, keyOrds(k), kindAt(k))
@@ -184,14 +263,11 @@ private[scarlet] object WideGroupText:
           var row = 0
           while row < rows do
             val one =
-              if !side.present(row) then
-                absent(row) = true
-                ColumnHash.mixLong(0L)
+              if !side.present(row) then ColumnHash.mixLong(0L)
               else if binary(k) then ColumnHash.mixLong(side.binaries(row).hashCode.toLong)
               else if uuid(k) then mixUuid(side.values(row), side.seconds(row))
               else ColumnHash.mixLong(side.values(row))
-            val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
-            rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
+            rowHash(row) ^= Integer.rotateLeft(spread(one, k), 13 * k)
             row += 1
         k += 1
       rowSlots.feed(batch, ordinals) { row =>
