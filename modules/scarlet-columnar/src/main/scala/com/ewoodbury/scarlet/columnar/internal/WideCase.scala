@@ -27,6 +27,7 @@ private[scarlet] object WideCase:
     kind match
       case ColumnKind.Int32 => ints(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Date => dates(batch, choice, thenArm, elseArm, length)
+      case ColumnKind.Timestamp => timestamps(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Int64 => longs(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Float32 => floats(batch, choice, thenArm, elseArm, length)
       case ColumnKind.Float64 => doubles(batch, choice, thenArm, elseArm, length)
@@ -115,6 +116,24 @@ private[scarlet] object WideCase:
       dateArm,
       (column, row) => column.values(row),
       DateColumn.of,
+    )
+
+  private def timestamps(
+      batch: ColumnBatch,
+      choice: Array[Byte],
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+      length: Int,
+  ): TimestampColumn =
+    prim(
+      batch,
+      choice,
+      thenArm,
+      elseArm,
+      length,
+      timestampArm,
+      (column, row) => column.values(row),
+      TimestampColumn.of,
     )
 
   private def longs(
@@ -301,6 +320,9 @@ private[scarlet] object WideCase:
   private def intArm(batch: ColumnBatch, arm: Option[Int]): Option[Int32Column] =
     arm.map(ordinal => intColumn(at(batch, ordinal)))
 
+  private def timestampArm(batch: ColumnBatch, arm: Option[Int]): Option[TimestampColumn] =
+    arm.map(ordinal => timestampColumn(at(batch, ordinal)))
+
   private def longArm(batch: ColumnBatch, arm: Option[Int]): Option[Int64Column] =
     arm.map(ordinal => longColumn(at(batch, ordinal)))
 
@@ -342,6 +364,11 @@ private[scarlet] object WideCase:
     case values: DateColumn => values
     case other =>
       throw new IllegalArgumentException(s"expected a date, found ${other.logicalType}")
+
+  private def timestampColumn(column: Column): TimestampColumn = column match
+    case values: TimestampColumn => values
+    case other =>
+      throw new IllegalArgumentException(s"expected a timestamp, found ${other.logicalType}")
 
   private def longColumn(column: Column): Int64Column = column match
     case values: Int64Column => values
