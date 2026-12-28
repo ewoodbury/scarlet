@@ -631,7 +631,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val (result, shape) = value(sql, tables)
     result shouldBe TpchSlice.minCostRows
     shape shouldBe
-      "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideHashJoin(WideProject(WideGroup(WideFilter1(Scan))),WideProject(WideGroupList(WideDistinct(WideProject(Scan)))))))))"
+      "WideFilter3(WideCompute(WideProject(WideHashJoin(Scan,WideHashJoin(WideProject(WideGroupList(WideDistinct(WideProject(Scan)))),WideProject(WideGroup(WideFilter1(Scan))))))))"
   }
 
   "a greater correlated min" should "keep a cost above the minimum" in {

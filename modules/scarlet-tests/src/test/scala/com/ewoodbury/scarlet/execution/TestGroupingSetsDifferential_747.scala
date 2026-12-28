@@ -106,7 +106,7 @@ final class TestGroupingSetsDifferential_747 extends AnyFlatSpec with SqlBatch w
   it should "cover both keys and the grand total" in {
     duckPaths(
       "select k, r, count(*) as c, sum(i) as si, avg(i) as ai from g " +
-        "group by grouping sets ((k, r), (k), (r), ()) order by k, r, c",
+        "group by grouping sets ((k, r), (k), (r), ()) order by k, r, c, si, ai",
       g,
     )
   }
@@ -121,7 +121,7 @@ final class TestGroupingSetsDifferential_747 extends AnyFlatSpec with SqlBatch w
   it should "roll up two keys" in {
     duckPaths(
       "select k, r, count(*) as c, sum(i) as si, count(distinct i) as di from g " +
-        "group by rollup(k, r) order by k, r, c",
+        "group by rollup(k, r) order by k, r, c, si, di",
       g,
     )
   }
@@ -129,7 +129,7 @@ final class TestGroupingSetsDifferential_747 extends AnyFlatSpec with SqlBatch w
   "CUBE" should "cover every subset of two keys" in {
     duckPaths(
       "select k, r, count(*) as c, sum(i) as si, sum(a) as sa from g " +
-        "group by cube(k, r) order by k, r, c",
+        "group by cube(k, r) order by k, r, c, si, sa",
       g,
     )
   }

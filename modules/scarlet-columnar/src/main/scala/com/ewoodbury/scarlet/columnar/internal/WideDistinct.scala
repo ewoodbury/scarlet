@@ -179,7 +179,7 @@ private[scarlet] object WideDistinct:
       ordinal: Int,
   ): Unit =
     val column = textColumn(batch, ordinal)
-    val mapped = DictCode.map(column, 0)(intern.idOf)
+    val mapped = intern.idsOf(column)
     val codes = column.codes
     val words = column.validity.words
     var row = 0
@@ -643,7 +643,7 @@ private[scarlet] object WideDistinct:
         case _ => (cachedValueDict, cachedValueIds)
       if cachedDict eq dictionary then cachedIds
       else
-        val mapped = DictCode.map(column, 0)(intern.idOf)
+        val mapped = intern.idsOf(column)
         role match
           case 0 =>
             cachedLeftDict = dictionary

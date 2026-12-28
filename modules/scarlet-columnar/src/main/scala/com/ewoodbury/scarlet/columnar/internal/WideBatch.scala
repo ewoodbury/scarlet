@@ -229,7 +229,7 @@ private[scarlet] object WideBatch:
    * more to index than the rows do to intern, so it takes the text path.
    */
   private def utf8Column(column: WideUtf8): DictUtf8Column =
-    column.coded.filter(_.dictionary.length <= math.max(1024, column.length.toLong * 4)) match
+    column.coded.filter(view => Utf8Codes.indexes(view.dictionary.length, column.length)) match
       case Some(view) =>
         DictCode.recode(view, column.present, column.length, column.fullyPresent)
       case None =>

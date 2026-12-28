@@ -1,0 +1,43 @@
+# Already applied on sjc-gpu-01. Kept here so a clean checkout can recreate
+# it. Flux does not own namespace bench. Do not apply this from a dirty
+# sjc-cluster checkout.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bench
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: bench
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "8"
+        memory: 24Gi
+      defaultRequest:
+        cpu: "8"
+        memory: 24Gi
+      max:
+        cpu: "8"
+        memory: 24Gi
+---
+# Requests equal limits, so the pod is Guaranteed. The quota is one pod.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: bench
+  namespace: bench
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 24Gi
+    limits.cpu: "8"
+    limits.memory: 24Gi
+    pods: "1"

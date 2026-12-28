@@ -750,7 +750,12 @@ private[execution] object Executor:
         // row can match, for inner and left joins alike (right/full outer joins never reach
         // this tree). Evaluate the left first and push its keys into the right scan, so the
         // group reads only the rows that can survive the join.
-        val sideways = JoinRuntimePushdown.groupScanInfo(right, rightKey)
+        // A left side that reads a whole table has nothing to push, so an inner join then builds
+        // the group first and lets its keys filter the left scan.
+        val sideways =
+          if outer || JoinRuntimePushdown.narrows(left) then
+            JoinRuntimePushdown.groupScanInfo(right, rightKey)
+          else None
         val (probeParts, buildParts) =
           sideways match
             case Some((parts, field)) =>
@@ -777,7 +782,14 @@ private[execution] object Executor:
                     RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
                   },
                 )
-                val probeScan = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+                // Rows of a group whose key cannot match are not needed either.
+                val probeScan = JoinRuntimePushdown
+                  .probeScanInfo(left, leftKey)
+                  .orElse(
+                    JoinRuntimePushdown
+                      .groupScanInfo(left, leftKey)
+                      .filter((_, field) => built.exists(_.kind == field.kind)),
+                  )
                 probeScan.foreach { (parts, field) =>
                   built.foreach { found =>
                     val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)

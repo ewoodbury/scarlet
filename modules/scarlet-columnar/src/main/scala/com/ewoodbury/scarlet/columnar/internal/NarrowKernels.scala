@@ -531,6 +531,11 @@ private[columnar] object NarrowKernels:
     val (pa, z) = (s.pres(a), s.bytes(d))
     rows(s, r => z(r) = if pa == null || pa(r) then 0.toByte else 1.toByte)
 
+  /** One 32-bit half of a long. */
+  private[columnar] def half(a: Int, d: Int, high: Boolean): Kernel =
+    if high then longs(a, a, d, (x, _) => x >> 32)
+    else longs(a, a, d, (x, _) => x & 0xffffffffL)
+
   /** Writes `IsTrue`: true only when `a` is a present true. Never null. */
   private[columnar] def isTrue(a: Int, d: Int): Kernel = s =>
     val (pa, x, xo, z) = (s.pres(a), s.bytes(a), s.off(a), s.bytes(d))

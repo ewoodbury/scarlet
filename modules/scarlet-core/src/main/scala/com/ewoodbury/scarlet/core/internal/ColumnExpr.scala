@@ -107,6 +107,12 @@ private[scarlet] enum ColumnExpr:
    */
   case IsTrue(input: Int)
 
+  /**
+   * One 32-bit half of a long, as a long: `x >> 32` when `high`, else `x & 0xffffffff`. The two
+   * sums of an average stay far below 2^63, so it adds long inputs exactly and in any row order.
+   */
+  case Half(input: Int, high: Boolean)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -160,6 +166,7 @@ private[scarlet] object ColumnExpr:
     case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
     case IsNull(i) => IsNull(at(i))
     case IsTrue(i) => IsTrue(at(i))
+    case Half(i, high) => Half(at(i), high)
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -244,6 +251,8 @@ private[scarlet] object ColumnExpr:
         if cond.kind == ColumnKind.Bool
         kind <- armKind(fields, thenArm, elseArm)
       yield kind
+    case ColumnExpr.Half(input, _) =>
+      field(fields, input).filter(_.kind == ColumnKind.Int64).map(_ => ColumnKind.Int64)
     case ColumnExpr.IsNull(input) =>
       field(fields, input).map(_ => ColumnKind.Bool)
     case ColumnExpr.IsTrue(input) =>
@@ -349,6 +358,18 @@ private[scarlet] object ColumnExpr:
       Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(ColumnKind.Float64)
+    case (ColumnKind.Decimal(_, _), ColumnKind.Utf8) => Some(ColumnKind.Utf8)
+    case (
+          ColumnKind.Utf8,
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64,
+        ) =>
+      Some(to)
+    case (ColumnKind.Utf8, ColumnKind.Decimal(precision, scale)) =>
+      DecimalRules.check(precision, scale)
+      Some(to)
+    case (ColumnKind.Float32 | ColumnKind.Float64, ColumnKind.Decimal(precision, scale)) =>
+      DecimalRules.check(precision, scale)
+      Some(to)
     case (
           ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Utf8,
           ColumnKind.Utf8,

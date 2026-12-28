@@ -299,6 +299,7 @@ private[scarlet] object NarrowPipeline:
         numeric(kind) && (numeric(from) || from == F || from == M)
       case ColumnExpr.IsNull(input) => kinds.lift(input).exists(_ != Other)
       case ColumnExpr.IsTrue(input) => at(input) == B
+      case ColumnExpr.Half(input, _) => at(input) == L
       case _ => false
 
   /** A scalar literal as (kind, bits). A double keeps its raw bits. */
@@ -719,6 +720,11 @@ private[scarlet] object NarrowPipeline:
           val a = use(slots(input))
           val out = add(Reg.Tmp(B, false))
           kernels += isTrue(a, out)
+          out
+        case ColumnExpr.Half(input, high) =>
+          val a = use(slots(input))
+          val out = add(Reg.Tmp(L, regs(a).nullable))
+          kernels += half(a, out, high)
           out
         case other =>
           val (litKind, bits) = other match

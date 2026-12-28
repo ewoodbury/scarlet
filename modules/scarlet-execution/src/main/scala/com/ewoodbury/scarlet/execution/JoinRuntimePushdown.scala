@@ -81,6 +81,20 @@ private[execution] object JoinRuntimePushdown:
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
 
+  /** False for a scan with only projections and computes on it: every row of the table is read. */
+  def narrows(tree: Tree): Boolean = tree match
+    case Tree.Scan(_) => false
+    case Tree.Chain(input, pieces) =>
+      narrows(input) || pieces.exists {
+        case Piece.Narrow(steps) =>
+          steps.exists {
+            case Step.Filter(_, _) => true
+            case Step.Project(_) | Step.Compute(_, _) => false
+          }
+        case _ => true
+      }
+    case _ => true
+
   /**
    * The streamed scan and key field when the tree is a chain over one scan whose single group
    * piece (a `Group` or `GroupList`) feeds the join key, and `key` names a group key in the final
