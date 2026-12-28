@@ -15,7 +15,6 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField}
  */
 private[io] trait ColumnBuilder:
   def field: ColumnField
-  def rows: Int
   def reset(): Unit
   def addAbsent(): Unit
   def input: WideInput
@@ -28,7 +27,6 @@ private[io] final class Growable[A: ClassTag]:
   private var array = new Array[A](16)
   private var size = 0
 
-  def count: Int = size
   def reset(): Unit = size = 0
   def append(value: A): Unit =
     if size == array.length then array = Array.copyOf(array, array.length * 2)
@@ -43,7 +41,6 @@ private[io] abstract class ValueBuilder[A: ClassTag](
   private val values = Growable[A]()
   private val present = Growable[Boolean]()
 
-  final def rows: Int = values.count
   final def reset(): Unit =
     values.reset()
     present.reset()
@@ -117,7 +114,6 @@ private[io] final class UuidBuilder(val field: ColumnField) extends ColumnBuilde
   private val lssbs = Growable[Long]()
   private val present = Growable[Boolean]()
 
-  def rows: Int = msbs.count
   def reset(): Unit =
     msbs.reset()
     lssbs.reset()
