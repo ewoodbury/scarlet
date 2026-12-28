@@ -29,17 +29,11 @@ private[sql] object SqlShared:
 
   private[sql] final class Cache(val rendering: String):
     private val rows = new java.util.LinkedHashMap[String, QueryResult]()
-    private val retained = new java.util.concurrent.atomic.AtomicLong(0L)
 
     def get(key: String): Option[QueryResult] = Option(rows.get(key))
 
-    /** Stores `value`, adding its retained-size estimate to the cache's running total. */
-    def put(key: String, value: QueryResult, estimate: Long = 0L): Unit =
+    def put(key: String, value: QueryResult): Unit =
       val _ = rows.put(key, value)
-      val _ = retained.addAndGet(estimate)
-
-    /** Retained-size estimates of the row results this cache holds. */
-    def retainedBytes: Long = retained.get()
 
     /** Non-overlapping occurrences of the subquery's rendering in the statement. */
     def occurrences(key: String): Int =
@@ -102,17 +96,9 @@ private[sql] object SqlShared:
               val result = convert
               result match
                 case QueryResult.Rows(built) if active.occurrences(text) >= 2 =>
-                  val (materialized, estimate) = materializeCounted(built)
-                  // A retained result counts against the query's memory limit like any
-                  // other working set. When it (plus what the cache already holds) would
-                  // pass the limit, skip the cache and let the next occurrence convert
-                  // again: results stay the same, only the reuse is lost.
-                  QueryOptions.current.memoryLimitBytes match
-                    case Some(limit) if active.retainedBytes + estimate > limit =>
-                      QueryResult.Rows(materialized)
-                    case _ =>
-                      active.put(key, QueryResult.Rows(materialized), estimate)
-                      QueryResult.Rows(materialized)
+                  val materialized = QueryResult.Rows(materialize(built))
+                  active.put(key, materialized)
+                  materialized
                 case value: QueryResult.Value if active.occurrences(text) >= 2 =>
                   // A scalar value is an immutable cell; a repeated identical scalar
                   // subquery folds to the same value, so reuse it instead of re-running.
@@ -162,23 +148,9 @@ private[sql] object SqlShared:
    * collected rows, so no per-column `Vector` of boxed `Cell`s is built during the rebuild.
    */
   private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
-    materializeCounted(rows)._1
-
-  /**
-   * [[materialize]] plus an estimate of the retained result's size, for the cache's memory bound:
-   * rows times `8 * fields + 16`, the same per-row price `TableScanRun` uses for a retained batch.
-   * The wide path prices from the inputs' length; the fallback prices from the collected rows it
-   * already holds.
-   */
-  private def materializeCounted(rows: Dataset[Row]): (Dataset[Row], Long) =
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
-      .map { inputs =>
-        val dataset = DatasetPlans.ofColumns(inputs, 1)
-        val estimate =
-          inputs.headOption.map(_.length.toLong * (8L * inputs.size + 16L)).getOrElse(0L)
-        (dataset, estimate)
-      }
+      .map(inputs => DatasetPlans.ofColumns(inputs, 1))
       .getOrElse {
         val collected = rows.collect()
         val fields = SqlConvert.fieldsOf(rows)
@@ -195,11 +167,10 @@ private[sql] object SqlShared:
             fill(0)
             fillRows(iterator, row + 1)
         fillRows(collected.iterator, 0)
-        val dataset = DatasetPlans.ofColumns(
+        DatasetPlans.ofColumns(
           columns.zip(fields).map { (column, field) => column.build(field) }.toVector,
           1,
         )
-        (dataset, collected.size.toLong * (8L * fields.size + 16L))
       }
 
   /** One fallback column under construction: primitive values plus a presence flag per row. */
