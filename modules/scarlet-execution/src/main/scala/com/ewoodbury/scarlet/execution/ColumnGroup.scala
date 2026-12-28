@@ -117,15 +117,17 @@ private[execution] object ColumnGroup:
           Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
         }
       if batches.exists(_.length > 0) then
-        LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
-          case Some(partials) =>
-            val merge = partials.merge
-            exchange(partials.batches, partials.fields, merge.keys) { bucket =>
-              ColumnSpill.group(bucket, partials.fields, merge.keys, merge.measures, query) {
-                partials.finish(bucket)
+        ClusteredGroup.rows(batches, keys, query)(fold(_, fields)).getOrElse {
+          LocalGroup.partials(batches, fields, keys, measures(fields), query)(fold) match
+            case Some(partials) =>
+              val merge = partials.merge
+              exchange(partials.batches, partials.fields, merge.keys) { bucket =>
+                ColumnSpill.group(bucket, partials.fields, merge.keys, merge.measures, query) {
+                  partials.finish(bucket)
+                }
               }
-            }
-          case None => exchange(batches, fields, keys)(fold(_, fields))
+            case None => exchange(batches, fields, keys)(fold(_, fields))
+        }
       else
         val (outFields, empty) = fold(batches, fields)
         Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
