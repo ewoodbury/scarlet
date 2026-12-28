@@ -74,6 +74,9 @@ object DuckDbProfile:
       allocMb: String = "",
       gcPauses: String = "",
       maxGcMs: String = "",
+      processPeakKb: String = "",
+      queryHeapKb: String = "",
+      duckPeakKb: String = "",
   )
 
   /** Scarlet timing: steady median plus process CPU, GC share, allocation, and GC pauses. */
@@ -84,6 +87,7 @@ object DuckDbProfile:
       allocMbPerRound: Double,
       gcPauses: Long,
       maxGcMs: Double,
+      queryHeapKb: Long,
   )
 
   def main(args: Array[String]): Unit =
@@ -149,7 +153,7 @@ object DuckDbProfile:
       s"hits=${settings.hits} sf=${settings.scale} part=${settings.part}$queryNote$jfrNote " +
       s"duckdb=$version jdk=${System.getProperty("java.version")} " +
       s"os=${System.getProperty("os.name")} ${System.getProperty("os.arch")} heapMiB=$heap " +
-      s"gcOpts=$gcOpts " +
+      s"gcOpts=$gcOpts ${PeakRss.bannerNote()} " +
       "officialHitsBytes=14779976446 (not downloaded; 16 GiB RAM)"
 
   private def wanted(settings: Settings, name: String): Boolean =
@@ -379,7 +383,7 @@ object DuckDbProfile:
         .map { row =>
           NamedSql(s"Q${row.lift(0).getOrElse("?")}", row.lift(1).getOrElse(""))
         }
-    report("TPC-H", runQueries(connection, selected(settings, queries), sources, settings))
+    report("TPC-H", runQueries(connection, selected(settings, queries), sources, settings, "tpch"))
 
   private def click(connection: Connection, settings: Settings): Unit =
     println("SUITE click")
@@ -413,7 +417,10 @@ object DuckDbProfile:
     val queries = clickSql.zipWithIndex.map { (sql, index) =>
       NamedSql("Q" + twoDigits(index), sql)
     }
-    report("ClickBench", runQueries(connection, selected(settings, queries), sources, settings))
+    report(
+      "ClickBench",
+      runQueries(connection, selected(settings, queries), sources, settings, "click"),
+    )
 
   private def hitsSchema: Vector[ColumnField] =
     HitsLoad.fields.map { field =>
@@ -478,6 +485,7 @@ object DuckDbProfile:
       queries: Vector[NamedSql],
       sources: Map[String, TableSource],
       settings: Settings,
+      suite: String,
   ): Vector[Timed] =
     val tables = sources.map((name, source) => name -> Dataset.fromSource(source))
     queries.map { query =>
@@ -514,6 +522,9 @@ object DuckDbProfile:
                     .format(Locale.ROOT, "%.2f", Double.box(scarlet.allocMbPerRound)),
                   scarlet.gcPauses.toString,
                   java.lang.String.format(Locale.ROOT, "%.1f", Double.box(scarlet.maxGcMs)),
+                  PeakRss.processPeakText(),
+                  scarlet.queryHeapKb.toString,
+                  PeakRss.duckPeakText(suite, query.sql, settings),
                 )
               } match
                 case scala.util.Success(line) =>
@@ -549,8 +560,7 @@ object DuckDbProfile:
           line
     }
 
-  private[execution] val columnsHeader: String =
-    "query\tscarlet_p50_ms\tduckdb_p50_ms\tratio\thypothesis\tstatus\tcores\tgcPct\tallocMb\tgcPauses\tmaxGcMs"
+  private[execution] val columnsHeader: String = PeakRss.columnsHeader
 
   private def report(title: String, rows: Vector[Timed]): Unit =
     gateRows.updateAndGet(_ ++ rows.map(row => (title, row.name, row.status)))
@@ -563,8 +573,7 @@ object DuckDbProfile:
       }
       .foreach(row => println(show(row)))
 
-  private[execution] def show(row: Timed): String =
-    s"${row.name}\t${row.scarletMs}\t${row.duckMs}\t${row.ratio}\t${row.hypothesis}\t${row.status}\t${row.cores}\t${row.gcPct}\t${row.allocMb}\t${row.gcPauses}\t${row.maxGcMs}"
+  private[execution] def show(row: Timed): String = PeakRss.show(row)
 
   private def hypothesis(sql: String): String =
     val text = sql.toLowerCase(Locale.ROOT)
@@ -789,6 +798,7 @@ object DuckDbProfile:
    */
   private def measureScarlet(warmup: Int, rounds: Int)(action: () => Unit): ScarletTiming =
     val _ = Vector.fill(warmup)(action())
+    PeakRss.resetHeapPeak()
     val cpuBefore =
       ProcessHandle.current().info().totalCpuDuration().orElse(java.time.Duration.ZERO).toNanos
     val gcBefore = gcTimeMs()
@@ -815,7 +825,15 @@ object DuckDbProfile:
     val gcShare = if wallMs > 0.0 then (gcAfter - gcBefore) / wallMs else 0.0
     val steady = if samples.length >= 2 then samples.drop(samples.length / 2) else samples
     val (gcPauses, maxGcMs) = tracker.snapshot()
-    ScarletTiming(median(steady), cores, gcShare, allocMbPerRound, gcPauses, maxGcMs)
+    ScarletTiming(
+      median(steady),
+      cores,
+      gcShare,
+      allocMbPerRound,
+      gcPauses,
+      maxGcMs,
+      PeakRss.heapPeakKb(),
+    )
 
   private def gcTimeMs(): Double =
     java.lang.management.ManagementFactory.getGarbageCollectorMXBeans
