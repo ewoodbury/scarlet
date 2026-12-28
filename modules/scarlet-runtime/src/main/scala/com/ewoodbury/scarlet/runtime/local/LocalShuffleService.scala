@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.runtime.local
 
 import scala.collection.mutable
 
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.{Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
@@ -14,6 +15,7 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
   Array(
     "org.wartremover.warts.MutableDataStructures",
     "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.Var",
   ),
 )
 private[scarlet] final class LocalShuffleService extends ShuffleService:
@@ -32,12 +34,19 @@ private[scarlet] final class LocalShuffleService extends ShuffleService:
     for i <- 0 until math.max(numPartitions, 0) do
       partitionedData(PartitionId(i)) = mutable.Buffer.empty[(K, V)]
 
+    var rows = 0L
     for
       partition <- data
       (key, value) <- partition.data
     do
       val pid = PartitionId(partitioner.partition(key, numPartitions))
       partitionedData(pid) += ((key, value))
+      rows += 1L
+
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      val estimate = rows * 64L
+      if estimate > limit then throw MemoryLimitExceededException(limit, estimate)
+    }
 
     ShuffleData(partitionedData.map { case (id, buf) => (id, buf.toSeq) }.toMap)
 
