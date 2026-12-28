@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.parquet.internal
 import java.nio.charset.StandardCharsets
 
 import com.ewoodbury.scarlet.core.internal.{
+  ByteLike,
   ByteSearch,
   LikeMatch,
   Utf8Codes,
@@ -44,7 +45,6 @@ private[parquet] final class ReusableChunk(
   var likeCount: Int = 0
   var likePatterns: Array[String] = Array.empty[String]
   var likeNegated: Array[Boolean] = Array.emptyBooleanArray
-  var likeFast: Array[Boolean] = Array.emptyBooleanArray
   var likeRequested: Boolean = false
   var likeApply: Boolean = false
   var likeMasked: Boolean = false
@@ -53,8 +53,8 @@ private[parquet] final class ReusableChunk(
   /** Nothing but the `LIKE` reads this column, so no `String` is made for a row that passes. */
   var likeOnly: Boolean = false
 
-  /** The text a value must contain to match pattern `i`, or empty when that is not known. */
-  private var likeFirst: Array[String] = Array.empty[String]
+  /** Pattern `i` on the bytes of a value, when it can be matched there. */
+  private var likeBytes: Array[Option[ByteLike]] = Array.empty[Option[ByteLike]]
 
   var ints: Array[Int] = Array.emptyIntArray
   var longs: Array[Long] = Array.emptyLongArray
@@ -81,24 +81,13 @@ private[parquet] final class ReusableChunk(
     likePatterns = patterns
     likeNegated = negated
     likeCount = n
-    if likeFast.length < n then likeFast = new Array[Boolean](n)
-    likeFirst = patterns.map(firstText)
-    var i = 0
-    while i < n do
-      likeFast(i) = LikeMatch.asciiNoUnderscore(patterns(i))
-      i += 1
+    likeBytes = patterns.map(pattern =>
+      Option.when(LikeMatch.asciiNoUnderscore(pattern))(new ByteLike(pattern)),
+    )
 
   def ensureLikeMask(): Array[Boolean] =
     if likeMask.length < capacity then likeMask = new Array[Boolean](capacity)
     likeMask
-
-  /** The text between a leading `%` and the next one, for a pattern searched as bytes. */
-  private def firstText(pattern: String): String =
-    val from = pattern.indexWhere(_ != '%')
-    if from <= 0 || !LikeMatch.asciiNoUnderscore(pattern) then ""
-    else
-      val until = pattern.indexOf('%', from)
-      pattern.substring(from, if until < 0 then pattern.length else until)
 
   /**
    * Every armed pattern must pass. A null row never reaches this. `hits(i)` is where pattern `i`'s
@@ -109,17 +98,18 @@ private[parquet] final class ReusableChunk(
     var i = 0
     var pass = true
     while i < likeCount && pass do
-      val first = likeFirst(i)
-      val hit =
-        if first.length > 0 && nextHit(
-            bytes,
-            offset,
-            first,
-            hits,
-            i,
-          ) > offset + length - first.length
-        then false
-        else likeHit(bytes, offset, length, i)
+      val hit = likeBytes(i) match
+        case Some(like) =>
+          like.first match
+            case Some(text) =>
+              // The pattern starts with `%`, so it matches from its first text on.
+              val from = nextHit(bytes, offset, text, hits, i)
+              val end = offset + length
+              from <= end - text.length && like.matches(bytes, from, end - from)
+            case None => like.matches(bytes, offset, length)
+        case None =>
+          val text = new String(bytes, offset, length, StandardCharsets.UTF_8)
+          LikeMatch.matches(text, likePatterns(i))
       pass = if likeNegated(i) then !hit else hit
       i += 1
     pass
@@ -127,25 +117,18 @@ private[parquet] final class ReusableChunk(
   private def nextHit(
       bytes: Array[Byte],
       offset: Int,
-      first: String,
+      first: ByteSearch,
       hits: Array[Int],
       i: Int,
   ): Int =
     val known = hits(i)
     if known >= offset then known
     else
-      val n = first.length
-      val last = bytes.length - n
-      val found =
-        if offset > last then -1 else ByteSearch.indexOf(bytes, offset, last, first, 0, n)
+      val last = bytes.length - first.length
+      val found = if offset > last then -1 else first.indexOf(bytes, offset, last)
       val next = if found < 0 then Int.MaxValue else found
       hits(i) = next
       next
-
-  private def likeHit(bytes: Array[Byte], offset: Int, length: Int, i: Int): Boolean =
-    val pattern = likePatterns(i)
-    if likeFast(i) then LikeMatch.matchesAsciiUtf8(bytes, offset, length, pattern)
-    else LikeMatch.matches(new String(bytes, offset, length, StandardCharsets.UTF_8), pattern)
 
   def ensurePresent(): Array[Boolean] =
     if present.length < capacity then present = new Array[Boolean](capacity)
