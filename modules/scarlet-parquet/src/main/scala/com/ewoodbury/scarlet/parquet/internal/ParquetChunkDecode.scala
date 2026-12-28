@@ -521,13 +521,32 @@ private[parquet] object ParquetChunkDecode:
         selCount: Int,
         out: Array[Int],
     ): Int =
-      val col = chunk.toWideColumn
+      range.flatMap(stageOver(chunk, _)) match
+        case Some(stage) => stage.keep(sel, selCount, out)
+        case None => filterWithCompiled(chunk.toWideColumn, sel, selCount, out)
+
+    /** The range these conjuncts come to, when each is a compare that a range can hold. */
+    private val range: Option[ParquetPredicateEval.Range] =
       val compares = parts.collect { case TablePredicate.Compare(_, op, cell) => (op, cell) }
-      if compares.length == parts.length then
-        ParquetPredicateEval.rangeStage(col, compares) match
-          case Some(stage) => stage.keep(sel, selCount, out)
-          case None => filterWithCompiled(col, sel, selCount, out)
-      else filterWithCompiled(col, sel, selCount, out)
+      Option
+        .when(compares.length == parts.length)(ParquetPredicateEval.rangeOf(field.kind, compares))
+        .flatten
+
+    /** `range` tested on the chunk's own arrays. */
+    private def stageOver(
+        chunk: ReusableChunk,
+        range: ParquetPredicateEval.Range,
+    ): Option[ParquetPredicateEval.Stage] =
+      chunk.materialize()
+      val (has, all) = (chunk.present, chunk.allPresent)
+      field.kind match
+        case ColumnKind.Int32 | ColumnKind.Date =>
+          Some(ParquetPredicateEval.intRange(chunk.ints, has, all, range.low, range.high))
+        case ColumnKind.Int64 | ColumnKind.Timestamp =>
+          Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
+        case ColumnKind.Decimal(_, _) if chunk.decimalValidated =>
+          Some(ParquetPredicateEval.longRange(chunk.longs, has, all, range.low, range.high))
+        case _ => None
 
     private def filterWithCompiled(
         col: WideColumn,
