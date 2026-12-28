@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideUnique}
+import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, ColumnHash, WideUnique}
 import com.ewoodbury.scarlet.core.internal.Partition
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
@@ -32,7 +32,18 @@ private[execution] object ColumnDistinct:
         // The grouped path does not keep null keys, so a hole anywhere keeps the first-seen path.
         if input.map(_.length).sum > ParallelThreshold && partitionable(fields) && dense(input)
         then ColumnGroup.list(parts, (0 until fields.length).toVector, Vector.empty, query)
-        else ColumnSlices.one(fields, WideUnique(input))
+        else
+          // The grouped path above reserves through ColumnSpill.group; the first-seen path
+          // builds a hash table and a kept-index array here, so reserve that working set once.
+          val total = input.map(_.length).sum
+          val estimate =
+            WideOrderSpill.retainedBytes(total, fields.size) + 8L * ColumnHash.tableSize(total)
+          ColumnSlices.one(
+            fields,
+            PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
+              WideUnique(input)
+            },
+          )
 
   private def dense(input: Seq[ColumnBatch]): Boolean =
     input.forall { batch =>

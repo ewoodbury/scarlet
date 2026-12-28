@@ -5,17 +5,18 @@ import com.ewoodbury.scarlet.core.internal.{DecimalRules, SortKey as OrderBy, Te
 /**
  * Global sort and limit of wide batches.
  *
- * Sort concatenates batches in order, then orders one or more int, long, double, decimal, string,
- * binary, or uuid columns. A later key may descend. A null orders after every present value, in
- * both directions, and stays null. It does not order as zero or as empty. Binary orders as
- * unsigned bytes, shorter prefix first. Uuid orders the most significant long as unsigned, then
- * the least significant long as unsigned, the order DuckDB uses. A single key whose every value is
- * a present int uses the stable radix. A null, or a long that does not fit in an int, stays on the
- * comparison sort. The last key keeps the input index, and a descending key does not reverse that
- * index. The result is one batch. String dictionaries are rebuilt, because codes belong to one
- * batch. String order is [[com.ewoodbury.scarlet.core.internal.TextRule.compare]], not dictionary
- * code order. An ascending sort of int pairs on column 0 with every key present is the typed
- * sortByIntKey kernel instead (see [[intPairs]]).
+ * Sort orders one or more int, long, double, decimal, string, binary, or uuid columns. The general
+ * path reads each ordered row from the batch that holds it. A later key may descend. A null orders
+ * after every present value, in both directions, and stays null. It does not order as zero or as
+ * empty. Binary orders as unsigned bytes, shorter prefix first. Uuid orders the most significant
+ * long as unsigned, then the least significant long as unsigned, the order DuckDB uses. A single
+ * key whose every value is a present int uses the stable radix. A null, or a long that does not
+ * fit in an int, stays on the comparison sort. The last key keeps the input index, and a
+ * descending key does not reverse that index. The result is one batch. String dictionaries are
+ * rebuilt, because codes belong to one batch. String order is
+ * [[com.ewoodbury.scarlet.core.internal.TextRule.compare]], not dictionary code order. An
+ * ascending sort of int pairs on column 0 with every key present is the typed sortByIntKey kernel
+ * instead (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object WideOrder:
@@ -931,13 +932,225 @@ private[scarlet] object WideOrder:
       order
 
   /**
-   * Rows `order` of the batches read as one, in that order. String dictionaries keep only the
+   * Rows `order` of the batches read as one, in that order. Each index is a row of the
+   * concatenation, and the copy reads that batch directly. String dictionaries keep only the
    * strings the gathered rows use.
    */
   private[columnar] def gather(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
-    val whole = ColumnBatches.concat(batches.toVector)
-    val columns = whole.columns.map(ColumnBatches.gather(_, order, order.length, order.length))
-    ColumnBatches.compactDictionaries(new ColumnBatch(whole.schema, columns, order.length))
+    val count = order.length
+    val head = atBatch(batches, 0)
+    val columns =
+      if batches.size == 1 then
+        head.columns.map(column => ColumnBatches.gather(column, order, count, count))
+      else
+        agree(batches)
+        val starts = prefixes(batches)
+        head.columns.indices.toVector.map(ordinal => taken(batches, starts, ordinal, order))
+    ColumnBatches.compactDictionaries(new ColumnBatch(head.schema, columns, count))
+
+  /** Prefix start of each batch, so a global row maps to one batch and one local row. */
+  private def prefixes(batches: IndexedSeq[ColumnBatch]): Array[Int] =
+    val starts = new Array[Int](batches.size)
+    var index = 0
+    var at = 0
+    while index < batches.size do
+      starts(index) = at
+      at += atBatch(batches, index).length
+      index += 1
+    starts
+
+  /** Rightmost batch whose prefix start is at or before `row`. Starts are non-decreasing. */
+  private def batchOf(starts: Array[Int], row: Int): Int =
+    var lo = 0
+    var hi = starts.length
+    while lo + 1 < hi do
+      val mid = (lo + hi) >>> 1
+      if starts(mid) <= row then lo = mid else hi = mid
+    lo
+
+  private def agree(batches: IndexedSeq[ColumnBatch]): Unit =
+    val schema = atBatch(batches, 0).schema
+    var index = 1
+    while index < batches.size do
+      val other = atBatch(batches, index).schema
+      if !schema.iterator.sameElements(other.iterator) then
+        throw new IllegalArgumentException("sort batches disagree on schema")
+      index += 1
+
+  /** One output column. A null slot stays zero. A present bool is stored as 0 or 1. */
+  private def taken(
+      batches: IndexedSeq[ColumnBatch],
+      starts: Array[Int],
+      ordinal: Int,
+      order: Array[Int],
+  ): Column =
+    val count = order.length
+    columnAt(atBatch(batches, 0), ordinal) match
+      case _: Int32Column =>
+        val values = new Array[Int](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: Int32Column => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        Int32Column.of(values, validity, count)
+      case _: Int64Column =>
+        val values = new Array[Long](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: Int64Column => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        Int64Column.of(values, validity, count)
+      case _: Float64Column =>
+        val values = new Array[Double](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: Float64Column => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        Float64Column.of(values, validity, count)
+      case _: Float32Column =>
+        val values = new Array[Float](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: Float32Column => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        Float32Column.of(values, validity, count)
+      case _: BoolColumn =>
+        val values = new Array[Byte](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: BoolColumn =>
+                val bit = source.values(local).toInt
+                values(slot) = if bit != 0 then 1.toByte else 0.toByte
+              case _ => disagree()
+        }
+        BoolColumn.of(values, validity, count)
+      case _: DateColumn =>
+        val values = new Array[Int](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: DateColumn => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        DateColumn.of(values, validity, count)
+      case _: TimestampColumn =>
+        val values = new Array[Long](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: TimestampColumn => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        TimestampColumn.of(values, validity, count)
+      case _: TimeColumn =>
+        val values = new Array[Long](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: TimeColumn => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        TimeColumn.of(values, validity, count)
+      case first: DecimalColumn =>
+        val values = new Array[Long](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: DecimalColumn => values(slot) = source.values(local)
+              case _ => disagree()
+        }
+        DecimalColumn.trusted(first.precision, first.scale, values, validity, count)
+      case _: DictUtf8Column =>
+        val codes = new Array[Int](count)
+        val words = DictUtf8Column.Words.empty
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: DictUtf8Column =>
+                codes(slot) = words.intern(source.dictionary(source.codes(local)))
+              case _ => disagree()
+        }
+        DictUtf8Column.of(words.toArray, codes, validity, count)
+      case _: UuidColumn =>
+        val msbs = new Array[Long](count)
+        val lsbs = new Array[Long](count)
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: UuidColumn =>
+                msbs(slot) = source.msbs(local)
+                lsbs(slot) = source.lssbs(local)
+              case _ => disagree()
+        }
+        UuidColumn.of(msbs, lsbs, validity, count)
+      case _: BinaryColumn =>
+        val offsets = new Array[Int](count + 1)
+        var bytes = 0
+        val validity = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          column match
+            case source: BinaryColumn =>
+              val size =
+                if valid then source.offsets(local + 1) - source.offsets(local) else 0
+              bytes += size
+              offsets(slot + 1) = bytes
+            case _ => disagree()
+        }
+        val copied = new Array[Byte](bytes)
+        var write = 0
+        val again = each(batches, starts, ordinal, order) { (slot, column, local, valid) =>
+          if valid then
+            column match
+              case source: BinaryColumn =>
+                val size = offsets(slot + 1) - offsets(slot)
+                System.arraycopy(source.bytes, source.offsets(local), copied, write, size)
+                write += size
+              case _ => disagree()
+        }
+        if again.capacity != count then disagree()
+        BinaryColumn.of(offsets, copied, validity, count)
+
+  /**
+   * Walks `order`. `use` sees the output slot, the source column, the local row, and whether that
+   * row is present. The returned bitmap has one bit per output row.
+   */
+  private def each(
+      batches: IndexedSeq[ColumnBatch],
+      starts: Array[Int],
+      ordinal: Int,
+      order: Array[Int],
+  )(use: (Int, Column, Int, Boolean) => Unit): Validity =
+    val count = order.length
+    val words = Validity.allocate(count)
+    var slot = 0
+    var word = 0L
+    var wordAt = 0
+    while slot < count do
+      val global = order(slot)
+      val batch = batchOf(starts, global)
+      val local = global - starts(batch)
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val valid = column.isValid(local)
+      use(slot, column, local, valid)
+      if valid then word |= 1L << (slot & 63)
+      if (slot & 63) == 63 then
+        words(wordAt) = word
+        word = 0L
+        wordAt += 1
+      slot += 1
+    if (count & 63) != 0 then words(wordAt) = word
+    Validity.fromWords(words, count)
+
+  private def disagree(): Nothing =
+    throw new IllegalArgumentException("sort batches disagree on schema")
 
   private def sameWidth(batches: IndexedSeq[ColumnBatch]): Unit =
     val width = atBatch(batches, 0).columns.size
