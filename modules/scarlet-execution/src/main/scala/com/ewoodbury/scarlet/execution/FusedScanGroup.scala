@@ -177,7 +177,9 @@ private[execution] object FusedScanGroup:
                 else
                   val chosen =
                     if LocalGroup.shrinks(sampleBatches, keys, sampleRows, par) then ModeLocal
-                    else if followsFile(sampleBatches, positions) then ModeClustered
+                    else if followsFile(sampleBatches, positions) ||
+                      LocalGroup.repeatsNearby(sampleBatches, keys)
+                    then ModeClustered
                     else ModeDirect
                   mode.set(chosen)
                   chosen

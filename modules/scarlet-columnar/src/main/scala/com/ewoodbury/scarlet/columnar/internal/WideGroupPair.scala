@@ -84,9 +84,18 @@ private[scarlet] object WideGroupPair:
     private def find(left: KeyLongs, right: KeyLongs, slots: Array[Int], rows: Int): Unit =
       val (values0, values1) = (left.values, right.values)
       if left.present.isEmpty && right.present.isEmpty then
+        // Rows of one group often come one after another.
+        var last = -1
+        var last0 = 0L
+        var last1 = 0L
         var row = 0
         while row < rows do
-          slots(row) = slotOf(values0(row), values1(row), 3)
+          val (value0, value1) = (values0(row), values1(row))
+          if last < 0 || value0 != last0 || value1 != last1 then
+            last = slotOf(value0, value1, 3)
+            last0 = value0
+            last1 = value1
+          slots(row) = last
           row += 1
       else
         var row = 0

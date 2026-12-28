@@ -261,8 +261,13 @@ private[scarlet] object WideGroupText:
         rowHash: Array[Int],
         ordinals: Vector[Int],
     ): Unit =
+      // Rows of one group often come one after another.
+      var last = -1
       rowSlots.feed(batch, ordinals) { row =>
-        slotOfMixed(read, row, rowHash(row))
+        val hash = rowHash(row)
+        if last < 0 || hashes(last) != hash || !sameMixed(last, read, row) then
+          last = slotOfMixed(read, row, hash)
+        last
       }
 
     // One loop to a method. The first query to reach a loop inside a larger method waits for all
