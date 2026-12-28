@@ -25,6 +25,3 @@ private[scarlet] final class LocalBroadcastService extends BroadcastService:
 
   /** Broadcast datasets currently stored. */
   def storedCount: Int = store.storedCount
-
-  /** Broadcasts since construction or the last [[clear]]. Not decreased by release. */
-  def writeCount: Int = store.writeCount

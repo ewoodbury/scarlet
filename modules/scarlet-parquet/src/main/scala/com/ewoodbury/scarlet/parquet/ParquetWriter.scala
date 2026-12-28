@@ -611,26 +611,29 @@ object ParquetWriter:
   private def maxIndex(indices: Array[Int]): Int =
     indices.foldLeft(0)(math.max)
 
-  private def intOffer(values: Array[Int]): Option[(Array[Byte], Array[Int])] =
-    longDictionary(widenInts(values)).map { (entries, indices) =>
+  private def offer[A](
+      values: Array[A],
+      dictionary: Array[A] => Option[(Array[A], Array[Int])],
+      write: (ByteArrayOutputStream, Array[A]) => Unit,
+  ): Option[(Array[Byte], Array[Int])] =
+    dictionary(values).map { (entries, indices) =>
       val out = ByteArrayOutputStream()
-      PlainCodecs.int32(out, narrowInts(entries))
+      write(out, entries)
       (out.toByteArray, indices)
     }
+
+  private def intOffer(values: Array[Int]): Option[(Array[Byte], Array[Int])] =
+    offer(
+      widenInts(values),
+      longDictionary,
+      (out, entries) => PlainCodecs.int32(out, narrowInts(entries)),
+    )
 
   private def longOffer(values: Array[Long]): Option[(Array[Byte], Array[Int])] =
-    longDictionary(values).map { (entries, indices) =>
-      val out = ByteArrayOutputStream()
-      PlainCodecs.int64(out, entries)
-      (out.toByteArray, indices)
-    }
+    offer(values, longDictionary, (out, entries) => PlainCodecs.int64(out, entries))
 
   private def byteArrayOffer(values: Array[Array[Byte]]): Option[(Array[Byte], Array[Int])] =
-    bytesDictionary(values).map { (entries, indices) =>
-      val out = ByteArrayOutputStream()
-      PlainCodecs.byteArray(out, entries)
-      (out.toByteArray, indices)
-    }
+    offer(values, bytesDictionary, (out, entries) => PlainCodecs.byteArray(out, entries))
 
   private def narrowInts(values: Array[Long]): Array[Int] = values.map(_.toInt)
 
