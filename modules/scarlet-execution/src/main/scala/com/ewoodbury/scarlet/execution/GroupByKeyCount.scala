@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.ColumnReduce
+import com.ewoodbury.scarlet.columnar.internal.{ColumnHash, ColumnReduce}
 import com.ewoodbury.scarlet.core.internal.AggKind
 
 import Executor.Columns
@@ -15,18 +15,27 @@ import Executor.Columns
  * table otherwise. That cardinality is the number of keys
  * [[com.ewoodbury.scarlet.columnar.internal.GroupByKeyKeys]] would emit. A null key is dropped. A
  * null value still leaves its key. [[DistinctKeyCount]] adds a kept null back for `distinct`; this
- * count does not.
+ * count does not. The count holds little beyond its input, so it reserves a one-row floor for
+ * the count table's retained working set against the active query's memory account, and
+ * releases it on return.
  */
 private[execution] object GroupByKeyCount:
 
   /** Both pair columns. A value filter stays on ordinal 1. */
   private val ordinals: Set[Int] = Set(0, 1)
 
-  def of(op: PhysicalOp): Long = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, AggKind.GroupByKey) =>
-      occupied(child)
-    case _ =>
-      throw new IllegalStateException("groupByKey count lost its exchange")
+  def of(op: PhysicalOp): Long =
+    PhysicalPlanner.activeQueryContext.memory.withReservation(floorEstimate) {
+      op match
+        case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, AggKind.GroupByKey) =>
+          occupied(child)
+        case _ =>
+          throw new IllegalStateException("groupByKey count lost its exchange")
+    }
+
+  /** One-row floor for the count table: the batch lengths are built inside `RunCount`. */
+  private def floorEstimate: Long =
+    WideGroupSpill.retainedBytes(1, 2) + 8L * ColumnHash.tableSize(1)
 
   private def occupied(child: PhysicalOp): Long =
     child match
