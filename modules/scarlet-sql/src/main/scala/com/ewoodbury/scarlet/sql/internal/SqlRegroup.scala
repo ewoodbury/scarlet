@@ -9,9 +9,9 @@ import net.sf.jsqlparser.expression.operators.relational.InExpression
  *
  * The parser reads everything after `x IN` as its list: `NOT x IN (1) AND b OR c` arrives as
  * `NOT (x IN ((1) AND b OR c))`. The tokens are still in the order of the text, so the tree is
- * flattened to its tests and rebuilt, `NOT` before `AND` before `OR`. A parenthesized condition
- * is one test here and is put in order when it is unwrapped itself. Parsed nodes are shared, so
- * this builds new ones.
+ * flattened to its tests and rebuilt, `NOT` before `AND` before `OR`. A parenthesized condition is
+ * one test here and is put in order when it is unwrapped itself. Parsed nodes are shared, so this
+ * builds new ones.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Recursion"))
 private[sql] object SqlRegroup:
