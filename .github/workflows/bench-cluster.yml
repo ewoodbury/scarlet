@@ -1,0 +1,84 @@
+name: Cluster bench
+
+# Push to main runs a correctness pass on the new tip and skips when a newer
+# commit is already there, so a burst of merges becomes one run. Manual runs
+# can name a pull request. There is no pull_request trigger: this runner
+# executes on the benchmark machine, and the repository is public.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base commit. Defaults to the pull request base, or the head.
+        required: false
+        default: ""
+      head:
+        description: Head commit. Defaults to the pull request head, or this ref.
+        required: false
+        default: ""
+      mode:
+        description: check runs every query once. full is the four-pass comparison. target needs query.
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - full
+          - target
+      pr:
+        description: Same-repository pull request number. Forks are refused.
+        required: false
+        default: ""
+      part:
+        description: Query set.
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - tpch
+          - click
+      query:
+        description: Comma-separated query names. Required for target.
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: bench-cluster-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: [self-hosted, sjc-bench]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Queue a trusted commit
+        id: job
+        env:
+          MODE: ${{ inputs.mode }}
+          PART: ${{ inputs.part }}
+          QUERY: ${{ inputs.query }}
+          BASE_IN: ${{ inputs.base }}
+          HEAD_IN: ${{ inputs.head }}
+          PR: ${{ inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+        run: bench/cluster/ci-enqueue.sh
+
+      - name: Wait for the table
+        if: steps.job.outputs.skip != 'true'
+        run: bench/cluster/ci-wait.sh "${{ steps.job.outputs.id }}" bench-out
+
+      - name: Publish the table
+        if: always() && steps.job.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ steps.job.outputs.id }}
+          path: bench-out
+          if-no-files-found: warn
