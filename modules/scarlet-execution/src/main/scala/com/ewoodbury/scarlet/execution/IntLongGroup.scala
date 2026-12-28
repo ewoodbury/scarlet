@@ -46,7 +46,8 @@ private[execution] object IntLongGroup:
 
   /** Retained bytes for `rows` int-long rows plus the int key table over them. */
   private def retainedEstimate(rows: Int): Long =
-    WideGroupSpill.retainedBytes(rows, 2) + 8L * ColumnHash.tableSize(rows)
+    if rows == 0 then 0L
+    else WideGroupSpill.retainedBytes(rows, 2) + 8L * ColumnHash.tableSize(rows)
 
   /** Named erasure boundary. [[FunctionWitness.declaredIntToLong]] checked `apply$mcJI$sp`. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
