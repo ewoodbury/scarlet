@@ -108,11 +108,12 @@ private[execution] object JoinRuntimePushdown:
     case _ => false
 
   /**
-   * The streamed scan and key field when the tree is a chain over one scan whose single group
-   * piece (a `Group` or `GroupList`) feeds the join key, and `key` names a group key in the final
-   * output. `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for
-   * anything else), through narrow pieces before and after the group. Any other barrier, a second
-   * group, or a join key that is not a group key returns `None`.
+   * The streamed scan and key field when the tree is a chain over one scan whose group pieces
+   * (`Group` or `GroupList`) feed the join key, and `key` names a group key in the final output.
+   * `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for anything
+   * else), through narrow pieces before and after a group. A key of every group in the chain, as
+   * [[DistinctGroup]] makes, still names whole groups, so rows without it change no other group.
+   * Any other barrier, or a join key that is not a group key, returns `None`.
    */
   def groupScanInfo(
       tree: Tree,
@@ -146,7 +147,7 @@ private[execution] object JoinRuntimePushdown:
           walkGroupSteps(steps.toArray, 0, keyAt) match
             case Some(next) => walkGroupPieces(pieces, index + 1, next, seenGroup, stream, key)
             case None => None
-        case Piece.Group(groupKey, _, key2, distinct, _) if !seenGroup =>
+        case Piece.Group(groupKey, _, key2, distinct, _) =>
           if groupKey >= 0 && groupKey < keyAt.length && keyAt(groupKey) >= 0 then
             // Classic group emits key, optional second key, count, up to three classic measures
             // (sum/min/max or min/max/textMin), and an optional distinct count. Only key ordinals
@@ -161,7 +162,7 @@ private[execution] object JoinRuntimePushdown:
             val next = keySlots ++ Array.fill(measureSlots)(-1)
             walkGroupPieces(pieces, index + 1, next, true, stream, key)
           else None
-        case Piece.GroupList(keys, measures) if !seenGroup =>
+        case Piece.GroupList(keys, measures) =>
           if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
             val keyArray = keys.toArray
             // Output is the keys, a count, then one column per measure.

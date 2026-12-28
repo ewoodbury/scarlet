@@ -108,7 +108,9 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "query 8" should "count distinct widths inside each AdvEngineID" in {
     val planned = ClickBenchSlice.groupedDistinct()
-    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+      "WideProject(WideGroupList(WideGroupList(Scan)))",
+    )
     TypedActs.tryCount(planned.plan) shouldBe Some(ClickBenchSlice.distinctGroups)
     val columnar = collect(planned)
     columnar.length shouldBe 8

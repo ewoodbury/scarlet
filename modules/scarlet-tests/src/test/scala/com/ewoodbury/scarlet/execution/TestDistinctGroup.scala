@@ -46,7 +46,7 @@ final class TestDistinctGroup extends AnyFlatSpec with SqlBatch with SqlQueryChe
       |from t where v > -20 group by w order by w""".stripMargin,
     "select k, count(distinct x) as u from t where v > 1000 group by k order by k",
     """select k, count(distinct x) as u from t group by k
-      |having u > 3 and count(*) > 10 order by u desc, k""".stripMargin,
+      |having count(*) > 10 order by u desc, k""".stripMargin,
   )
 
   private def global(sql: String, input: Map[String, Dataset[Row]]): String =

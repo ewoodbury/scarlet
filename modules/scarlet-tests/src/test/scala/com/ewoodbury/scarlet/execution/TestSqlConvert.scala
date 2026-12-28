@@ -895,7 +895,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql = "select AdvEngineID, count(distinct ResolutionWidth) from hits group by AdvEngineID"
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(Scan))"
+    shape shouldBe "WideProject(WideProject(WideGroupList(WideGroupList(Scan))))"
     columnar.length shouldBe 8
     rows.length shouldBe 8
     distinctOf(columnar, 0) shouldBe ClickBenchSlice.distinctWidths
@@ -908,7 +908,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from hits group by AdvEngineID""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(Scan))"
+    shape shouldBe "WideProject(WideProject(WideGroupList(WideGroupList(Scan))))"
     countAndDistinct(columnar, 0) shouldBe ((512L, ClickBenchSlice.distinctWidths))
     countAndDistinct(rows, 0) shouldBe ((512L, ClickBenchSlice.distinctWidths))
   }
@@ -919,7 +919,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from hits group by SearchPhrase""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true, Map("hits" -> ClickBenchSlice.phrases()))
     val (rows, _) = listed(sql, columnar = false, Map("hits" -> ClickBenchSlice.phrases()))
-    shape shouldBe "WideProject(WideGroupList(Scan))"
+    shape shouldBe "WideProject(WideProject(WideGroupList(WideGroupList(Scan))))"
     phraseDistinct(columnar, "p0") shouldBe ((2048L, 2L))
     phraseDistinct(rows, "p0") shouldBe ((2048L, 2L))
   }

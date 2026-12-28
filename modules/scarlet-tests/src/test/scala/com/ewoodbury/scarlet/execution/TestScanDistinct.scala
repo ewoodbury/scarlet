@@ -65,7 +65,8 @@ class TestScanDistinct extends AnyFlatSpec with Matchers with SqlBatch:
       "select count(distinct a) from t",
       Map("t" -> Dataset.fromSource(empty(seen))),
     ) shouldBe 0L
-    seen.get() shouldBe Vector(Some(Seq("a")))
+    // The only column is the whole schema, so the scan is asked for every column.
+    seen.get() shouldBe Vector[Option[Seq[String]]](None)
   }
 
   it should "return no rows from an empty table" in {
