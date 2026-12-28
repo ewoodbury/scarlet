@@ -826,9 +826,9 @@ private[execution] object RunColumns:
       query: QueryContext,
   ): Option[Long] =
     tree match
-      case Tree.Join(left, right, leftKey, rightKey, _, false, _) =>
+      case Tree.Join(left, right, leftKey, rightKey, _, false, _, _) =>
         joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
-      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _), pieces) =>
+      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false, _, _), pieces) =>
         joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
       case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
         foldIntJoin(input, None, query)
@@ -866,7 +866,7 @@ private[execution] object RunColumns:
   private def containsStreamed(tree: Tree): Boolean = tree match
     case Tree.Scan(scan) => scan.partitions.isInstanceOf[StreamedPartitions]
     case Tree.Chain(input, _) => containsStreamed(input)
-    case Tree.Join(left, right, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
+    case Tree.Join(left, right, _, _, _, _, _, _) => containsStreamed(left) || containsStreamed(right)
     case Tree.Union(left, right) => containsStreamed(left) || containsStreamed(right)
     case Tree.Distinct(input) => containsStreamed(input)
     case Tree.Intersect(left, right, _) => containsStreamed(left) || containsStreamed(right)

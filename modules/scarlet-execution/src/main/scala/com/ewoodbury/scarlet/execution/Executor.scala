@@ -291,6 +291,19 @@ private[execution] object Executor:
     /** A sort cut to its first `count` rows. Built only by [[topped]], never compiled. */
     case Top(keys: Vector[SortKey], count: Int)
 
+  /**
+   * The column names of a join's two inputs, and a second pair of keys that a filter above the
+   * join compares, as input ordinals. A join may use that pair to match fewer rows. It does not
+   * have to, because the filter stays.
+   */
+  private[execution] final case class JoinSides(
+      names: Option[(Vector[String], Vector[String])],
+      second: Option[(Int, Int)],
+  )
+
+  private[execution] object JoinSides:
+    val unknown: JoinSides = JoinSides(None, None)
+
   private[execution] enum Tree:
     case Scan(scan: PhysicalOp.Scan)
     case Chain(input: Tree, pieces: Vector[Piece])
@@ -302,6 +315,7 @@ private[execution] object Executor:
         broadcast: Boolean,
         outer: Boolean,
         keep: Option[Set[Int]] = None,
+        sides: JoinSides = JoinSides.unknown,
     )
     case Union(left: Tree, right: Tree)
     case Distinct(input: Tree)
@@ -481,7 +495,11 @@ private[execution] object Executor:
   ): Option[Tree] =
     compiled(left).flatMap { l =>
       compiled(right).map { r =>
-        Tree.Join(l, r, leftKey, rightKey, broadcast, outer)
+        val names = for
+          leftFields <- WideLowering.fieldsOf(left)
+          rightFields <- WideLowering.fieldsOf(right)
+        yield (leftFields.map(_.name), rightFields.map(_.name))
+        Tree.Join(l, r, leftKey, rightKey, broadcast, outer, None, JoinSides(names, None))
       }
     }
 
@@ -732,7 +750,7 @@ private[execution] object Executor:
                 s"a pair step $op runs only in a fused typed count, not the wide stage loop",
               )
         }
-      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep) =>
+      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep, sides) =>
         // A right side that groups a scan on the join key only needs groups that some left
         // row can match, for inner and left joins alike (right/full outer joins never reach
         // this tree). Evaluate the left first and push its keys into the right scan, so the
@@ -812,6 +830,7 @@ private[execution] object Executor:
             outer,
             query,
             keep,
+            sides.second,
           )
         }
       case Tree.Union(left, right) =>
