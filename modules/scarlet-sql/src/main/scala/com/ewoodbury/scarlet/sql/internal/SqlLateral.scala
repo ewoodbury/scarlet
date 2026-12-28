@@ -29,7 +29,7 @@ private[sql] object SqlLateral:
 
   /** The joined rows. The caller has already seen an outer column. */
   def rewrite(outer: SqlConvert.Frame, lateral: LateralSubSelect): Joined =
-    val (plain, inner) = body(outer, lateral).getOrElse(refuse())
+    val (plain, inner) = body(outer, lateral).getOrElse(SqlCorrelate.refuse())
     val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, outer, inner)
     if !SqlCorrelate.sameKind(
         SqlConvert.kindAt(outer, outerKey),
@@ -72,7 +72,7 @@ private[sql] object SqlLateral:
       SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
         case _: AllColumns => SqlConvert.schema(frame).indices.toList
         case column: Column =>
-          if SqlFrom.mentionsOuter(column, outer, inner) then refuse()
+          if SqlFrom.mentionsOuter(column, outer, inner) then SqlCorrelate.refuse()
           List(SqlFrom.owned(inner, column).getOrElse(SqlConvert.unsupported(item)))
         case _ => SqlConvert.unsupported(item)
     }
@@ -99,6 +99,3 @@ private[sql] object SqlLateral:
         if index == keyAt then (cursor, found) else (cursor + 1, found :+ cursor)
       }
       ._2
-
-  private def refuse(): Nothing =
-    throw ScarletFailure.unsupported(SqlFrom.correlationRefused)
