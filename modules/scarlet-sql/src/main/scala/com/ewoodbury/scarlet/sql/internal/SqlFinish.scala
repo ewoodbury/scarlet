@@ -29,6 +29,7 @@ import com.ewoodbury.scarlet.sql.{QueryResult, SqlParam}
 private[sql] object SqlFinish:
 
   def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): QueryResult =
+    if plain.getQualify() != null then SqlConvert.unsupported(plain.getQualify())
     prepared match
       case SqlConvert.Prepared.Value(result) =>
         if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
