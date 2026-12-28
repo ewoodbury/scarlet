@@ -51,12 +51,15 @@ private[sql] object SqlString:
   def bindTrim(trim: TrimFunction, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val source = sourceOf(trim)
     if source == null then SqlConvert.unsupported(trim)
-    val (placed, ordinal) = sideText(source, frame)
-    charsOf(trim) match
-      case None => bindCut(placed, ordinal, endOf(trim), None, "trim")
-      case Some(chars) =>
-        val (listed, at) = sideText(chars, placed)
-        bindCut(listed, ordinal, endOf(trim), Some(at), "trim")
+    else if isNull(source) then nullText(frame)
+    else
+      val (placed, ordinal) = sideText(source, frame)
+      charsOf(trim) match
+        case None => bindCut(placed, ordinal, endOf(trim), None, "trim")
+        case Some(chars) if isNull(chars) => nullText(frame)
+        case Some(chars) =>
+          val (listed, at) = sideText(chars, placed)
+          bindCut(listed, ordinal, endOf(trim), Some(at), "trim")
 
   def inputs(trim: TrimFunction): List[Expression] =
     Option(sourceOf(trim)).toList ++ charsOf(trim).toList
@@ -110,9 +113,12 @@ private[sql] object SqlString:
       end: TextTrim,
   ): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function) match
+      case List(source) if isNull(source) => nullText(frame)
       case List(source) =>
         val (placed, ordinal) = sideText(source, frame)
         bindCut(placed, ordinal, end, None, "trim")
+      case List(source, _) if isNull(source) => nullText(frame)
+      case List(_, chars) if isNull(chars) => nullText(frame)
       case List(source, chars) =>
         val (placed, ordinal) = sideText(source, frame)
         val (listed, at) = sideText(chars, placed)
