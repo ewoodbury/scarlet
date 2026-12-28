@@ -12,7 +12,22 @@ package com.ewoodbury.scarlet.execution
  * Grouping the preserved side as well costs one grouped copy per task compared with streaming it;
  * the shuffle data is already resident, and the price buys one path for all three outer joins.
  */
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+
 private[scarlet] object OuterJoinRows:
+
+  /**
+   * Refuses a pair of grouped outer-join maps that exceeds `memoryLimitBytes`. The query's
+   * `MemoryAccount` is not visible on a task thread (`WorkerLocals` carries only the options), so
+   * the bound is enforced against [[QueryOptions.current]] here, not shared with the query
+   * account. An empty input estimates zero and succeeds under any limit. No limit keeps today's
+   * behavior.
+   */
+  private def checkWorkingSet(records: Int): Unit =
+    val estimate = records.toLong * 32L * 2L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
 
   def emit[K, L, R, A](
       leftData: Seq[(K, L)],
@@ -23,6 +38,7 @@ private[scarlet] object OuterJoinRows:
       onLeftNull: (K, L) => Seq[A],
       onRightNull: (K, R) => Seq[A],
   ): Seq[A] = {
+    checkWorkingSet(leftData.size + rightData.size)
     val leftByKey = group(leftData)
     val rightByKey = group(rightData)
     val grouped = (leftByKey.keySet union rightByKey.keySet).toSeq.flatMap { key =>

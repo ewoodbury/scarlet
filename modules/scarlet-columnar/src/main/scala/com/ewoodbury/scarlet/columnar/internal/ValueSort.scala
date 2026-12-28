@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
 
 /**
  * In-memory value sort of published long pairs and string pairs.
@@ -55,13 +55,7 @@ private[scarlet] object ValueSort:
   private[scarlet] def heldBytesForTest: Long = heldBytes.get()
 
   private def withReservation[A](bytes: Long)(body: => A): A =
-    val next = heldBytes.get() + bytes
-    QueryOptions.current.memoryLimitBytes.foreach { limit =>
-      if next > limit then throw new MemoryLimitExceededException(limit, next)
-    }
-    heldBytes.set(next)
-    try body
-    finally heldBytes.set(heldBytes.get() - bytes)
+    MemoryLimitCheck.withReservation(heldBytes, bytes)(body)
 
   private def rowCount(batches: Vector[ColumnBatch]): Long =
     batches.foldLeft(0L)((total, batch) => total + batch.length)
