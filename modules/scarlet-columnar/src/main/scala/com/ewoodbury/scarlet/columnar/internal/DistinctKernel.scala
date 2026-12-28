@@ -69,7 +69,9 @@ private[scarlet] object DistinctKernel:
       scatterDoubles(_, partitions),
     )
 
-  /** Scatters each batch, then dedupes each bucket's slices without concatenating them, or `empty`. */
+  /**
+   * Scatters each batch, then dedupes each bucket's slices without concatenating them, or `empty`.
+   */
   private def bucketedAcross(
       batches: Vector[ColumnBatch],
       partitions: Int,
@@ -95,8 +97,11 @@ private[scarlet] object DistinctKernel:
       empty: => ColumnBatch,
       dedupeOne: ColumnBatch => ColumnBatch,
   )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
-    bucketedAcross(batches, partitions, empty, slices =>
-      dedupeOne(ColumnBatches.concat(slices.toVector)),
+    bucketedAcross(
+      batches,
+      partitions,
+      empty,
+      slices => dedupeOne(ColumnBatches.concat(slices.toVector)),
     )(scatter)
 
   /** Largest table `ColumnHash.nextPowerOfTwo` can return without a negative size. */
@@ -122,14 +127,16 @@ private[scarlet] object DistinctKernel:
     new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
   private def dedupeLongsAcross(slices: Array[ColumnBatch]): ColumnBatch =
-    val columns = slices.map(batch => ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)).toArray
+    val columns =
+      slices.map(batch => ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)).toArray
     val table = new LongSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
     val kept = walkSlices(columns, (column, row) => table.add(column.values(row)))
     val column = gatherMany(columns, kept)(_.values)(Int64Column.of)
     new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
   private def dedupeDoublesAcross(slices: Array[ColumnBatch]): ColumnBatch =
-    val columns = slices.map(batch => ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)).toArray
+    val columns =
+      slices.map(batch => ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)).toArray
     val table = new LongSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
     val kept = walkSlices(
       columns,
@@ -140,9 +147,9 @@ private[scarlet] object DistinctKernel:
     new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
   /**
-   * Dedupe string slices by interning each dictionary string into one dictionary as survivors
-   * are gathered, so slices never need a common dictionary first. First-seen order within the
-   * bucket is preserved; a null is one value, stored as code 0 with a clear validity bit.
+   * Dedupe string slices by interning each dictionary string into one dictionary as survivors are
+   * gathered, so slices never need a common dictionary first. First-seen order within the bucket
+   * is preserved; a null is one value, stored as code 0 with a clear validity bit.
    */
   private def dedupeStringsAcross(slices: Array[ColumnBatch]): ColumnBatch =
     val builder = DictUtf8Column.Words.withExpected(16)

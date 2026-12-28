@@ -9,12 +9,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Subtraction,
 }
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
-import net.sf.jsqlparser.expression.{
-  Expression,
-  Function,
-  LongValue,
-  SignedExpression
-}
+import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
 import net.sf.jsqlparser.statement.select.{GroupByElement, PlainSelect}
 
 import com.ewoodbury.scarlet.core.*
