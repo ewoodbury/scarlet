@@ -18,13 +18,15 @@ private[sql] object SqlCoalesce:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    SqlString.named(name, "coalesce") || SqlString.named(name, "nullif")
+    SqlString.named(name, "coalesce") || SqlString.named(name, "nullif") ||
+    SqlString.named(name, "ifnull")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
     val name = function.getName
     if SqlString.named(name, "coalesce") then coalesce(function, frame)
     else if SqlString.named(name, "nullif") then nullIf(function, frame)
+    else if SqlString.named(name, "ifnull") then ifNull(function, frame)
     else SqlConvert.unsupported(function)
 
   private def coalesce(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -39,9 +41,9 @@ private[sql] object SqlCoalesce:
       node: Function,
   ): (SqlConvert.Frame, Int) =
     args match
-      case List(only) => SqlExpr.side(only, frame)
+      case List(only) => coalesceArg(only, frame)
       case head :: rest =>
-        val (leftFrame, leftOrd) = SqlExpr.side(head, frame)
+        val (leftFrame, leftOrd) = coalesceArg(head, frame)
         val (flagged, isNullAt) = leftFrame.bind(ColumnExpr.IsNull(leftOrd))
         val (presentFrame, presentAt) = flagged.bind(ColumnExpr.Not(isNullAt))
         val (rightFrame, rightOrd) = coalesceOf(rest, presentFrame, node)
@@ -49,6 +51,11 @@ private[sql] object SqlCoalesce:
         if !SqlCase.sameKind(aligned, thenAt, aligned, elseAt) then SqlConvert.unsupported(node)
         aligned.bind(ColumnExpr.Case(presentAt, thenAt, elseAt))
       case Nil => SqlConvert.unsupported(node)
+
+  /** `IFNULL(a, b)` is `COALESCE(a, b)`. */
+  private def ifNull(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if SqlConvert.arguments(function).size != 2 then SqlConvert.unsupported(function)
+    else coalesce(function, frame)
 
   private def nullIf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function).map(SqlConvert.unwrap) match
@@ -99,6 +106,21 @@ private[sql] object SqlCoalesce:
     SqlConvert.unwrap(expr) match
       case value: StringValue => SqlCase.bindText(value, frame)
       case other => SqlExpr.side(other, frame)
+
+  /** As [[bindArg]], but a string literal stays text even when it looks like a date or time. */
+  private def coalesceArg(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue => bindTextLiteral(value, frame)
+      case other => SqlExpr.side(other, frame)
+
+  /** A string literal as text only, even when it looks like a date or time. */
+  private def bindTextLiteral(
+      value: StringValue,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val text = value.getValue
+    if text == null then SqlConvert.unsupported(value)
+    frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
 
   /** Same kind, or two decimals whose precision or scale may differ. */
   private def comparable(
