@@ -9,10 +9,9 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
 
 /**
  * Assignment 856: `CONCAT_WS` accepts float, double, date, timestamp, and time values (cast to
- * text as a varchar cast does) and one-argument calls. Value-kind queries run through
+ * text as a varchar cast does). Value-kind queries run through
  * [[SqlQueryCheck.duckPaths]]: optimize on and off, the row path, and the DuckDB oracle on the
- * same table. DuckDB itself rejects a separator-only call, so those are pinned scarlet-only with
- * [[SqlQueryCheck.samePaths]] instead.
+ * same table. A separator-only call is refused, as DuckDB refuses it (assignment 883).
  */
 final class TestSqlConcatWs856 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
@@ -105,24 +104,8 @@ final class TestSqlConcatWs856 extends AnyFlatSpec with SqlBatch with SqlQueryCh
     agree("select k, concat_ws('-', ts, null, tm) from w order by k")
   }
 
-  "a separator-only concat_ws" should "return an empty string, or null for a null separator" in {
-    val empty = List(
-      Vector(Cell.Int32(1), Cell.Utf8("")),
-      Vector(Cell.Int32(2), Cell.Utf8("")),
-      Vector(Cell.Int32(3), Cell.Utf8("")),
-      Vector(Cell.Int32(4), Cell.Utf8("")),
-    )
-    samePaths("select k, concat_ws(',') from w order by k", tables)._1 shouldBe empty
-    samePaths("select k, concat_ws(sep) from w order by k", tables)._1 shouldBe List(
-      Vector(Cell.Int32(1), Cell.Utf8("")),
-      Vector(Cell.Int32(2), Cell.Null),
-      Vector(Cell.Int32(3), Cell.Utf8("")),
-      Vector(Cell.Int32(4), Cell.Utf8("")),
-    )
-    samePaths("select k, concat_ws(NULL) from w order by k", tables)._1 shouldBe List(
-      Vector(Cell.Int32(1), Cell.Null),
-      Vector(Cell.Int32(2), Cell.Null),
-      Vector(Cell.Int32(3), Cell.Null),
-      Vector(Cell.Int32(4), Cell.Null),
-    )
+  "a separator-only concat_ws" should "be refused, as DuckDB refuses it" in {
+    refused("select k, concat_ws(',') from w order by k", "not supported", tables)
+    refused("select k, concat_ws(sep) from w order by k", "not supported", tables)
+    refused("select k, concat_ws(NULL) from w order by k", "not supported", tables)
   }

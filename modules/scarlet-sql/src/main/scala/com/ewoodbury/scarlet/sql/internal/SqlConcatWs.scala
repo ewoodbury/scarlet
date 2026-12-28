@@ -10,10 +10,9 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
  *
  * A null separator is null. Null values are skipped. When every value is null the result is the
  * empty string. An empty value is kept and still takes a separator. A lone value is that string,
- * or empty if it is null, unless the separator is null. A call with only a separator returns the
- * empty string, or null when the separator is null. An int, long, decimal, bool, float, date,
+ * or empty if it is null, unless the separator is null. An int, long, decimal, bool, float, date,
  * timestamp, or time value is cast to text as a varchar cast does. A non-string separator names
- * the kind. A call with no value is unsupported.
+ * the kind. A call with no value is unsupported, as DuckDB refuses it.
  */
 private[sql] object SqlConcatWs:
 
@@ -37,12 +36,6 @@ private[sql] object SqlConcatWs:
               (next, parts :+ at)
             }
           done.bind(ColumnExpr.ConcatWs(sepAt, ords))
-      case sep :: Nil =>
-        if SqlString.isNull(sep) then SqlString.nullText(frame)
-        else
-          val (sepFrame, sepAt) = SqlString.sideText(sep, frame)
-          SqlString.requireUtf8(sepFrame, sepAt, "concat_ws")
-          sepFrame.bind(ColumnExpr.ConcatWs(sepAt, Vector.empty[Int]))
       case _ => SqlConvert.unsupported(function)
 
   /**
