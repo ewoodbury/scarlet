@@ -86,7 +86,8 @@ class TestSnappyPage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         }
       literal(1 + random.nextInt(30), 0)
       (0 until 60).foreach { _ =>
-        val reach = 1 + random.nextInt(math.min(filled, if random.nextBoolean() then 20 else 60000))
+        val reach =
+          1 + random.nextInt(math.min(filled, if random.nextBoolean() then 20 else 60000))
         random.nextInt(6) match
           case 0 => literal(1 + random.nextInt(60), 0)
           case 1 => literal(1 + random.nextInt(250), 1)
@@ -114,17 +115,22 @@ class TestSnappyPage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       header.write(left)
       val whole = header.toByteArray ++ block.toByteArray
       val step = if random.nextBoolean() then 1 << 20 else 1 + random.nextInt(500)
-      Arrays.equals(read(whole, filled, step, random), Arrays.copyOf(expected, filled)) shouldBe true
+      Arrays.equals(
+        read(whole, filled, step, random),
+        Arrays.copyOf(expected, filled),
+      ) shouldBe true
     }
   }
 
   "a damaged page" should "be refused or read, and never write outside its range" in {
     val random = new Random(13)
-    val bytes = Array.tabulate[Byte](6000)(i => (if i % 7 < 4 then i / 90 else random.nextInt(90)).toByte)
+    val bytes =
+      Array.tabulate[Byte](6000)(i => (if i % 7 < 4 then i / 90 else random.nextInt(90)).toByte)
     val block = packed(bytes)
     var refused = 0
     (0 until 4000).foreach { round =>
-      val damaged = if round % 9 == 0 then block.take(random.nextInt(block.length)) else block.clone()
+      val damaged =
+        if round % 9 == 0 then block.take(random.nextInt(block.length)) else block.clone()
       if damaged.length > 0 then
         (0 to random.nextInt(4)).foreach { _ =>
           damaged(random.nextInt(damaged.length)) = random.nextInt(256).toByte
@@ -175,7 +181,9 @@ class TestSnappyPage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val random = new Random(19)
     val words = Array("shop", "google", "special", "requests", "caf\u00e9", "http://www.")
     def text(i: Int): String =
-      Vector.fill(1 + random.nextInt(9))(words(random.nextInt(words.length))).mkString("/") + i.toString
+      Vector
+        .fill(1 + random.nextInt(9))(words(random.nextInt(words.length)))
+        .mkString("/") + i.toString
     val texts = Array.tabulate(rows)(text)
     Vector(
       WideInput.ints("id", Array.tabulate(rows)(i => i)),
@@ -217,7 +225,10 @@ class TestSnappyPage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Some(like("text", TableCompareOp.Like, "%google%shop%")),
       Some(like("maybe", TableCompareOp.Like, "%requests/google%")),
       Some(like("text", TableCompareOp.Unlike, "%special%")),
-      Some(TablePredicate.And(id(TableCompareOp.Gt, 12000), like("text", TableCompareOp.Like, "%/shop1%"))),
+      Some(
+        TablePredicate
+          .And(id(TableCompareOp.Gt, 12000), like("text", TableCompareOp.Like, "%/shop1%")),
+      ),
       Some(TablePredicate.Compare("big", TableCompareOp.Gt, Cell.Int64(29000L * 1000003L))),
     )
     val names = schema.map(_.name)

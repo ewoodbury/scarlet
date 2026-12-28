@@ -28,7 +28,11 @@ class TestTextEntries extends AnyFlatSpec with Matchers:
       "prefix-mid-suffix",
       "mid",
     ).map(_.getBytes(StandardCharsets.UTF_8)) ++
-      Vector(Array[Byte](0xff.toByte, 'a'.toByte), Array[Byte](0xc3.toByte), Array[Byte]('a', 0, 0, 0))
+      Vector(
+        Array[Byte](0xff.toByte, 'a'.toByte),
+        Array[Byte](0xc3.toByte),
+        Array[Byte]('a', 0, 0, 0),
+      )
 
   private def page(values: Vector[Array[Byte]]): Array[Byte] =
     val out = new ByteArrayOutputStream

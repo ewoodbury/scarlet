@@ -22,7 +22,9 @@ private[parquet] final class SnappyPage:
   /** The bytes of the output array before this index are decompressed. */
   def ready: Int = outAt
 
-  /** Starts on the first `size` bytes of `block`, which fill `length` bytes of `target` at `at`. */
+  /**
+   * Starts on the first `size` bytes of `block`, which fill `length` bytes of `target` at `at`.
+   */
   def open(block: Array[Byte], size: Int, target: Array[Byte], at: Int, length: Int): Unit =
     in = block
     inEnd = size
