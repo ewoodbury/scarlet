@@ -96,7 +96,8 @@ ClickBench Q32 is listed in `known-mismatch.txt` and may disagree on every
 pass. Any other mismatch fails the run. A known query that matches on the
 base and mismatches on the head also fails. A query that is `unsupported`
 on every pass is reported as `unsupported` and does not fail. A head that
-becomes unsupported fails.
+becomes unsupported fails. A `check` of one commit against itself has no base,
+so an unsupported query fails there unless `known-mismatch.txt` lists it.
 
 ## Queue
 

@@ -294,6 +294,23 @@ if ! grep -q '^unsupported	ClickBench	Q15' "$TMP/unsup/decision.txt"; then
 fi
 echo "standing unsupported does not fail"
 
+mkdir -p "$TMP/alone"
+{
+  echo "RANKED ClickBench"
+  echo "query	scarlet_p50_ms	duckdb_p50_ms	ratio	hypothesis	status"
+  unsupported_row Q15
+  mismatch_row Q32
+} > "$TMP/alone/base1.log"
+printf 'ClickBench Q15
+ClickBench Q32
+' > "$TMP/alone/expect.txt"
+: > "$TMP/alone/crash.txt"
+rc=$(score "$TMP/alone" check click "" "$TMP/alone/expect.txt" 1)
+if [ "$rc" -ne 3 ]; then
+  fail "unsupported on a commit checked alone exited $rc" "$TMP/alone/decision.txt"
+fi
+echo "unsupported on a commit checked alone exits 3"
+
 mkdir -p "$TMP/regressed"
 {
   echo "RANKED ClickBench"

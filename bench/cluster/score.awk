@@ -1,7 +1,9 @@
 # Score DuckDbProfile RANKED tables.
 # Exit 0 when the expected queries are present once and any mismatch is known.
 # Exit 3 on a new mismatch, a missing or extra query, a duplicate, or a crash.
-# A query that is unsupported on every pass is reported and does not fail.
+# A query that is unsupported on every pass is reported and does not fail,
+# unless one commit is checked alone (same=1). Then it has no base to show it
+# was already unsupported, so it fails unless known-mismatch.txt lists it.
 # A head that becomes unsupported or mismatched still fails.
 # Exit 4 when the logs contain no ranked query row.
 #
@@ -281,6 +283,12 @@ BEGIN {
     if (all_unsupported(k)) {
       unsupported_n++
       emit("unsupported", k)
+      # One commit checked alone has no base to call this standing. It fails,
+      # as it does in the CI match gate, unless the query is listed as known.
+      if (same + 0 == 1 && !(k in knownk)) {
+        split(k, name, SUBSEP)
+        fail("unsupported " name[1] " " name[2])
+      }
       continue
     }
     if (!all_numeric(k) || any_bad_status(k)) {
