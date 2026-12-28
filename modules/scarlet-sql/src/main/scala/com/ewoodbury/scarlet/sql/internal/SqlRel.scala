@@ -30,9 +30,12 @@ private[sql] object SqlRel:
     val fields = WideFields.known(plan).getOrElse {
       throw new IllegalArgumentException("a computed column needs known input columns")
     }
-    val _ = ColumnExpr.checked(expr, fields, name)
+    val kind = ColumnExpr.checked(expr, fields, name)
     val kept = fields.zipWithIndex.map((field, ordinal) => Expr.Col(ordinal) -> field.name)
-    wrap(plan)(rel => Rel.Project(rel, kept :+ (Expr.of(expr) -> name)))
+    val (rel, sources) = WideRel.of(plan)
+    val built = Rel.Project(rel, kept :+ (Expr.of(expr) -> name))
+    WideFields.remember(built, fields :+ ColumnField(name, kind))
+    DatasetPlans(Plan.RelOp(built, sources))
 
   def group(rows: Dataset[Row], keys: Vector[Int], measures: Vector[Measure]): Dataset[Row] =
     val plan = DatasetPlans.plan(rows)

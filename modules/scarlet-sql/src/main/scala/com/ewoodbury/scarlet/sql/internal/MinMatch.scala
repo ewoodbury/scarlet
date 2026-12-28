@@ -14,6 +14,7 @@ import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -208,20 +209,34 @@ private[sql] object MinMatch:
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val outerKeys = pairs.map(_._1)
     val innerKeys = pairs.map(_._2)
-    /* When the restriction below applies, the outer frame is evaluated twice unless it is held
-     * once: the distinct keys are built from it, and the aggregate joins back to it. Materialize
-     * it first so both consumers read the same rows, and each table under it is scanned once. */
+    /* When the correlated aggregate can be computed from the outer frame `MinMatch` already holds,
+     * the inner table is not scanned again. That needs a materialized outer frame, so both paths
+     * share the same materialization gate. */
+    val explaining = SqlConvert.explaining.value
+    val outerMeasure =
+      if explaining then None
+      else outerMeasureOrdinal(frame, inner, pairs, measureOrdinal, aggregate, local)
     val base =
-      if restrictible(frame, filtered, pairs) && !SqlConvert.explaining.value then
+      if !explaining && (restrictible(frame, filtered, pairs) || outerMeasure.isDefined) then
         frame.copy(rows = SqlShared.materialize(frame.rows))
       else frame
-    val mins = projected(
-      restricted(base, filtered, pairs),
-      innerKeys,
-      measureOrdinal,
-      aggregate,
-      coefficient,
-    )
+    val mins = outerMeasure match
+      case Some(outerOrdinal) =>
+        projected(
+          frame.copy(rows = base.rows),
+          Vector(outerKeys.lift(0).getOrElse(refuse())),
+          outerOrdinal,
+          aggregate,
+          coefficient,
+        )
+      case None =>
+        projected(
+          restricted(base, filtered, pairs),
+          innerKeys,
+          measureOrdinal,
+          aggregate,
+          coefficient,
+        )
     val width = SqlConvert.schema(base).size
     val first = outerKeys.lift(0).getOrElse(refuse())
     val joinedRows = base.rows.joinColumns(mins, first, 0)
@@ -267,6 +282,98 @@ private[sql] object MinMatch:
   private def intLong(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => true
     case _ => false
+
+  /**
+   * The measure ordinal in the outer frame when the correlated aggregate can be computed from the
+   * outer frame `MinMatch` already holds, instead of scanning the inner table again.
+   *
+   * Correct only when the inner side has no predicate of its own beyond the correlation, the
+   * aggregate is an average, minimum, or maximum (duplicating an outer row leaves those
+   * unchanged), the measure names exactly one outer column of the same kind, every inner join that
+   * built the outer frame joined on the correlation pair, and no outer filter touches an inner
+   * column. A key present in the outer frame then carries every inner row with that key, and keys
+   * absent from the outer frame are never compared.
+   */
+  private def outerMeasureOrdinal(
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+      pairs: Vector[(Int, Int)],
+      measureOrdinal: Int,
+      aggregate: String,
+      local: Vector[Expression],
+  ): Option[Int] =
+    if local.nonEmpty || pairs.size != 1 || !outerAggregate(aggregate) then None
+    else
+      val (outerKey, innerKey) = pairs.lift(0).getOrElse(refuse())
+      val innerFields = SqlConvert.schema(inner)
+      val outerFields = SqlConvert.schema(frame)
+      val innerKeyName = innerFields.lift(innerKey).map(_.name)
+      val outerKeyName = outerFields.lift(outerKey).map(_.name)
+      val measure = innerFields.lift(measureOrdinal)
+      val candidates =
+        outerFields.zipWithIndex.collect {
+          case (field, ordinal)
+              if measure.exists(m => sameName(field.name, m.name) && field.kind == m.kind) =>
+            ordinal
+        }
+      candidates match
+        case Vector(ordinal) =>
+          val joinedOnKey =
+            innerKeyName.exists { innerName =>
+              frame.keptKeys.forall { case (_, dropped, leftKey) =>
+                leftKey == outerKey &&
+                (sameName(innerName, dropped) ||
+                  outerKeyName.exists(outerName => sameName(innerName, outerName)))
+              }
+            }
+          if joinedOnKey && heldPlanOk(frame, innerFields.map(_.name).toSet) then Some(ordinal)
+          else None
+        case _ => None
+
+  private def outerAggregate(aggregate: String): Boolean =
+    aggregate == "avg" || aggregate == "min" || aggregate == "max"
+
+  private def sameName(left: String, right: String): Boolean =
+    left.equalsIgnoreCase(right)
+
+  /**
+   * The outer frame is only scans, inner joins, filters, and binds, with no filter on an inner
+   * column and no outer join. A filter on an inner column would drop inner rows the aggregate must
+   * see, and an outer join may null-extend or drop the inner side.
+   */
+  private def heldPlanOk(frame: SqlConvert.Frame, innerNames: Set[String]): Boolean =
+    DatasetPlans.plan(frame.rows) match
+      case Plan.RelOp(rel, _) => heldNames(rel, innerNames).isDefined
+      case _ => false
+
+  private def heldNames(rel: Rel, innerNames: Set[String]): Option[Vector[String]] =
+    rel match
+      case Rel.Scan(schema, _) => Some(schema.fields.map(_.name))
+      case Rel.Filter(input, column, _) =>
+        heldNames(input, innerNames).flatMap { names =>
+          if names.lift(column).exists(name => innerNames.contains(name)) then None
+          else Some(names)
+        }
+      case Rel.Join(left, right, _, rightKey, _, outer, _, _) =>
+        if outer then None
+        else
+          for
+            leftNames <- heldNames(left, innerNames)
+            rightNames <- heldNames(right, innerNames)
+          yield leftNames ++ rightNames.patch(rightKey.ordinal, Nil, 1)
+      case Rel.Project(input, spec, _) =>
+        // Look through a projection to the filters under it. Keep each source column's own
+        // name, so a renamed inner column is still recognized. A computed column is not a
+        // plain source column, so the frame falls back to the inner scan.
+        heldNames(input, innerNames).flatMap { names =>
+          spec.foldLeft(Option(Vector.empty[String])) { (acc, item) =>
+            item._1 match
+              case Expr.Col(source) =>
+                acc.flatMap(found => names.lift(source).map(name => found :+ name))
+              case _ => None
+          }
+        }
+      case _ => None
 
   /** The join drops the first key. A second key is the first column that remains. */
   private def secondKey(
