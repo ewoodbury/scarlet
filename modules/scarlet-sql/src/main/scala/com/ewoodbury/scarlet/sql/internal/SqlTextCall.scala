@@ -273,7 +273,7 @@ private[sql] object SqlTextCall:
 
   private def extremeKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp =>
       true
     case _ => false
 
@@ -304,6 +304,12 @@ private[sql] object SqlTextCall:
       node: AnyRef,
   ): (SqlConvert.Frame, Int) =
     (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
+      case (ColumnKind.Date, ColumnKind.Timestamp) =>
+        val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Timestamp))
+        pairOf(next, widened, right, Some(widened), Some(right), greater)
+      case (ColumnKind.Timestamp, ColumnKind.Date) =>
+        val (next, widened) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Timestamp))
+        pairOf(next, left, widened, Some(left), Some(widened), greater)
       case (ColumnKind.Int32, ColumnKind.Int64) =>
         val (next, widened) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Int64))
         pairOf(next, widened, right, Some(widened), Some(right), greater)
