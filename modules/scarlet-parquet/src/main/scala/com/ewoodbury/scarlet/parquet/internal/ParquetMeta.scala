@@ -320,8 +320,8 @@ private[parquet] object ParquetMeta:
     reader.eachField { header =>
       reader.fieldId(header) match
         case 1 => physical = reader.zigZagInt()
-        case 2 => skipWholeList(reader)
-        case 3 => skipWholeList(reader)
+        case 2 => reader.skip(Thrift.ListType)
+        case 3 => reader.skip(Thrift.ListType)
         case 4 => codec = reader.zigZagInt()
         case 5 => numValues = reader.zigZagLong()
         case 6 => totalUncompressedSize = reader.zigZagLong()
@@ -398,33 +398,18 @@ private[parquet] object ParquetMeta:
   private def parseColumnOrder(reader: ThriftReader): Boolean =
     var defined = false
     reader.eachField { header =>
-      reader.fieldId(header) match
-        case 1 =>
-          defined = true
-          reader.skip(header & 0x0f)
-        case _ => reader.skip(header & 0x0f)
+      if reader.fieldId(header) == 1 then defined = true
+      reader.skip(header & 0x0f)
     }
     defined
-
-  private def skipWholeList(reader: ThriftReader): Unit =
-    val (size, kind) = ParquetMeta.listHeader(reader)
-    (0 until size).foreach { _ => reader.skipElement(kind) }
 
   /** A compact list of structs. `reason` is the refusal when the element type is not a struct. */
   private def structList[A](reader: ThriftReader, reason: String)(
       element: ThriftReader => A,
   ): Vector[A] =
-    val (size, kind) = listHeader(reader)
+    val (size, kind) = reader.listHeader()
     require(kind == Thrift.StructType, reason)
     (0 until size).map { _ => nested(reader)(element) }.toVector
-
-  /** A compact list header: the size nibble (or a raw varint past 14) and the element kind. */
-  def listHeader(reader: ThriftReader): (Int, Int) =
-    val b = reader.fieldHeader()
-    require(b != 0, "a Parquet metadata list header is missing")
-    val nibble = (b >>> 4) & 0x0f
-    val size = if nibble == 15 then reader.varInt().toInt else nibble
-    (size, b & 0x0f)
 
   /** Parses one page header at the reader's position; the caller reads a fresh reader per page. */
   def parsePageHeader(reader: ThriftReader): PageHeaderInfo =
@@ -552,26 +537,32 @@ private[parquet] object ParquetMeta:
     }
     pages
 
+  /** Reads a column-index list, refusing an element kind outside `kindOk` with `reason`. */
+  private inline def typedList[A](reader: ThriftReader, reason: String)(
+      inline kindOk: Int => Boolean,
+      inline read: => A,
+  ): Vector[A] =
+    val (size, kind) = reader.listHeader()
+    require(kindOk(kind), reason)
+    (0 until size).map { _ => read }.toVector
+
   private def readBoolList(reader: ThriftReader): Vector[Boolean] =
-    val (size, kind) = listHeader(reader)
-    require(
-      kind == Thrift.BooleanTrue || kind == Thrift.BooleanFalse || kind == Thrift.ByteType,
-      "a column index boolean list has an unexpected element type",
+    typedList(reader, "a column index boolean list has an unexpected element type")(
+      kind => kind == Thrift.BooleanTrue || kind == Thrift.BooleanFalse || kind == Thrift.ByteType,
+      reader.unsignedByte() != 0,
     )
-    (0 until size).map { _ => reader.unsignedByte() != 0 }.toVector
 
   private def readBinaryList(reader: ThriftReader): Vector[Array[Byte]] =
-    val (size, kind) = listHeader(reader)
-    require(kind == Thrift.Binary, "a column index binary list has an unexpected element type")
-    (0 until size).map { _ => reader.binary() }.toVector
+    typedList(reader, "a column index binary list has an unexpected element type")(
+      _ == Thrift.Binary,
+      reader.binary(),
+    )
 
   private def readLongList(reader: ThriftReader): Vector[Long] =
-    val (size, kind) = listHeader(reader)
-    require(
-      kind == Thrift.I64 || kind == Thrift.I32,
-      "a column index long list has an unexpected element type",
+    typedList(reader, "a column index long list has an unexpected element type")(
+      kind => kind == Thrift.I64 || kind == Thrift.I32,
+      reader.zigZagLong(),
     )
-    (0 until size).map { _ => reader.zigZagLong() }.toVector
 
   private def readPageLocations(reader: ThriftReader): Vector[PageLocation] =
     structList(reader, "an offset index is not a list of page locations")(parsePageLocation)
