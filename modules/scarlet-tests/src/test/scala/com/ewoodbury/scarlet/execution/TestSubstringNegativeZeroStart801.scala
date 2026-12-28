@@ -61,6 +61,15 @@ final class TestSubstringNegativeZeroStart801 extends AnyFlatSpec with SqlBatch 
     agree("select k, substring(s, -6) from w order by k")
   }
 
+  it should "shrink the length when a negative start falls before the first character" in {
+    agree("select k, substring(s, -6, 2) from w order by k")
+    agree("select k, substring(s, -6, 5) from w order by k")
+    agree("select k, substring(s, -6, 9) from w order by k")
+    agree("select k, substring(s, -4, 3) from w order by k")
+    agree("select k, substring(s from -6 for 2) from w order by k")
+    agree("select k, substr(s, -6, 2) from w order by k")
+  }
+
   "zero start" should "sit just before the first character" in {
     agree("select k, substring(s, 0, 3) from w order by k")
     agree("select k, substring(s, 0) from w order by k")

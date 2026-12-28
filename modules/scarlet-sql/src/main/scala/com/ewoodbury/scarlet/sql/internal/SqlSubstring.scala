@@ -4,7 +4,7 @@ import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.statement.Statement
 
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp, ScarletFailure}
 
 /**
  * `substring` and `substr` of a UTF-8 column.
@@ -85,12 +85,29 @@ private[sql] object SqlSubstring:
     if start < 0 then
       if units < 0 then SqlConvert.unsupported(function)
       // A negative start counts from the end: the suffix of -start characters, then the
-      // first `units` of it when a length was given.
+      // first `units` of it when a length was given. When -start exceeds the string's length
+      // the start falls before the first character, so the length shrinks by the overrun
+      // `-start - length`, floored at zero, before taking from the suffix.
       val (counted, countOrdinal) =
         placed.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-start.toLong)))
       val (suffixed, suffixOrdinal) = counted.bind(ColumnExpr.Right(ordinal, countOrdinal))
       if units == Int.MaxValue then (suffixed, suffixOrdinal)
-      else suffixed.bind(ColumnExpr.Substr(suffixOrdinal, 1, units))
+      else
+        val (lengthFrame, lengthAt) = suffixed.bind(ColumnExpr.Len(ordinal))
+        val (overflowFrame, overflow) = lengthFrame.bind(ColumnExpr.Sub(countOrdinal, lengthAt))
+        val (zeroFrame, zero) = overflowFrame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(0L)))
+        val (flagged, positive) =
+          zeroFrame.bind(ColumnExpr.Compare(CompareOp.Gt, overflow, zero))
+        val (clampedFrame, clamped) =
+          flagged.bind(ColumnExpr.Case(positive, Some(overflow), Some(zero)))
+        val (unitsFrame, unitsAt) =
+          clampedFrame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(units.toLong)))
+        val (takenRawFrame, takenRaw) = unitsFrame.bind(ColumnExpr.Sub(unitsAt, clamped))
+        val (negativeFlagged, negative) =
+          takenRawFrame.bind(ColumnExpr.Compare(CompareOp.Lt, takenRaw, zero))
+        val (takenFrame, taken) =
+          negativeFlagged.bind(ColumnExpr.Case(negative, Some(zero), Some(takenRaw)))
+        takenFrame.bind(ColumnExpr.Left(suffixOrdinal, taken))
     else
       val (first, taken) = normalize(start, units)
       placed.bind(ColumnExpr.Substr(ordinal, first, taken))
