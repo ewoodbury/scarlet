@@ -259,7 +259,7 @@ private[sql] object SqlSubquery:
           else
             SqlFrom.equiLink(part, outer, inner) match
               case Some(pair) => (found :+ pair, rest)
-              case None if SqlFrom.mentionsOuter(part, outer) =>
+              case None if SqlFrom.mentionsOuter(part, outer, inner) =>
                 throw ScarletFailure.user(oneKey)
               case None => (found, rest :+ part)
       }
