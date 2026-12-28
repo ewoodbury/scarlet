@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.columnar.internal.{
   WideBatch,
   WideJoin,
 }
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both
