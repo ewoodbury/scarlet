@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+
 import scala.collection.mutable.LinkedHashMap
 
 /**
@@ -9,7 +11,9 @@ import scala.collection.mutable.LinkedHashMap
  * and wraps. The sum is a `Long`. Key order is first-seen. The value is read through
  * `productElement`, so a null number is not unboxed. An empty string is a present key.
  * `(Int, Int)` and `(String, Int)` widen the value. `(Long, Long)` and `(Int, Long)` add the value
- * as a `Long`.
+ * as a `Long`. The grouped map is checked against `QueryOptions.current.memoryLimitBytes` as
+ * distinct keys grow, at 48 bytes a map entry; an empty input estimates zero. No limit keeps
+ * today's behavior.
  */
 @SuppressWarnings(
   Array(
@@ -87,7 +91,15 @@ private[execution] object CountSumRows:
       if (key != null) then
         val value = product.productElement(1)
         val typed = readKey(key)
+        if (!acc.contains(typed)) then checkWorkingSet(acc.size + 1)
         val (count, sum) = acc.getOrElse(typed, (0, 0L))
         val nextSum = if (value != null) then add(sum, value) else sum
         acc.update(typed, (count + 1, nextSum))
     acc.iterator.map { case (key, (count, sum)) => (key, count, sum) }.toSeq
+
+  /** Refuses a grouped map of `distinct` entries that exceeds `memoryLimitBytes`. */
+  private def checkWorkingSet(distinct: Int): Unit =
+    val estimate = distinct.toLong * 48L
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if estimate > limit then throw new MemoryLimitExceededException(limit, estimate)
+    }
