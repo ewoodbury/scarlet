@@ -182,6 +182,32 @@ private[scarlet] object WideGroupPair:
       val binaries: Array[BinaryBytes] = Array.empty[BinaryBytes],
   )
 
+  private def readInts(
+      from: Array[Int],
+      words: Array[Long],
+      values: Array[Long],
+      present: Array[Boolean],
+  ): Unit =
+    var row = 0
+    while row < values.length do
+      val valid = Validity.isSet(words, row)
+      present(row) = valid
+      if valid then values(row) = from(row).toLong
+      row += 1
+
+  private def readLongs(
+      from: Array[Long],
+      words: Array[Long],
+      values: Array[Long],
+      present: Array[Boolean],
+  ): Unit =
+    var row = 0
+    while row < values.length do
+      val valid = Validity.isSet(words, row)
+      present(row) = valid
+      if valid then values(row) = from(row)
+      row += 1
+
   private[columnar] def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
     val values = new Array[Long](batch.length)
     val texts =
@@ -204,22 +230,10 @@ private[scarlet] object WideGroupPair:
         }
       case ColumnKind.Int32 | ColumnKind.Date =>
         val column = intColumn(batch, ordinal)
-        var row = 0
-        while (row < batch.length) {
-          val valid = column.isValid(row)
-          present(row) = valid
-          if (valid) then values(row) = column.values(row).toLong
-          row += 1
-        }
+        readInts(column.values, column.validity.words, values, present)
       case ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time =>
         val column = longColumn(batch, ordinal)
-        var row = 0
-        while (row < batch.length) {
-          val valid = column.isValid(row)
-          present(row) = valid
-          if (valid) then values(row) = column.values(row)
-          row += 1
-        }
+        readLongs(column.values, column.validity.words, values, present)
       case ColumnKind.Binary =>
         val column = WideGroup.columnAt(batch, ordinal) match
           case found: BinaryColumn => found
