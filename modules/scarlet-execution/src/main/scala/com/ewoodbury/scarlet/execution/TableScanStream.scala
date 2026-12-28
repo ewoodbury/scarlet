@@ -34,6 +34,10 @@ private[execution] object TableScanStream:
     private val skip = new AtomicLong(0L)
     private val nulls = new NullPool()
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
+    def footerRange(column: Int): Option[(Double, Double)] =
+      schema.lift(column).flatMap { field =>
+        TableScanFooter.footerRange(source, source.schema.indexWhere(_.name == field.name))
+      }
 
     def canFoldChunks: Boolean =
       limit.isEmpty &&

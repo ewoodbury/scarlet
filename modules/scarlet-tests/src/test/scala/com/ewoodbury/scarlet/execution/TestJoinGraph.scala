@@ -1,0 +1,125 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.flatspec.AnyFlatSpec
+
+import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
+import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
+import com.ewoodbury.scarlet.core.internal.{
+  ColumnCompare,
+  ColumnExpr,
+  ColumnLiteral,
+  CompareOp,
+  EngineConfig,
+  WideInput,
+}
+import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind, Row}
+
+/** Any join order returns the written rows and columns. */
+final class TestJoinGraph extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+
+  private def input(name: String, rows: Int, kind: ColumnKind)(next: Int => Cell): WideInput =
+    WideInput.ofCells(ColumnField(name, kind), Vector.tabulate(rows)(next))
+
+  /**
+   * `fact` references two dimensions and a compound key. Every key column has nulls and misses.
+   */
+  private def tables(seed: Int): Map[String, Dataset[Row]] =
+    val random = new scala.util.Random(seed)
+    def key(bound: Int): Int => Cell = _ =>
+      if random.nextInt(12) == 0 then Cell.Null else Cell.Int32(random.nextInt(bound))
+    def word(row: Int): Cell = if row % 6 == 5 then Cell.Null else Cell.Utf8("w" + (row % 4))
+    def data(columns: WideInput*): Dataset[Row] = DatasetPlans.ofColumns(columns.toVector, 3)
+    Map(
+      "fact" -> data(
+        input("f_a", 700, ColumnKind.Int32)(key(40)),
+        input("f_b", 700, ColumnKind.Int32)(key(25)),
+        input("f_o", 700, ColumnKind.Int32)(key(120)),
+        input("f_v", 700, ColumnKind.Int32)(row => Cell.Int32(row % 97)),
+      ),
+      "da" -> data(
+        input("a_id", 38, ColumnKind.Int32)(row =>
+          if row == 7 then Cell.Null else Cell.Int32(row),
+        ),
+        input("a_n", 38, ColumnKind.Int32)(key(5)),
+        input("a_w", 38, ColumnKind.Utf8)(word),
+      ),
+      "db" -> data(
+        input("b_id", 24, ColumnKind.Int32)(Cell.Int32(_)),
+        input("b_n", 24, ColumnKind.Int32)(key(5)),
+        input("b_w", 24, ColumnKind.Utf8)(row => word(row + 1)),
+      ),
+      "pair" -> data(
+        input("p_a", 300, ColumnKind.Int32)(key(40)),
+        input("p_b", 300, ColumnKind.Int32)(key(25)),
+        input("p_c", 300, ColumnKind.Int32)(row => Cell.Int32(row % 11)),
+      ),
+      "ord" -> data(
+        input("o_id", 110, ColumnKind.Int32)(Cell.Int32(_)),
+        input("o_n", 110, ColumnKind.Int32)(key(5)),
+      ),
+      "nat" -> data(
+        input("n_id", 5, ColumnKind.Int32)(Cell.Int32(_)),
+        input("n_w", 5, ColumnKind.Utf8)(row => Cell.Utf8("w" + row)),
+      ),
+    )
+
+  private val queries = Vector(
+    // One class of three equal columns, so `nat` can join any of them.
+    """select n_w, count(*) as c, sum(f_v) as v from fact, da, db, nat
+      |where f_a = a_id and f_b = b_id and a_n = b_n and b_n = n_id
+      |group by n_w order by n_w""".stripMargin,
+    // A compound key, which joins on one part and checks the other.
+    """select f_a, f_b, count(*) as c, sum(p_c) as s from fact, da, db, pair
+      |where f_a = a_id and f_b = b_id and p_a = f_a and p_b = f_b and a_w = 'w1'
+      |group by f_a, f_b order by f_a, f_b""".stripMargin,
+    // An OR across two inputs says something about each.
+    """select a_w, b_w, count(*) as c from fact, da, db, ord
+      |where f_a = a_id and f_b = b_id and f_o = o_id
+      |and ((a_w = 'w1' and b_w = 'w2') or (a_w = 'w2' and b_w = 'w1' and o_n > 1))
+      |group by a_w, b_w order by a_w, b_w""".stripMargin,
+    // The same table twice.
+    """select l, r, sum(v) as v from (
+      |  select x.n_w as l, y.n_w as r, f_v as v from fact, da, db, nat x, nat y
+      |  where f_a = a_id and f_b = b_id and a_n = x.n_id and b_n = y.n_id and x.n_w <> y.n_w) q
+      |group by l, r order by l, r""".stripMargin,
+    // A grouped input that keeps few rows.
+    """select f_o, count(*) as c from da, fact, ord
+      |where f_a = a_id and f_o = o_id
+      |and f_o in (select f_o from fact group by f_o having sum(f_v) > 350)
+      |group by f_o order by f_o""".stripMargin,
+    // A computed column between and above the joins.
+    """select w, sum(t) as s from (
+      |  select a_w as w, f_v * (1 + p_c) as t, f_b as b from fact, da, pair
+      |  where f_a = a_id and p_a = a_id and f_v < p_c + 60) q, db
+      |where b = b_id group by w order by w""".stripMargin,
+    // Nothing matches.
+    """select count(*) as c, sum(f_v) as v from fact, da, ord
+      |where f_a = a_id and f_o = o_id and a_n = 77""".stripMargin,
+  )
+
+  for (seed, at) <- Vector(3, 17, 40).zipWithIndex do
+    s"A join graph over random tables $at" should "match DuckDB in any order" in {
+      val input = tables(seed)
+      queries.foreach(sql => withClue(sql)(duckPaths(sql, input)))
+    }
+
+  "A filter that can throw" should "not see a row an earlier join drops" in {
+    def ints(columns: (String, Array[Int])*): Dataset[Row] =
+      DatasetPlans.ofColumns(columns.map(WideInput.ints(_, _)).toVector, 1)
+    // Key 9 overflows when it is doubled. Only `b` has it, and the join with `a` drops it.
+    val a = ints("k" -> Array(1, 2, 3, 4), "v" -> Array(1, 1, 1, 1))
+    val b = ints("k" -> Array(1, 2, 9), "big" -> Array(10, 20, Int.MaxValue))
+    val c = ints("k" -> Array(1, 2, 3, 4, 5, 6), "w" -> Array(1, 2, 3, 4, 5, 6))
+    val joined = a
+      .joinColumns(b, 0, 0)
+      .compute(ColumnExpr.Add(2, 2), "twice")
+      .filterColumn(3, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(25)))
+      .joinColumns(c, 0, 0)
+    Vector(true, false).foreach { columnar =>
+      EngineConfig.set(base.copy(columnarExecution = columnar))
+      joined.collect().toList.map(_.cells) shouldBe List(
+        Vector(2, 1, 20, 40, 2).map(Cell.Int32(_)),
+      )
+    }
+  }

@@ -271,6 +271,15 @@ private[execution] object TableScanRun:
     parts match {
       case stream: TableScanStream.ScanPartitions => stream.footerRows; case _ => None
     }
+
+  /** The footer's inclusive span of one integer-like column, as stored: days, micros, unscaled. */
+  private[execution] def streamedRange(
+      parts: Seq[Partition[?]],
+      column: Int,
+  ): Option[(Double, Double)] = parts match
+    case stream: TableScanStream.ScanPartitions => stream.footerRange(column)
+    case _ => None
+
   private[execution] final case class ScanRuntimeFilter(filter: JoinFilter, columnName: String)
 
   /** The pushed hints for every table scan in `plan`, without scanning anything. */

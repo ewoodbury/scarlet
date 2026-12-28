@@ -40,7 +40,7 @@ private[scarlet] object ColumnLower:
       WideLowering.fieldsOf(right),
     ) match
       case (Some(leftRows), Some(rightRows), Some(leftFields), Some(rightFields))
-          if leftRows < rightRows && sameKeyKind(
+          if leftRows < rightRows && worthSwapping(left, right, rightRows) && sameKeyKind(
             leftFields,
             rightFields,
             leftKey.ordinal,
@@ -69,7 +69,14 @@ private[scarlet] object ColumnLower:
       case _ =>
         emitJoin(left, right, leftKey, rightKey, None, outer = false)
 
-  private def emitJoin(
+  /**
+   * A group or a join has only a guess for its size, so a small one stays where it was written.
+   */
+  private def worthSwapping(left: PhysicalOp, right: PhysicalOp, rightRows: Long): Boolean =
+    (JoinCost.knownRows(left).isDefined && JoinCost.knownRows(right).isDefined) ||
+      rightRows > PhysicalPlanner.activeConf.broadcastJoinThreshold
+
+  private[execution] def emitJoin(
       left: PhysicalOp,
       right: PhysicalOp,
       leftKey: JoinKey,

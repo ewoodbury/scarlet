@@ -22,7 +22,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
-    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideProject(WideProject(WideHashJoin(Scan,WideBroadcastJoin(Scan,WideProject(WideFilter1(Scan)))))))))))"
+    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideProject(WideHashJoin(Scan,WideBroadcastJoin(Scan,WideProject(WideFilter1(Scan))))))))))"
   }
 
   "query 11 with a trailing-zero fraction" should "keep the exact scaled product" in {
