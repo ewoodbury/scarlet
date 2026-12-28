@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.sql.internal
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.api.Dataset
@@ -31,7 +30,7 @@ private[sql] object SqlWith:
       listed
         .foldLeft((tables, Set.empty[String])) { (state, item) =>
           val (acc, seen) = state
-          val name = nameOf(item)
+          val name = SqlCte.nameOf(item)
           if seen.exists(already => already.equalsIgnoreCase(name)) then
             throw ScarletFailure.user(s"duplicate CTE name $name")
           val built = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
@@ -51,47 +50,8 @@ private[sql] object SqlWith:
    * keeps the lazy path, which stays correct.
    */
   private def references(items: Vector[WithItem[?]], select: Select, name: String): Int =
-    countIn(select, name) +
-      items.flatMap(item => Option(item.getSelect)).map(body => countIn(body, name)).sum
-
-  private def countIn(select: Select, name: String): Int = select match
-    case plain: PlainSelect =>
-      countFrom(plain.getFromItem, name) + countJoins(plain, name) + countNested(plain, name)
-    case wrapped: ParenthesedSelect =>
-      val inner =
-        if wrapped.getSelect != null then wrapped.getSelect else wrapped.getPlainSelect
-      if inner == null then 0 else countIn(inner, name)
-    case set: SetOperationList =>
-      Option(set.getSelects).map(_.asScala.map(arm => countIn(arm, name)).sum).getOrElse(0)
-    case _ => 0
-
-  private def countJoins(plain: PlainSelect, name: String): Int =
-    val listed = plain.getJoins
-    if listed == null then 0
-    else listed.asScala.map(join => countFrom(join.getRightItem, name)).sum
-
-  private def countFrom(item: FromItem, name: String): Int = Option(item) match
-    case Some(table: Table) if table.getName != null && table.getName.equalsIgnoreCase(name) => 1
-    case Some(wrapped: ParenthesedSelect) => countIn(wrapped, name)
-    case _ => 0
-
-  private def countNested(plain: PlainSelect, name: String): Int =
-    val where = Option(plain.getWhere).map(countSelects(_, name)).getOrElse(0)
-    val selected = SqlConvert
-      .itemsOf(plain)
-      .map(item => countSelects(SqlConvert.expressionOf(item), name))
-      .sum
-    where + selected
-
-  private def countSelects(expr: net.sf.jsqlparser.expression.Expression, name: String): Int =
-    SqlConvert.unwrap(expr) match
-      case select: ParenthesedSelect => countIn(select, name)
-      case _ => 0
-
-  private def nameOf(item: WithItem[?]): String =
-    val raw =
-      Option(item.getUnquotedAliasName).filter(_.nonEmpty).orElse(Option(item.getAliasName))
-    raw.filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(item))
+    SqlCte.references(select, name) +
+      items.flatMap(item => Option(item.getSelect)).map(body => SqlCte.references(body, name)).sum
 
   private def rowsOf(
       item: WithItem[?],
@@ -100,18 +60,12 @@ private[sql] object SqlWith:
     val select = item.getSelect
     if select == null then SqlConvert.unsupported(item)
     val rows = rowsOfSelect(select, tables, item)
-    val aliases =
-      Option(item.getWithItemList).map(_.asScala.toVector).getOrElse(Vector.empty[SelectItem[?]])
-    if aliases.isEmpty then rows
+    if Option(item.getWithItemList).map(_.isEmpty).getOrElse(true) then rows
     else
-      val fields = WideFields
-        .known(rows.plan)
-        .getOrElse(SqlConvert.unsupported(item))
-      if aliases.size != fields.size then throw ScarletFailure.user("CTE columns disagree")
-      val spec = aliases.zipWithIndex.map { (alias, ordinal) =>
-        (ordinal, aliasName(alias, item))
-      }
-      rows.projectColumns(spec)
+      val fields = WideFields.known(rows.plan).getOrElse(SqlConvert.unsupported(item))
+      rows.projectColumns(
+        SqlCte.cteNames(item, fields).zipWithIndex.map((name, ordinal) => (ordinal, name)),
+      )
 
   private def rowsOfSelect(
       select: ParenthesedSelect,
@@ -135,13 +89,3 @@ private[sql] object SqlWith:
             SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
           }
         case other => SqlConvert.unsupported(other)
-
-  private def aliasName(item: SelectItem[?], node: WithItem[?]): String =
-    val alias = item.getAlias
-    val fromAlias = Option(alias).flatMap(a => Option(a.getName)).filter(_.nonEmpty)
-    fromAlias.getOrElse {
-      SqlConvert.unwrap(item.getExpression) match
-        case column: Column if column.getColumnName != null && column.getColumnName.nonEmpty =>
-          column.getColumnName
-        case _ => SqlConvert.unsupported(node)
-    }
