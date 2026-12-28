@@ -177,11 +177,17 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float64` after [[numberShape]] accepted the span. */
   def double(bytes: Array[Byte], from: Int, until: Int): Double =
-    java.lang.Double.parseDouble(new String(bytes, from, until, StandardCharsets.UTF_8))
+    directDouble(i => bytes(i) & 0xff, from, until).getOrElse(
+      // The `String` constructor takes a length, not an end index; callers pass `from = 0`, so
+      // the two agreed until a span with a nonzero start was parsed.
+      java.lang.Double.parseDouble(new String(bytes, from, until - from, StandardCharsets.UTF_8)),
+    )
 
   /** Parses a `Float32` after [[numberShape]] accepted the span. */
   def float(bytes: Array[Byte], from: Int, until: Int): Float =
-    java.lang.Float.parseFloat(new String(bytes, from, until, StandardCharsets.UTF_8))
+    directDouble(i => bytes(i) & 0xff, from, until).map(_.toFloat).getOrElse(
+      java.lang.Float.parseFloat(new String(bytes, from, until - from, StandardCharsets.UTF_8)),
+    )
 
   /** The char-span variants the NDJSON reader uses; the grammar is the same as the byte spans. */
   def int32(line: String, from: Int, until: Int): Int =
@@ -204,11 +210,79 @@ private[io] object NumberCodecs:
 
   /** Parses a `Float64` from a char span after [[jsonNumberShape]] accepted it. */
   def double(line: String, from: Int, until: Int): Double =
-    java.lang.Double.parseDouble(line.substring(from, until))
+    directDouble(line.charAt, from, until).getOrElse(
+      java.lang.Double.parseDouble(line.substring(from, until)),
+    )
 
   /** Parses a `Float32` from a char span after [[jsonNumberShape]] accepted it. */
   def float(line: String, from: Int, until: Int): Float =
-    java.lang.Float.parseFloat(line.substring(from, until))
+    directDouble(line.charAt, from, until).map(_.toFloat).getOrElse(
+      java.lang.Float.parseFloat(line.substring(from, until)),
+    )
+
+  /**
+   * The exact value of a plain decimal span, without building a `String`: the digit run becomes
+   * one `Long` mantissa, scaled by a power of ten. A single multiply or divide by an exact power
+   * of ten (every `10^k` for `k <= 22` is exactly representable) is correctly rounded, so the
+   * result matches `parseDouble` bit for bit; converting that `Double` to `Float` is safe by the
+   * Burger-Dersch bound (`53 >= 2 * 24 + 2`). Anything else — whitespace, `NaN`, infinities, hex
+   * floats, suffixes, a mantissa past `2^53`, or an exponent past 22 — returns `None` and the
+   * caller falls back to the string parse, keeping results and errors identical.
+   */
+  private def directDouble(at: Int => Int, from: Int, until: Int): Option[Double] =
+    var index = from
+    var negative = false
+    if index < until && (at(index) == '+' || at(index) == '-') then
+      negative = at(index) == '-'
+      index += 1
+    var mantissa = 0L
+    var digits = 0
+    while index < until && at(index) >= '0' && at(index) <= '9' do
+      if mantissa > (Long.MaxValue - (at(index) - '0')) / 10 then return None
+      mantissa = mantissa * 10 + (at(index) - '0')
+      digits += 1
+      index += 1
+    var exponent = 0
+    if index < until && at(index) == '.' then
+      index += 1
+      while index < until && at(index) >= '0' && at(index) <= '9' do
+        if mantissa > (Long.MaxValue - (at(index) - '0')) / 10 then return None
+        mantissa = mantissa * 10 + (at(index) - '0')
+        digits += 1
+        exponent -= 1
+        index += 1
+    if digits == 0 then return None
+    if index < until && (at(index) == 'e' || at(index) == 'E') then
+      index += 1
+      var exponentNegative = false
+      if index < until && (at(index) == '+' || at(index) == '-') then
+        exponentNegative = at(index) == '-'
+        index += 1
+      var written = 0
+      var exponentDigits = 0
+      while index < until && at(index) >= '0' && at(index) <= '9' do
+        if written > 1000 then return None
+        written = written * 10 + (at(index) - '0')
+        exponentDigits += 1
+        index += 1
+      if exponentDigits == 0 then return None
+      exponent += (if exponentNegative then -written else written)
+    if index != until then return None
+    if mantissa == 0L then return Some(if negative then -0.0 else 0.0)
+    while mantissa % 10L == 0L do
+      mantissa /= 10L
+      exponent += 1
+    if mantissa >= (1L << 53) || exponent.abs > 22 then return None
+    val scaled =
+      if exponent >= 0 then mantissa.toDouble * powersOfTen(exponent)
+      else mantissa.toDouble / powersOfTen(-exponent)
+    Some(if negative then -scaled else scaled)
+
+  /** `10^k` for `k <= 22`, each exactly representable as a `Double`. */
+  private val powersOfTen: Array[Double] = Array(
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14,
+    1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  )
 
   /**
    * The decimal as a plain string: the unscaled value with the point inserted `scale` digits from
