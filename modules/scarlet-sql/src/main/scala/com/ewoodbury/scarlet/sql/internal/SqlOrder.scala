@@ -14,8 +14,11 @@ import com.ewoodbury.scarlet.core.{ColumnField, Row}
 private[sql] object SqlOrder:
 
   def refuseTail(element: OrderByElement): Unit =
-    if element.getNullOrdering != null || element.isMysqlWithRollup then
-      SqlConvert.unsupported(element)
+    // Nulls already sort last for ascending and descending keys, so NULLS LAST asks for the
+    // order Scarlet already produces. NULLS FIRST asks for a different order and stays refused.
+    if Option(element.getNullOrdering).contains(OrderByElement.NullOrdering.NULLS_FIRST) ||
+      element.isMysqlWithRollup
+    then SqlConvert.unsupported(element)
 
   def positionOrdinal(value: LongValue, width: Int, element: OrderByElement): Int =
     val position = value.getValue
