@@ -74,7 +74,9 @@ private[scarlet] object NarrowPipeline:
     while at < steps.length || start != 0 || end != rows.length do
       val whole = start == 0 && end == rows.length
       // A whole batch whose next step cannot start a pass builds no plan.
-      val plan = if whole && !opens(names, steps(at)) then null else Plan(names, rows, start, end)
+      val plan =
+        if whole && (!opens(names, steps(at)) || picksOnly(steps, at)) then null
+        else Plan(names, rows, start, end)
       val taken = if plan == null then 0 else plan.take(steps, at)
       val next =
         if taken > 0 then
@@ -99,9 +101,18 @@ private[scarlet] object NarrowPipeline:
     private var plan: Plan = null
     // True once a plan could not take every step.
     private var split = false
+    // The columns to keep when that is all the steps do.
+    private val picks: Option[Vector[Int]] =
+      Option.when(picksOnly(steps, 0)) {
+        steps.foldLeft(fields.indices.toVector) {
+          case (now, Step.Project(spec)) => spec.flatMap((from, _) => now.lift(from))
+          case (now, _) => now
+        }
+      }
 
     def run(batch: ColumnBatch): ColumnBatch =
-      if plan != null && plan.rebind(batch) then plan.execute()._2
+      if picks.isDefined then picks.fold(batch)(WideBatch.project(batch, _))
+      else if plan != null && plan.rebind(batch) then plan.execute()._2
       else if split || batch.length == 0 || steps.headOption.forall(!opens(fields, _)) then
         NarrowPipeline.run(fields, batch, steps)._2
       else
@@ -249,6 +260,13 @@ private[scarlet] object NarrowPipeline:
       fields.lift(column).map(field => code(field.kind)).exists(k => k != Other)
     case Step.Compute(expr, _) => computable(expr, fields.map(field => code(field.kind)))
     case Step.Project(_) => true
+
+  /** True when the steps from `from` on only choose and rename columns. */
+  private def picksOnly(steps: Vector[Step], from: Int): Boolean =
+    steps.lastIndexWhere {
+      case Step.Project(_) => false
+      case Step.Filter(_, _) | Step.Compute(_, _) => true
+    } < from
 
   private def single(
       fields: Vector[ColumnField],

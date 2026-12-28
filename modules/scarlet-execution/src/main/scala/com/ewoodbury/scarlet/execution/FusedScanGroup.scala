@@ -79,7 +79,38 @@ private[execution] object FusedScanGroup:
       measures: Vector[Measure],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    runFused(scan, steps, keys, _ => measures, query) { (batches, fields) =>
+    val cut = cutFor(scan, steps, keys ++ measures.map(_.source))
+    cut match
+      case Some(ScanCut(fields, moved, at)) =>
+        foldGroupList(scan, fields, moved, keys.map(at), measures.map(_.moved(at)), query)
+      case None =>
+        schemaOf(scan).flatMap(foldGroupList(scan, _, steps, keys, measures, query))
+
+  private def schemaOf(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions => Some(sp.schema)
+      case _ => None
+
+  /** The scan's read columns and `steps` over them, when the output columns `used` are there. */
+  private def cutFor(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      used: Vector[Int],
+  ): Option[ScanCut] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions =>
+        ScanCut.of(sp.schema, sp.projection, steps).filter(cut => used.forall(cut.at(_) >= 0))
+      case _ => None
+
+  private def foldGroupList(
+      scan: PhysicalOp.Scan,
+      schema: Vector[ColumnField],
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    runFused(scan, schema, steps, keys, _ => measures, query) { (batches, fields) =>
       val ungrouped =
         if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
       ungrouped
@@ -96,15 +127,44 @@ private[execution] object FusedScanGroup:
       textMin: Option[Int],
       query: QueryContext,
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val cut = cutFor(scan, steps, Vector(key, measure) ++ key2 ++ textMin)
+    cut match
+      case Some(ScanCut(fields, moved, at)) =>
+        foldClassicGroup(
+          scan,
+          fields,
+          moved,
+          at(key),
+          at(measure),
+          key2.map(at),
+          textMin.map(at),
+          query,
+        )
+      case None =>
+        schemaOf(scan).flatMap(
+          foldClassicGroup(scan, _, steps, key, measure, key2, textMin, query),
+        )
+
+  private def foldClassicGroup(
+      scan: PhysicalOp.Scan,
+      schema: Vector[ColumnField],
+      steps: Vector[Executor.Step],
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      textMin: Option[Int],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     val keys = Vector(key) ++ key2.toVector
     def measuresOf(fields: Vector[ColumnField]): Vector[Measure] =
       ColumnSpill.classicMeasures(fields, measure, None, textMin)
-    runFused(scan, steps, keys, measuresOf, query) { (batches, fields) =>
+    runFused(scan, schema, steps, keys, measuresOf, query) { (batches, fields) =>
       WideGroup.aggregate(batches, fields, key, measure, key2, None, textMin)
     }
 
   private def runFused(
       scan: PhysicalOp.Scan,
+      schema: Vector[ColumnField],
       steps: Vector[Executor.Step],
       keys: Vector[Int],
       measuresOf: Vector[ColumnField] => Vector[Measure],
@@ -114,16 +174,16 @@ private[execution] object FusedScanGroup:
   ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
     scan.partitions match
       case sp: TableScanStream.ScanPartitions if sp.canFoldChunks && !query.memory.enabled =>
-        val schema = sp.schema
         val (postFields, _) =
           if steps.isEmpty then (schema, ColumnSlices.empty(schema))
           else NarrowPipeline.run(schema, ColumnSlices.empty(schema), steps, 0, 0)
         val measures = measuresOf(postFields)
         if !eligible(postFields, keys, measures) then None
         else
-          val names = sp.projection.getOrElse(schema.map(_.name))
+          val names = sp.projection.getOrElse(sp.schema.map(_.name))
           val byName = names.zipWithIndex.toMap
           val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
+          val asRead = schemaSlot.sameElements(names.indices)
           // What a column that is not read looks like, without its rows.
           val blanks = WideBatch.encode(WideColumns(schema.map(WideInput.allNull(_, 0)))).columns
           // Float addition is not associative, so an ordered float sum folds its surviving
@@ -152,7 +212,7 @@ private[execution] object FusedScanGroup:
             ClusteredGroup.key(sampleBatches, keys).exists { at =>
               val whole = for
                 field <- postFields.lift(at)
-                column = schema.indexWhere(_.name == field.name)
+                column = sp.schema.indexWhere(_.name == field.name)
                 spread <- sp.footerSpread(column)
                 if spread <= ClusteredGroup.MaxSpread
                 (low, high) <- sp.footerRange(column)
@@ -221,7 +281,7 @@ private[execution] object FusedScanGroup:
 
             def alignChunk(inputs: Vector[WideInput], count: Int): ColumnBatch =
               val read = WideBatch.encode(WideColumns(inputs))
-              if sp.projection.isEmpty then read
+              if asRead then read
               else
                 if absent.capacity < count then absent = new AbsentColumns(count)
                 val aligned = Vector.tabulate(schema.length) { i =>
@@ -374,7 +434,12 @@ private[execution] object FusedScanGroup:
                 (acc, inputs, count, group, chunk) => acc.addChunk(inputs, count, group, chunk),
               ).map { workerStates =>
                 val _ = fusedRuns.incrementAndGet()
-                workerStates.map(_.finish())
+                // The rows a worker still holds are often most of a small file, so the workers fold
+                // their own at the same time.
+                val folds = mode.get() == ModeLocal || mode.get() == ModeClustered
+                if !ordered && folds && workerStates.iterator.map(_.pendingRows).sum >= SampleRows
+                then query.mapMorsels(workerStates, par)((_, state) => state.finish())
+                else workerStates.map(_.finish())
               }
             finally
               val it = trackedAccs.iterator()

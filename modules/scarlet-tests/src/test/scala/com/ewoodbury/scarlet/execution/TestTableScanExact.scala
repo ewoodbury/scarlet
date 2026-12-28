@@ -132,6 +132,13 @@ class TestTableScanExact extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     "select id from l where code not in ('c1', 'c4')",
     "select id, tag from l left join r on id = rid where few in (0, 5) and tag in ('t1', 't2')",
     "select few, count(*) as n from l where code in ('c0', 'c2') group by few",
+    "select few, sum(id + 1) as s, max(day) as d from l where id % 7 <> 2 group by few",
+    "select code, few, count(distinct day) as n from l group by code, few",
+    "select code, count(distinct big) as n from l where code <> 'c0' group by code",
+    "select id % 100 as k, min(note) as m, count(big) as n from l group by id % 100",
+    "select sum(big) as s, count(*) as n, min(at) as a from l where cost > 10",
+    "select day, sum(cost) as c from l where few < 5 and id + few > 40 group by day",
+    "select note, count(*) as n from l group by note order by n desc, note limit 5",
     s"select id from l where id in (${(0 until 60).map(_ * 7).mkString(", ")})",
   )
 

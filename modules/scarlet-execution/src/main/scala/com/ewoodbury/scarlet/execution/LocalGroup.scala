@@ -34,7 +34,7 @@ private[execution] object LocalGroup:
   private val RepeatsPerWorker = 4
 
   /** Rows of each key, on average, that make a fold of nearby rows worth its table. */
-  private val NearRepeats = 4.0
+  private val NearRepeats = 8.0
 
   /** Bits that count the keys of nearby rows: a few for each row of a sample. */
   private val MarkBits = 1 << 17
