@@ -290,15 +290,15 @@ private[execution] object TableScanStream:
     val byName = names.zipWithIndex.toMap
     val inputs = schema.map { field =>
       byName.get(field.name).map { column =>
-          val found = columnField(batch.fields, column)
-          if found.kind != field.kind then
-            throw ScarletFailure.user(
-              s"column ${field.name} is ${found.kind}, expected ${field.kind}",
-            )
-          ScanInputs
-            .owned(field, batch, column)
-            .orElse(WideInput.fromBatch(field, batch, column))
-            .getOrElse(WideInput.ofCells(field, cellsOf(batch, column)))
+        val found = columnField(batch.fields, column)
+        if found.kind != field.kind then
+          throw ScarletFailure.user(
+            s"column ${field.name} is ${found.kind}, expected ${field.kind}",
+          )
+        ScanInputs
+          .owned(field, batch, column)
+          .orElse(WideInput.fromBatch(field, batch, column))
+          .getOrElse(WideInput.ofCells(field, cellsOf(batch, column)))
       }
     }
     WideColumns.ofRead(schema, batch.length, inputs)
