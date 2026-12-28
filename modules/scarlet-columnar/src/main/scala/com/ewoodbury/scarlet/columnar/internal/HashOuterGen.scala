@@ -11,6 +11,54 @@ package com.ewoodbury.scarlet.columnar.internal
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] object HashOuterGen:
 
+  /** Budget refusal shared by the two outer builds; `kind` names the build in the message. */
+  def refuseBuild(kind: String, rows: Int, estimate: Long, budget: Long): Nothing =
+    throw new IllegalStateException(
+      s"$kind retains about $estimate bytes for $rows rows, " +
+        s"above the budget of $budget bytes",
+    )
+
+  /** The key and value columns of one side must hold the same number of rows. */
+  def requirePaired(keyLength: Int, valueLength: Int, side: String): Unit =
+    require(
+      keyLength == valueLength,
+      s"$side key and value columns differ in length",
+    )
+
+  /** Row counts above `Int.MaxValue` cannot be materialized. */
+  def requireRowCount(name: String, rows: Long): Unit =
+    require(rows <= Int.MaxValue.toLong, s"$name has $rows rows")
+
+  /** Null-key build rows across the given `(length, key validity words)` pieces. */
+  def nullRowCount(pieces: Vector[(Int, Array[Long])]): Long =
+    pieces.foldLeft(0L) { (total, piece) =>
+      total + (piece._1 - Validity.countSet(piece._2, piece._1)).toLong
+    }
+
+  /** A present build row whose matched bit is clear. */
+  def presentUnmatched(keyWords: Array[Long], matched: Array[Long], row: Int): Boolean =
+    Validity.isSet(keyWords, row) && !Validity.isSet(matched, row)
+
+  /**
+   * The validity bits for one `emitNullBuildKeys` batch: the key bit and build-value bit copy
+   * their sources, the probe value is always absent, and its absence bit is always set.
+   */
+  inline def markEmitted(
+      count: Int,
+      keyWords: Array[Long],
+      buildWords: Array[Long],
+      probeAbsence: Array[Long],
+      inline keyPresent: Int => Boolean,
+      inline valuePresent: Int => Boolean,
+  ): Unit =
+    var row = 0
+    while (row < count) {
+      if (keyPresent(row)) then Validity.setBit(keyWords, row)
+      if (valuePresent(row)) then Validity.setBit(buildWords, row)
+      Validity.setBit(probeAbsence, row)
+      row += 1
+    }
+
   /**
    * The bits of one outer output. A kind adds its value arrays and publishes. [[filled]] rows are
    * written in arrays that hold [[capacity]]. `secondAbsence` marks a probe row with no partner.

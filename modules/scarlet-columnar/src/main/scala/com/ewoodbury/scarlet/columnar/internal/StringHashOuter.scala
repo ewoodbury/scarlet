@@ -47,23 +47,17 @@ private[scarlet] object StringHashOuter:
             StringHashCount.dictionaryBytes(side.batch),
           )
       }.sum
-      if (estimate > buildBudgetBytes) then refuseBuild(total, estimate, buildBudgetBytes)
+      if (estimate > buildBudgetBytes) then HashOuterGen.refuseBuild("string shuffle-hash", total, estimate, buildBudgetBytes)
       else
         val flat = copyBuild(checked, total)
         val table = StringBuild(flat)
         table.insert()
         table
 
-  private def refuseBuild(rows: Int, estimate: Long, budget: Long): Nothing =
-    throw new IllegalStateException(
-      s"string shuffle-hash build piece retains about $estimate bytes for $rows rows, " +
-        s"above the budget of $budget bytes",
-    )
-
   private def checkedSide(batch: ColumnBatch): CheckedSide =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
     val values = ColumnHash.int32At(batch, 1)
-    require(keys.length == values.length, "build key and value columns differ in length")
+    HashOuterGen.requirePaired(keys.length, values.length, "build")
     CheckedSide(batch, keys, values)
 
   private def copyBuild(sides: Vector[CheckedSide], total: Int): FlatBuild =
@@ -148,10 +142,7 @@ private[scarlet] object StringHashOuter:
     def probe(batch: ColumnBatch, preserveProbe: Boolean): ColumnBatch =
       val probeKeys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
       val probeValues = ColumnHash.int32At(batch, 1)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
+      HashOuterGen.requirePaired(probeKeys.length, probeValues.length, "probe")
       if (probeKeys.length == 0 || (rows == 0 && !preserveProbe)) then
         ColumnBatches.emptyStringJoin
       else writeRows(probeKeys, probeValues, preserveProbe, matched = None)
@@ -168,10 +159,7 @@ private[scarlet] object StringHashOuter:
       )
       val probeKeys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
       val probeValues = ColumnHash.int32At(batch, 1)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
+      HashOuterGen.requirePaired(probeKeys.length, probeValues.length, "probe")
       if (probeKeys.length == 0 || rows == 0) then probe(batch, preserveProbe = true)
       else writeRows(probeKeys, probeValues, preserveProbe = true, matched = Some(matched))
 
@@ -188,13 +176,10 @@ private[scarlet] object StringHashOuter:
       var clear = 0
       var row = 0
       while (row < rows) {
-        if (presentUnmatched(row, matched)) then clear += 1
+        if (HashOuterGen.presentUnmatched(buildKeyWords, matched, row)) then clear += 1
         row += 1
       }
       if (clear == 0) then None else Some(writeUnmatched(matched, clear))
-
-    private def presentUnmatched(row: Int, matched: Array[Long]): Boolean =
-      Validity.isSet(buildKeyWords, row) && !Validity.isSet(matched, row)
 
     /** One id per distinct build string. A later row with the same string reuses that id. */
     private def idOf(text: String): Int =
@@ -360,11 +345,9 @@ private[scarlet] object StringHashOuter:
     if (sides.isEmpty) then (sides, None)
     else
       val columns = sides.map(checkedSide)
-      val nullRows = columns.foldLeft(0L) { (total, side) =>
-        val keys = side.keys
-        total + (keys.length - Validity.countSet(keys.validity.words, keys.length)).toLong
-      }
-      require(nullRows <= Int.MaxValue.toLong, s"null build keys has $nullRows rows")
+      val nullRows =
+        HashOuterGen.nullRowCount(columns.map(side => (side.keys.length, side.keys.validity.words)))
+      HashOuterGen.requireRowCount("null build keys", nullRows)
       if (nullRows == 0L) then (sides, None)
       else
         val presentPieces = columns.flatMap { side =>
@@ -392,7 +375,7 @@ private[scarlet] object StringHashOuter:
   private[scarlet] def emitNullBuildKeys(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
     val values = ColumnHash.int32At(batch, 1)
-    require(keys.length == values.length, "build key and value columns differ in length")
+    HashOuterGen.requirePaired(keys.length, values.length, "build")
     val count = keys.length
     if (count == 0) then ColumnBatches.emptyStringJoin
     else
@@ -403,13 +386,14 @@ private[scarlet] object StringHashOuter:
       val probeWords = Validity.allocate(count)
       val buildWords = Validity.allocate(count)
       val probeAbsence = Validity.allocate(count)
-      var row = 0
-      while (row < count) {
-        if (Validity.isSet(keys.validity.words, row)) then Validity.setBit(keyWords, row)
-        if (Validity.isSet(values.validity.words, row)) then Validity.setBit(buildWords, row)
-        Validity.setBit(probeAbsence, row)
-        row += 1
-      }
+      HashOuterGen.markEmitted(
+        count,
+        keyWords,
+        buildWords,
+        probeAbsence,
+        row => Validity.isSet(keys.validity.words, row),
+        row => Validity.isSet(values.validity.words, row),
+      )
       publishFresh(
         keys.dictionary,
         outCodes,
