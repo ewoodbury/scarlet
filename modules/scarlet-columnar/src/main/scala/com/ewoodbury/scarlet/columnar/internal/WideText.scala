@@ -69,6 +69,45 @@ private[scarlet] object WideText:
   def reverse(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "reverse", TextRule.reverse)
 
+  /**
+   * Lowercase hex MD5 of the UTF-8 bytes, matching DuckDB. One digest per batch, hashed once per
+   * dictionary entry.
+   */
+  def md5(column: Column, count: Int): DictUtf8Column = column match
+    case texts: DictUtf8Column =>
+      val digest = java.security.MessageDigest.getInstance("MD5")
+      val hashes = new Array[String](texts.dictionary.length)
+      var code = 0
+      while code < hashes.length do
+        digest.reset()
+        digest.update(texts.dictionary(code).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        hashes(code) = hexDigest(digest.digest())
+        code += 1
+      val values = new Array[String](count)
+      val present = new Array[Boolean](count)
+      var row = 0
+      while row < count do
+        if texts.isValid(row) then
+          present(row) = true
+          values(row) = hashes(texts.codes(row))
+        row += 1
+      internPresent(values, present, count)
+    case other =>
+      throw new IllegalArgumentException(s"md5 of ${other.logicalType} is not supported")
+
+  private val hexDigits: Array[Char] =
+    Array('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+
+  private def hexDigest(bytes: Array[Byte]): String =
+    val chars = new Array[Char](bytes.length * 2)
+    var at = 0
+    while at < bytes.length do
+      val byte = bytes(at) & 0xff
+      chars(at * 2) = hexDigits(byte >>> 4)
+      chars(at * 2 + 1) = hexDigits(byte & 0x0f)
+      at += 1
+    new String(chars)
+
   def lpad(column: Column, width: Column, pad: Column, count: Int): DictUtf8Column =
     padTo(column, width, pad, count, "lpad", TextRule.lpad)
 

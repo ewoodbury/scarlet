@@ -55,11 +55,17 @@ private[scarlet] object WideExpr:
       case ColumnExpr.Sqrt(input) =>
         mathUnary(at(batch, input), length, value => Math.sqrt(value))
       case ColumnExpr.Power(left, right) =>
-        mathBinary(at(batch, left), at(batch, right), length)
+        mathBinary(at(batch, left), at(batch, right), length, Math.pow)
       case ColumnExpr.Ln(input) =>
         mathUnary(at(batch, input), length, value => Math.log(value))
       case ColumnExpr.Log10(input) =>
         mathUnary(at(batch, input), length, value => Math.log10(value))
+      case ColumnExpr.Log2(input) =>
+        mathUnary(at(batch, input), length, value => Math.log(value) / Math.log(2.0))
+      case ColumnExpr.Cbrt(input) =>
+        mathUnary(at(batch, input), length, value => Math.cbrt(value))
+      case ColumnExpr.LogBase(base, value) =>
+        mathBinary(at(batch, base), at(batch, value), length, (b, v) => Math.log(v) / Math.log(b))
       case ColumnExpr.Exp(input) =>
         mathUnary(at(batch, input), length, value => Math.exp(value))
       case ColumnExpr.Lit(value) =>
@@ -114,6 +120,8 @@ private[scarlet] object WideExpr:
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
         WideText.reverse(at(batch, input), length)
+      case ColumnExpr.Md5(input) =>
+        WideText.md5(at(batch, input), length)
       case ColumnExpr.Lpad(input, width, pad) =>
         WideText.lpad(at(batch, input), at(batch, width), at(batch, pad), length)
       case ColumnExpr.Rpad(input, width, pad) =>
@@ -392,7 +400,12 @@ private[scarlet] object WideExpr:
     Float64Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def mathBinary(left: Column, right: Column, length: Int): Column =
+  private def mathBinary(
+      left: Column,
+      right: Column,
+      length: Int,
+      fn: (Double, Double) => Double,
+  ): Column =
     val out = new Array[Double](length)
     val present = new Array[Boolean](length)
     val leftLive = presence(left, length)
@@ -401,7 +414,7 @@ private[scarlet] object WideExpr:
     while row < length do
       if leftLive(row) && rightLive(row) then
         present(row) = true
-        out(row) = Math.pow(castDouble(left, row), castDouble(right, row))
+        out(row) = fn(castDouble(left, row), castDouble(right, row))
       row += 1
     Float64Column.of(out, Validity.packed(present), length)
 
