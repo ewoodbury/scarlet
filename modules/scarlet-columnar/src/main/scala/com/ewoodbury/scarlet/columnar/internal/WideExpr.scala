@@ -114,6 +114,8 @@ private[scarlet] object WideExpr:
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
         WideText.reverse(at(batch, input), length)
+      case ColumnExpr.Md5(input) =>
+        WideText.md5(at(batch, input), length)
       case ColumnExpr.Lpad(input, width, pad) =>
         WideText.lpad(at(batch, input), at(batch, width), at(batch, pad), length)
       case ColumnExpr.Rpad(input, width, pad) =>

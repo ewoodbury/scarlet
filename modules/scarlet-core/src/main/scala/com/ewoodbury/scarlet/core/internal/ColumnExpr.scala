@@ -92,6 +92,7 @@ private[scarlet] enum ColumnExpr:
   case SplitPart(input: Int, delim: Int, index: Int)
   case Repeat(input: Int, count: Int)
   case Reverse(input: Int)
+  case Md5(input: Int)
   case Lpad(input: Int, width: Int, pad: Int)
   case Rpad(input: Int, width: Int, pad: Int)
   case Minute(input: Int)
@@ -182,6 +183,7 @@ private[scarlet] object ColumnExpr:
     case SplitPart(i, d, n) => SplitPart(at(i), at(d), at(n))
     case Repeat(i, count) => Repeat(at(i), at(count))
     case Reverse(i) => Reverse(at(i))
+    case Md5(i) => Md5(at(i))
     case Lpad(i, w, p) => Lpad(at(i), at(w), at(p))
     case Rpad(i, w, p) => Rpad(at(i), at(w), at(p))
     case Minute(i) => Minute(at(i))
@@ -268,6 +270,7 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.SplitPart(input, delim, index) => splitPartKind(fields, input, delim, index)
     case ColumnExpr.Repeat(input, count) => endKind(fields, input, count)
     case ColumnExpr.Reverse(input) => textKind(fields, input)
+    case ColumnExpr.Md5(input) => textKind(fields, input)
     case ColumnExpr.Lpad(input, width, pad) => padKind(fields, input, width, pad)
     case ColumnExpr.Rpad(input, width, pad) => padKind(fields, input, width, pad)
     case ColumnExpr.Minute(input) =>
