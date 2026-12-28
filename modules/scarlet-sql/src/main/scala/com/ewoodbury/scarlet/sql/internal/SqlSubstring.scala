@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, CompareOp, ScarletFailur
  * from the end of the string, a start of 0 is just before the first character, and a negative
  * length takes the range ending just before the start. Both count UTF-16 code units. A missing
  * length returns the rest of the string. A non-literal bound names that value, as does a negative
- * start together with a negative length. `substring(s FOR n)` without FROM says that substring has
- * no FROM.
+ * start together with a negative length. `substring(s FOR n)` without FROM starts at 1, as in
+ * DuckDB, by rewriting the call before parsing. A null source, start, or length is null.
  */
 private[sql] object SqlSubstring:
 
@@ -37,9 +37,36 @@ private[sql] object SqlSubstring:
     try SqlParse.load(statement)
     catch
       case failed: net.sf.jsqlparser.JSQLParserException =>
-        if fromMissing(statement) then
-          throw ScarletFailure.unsupported("substring without FROM is not supported", failed)
-        else throw ScarletFailure.user(failed.getMessage, failed)
+        rewriteForOnly(statement) match
+          case Some(rewritten) =>
+            try SqlParse.load(rewritten)
+            catch
+              case retry: net.sf.jsqlparser.JSQLParserException =>
+                throw ScarletFailure.unsupported("substring without FROM is not supported", retry)
+          case None => throw ScarletFailure.user(failed.getMessage, failed)
+
+  /**
+   * `substring(s FOR n)` means `substring(s FROM 1 FOR n)` in DuckDB, but the parser needs a FROM.
+   * Rewrite the one call when its body has no nested parentheses, so the FOR form binds the same
+   * way as the FROM/FOR form. Returns None when the statement is not that shape.
+   */
+  private def rewriteForOnly(statement: String): Option[String] =
+    call.findFirstMatchIn(statement).flatMap { found =>
+      val body = found.group(1)
+      if body.contains('(') || body.contains(')') then None
+      else
+        forWord.findFirstMatchIn(body).flatMap { forMatch =>
+          if fromWord.findFirstIn(body).isEmpty then
+            val head = body.substring(0, forMatch.start)
+            val tail = body.substring(forMatch.start)
+            Some(
+              statement.substring(0, found.start) +
+                found.group(0).replace(body, head + "from 1 " + tail) +
+                statement.substring(found.end),
+            )
+          else None
+        }
+    }
 
   private def bindNamed(
       function: Function,
@@ -65,12 +92,14 @@ private[sql] object SqlSubstring:
       args: List[Expression],
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    args match
-      case List(source, startExpr) =>
-        place(function, source, bound(startExpr), Int.MaxValue, frame)
-      case List(source, startExpr, lengthExpr) =>
-        place(function, source, bound(startExpr), bound(lengthExpr), frame)
-      case _ => SqlConvert.unsupported(function)
+    if args.nonEmpty && args.exists(SqlString.isNull) then SqlString.nullText(frame)
+    else
+      args match
+        case List(source, startExpr) =>
+          place(function, source, bound(startExpr), Int.MaxValue, frame)
+        case List(source, startExpr, lengthExpr) =>
+          place(function, source, bound(startExpr), bound(lengthExpr), frame)
+        case _ => SqlConvert.unsupported(function)
 
   private def place(
       function: Function,
@@ -141,10 +170,3 @@ private[sql] object SqlSubstring:
   private val call = "(?i)substring\\s*\\(([^)]*)\\)".r
   private val fromWord = "(?i)\\bfrom\\b".r
   private val forWord = "(?i)\\bfor\\b".r
-
-  private def fromMissing(statement: String): Boolean =
-    call.findFirstMatchIn(statement) match
-      case Some(found) =>
-        val body = found.group(1)
-        forWord.findFirstIn(body).isDefined && fromWord.findFirstIn(body).isEmpty
-      case None => false
