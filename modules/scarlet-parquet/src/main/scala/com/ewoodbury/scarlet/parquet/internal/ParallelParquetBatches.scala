@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReferenc
 import java.util.concurrent.locks.ReentrantLock
 
 import scala.annotation.tailrec
+import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.*
@@ -50,6 +51,7 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
   private val threads = new AtomicReference[Vector[Thread]](Vector.empty)
   private val groupCount = new AtomicInteger(-1)
   private val nextExpected = new AtomicInteger(0)
+  private val limit = new AtomicReference[Option[Long]](None)
   private val dones = new AtomicInteger(0)
   private val exhausted = new AtomicBoolean(false)
   private val window = 2 * workers
@@ -145,6 +147,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
         try thread.join(2000L)
         catch case _: InterruptedException => Thread.currentThread().interrupt()
       }
+      lock.lock()
+      try arrived.clear()
+      finally lock.unlock()
 
   private def stop(): Unit =
     stopping.set(true)
@@ -154,6 +159,9 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
 
   private def start(): Unit =
     if started.compareAndSet(false, true) && !closedFlag.get() then
+      // Capture the limit on the consumer thread: workers are new threads, where
+      // QueryOptions.current is not bound.
+      limit.set(QueryOptions.current.memoryLimitBytes)
       val probe = new RandomAccessFile(path.toFile, "r")
       try groupCount.set(ParquetMeta.readFooter(probe).rowGroups.size)
       finally probe.close()
@@ -234,13 +242,31 @@ private[parquet] final class ParallelParquetBatches private[parquet] (
           compares,
         )
       lock.lock()
-      try
-        arrived.put(group, batch)
-        changed.signalAll()
-      finally lock.unlock()
+      val overLimit =
+        try
+          val estimate = retainedArrived() + retainedBytes(batch)
+          limit.get() match
+            case Some(max) if estimate > max =>
+              Some(new MemoryLimitExceededException(max, estimate))
+            case _ =>
+              arrived.put(group, batch)
+              changed.signalAll()
+              None
+        finally lock.unlock()
+      overLimit.foreach(error => recordFailure(group, error))
     catch
       case error: InterruptedException => throw error
       case NonFatal(error) => recordFailure(group, error)
+
+  /** Retained estimate for one decoded group: 16 bytes per row of each input, plus a header. */
+  private def retainedBytes(batch: Option[Vector[WideInput]]): Long =
+    batch match
+      case Some(inputs) => inputs.foldLeft(64L)((acc, input) => acc + input.length.toLong * 16L)
+      case None => 0L
+
+  /** Retained estimate for the decoded groups held in [[arrived]]. Called with [[lock]] held. */
+  private def retainedArrived(): Long =
+    arrived.values().asScala.foldLeft(0L)((acc, batch) => acc + retainedBytes(batch))
 
   /** Records the earliest failed group, so groups before it are still delivered first. */
   private def recordFailure(group: Int, error: Throwable): Unit =

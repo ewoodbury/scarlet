@@ -340,7 +340,26 @@ private[sql] object SqlExpr:
         frame.bind(ColumnExpr.Lit(fractional(inner, sign == '-')))
       case inner: JdbcParameter if sign == '-' || sign == '+' =>
         SqlParams.projectSigned(inner, sign == '-', frame)
-      case other => SqlConvert.unsupported(other)
+      case other =>
+        if sign == '+' then side(other, frame)
+        else if sign == '-' then negateSide(other, frame)
+        else SqlConvert.unsupported(other)
+
+  /**
+   * `-x` for a non-literal operand: bind `x`, then lower `0 - x`. Non-numeric kinds still refuse.
+   */
+  private def negateSide(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (placed, ordinal) = side(expr, frame)
+    val kind = SqlConvert.kindAt(placed, ordinal)
+    kind match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Decimal(_, _) =>
+        val (zeroFrame, zero) = placed.bind(ColumnExpr.Lit(literalFor(0L, kind)))
+        zeroFrame.bind(ColumnExpr.Sub(zero, ordinal))
+      case _ => SqlConvert.unsupported(expr)
 
   /**
    * A signed fractional token beside a decimal or Float32 column. The Float32 literal is `toFloat`

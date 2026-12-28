@@ -10,6 +10,13 @@ import com.ewoodbury.scarlet.columnar.internal.*
  * allocates the radix scratch. A named local that still pointed at the selections would keep those
  * batches alive through the scratch and the merge. Spill still reads the selections: that path
  * writes one run at a time and does not hold every radix scratch at once.
+ *
+ * The in-memory paths reserve their working set against the active query's memory account: the
+ * input batches or the selected survivors, the sorted copy, and the split copies, charged as three
+ * copies of the retained-input estimate. The caller reserves nothing for the live input, so the
+ * sort reserves it here. A refused reservation releases when the sort returns or fails, and with
+ * spilling off it fails the query instead of spilling. A path that spills on budget keeps its
+ * budget gate and reserves nothing.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object SelectedSort:
@@ -50,11 +57,18 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+        reserveUnlessSpill(
+          workingSet(RankSplitRuns.retainedBytes(batches)),
+          RankSplitRuns.exceeds(batches, PhysicalPlanner.activeConf),
+        ) {
+          RankSplitRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+        }
       else if RankSplitRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
-        val staged = RankSplit.stageSelected(selectedOpt, workers)
-        selectedOpt = None
-        RankSplit.finishSelected(staged, width)
+        withSortReservation(workingSet(intSelectedBytes(selectedOpt))) {
+          val staged = RankSplit.stageSelected(selectedOpt, workers)
+          selectedOpt = None
+          RankSplit.finishSelected(staged, width)
+        }
       else
         RankSplitRuns.sortAndSplitSelected(
           selectedOpt.getOrElse(noSelection),
@@ -95,11 +109,18 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitLongRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+        reserveUnlessSpill(
+          workingSet(RankSplitLongRuns.retainedLongBytes(batches)),
+          RankSplitLongRuns.exceeds(batches, PhysicalPlanner.activeConf),
+        ) {
+          RankSplitLongRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+        }
       else if RankSplitLongRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
-        val staged = RankSplitLong.stageSelected(selectedOpt, workers)
-        selectedOpt = None
-        RankSplitLong.finishSelected(staged, width)
+        withSortReservation(workingSet(longSelectedBytes(selectedOpt))) {
+          val staged = RankSplitLong.stageSelected(selectedOpt, workers)
+          selectedOpt = None
+          RankSplitLong.finishSelected(staged, width)
+        }
       else
         RankSplitLongRuns.sortAndSplitSelected(
           selectedOpt.getOrElse(noSelection),
@@ -108,6 +129,37 @@ private[execution] object SelectedSort:
           PhysicalPlanner.activeConf,
         )
     Executor.Columns.LongPairs(sorted)
+
+  /** Working set: input or survivors, sorted copy, and split copies. */
+  private def workingSet(retained: Long): Long = retained + retained + retained
+
+  private def intSelectedBytes(selected: Option[Vector[Selected]]): Long =
+    selected match
+      case Some(parts) => selectedBytes(parts, 9L, RankSplitRuns.HeaderAllowance)
+      case None => 0L
+
+  private def longSelectedBytes(selected: Option[Vector[Selected]]): Long =
+    selected match
+      case Some(parts) => selectedBytes(parts, 17L, RankSplitLongRuns.HeaderAllowance)
+      case None => 0L
+
+  /** Live-prefix charge, matching [[RankSplitRuns.retainedBytes]] per selected row. */
+  private def selectedBytes(
+      selected: Vector[Selected],
+      rowBytes: Long,
+      header: Long,
+  ): Long =
+    selected.iterator
+      .filter(one => one.count > 0)
+      .map(one => one.count.toLong * rowBytes + header)
+      .sum
+
+  private def withSortReservation[A](estimate: Long)(body: => A): A =
+    PhysicalPlanner.activeQueryContext.memory.withReservation(estimate)(body)
+
+  /** Reserves unless the sort spills on budget, which writes runs instead of holding copies. */
+  private def reserveUnlessSpill[A](estimate: Long, spill: Boolean)(body: => A): A =
+    if spill then body else withSortReservation(estimate)(body)
 
   private def noSelection: Vector[Selected] =
     throw new IllegalArgumentException("sortAndSplitSelected needs at least one batch")
