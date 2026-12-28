@@ -287,10 +287,8 @@ final class TestDecimalCastDifferential_696 extends AnyFlatSpec with SqlBatch wi
     pending
   }
 
-  "CASE without ELSE" should "be refused by Scarlet" in {
-    // SqlCase rejects a missing ELSE by design; DuckDB allows it, so only the
-    // Scarlet side is asserted.
-    scarletRefuses("SELECT id, CASE WHEN i > 0 THEN i END AS r FROM d", d)
+  "CASE without ELSE" should "agree with DuckDB" in {
+    duckPaths("SELECT id, CASE WHEN i > 0 THEN i END AS r FROM d ORDER BY id", d)
   }
 
   "int overflow" should "agree with DuckDB away from the extremes" in {
