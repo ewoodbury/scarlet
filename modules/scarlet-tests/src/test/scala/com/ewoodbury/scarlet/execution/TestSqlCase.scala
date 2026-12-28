@@ -178,8 +178,9 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a searched case" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named("select case when id = 1 then 1 end from tiny", table, "CASE")
-    named("select case id when 1 then 1 end from tiny", table, "CASE")
+    // No ELSE: no matching arm yields NULL, as in DuckDB.
+    duckPaths("select case when id = 1 then 1 end from tiny order by id", table)
+    duckPaths("select case id when 1 then 1 end from tiny order by id", table)
     named(
       "select case when id = 1 then id else n end from t",
       Map("t" -> mixedArms()),
