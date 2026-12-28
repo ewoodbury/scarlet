@@ -120,10 +120,20 @@ private[execution] object JoinRuntimePushdown:
           walkGroupSteps(steps.toArray, 0, keyAt) match
             case Some(next) => walkGroupPieces(pieces, index + 1, next, seenGroup, stream, key)
             case None => None
-        case Piece.Group(groupKey, _, _, _, _) if !seenGroup =>
+        case Piece.Group(groupKey, _, key2, distinct, _) if !seenGroup =>
           if groupKey >= 0 && groupKey < keyAt.length && keyAt(groupKey) >= 0 then
-            // Group output is key then measure; only the key traces to the scan.
-            walkGroupPieces(pieces, index + 1, Array(keyAt(groupKey), -1), true, stream, key)
+            // Classic group emits key, optional second key, count, up to three classic measures
+            // (sum/min/max or min/max/textMin), and an optional distinct count. Only key ordinals
+            // trace back to the scan; every measure slot is -1.
+            val keySlots = key2 match
+              case Some(second) =>
+                val secondScan =
+                  if second >= 0 && second < keyAt.length then keyAt(second) else -1
+                Array(keyAt(groupKey), secondScan)
+              case None => Array(keyAt(groupKey))
+            val measureSlots = 1 + 3 + (if distinct.isDefined then 1 else 0)
+            val next = keySlots ++ Array.fill(measureSlots)(-1)
+            walkGroupPieces(pieces, index + 1, next, true, stream, key)
           else None
         case Piece.GroupList(keys, measures) if !seenGroup =>
           if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
