@@ -223,10 +223,7 @@ private[execution] object CountByGroup:
       ),
       ColumnField("count", ColumnKind.Int32),
     )
-    val split =
-      if narrowed.length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
-    ColumnGroup.padded(split, width, emptyCounts(intArm))
+    GroupPublish.publish(narrowed, out, width, workers, emptyCounts(intArm))
 
   private def emptyCounts(intArm: Boolean): ColumnBatch =
     if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts
