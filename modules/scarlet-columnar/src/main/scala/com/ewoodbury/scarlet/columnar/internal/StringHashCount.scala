@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 
@@ -39,119 +38,76 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
  * overestimate is intentional. It charges dictionary bytes.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[scarlet] object StringHashCount:
+private[scarlet] object StringHashCount extends HashCountCore:
 
-  private val byKeyCalls = new AtomicInteger
-  private val byKeySelectedCalls = new AtomicInteger
+  type Col = DictUtf8Column
+  protected def keyType: LogicalType = LogicalType.Utf8Dict
+  protected def keyBytes: Long = 4L
+  protected def empty: ColumnBatch = ColumnBatches.emptyStringPairs
+  protected def keysAt(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
+    utf8At(batch, ordinal)
+  protected def partition(
+      combined: Vector[ColumnBatch],
+      numPartitions: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    HashExchange.partitionAllUtf8(combined, keyOrdinal = 0, numPartitions, parallelism)
+  protected def spill: HashCountSpillCore = StringHashCountSpill
+  protected def afterCombine(): Unit = ()
 
-  /**
-   * Count one batch. A null key is skipped. Column 1 is not read. An empty batch publishes an
-   * empty string-pair batch and does not allocate a table. A non-empty batch whose row estimate is
-   * over the budget throws [[ClosedKernelRefusal]] before the table is allocated.
-   */
-  private[scarlet] def utf8(batch: ColumnBatch): ColumnBatch =
-    requireKey(batch)
-    val keys = utf8At(batch, 0)
-    if (keys.length == 0) then ColumnBatches.emptyStringPairs
-    else
-      refuseColumn(keys.length.toLong, keys)
-      countKeys(keys)
+  /** The dictionary the whole input charges, summed across its batches. */
+  protected override def refuseInput(rows: Long, batches: Vector[ColumnBatch]): Unit =
+    val entries = batches.iterator.map(batch => dictionaryEntries(batch).toLong).sum
+    val text = batches.iterator.map(dictionaryBytes).sum
+    refuse(rows, entries, text)
 
-  /**
-   * [[utf8]] over `rows(from until until)`. A null key in that prefix is skipped. Slots at `count`
-   * and beyond are not read. An empty range publishes an empty string-pair batch. A non-empty
-   * range whose row estimate is over the budget throws [[ClosedKernelRefusal]] before the table is
-   * allocated. The dictionary charged is the batch dictionary, including an entry the range does
-   * not use.
-   */
-  private[scarlet] def utf8Selected(selected: Selected, from: Int, until: Int): ColumnBatch =
-    require(from >= 0, s"selection start must be >= 0, got $from")
-    require(until >= from, s"selection end $until is before start $from")
-    require(until <= selected.count, s"selection end $until exceeds count ${selected.count}")
-    requireKey(selected.batch)
-    val keys = utf8At(selected.batch, 0)
-    if (until == from) then ColumnBatches.emptyStringPairs
-    else
-      refuseColumn((until - from).toLong, keys)
-      val table = new Table(ColumnHash.tableSize(until - from))
-      if (ColumnHash.fullyPresent(keys)) then
-        table.scanDenseSelected(keys, selected.rows, from, until)
-      else table.scanSparseSelected(keys, selected.rows, from, until)
-      table.compact(keys.dictionary)
+  /** The dictionary the one key column actually carries. */
+  protected override def refuseKeys(keys: DictUtf8Column, rows: Long): Unit =
+    refuse(rows, keys.dictionary.length.toLong, utf8Payload(keys.dictionary))
+
+  /** The value column is dropped before the selected partial-count, as in [[byKey]]. */
+  protected override def keysOnlySelected(selected: Vector[Selected]): Vector[Selected] =
+    selected.map(one => Selected(ColumnBatches.takeColumn(one.batch, 0), one.rows, one.count))
 
   /**
-   * Partial-count each morsel, merge those partials per input batch, exchange on the key, then add
-   * the partial counts in each bucket. An empty input is `numPartitions` fresh empty string-pair
-   * batches.
+   * Whether the whole input is refused before a partial combine.
    *
-   * The source value column is dropped before the morsel split, so the split does not copy it and
-   * a null int is not unboxed. Spill off refuses the input-row estimate before that split. Spill
-   * on skips that refusal when a one-row table fits, spills an over-budget bucket after the
-   * exchange, and still refuses a morsel or a fold that does not fit. The whole-input estimate is
-   * one table for the total row count plus the summed dictionary entries and UTF-8 bytes. It is
-   * not the sum of per-batch table charges.
+   * Spill off always checks. Spill on checks only when a one-row table with one dictionary entry
+   * and no UTF-8 text does not fit in the budget. Every morsel would refuse in that case, and a
+   * parallel morsel failure would report whichever morsel lost the race. The input count is what
+   * the action already publishes for that budget. A budget that can hold one row skips this check.
+   * Morsels still refuse themselves, and an over-budget bucket spills after the exchange.
    */
-  def byKey(
-      batches: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
-    requirePositive(numPartitions, parallelism, batchSize)
-    val _ = byKeyCalls.incrementAndGet()
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
-    else
-      batches.foreach(requireKey)
-      val rows = batches.iterator.map(_.length.toLong).sum
-      if (refuseBeforeCombine) then refuseTotals(rows, batches)
-      val keysOnly = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
-      val combined = PartialCombine.perBatch(keysOnly, batchSize, parallelism, utf8, addCounts)
-      finish(combined, numPartitions, parallelism, batchSize)
+  private[scarlet] override def refuseBeforeCombine: Boolean =
+    val conf = EngineConfig.get
+    !conf.spillEnabled || inputRowBytes(1L, 1L, 0L) > conf.spillBudgetBytes
 
-  /**
-   * [[byKey]] for a selection. Each live prefix is partial-counted, the dense partials are
-   * exchanged, and each bucket adds those counts. Filtered rows die in the scan. An empty input is
-   * `numPartitions` fresh empty string-pair batches. The budget check charges survivor rows, not
-   * the rows the filter dropped, and each input dictionary, including an entry no survivor uses.
-   * Spill matches [[byKey]]. The value column is dropped before the scan.
-   */
-  def byKeySelected(
-      selected: Vector[Selected],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
-    val _ = byKeySelectedCalls.incrementAndGet()
-    requirePositive(numPartitions, parallelism, batchSize)
-    if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
-    else
-      selected.foreach(one => requireKey(one.batch))
-      val rows = selected.iterator.map(_.count.toLong).sum
-      if (refuseBeforeCombine) then refuseTotals(rows, selected.map(_.batch))
-      val keysOnly = selected.map { one =>
-        Selected(ColumnBatches.takeColumn(one.batch, 0), one.rows, one.count)
-      }
-      val combined = PartialCombine.perBatchSelected(
-        keysOnly,
-        batchSize,
-        parallelism,
-        (one, from, until) => utf8Selected(one, from, until),
-        addCounts,
-      )
-      finish(combined, numPartitions, parallelism, batchSize)
+  /** [[utf8]] over one batch, through [[HashCountCore.count]]. */
+  private[scarlet] def utf8(batch: ColumnBatch): ColumnBatch = count(batch)
 
-  /** [[byKey]] entries since the last [[resetByKeyForTest]]. [[byKeySelected]] does not count. */
-  private[scarlet] def byKeyCallsForTest: Int = byKeyCalls.get
+  /** [[utf8]] over `rows(from until until)`, through [[HashCountCore.countSelected]]. */
+  private[scarlet] def utf8Selected(selected: Selected, from: Int, until: Int): ColumnBatch =
+    countSelected(selected, from, until)
 
-  /**
-   * [[byKeySelected]] entries since the last [[resetByKeyForTest]]. [[byKey]] does not count.
-   */
-  private[scarlet] def byKeySelectedCallsForTest: Int = byKeySelectedCalls.get
+  protected def countKeys(keys: DictUtf8Column): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(keys.length))
+    if (ColumnHash.fullyPresent(keys)) then table.scanDense(keys)
+    else table.scanSparse(keys)
+    table.compact(keys.dictionary)
 
-  /** Clears [[byKeyCallsForTest]] and [[byKeySelectedCallsForTest]]. */
-  private[scarlet] def resetByKeyForTest(): Unit =
-    byKeyCalls.set(0)
-    byKeySelectedCalls.set(0)
+  protected def countAt(keys: DictUtf8Column, ids: Array[Int], from: Int, until: Int): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(until - from))
+    if (ColumnHash.fullyPresent(keys)) then
+      table.scanDenseSelected(keys, ids, from, until)
+    else table.scanSparseSelected(keys, ids, from, until)
+    table.compact(keys.dictionary)
+
+  protected def addWeights(keys: DictUtf8Column, weights: Int32Column): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(keys.length))
+    if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(weights)) then
+      table.scanWeights(keys, weights)
+    else table.scanWeightsSparse(keys, weights)
+    table.compact(keys.dictionary)
 
   /**
    * Estimated bytes of a count table for `rows` input keys.
@@ -192,87 +148,6 @@ private[scarlet] object StringHashCount:
    */
   private[scarlet] def dictionaryBytes(batch: ColumnBatch): Long =
     utf8Payload(utf8At(batch, 0).dictionary)
-
-  private def finish(
-      combined: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
-    if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyStringPairs)
-    else
-      val buckets =
-        HashExchange.partitionAllUtf8(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val conf = EngineConfig.get
-      if (buckets.exists(bucket => StringHashCountSpill.exceeds(bucket, conf))) then
-        buckets.map(bucket => StringHashCountSpill.finish(bucket, parallelism, batchSize, conf))
-      else MorselScheduler.map(buckets, parallelism)((_, bucket) => addCounts(bucket))
-
-  /**
-   * Add `(key, count)` partials. This reads the count this operator stored, not the source value.
-   * The batch is one dictionary: callers concatenate unlike dictionaries first. A non-empty batch
-   * is refused before the table is allocated. [[StringHashCountSpill]] folds with this kernel, so
-   * a partial that does not fit throws [[ClosedKernelRefusal]] and does not allocate.
-   */
-  private[scarlet] def addCounts(batch: ColumnBatch): ColumnBatch =
-    if (batch.length == 0) then ColumnBatches.emptyStringPairs
-    else
-      val keys = utf8At(batch, 0)
-      refuseColumn(batch.length.toLong, keys)
-      val weights = ColumnHash.int32At(batch, 1)
-      require(keys.length == weights.length, "key and count columns differ in length")
-      val table = new Table(ColumnHash.tableSize(keys.length))
-      if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(weights)) then
-        table.scanWeights(keys, weights)
-      else table.scanWeightsSparse(keys, weights)
-      table.compact(keys.dictionary)
-
-  private def countKeys(keys: DictUtf8Column): ColumnBatch =
-    val table = new Table(ColumnHash.tableSize(keys.length))
-    if (ColumnHash.fullyPresent(keys)) then table.scanDense(keys)
-    else table.scanSparse(keys)
-    table.compact(keys.dictionary)
-
-  private def requirePositive(numPartitions: Int, parallelism: Int, batchSize: Int): Unit =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-
-  private[scarlet] def requireKey(batch: ColumnBatch): Unit =
-    val keyType = batch.schema.headOption.getOrElse {
-      throw new ColumnarFallback("countByKey expects a Utf8Dict key column")
-    }
-    keyType match
-      case LogicalType.Utf8Dict => ()
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Float32 |
-          LogicalType.Bool | LogicalType.Decimal(_, _) | LogicalType.Date | LogicalType.Timestamp |
-          LogicalType.Time | LogicalType.Binary | LogicalType.Uuid =>
-        throw new ColumnarFallback(
-          s"countByKey expects a Utf8Dict key column, found $keyType",
-        )
-
-  /**
-   * Whether the whole input is refused before a partial combine.
-   *
-   * Spill off always checks. Spill on checks only when a one-row table with one dictionary entry
-   * and no UTF-8 text does not fit in the budget. Every morsel would refuse in that case, and a
-   * parallel morsel failure would report whichever morsel lost the race. The input count is what
-   * the action already publishes for that budget. A budget that can hold one row skips this check.
-   * Morsels still refuse themselves, and an over-budget bucket spills after the exchange.
-   */
-  private[scarlet] def refuseBeforeCombine: Boolean =
-    val conf = EngineConfig.get
-    !conf.spillEnabled || inputRowBytes(1L, 1L, 0L) > conf.spillBudgetBytes
-
-  /** One table for `rows`, plus the dictionaries of `batches` summed rather than unioned. */
-  private def refuseTotals(rows: Long, batches: Iterable[ColumnBatch]): Unit =
-    val entries = batches.iterator.map(batch => dictionaryEntries(batch).toLong).sum
-    val text = batches.iterator.map(dictionaryBytes).sum
-    refuse(rows, entries, text)
-
-  /** Refuse one morsel or bucket from the dictionary it actually carries. */
-  private def refuseColumn(rows: Long, keys: DictUtf8Column): Unit =
-    refuse(rows, keys.dictionary.length.toLong, utf8Payload(keys.dictionary))
 
   /**
    * Refuse before a table exists. This does not read
