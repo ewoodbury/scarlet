@@ -50,6 +50,16 @@ private[scarlet] object WideExpr:
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = false)
       case ColumnExpr.Div(left, right) =>
         arithmetic(batch, left, right, kind, length, add = false, sub = false, div = true)
+      case ColumnExpr.Sqrt(input) =>
+        mathUnary(at(batch, input), length, value => Math.sqrt(value))
+      case ColumnExpr.Power(left, right) =>
+        mathBinary(at(batch, left), at(batch, right), length)
+      case ColumnExpr.Ln(input) =>
+        mathUnary(at(batch, input), length, value => Math.log(value))
+      case ColumnExpr.Log10(input) =>
+        mathUnary(at(batch, input), length, value => Math.log10(value))
+      case ColumnExpr.Exp(input) =>
+        mathUnary(at(batch, input), length, value => Math.exp(value))
       case ColumnExpr.Lit(value) =>
         literal(value, length)
       case ColumnExpr.Compare(op, left, right) =>
@@ -194,6 +204,37 @@ private[scarlet] object WideExpr:
       row += 1
     }
     Float32Column.of(out, Validity.packed(present), length)
+
+  /**
+   * A `Math` function of one int or float column; a null input stays null, and domain violations
+   * keep the Java result (NaN or infinity), as DuckDB returns.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mathUnary(input: Column, length: Int, fn: Double => Double): Column =
+    val out = new Array[Double](length)
+    val present = new Array[Boolean](length)
+    val live = presence(input, length)
+    var row = 0
+    while row < length do
+      if live(row) then
+        present(row) = true
+        out(row) = fn(castDouble(input, row))
+      row += 1
+    Float64Column.of(out, Validity.packed(present), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def mathBinary(left: Column, right: Column, length: Int): Column =
+    val out = new Array[Double](length)
+    val present = new Array[Boolean](length)
+    val leftLive = presence(left, length)
+    val rightLive = presence(right, length)
+    var row = 0
+    while row < length do
+      if leftLive(row) && rightLive(row) then
+        present(row) = true
+        out(row) = Math.pow(castDouble(left, row), castDouble(right, row))
+      row += 1
+    Float64Column.of(out, Validity.packed(present), length)
 
   private def divFloat(left: Float, right: Float): Float =
     if (right == 0.0f) then refuseZero() else left / right

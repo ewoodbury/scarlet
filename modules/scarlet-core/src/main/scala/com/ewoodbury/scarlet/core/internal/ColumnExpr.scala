@@ -57,6 +57,11 @@ private[scarlet] enum ColumnExpr:
   case Sub(left: Int, right: Int)
   case Mul(left: Int, right: Int)
   case Div(left: Int, right: Int)
+  case Sqrt(input: Int)
+  case Power(left: Int, right: Int)
+  case Ln(input: Int)
+  case Log10(input: Int)
+  case Exp(input: Int)
   case Lit(value: ColumnLiteral)
   case Compare(op: CompareOp, left: Int, right: Int)
   case And(left: Int, right: Int)
@@ -115,6 +120,11 @@ private[scarlet] object ColumnExpr:
     case Sub(l, r) => Sub(at(l), at(r))
     case Mul(l, r) => Mul(at(l), at(r))
     case Div(l, r) => Div(at(l), at(r))
+    case Sqrt(i) => Sqrt(at(i))
+    case Power(l, r) => Power(at(l), at(r))
+    case Ln(i) => Ln(at(i))
+    case Log10(i) => Log10(at(i))
+    case Exp(i) => Exp(at(i))
     case lit: Lit => lit
     case Compare(op, l, r) => Compare(op, at(l), at(r))
     case And(l, r) => And(at(l), at(r))
@@ -174,6 +184,11 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKindCapped)
     case ColumnExpr.Mul(left, right) => arithmetic(fields, left, right, DecimalRules.mulKind)
     case ColumnExpr.Div(left, right) => arithmetic(fields, left, right, DecimalRules.divKind)
+    case ColumnExpr.Sqrt(input) => mathKind(fields, input)
+    case ColumnExpr.Power(left, right) => mathBinaryKind(fields, left, right)
+    case ColumnExpr.Ln(input) => mathKind(fields, input)
+    case ColumnExpr.Log10(input) => mathKind(fields, input)
+    case ColumnExpr.Exp(input) => mathKind(fields, input)
     case ColumnExpr.Lit(value) =>
       if listed(value) then None else Some(value.kind)
     case ColumnExpr.Compare(_, left, right) =>
@@ -593,6 +608,28 @@ private[scarlet] object ColumnExpr:
     case ColumnKind.Time => clock
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
         ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
+      false
+
+  /** `sqrt`, `ln`, `log10`, and `exp` of an int or float, always a double. */
+  private def mathKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input).filter(column => mathInput(column.kind)).map(_ => ColumnKind.Float64)
+
+  /** `power` of two ints or floats, always a double. */
+  private def mathBinaryKind(
+      fields: Vector[ColumnField],
+      left: Int,
+      right: Int,
+  ): Option[ColumnKind] =
+    for
+      l <- field(fields, left)
+      r <- field(fields, right)
+      if mathInput(l.kind) && mathInput(r.kind)
+    yield ColumnKind.Float64
+
+  private def mathInput(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary |
+        ColumnKind.Uuid | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       false
 
   private def minuteKind(kind: ColumnKind): Boolean = kind match
