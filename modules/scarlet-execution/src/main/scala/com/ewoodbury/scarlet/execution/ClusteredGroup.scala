@@ -36,14 +36,13 @@ private[execution] object ClusteredGroup:
       }
 
   /**
-   * Whether `rows` sampled rows cover about as small a part of a key's whole `span` as they are of
-   * the file's `total` rows. A filter makes them come from more of the file, so some slack is
-   * allowed.
+   * Whether a sample read from `rows` rows of the file covers about as small a part of a key's
+   * whole `span` as those are of all `total` rows.
    */
   def follows(
       sample: Vector[ColumnBatch],
       at: Int,
-      rows: Int,
+      rows: Long,
       span: Double,
       total: Long,
   ): Boolean =

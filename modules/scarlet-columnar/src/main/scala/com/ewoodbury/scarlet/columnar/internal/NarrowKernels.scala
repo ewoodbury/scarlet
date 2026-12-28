@@ -78,6 +78,26 @@ private[columnar] object NarrowKernels:
         case D => copy(s, at, doubles, s.doubles(r), o, 0.0)
         case _ => copy(s, at, bytes, s.bytes(r), o, 0.toByte)
 
+    /** The first `total` rows of `column`, as if every chunk of them had been appended. */
+    def prefix(column: Column, total: Int): Unit =
+      column match
+        case c: Int32Column => System.arraycopy(c.values, 0, ints, 0, total)
+        case c: Int64Column => System.arraycopy(c.values, 0, longs, 0, total)
+        case c: Float64Column => System.arraycopy(c.values, 0, doubles, 0, total)
+        case c: BoolColumn => System.arraycopy(c.values, 0, bytes, 0, total)
+        case other => throw new IllegalStateException(s"${other.logicalType} is not copied")
+      if present != null then
+        var row = 0
+        while row < total do
+          if column.validity.isValid(row) then present(row) = true
+          else
+            kind match
+              case I => ints(row) = 0
+              case L => longs(row) = 0L
+              case D => doubles(row) = 0.0
+              case _ => bytes(row) = 0.toByte
+          row += 1
+
     private inline def copy[A](s: State, at: Int, out: Array[A], in: Array[A], o: Int, zero: A) =
       val (n, sel) = (s.n, s.sel)
       var i = 0

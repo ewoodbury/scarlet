@@ -415,7 +415,7 @@ private[scarlet] object WideGroup:
           }
           filled = 0
           val found = slots
-          sides.lazyZip(ordinals).foreach((side, ordinal) => side.take(batch, ordinal)(found(_)))
+          sides.lazyZip(ordinals).foreach((side, ordinal) => side.takeFound(batch, ordinal, found))
 
     /** Moves this batch's slots found so far, then every side, into the grown key table. */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =

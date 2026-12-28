@@ -9,7 +9,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{Column, Dataset}
-import com.ewoodbury.scarlet.columnar.internal.KeyRanges
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  Int64Column,
+  KeyRanges,
+  LogicalType,
+  Validity,
+}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.EngineConfig
 import com.ewoodbury.scarlet.parquet.{ParquetReader, ParquetWriter}
@@ -100,8 +106,8 @@ class TestClusteredGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       new ColumnBatch(Vector(LogicalType.Int64), Vector(column), rows.length)
     }
     ClusteredGroup.key(sample, Vector(0)) shouldBe Some(0)
-    ClusteredGroup.follows(sample, 0, 16384, 30000 / 7.0, 300000L) shouldBe false
-    ClusteredGroup.follows(sample, 0, 16384, 300000 / 7.0, 300000L) shouldBe true
+    ClusteredGroup.follows(sample, 0, 16384L, 30000 / 7.0, 300000L) shouldBe false
+    ClusteredGroup.follows(sample, 0, 16384L, 300000 / 7.0, 300000L) shouldBe true
   }
 
   it should "merge one key that spans whole row groups" in {

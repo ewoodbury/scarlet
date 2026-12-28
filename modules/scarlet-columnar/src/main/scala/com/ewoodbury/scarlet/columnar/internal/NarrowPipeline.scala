@@ -852,13 +852,31 @@ private[scarlet] object NarrowPipeline:
       val needsGlobal = (filters > 0 || ranged) && gathered
       var global = if needsGlobal then new Array[Int](math.min(length, 4096)) else null
       var globalAt = 0
+      // A scan often tested the same filter already. While every row passes, source columns are
+      // not copied, and they are the result if that lasts to the end.
+      var whole = !ranged
       val s = state()
       val total = sweep(s) { (base, total) =>
+        if whole && !s.dense then
+          whole = false
+          var o = 0
+          while o < outputs.length do
+            regs(outputs(o)) match
+              case Reg.Src(column, _, _) => outs(o).prefix(column, total)
+              case _ => ()
+            o += 1
+          if needsGlobal then
+            if total + s.n > global.length then
+              global = new Array[Int](math.min(length, (total + s.n) * 2))
+            while globalAt < total do
+              global(globalAt) = globalAt
+              globalAt += 1
         var o = 0
         while o < outputs.length do
-          outs(o).append(s, outputs(o), total)
+          if !whole || !regs(outputs(o)).isInstanceOf[Reg.Src] then
+            outs(o).append(s, outputs(o), total)
           o += 1
-        if needsGlobal then
+        if needsGlobal && !whole then
           if globalAt + s.n > global.length then
             var width = math.max(16, global.length * 2)
             while width < globalAt + s.n do width *= 2
@@ -872,7 +890,7 @@ private[scarlet] object NarrowPipeline:
       val placeholders = new AbsentColumns(total)
       val columns = slots.map { reg =>
         regs(reg) match
-          case Reg.Src(column, _, _) if filters == 0 && !ranged => column
+          case Reg.Src(column, _, _) if whole => column
           case Reg.Src(column, _, _) if !copied(reg) =>
             if absentSource(reg) then placeholders.column(column, total)
             else ColumnKernel.compact(column, global, total, total)

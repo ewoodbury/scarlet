@@ -342,7 +342,7 @@ private[scarlet] object WideGroupList:
     @tailrec
     def take(index: Int): Unit =
       if index < sides.length then
-        sides(index).take(batch, sources(index))(slots(_))
+        sides(index).takeFound(batch, sources(index), slots)
         take(index + 1)
     take(0)
 
