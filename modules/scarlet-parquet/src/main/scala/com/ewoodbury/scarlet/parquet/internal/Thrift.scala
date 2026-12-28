@@ -228,23 +228,17 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
     pos += length
     result
 
-  def skip(kind: Int): Unit = kind match
-    case Thrift.BooleanTrue | Thrift.BooleanFalse => ()
-    case Thrift.ByteType => pos += 1
-    case Thrift.I16 | Thrift.I32 | Thrift.I64 => val _ = varInt()
-    case Thrift.DoubleType => pos += 8
-    case Thrift.Binary => val _ = binary()
-    case Thrift.ListType | Thrift.SetType => skipList()
-    case Thrift.MapType => skipMap()
-    case Thrift.StructType => skipStruct()
-    case other => throw new IllegalArgumentException(s"unknown thrift compact type $other")
+  def skip(kind: Int): Unit = skipValue(kind, element = false)
 
   /**
    * Skips one element of a list or set. The element kind reuses the field type numbers; a boolean
    * element is one i8 byte rather than a header-only type.
    */
-  def skipElement(kind: Int): Unit = kind match
-    case Thrift.BooleanTrue | Thrift.BooleanFalse => pos += 1
+  def skipElement(kind: Int): Unit = skipValue(kind, element = true)
+
+  /** Skips one field value or list element of `kind`. A boolean field carries no bytes; an element does. */
+  private def skipValue(kind: Int, element: Boolean): Unit = kind match
+    case Thrift.BooleanTrue | Thrift.BooleanFalse => if element then pos += 1
     case Thrift.ByteType => pos += 1
     case Thrift.I16 | Thrift.I32 | Thrift.I64 => val _ = varInt()
     case Thrift.DoubleType => pos += 8
@@ -252,14 +246,20 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
     case Thrift.ListType | Thrift.SetType => skipList()
     case Thrift.MapType => skipMap()
     case Thrift.StructType => skipStruct()
-    case other => throw new IllegalArgumentException(s"unknown thrift compact element type $other")
+    case other =>
+      val what = if element then "element type" else "type"
+      throw new IllegalArgumentException(s"unknown thrift compact $what $other")
+
+  /** A compact list header: the size nibble (or a raw varint past 14) and the element kind. */
+  def listHeader(): (Int, Int) =
+    val b = fieldHeader()
+    require(b != 0, "a Parquet metadata list header is missing")
+    val nibble = (b >>> 4) & 0x0f
+    val size = if nibble == 15 then varInt().toInt else nibble
+    (size, b & 0x0f)
 
   private def skipList(): Unit =
-    val b = bytes(pos) & 0xff
-    pos += 1
-    val elementKind = b & 0x0f
-    var size = (b >>> 4) & 0x0f
-    if size == 15 then size = varInt().toInt
+    val (size, elementKind) = listHeader()
     (0 until size).foreach { _ => skipElement(elementKind) }
 
   // Parquet metadata has no maps; the skipper only needs to stay in sync if one appears.
