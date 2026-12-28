@@ -10,53 +10,60 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * `NOT` of null is null. Divide uses that same widening and refuses a present zero divisor. A
  * decimal add, subtract, or multiply stays exact. An int beside a decimal is `decimal(10, 0)`, and
  * a long is `decimal(18, 0)`. A decimal beside a float widens to double. A decimal divide stores
- * 18 digits at a scale from 4 through 8 and rounds half away from zero. `length` of a string is
- * that string's UTF-16 length. `substring` from a 1-based start for a length uses those same
- * units. A start past the end is empty. The end is exclusive and clamped to the string length.
- * `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`. Default `trim` drops
- * Unicode space separators from both ends, or from the named end. A second string lists the code
- * points to drop instead. `concat` joins two strings; when `skipNull` is true a null side is
- * dropped and two nulls are empty, and when it is false a null side yields null. `concatWs` joins
- * present strings with a separator; a null separator is null, and when every value is null the
- * result is empty. `left` and `right` take a UTF-16 count from that end of a string; a negative
- * count drops that many units from the other end. A null string or a null count is null.
- * `startsWith` and `endsWith` are case-sensitive bools of two strings; an empty pattern is true,
- * and a null side is null. `position` is the 1-based UTF-16 start of a needle in a string, or 0 if
- * it is missing; an empty needle is 1, and a null side is null. `replace` substitutes each
- * non-overlapping left-to-right occurrence of a search string; an empty search leaves the string,
- * and a null side is null. `translate` maps one Unicode code point at a time; a repeated from
- * character keeps the first mapping, a shorter to list deletes, a longer to list ignores the
- * extra, an empty from leaves the string, and a null side is null. `ascii` is the first Unicode
- * code point, or 0 if the string is empty, and a null string is null. `chr` of an int32 code point
- * is that character; a value outside 0..10FFFF or a UTF-16 surrogate names the code point, and a
- * null code is null. `splitPart` takes a 1-based int or long index; 0 or an out-of-range index is
- * empty, a negative index counts from the end, an empty delimiter splits by Unicode code point,
- * and a null side is null. `repeat` concatenates a positive number of copies of a string; a
- * non-positive count is empty, a result longer than Int.MaxValue units names the count, and a null
- * string or a null count is null. `reverse` is by Unicode grapheme cluster, so a combining mark
- * stays with its base, and a null string is null. `lpad` and `rpad` use a Unicode code-point
- * width; a non-positive width is empty, a longer string is truncated to that many leading code
- * points, an empty pad is an error only when padding is needed, and a null side is null. The one
- * host replace keeps the captured host, and any other pattern stays out. `minute` reads an int64
- * epoch in seconds, a timestamp's whole seconds, a time of day, or a date, which is midnight so
- * the minute is 0. A truncation to a minute still reads only an int64 epoch in seconds. `year` of
- * an int32 day or a date uses `DateRule.yearOfDay`. `year` of an int64 epoch, or of a timestamp
- * after whole seconds, uses `DateRule.yearOfEpoch`. `month`, `day`, `dow`, `doy`, `quarter`,
- * `week`, `isodow`, and `isoyear` use the matching readers on an int32 day, an int64 epoch, a
- * date, or a timestamp. `hour` and `second` also read a time of day. `hour` and `second` of a day
- * or a date are 0. Year of a time is refused. `dow` is Sunday=0 through Saturday=6. `isodow` is
- * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
- * week. A date literal compared with an int is the day count, and compared with a long is midnight
- * seconds. A searched case has one condition and two arms of one kind: a null condition yields
- * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
- * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
- * when the input is null, false when it is present.
+ * 18 digits at a scale from 4 through 8 and rounds half away from zero. `round` rounds half away
+ * from zero to `digits` fractional digits, a negative count to tens; an integer keeps its kind.
+ * `length` of a string is that string's UTF-16 length. `substring` from a 1-based start for a
+ * length uses those same units. A start past the end is empty. The end is exclusive and clamped to
+ * the string length. `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`.
+ * Default `trim` drops Unicode space separators from both ends, or from the named end. A second
+ * string lists the code points to drop instead. `concat` joins two strings; when `skipNull` is
+ * true a null side is dropped and two nulls are empty, and when it is false a null side yields
+ * null. `concatWs` joins present strings with a separator; a null separator is null, and when
+ * every value is null the result is empty. `left` and `right` take a UTF-16 count from that end of
+ * a string; a negative count drops that many units from the other end. A null string or a null
+ * count is null. `startsWith` and `endsWith` are case-sensitive bools of two strings; an empty
+ * pattern is true, and a null side is null. `position` is the 1-based UTF-16 start of a needle in
+ * a string, or 0 if it is missing; an empty needle is 1, and a null side is null. `replace`
+ * substitutes each non-overlapping left-to-right occurrence of a search string; an empty search
+ * leaves the string, and a null side is null. `translate` maps one Unicode code point at a time; a
+ * repeated from character keeps the first mapping, a shorter to list deletes, a longer to list
+ * ignores the extra, an empty from leaves the string, and a null side is null. `ascii` is the
+ * first Unicode code point, or 0 if the string is empty, and a null string is null. `chr` of an
+ * int32 code point is that character; a value outside 0..10FFFF or a UTF-16 surrogate names the
+ * code point, and a null code is null. `splitPart` takes a 1-based int or long index; 0 or an
+ * out-of-range index is empty, a negative index counts from the end, an empty delimiter splits by
+ * Unicode code point, and a null side is null. `repeat` concatenates a positive number of copies
+ * of a string; a non-positive count is empty, a result longer than Int.MaxValue units names the
+ * count, and a null string or a null count is null. `reverse` is by Unicode grapheme cluster, so a
+ * combining mark stays with its base, and a null string is null. `lpad` and `rpad` use a Unicode
+ * code-point width; a non-positive width is empty, a longer string is truncated to that many
+ * leading code points, an empty pad is an error only when padding is needed, and a null side is
+ * null. The one host replace keeps the captured host, and any other pattern stays out. `minute`
+ * reads an int64 epoch in seconds, a timestamp's whole seconds, a time of day, or a date, which is
+ * midnight so the minute is 0. A truncation to a minute still reads only an int64 epoch in
+ * seconds. `year` of an int32 day or a date uses `DateRule.yearOfDay`. `year` of an int64 epoch,
+ * or of a timestamp after whole seconds, uses `DateRule.yearOfEpoch`. `month`, `day`, `dow`,
+ * `doy`, `quarter`, `week`, `isodow`, and `isoyear` use the matching readers on an int32 day, an
+ * int64 epoch, a date, or a timestamp. `hour` and `second` also read a time of day. `hour` and
+ * `second` of a day or a date are 0. Year of a time is refused. `dow` is Sunday=0 through
+ * Saturday=6. `isodow` is Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the
+ * ISO 8601 year of that week. A date literal compared with an int is the day count, and compared
+ * with a long is midnight seconds. A searched case has one condition and two arms of one kind: a
+ * null condition yields null, and a null chosen arm yields null. The unchosen arm is not read. An
+ * int arm is not widened to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool
+ * that is never null: true when the input is null, false when it is present.
  */
 private[scarlet] enum ColumnExpr:
   case Add(left: Int, right: Int)
   case Sub(left: Int, right: Int)
   case Mul(left: Int, right: Int)
   case Div(left: Int, right: Int)
+  case Round(input: Int, digits: Int)
+  case Sqrt(input: Int)
+  case Power(left: Int, right: Int)
+  case Ln(input: Int)
+  case Log10(input: Int)
+  case Exp(input: Int)
   case Lit(value: ColumnLiteral)
   case Compare(op: CompareOp, left: Int, right: Int)
   case And(left: Int, right: Int)
@@ -66,6 +73,7 @@ private[scarlet] enum ColumnExpr:
   case Len(input: Int)
   case Substr(input: Int, start: Int, length: Int)
   case Host(input: Int)
+  case RegexpMatches(input: Int, pattern: String)
   case Upper(input: Int)
   case Lower(input: Int)
   case Trim(input: Int, end: TextTrim, chars: Option[Int])
@@ -99,6 +107,7 @@ private[scarlet] enum ColumnExpr:
   case Week(input: Int)
   case Isodow(input: Int)
   case Isoyear(input: Int)
+  case DateDiff(part: Int, left: Int, right: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
@@ -113,6 +122,24 @@ private[scarlet] enum ColumnExpr:
    */
   case Half(input: Int, high: Boolean)
 
+  /** The greatest whole number at or below `input`, as a float, double, or scale-0 decimal. */
+  case Floor(input: Int)
+
+  /** The least whole number at or above `input`, as a float, double, or scale-0 decimal. */
+  case Ceil(input: Int)
+
+  /** -1, 0, or 1 for a negative, zero, or positive `input`, as an int32. */
+  case Sign(input: Int)
+
+  /**
+   * The date of `year`, `month`, and `day`, from int or long parts. A part that makes no calendar
+   * date refuses.
+   */
+  case MakeDate(year: Int, month: Int, day: Int)
+
+  /** The last day of the month of a date or timestamp. */
+  case LastDay(input: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -121,6 +148,12 @@ private[scarlet] object ColumnExpr:
     case Sub(l, r) => Sub(at(l), at(r))
     case Mul(l, r) => Mul(at(l), at(r))
     case Div(l, r) => Div(at(l), at(r))
+    case Round(i, digits) => Round(at(i), digits)
+    case Sqrt(i) => Sqrt(at(i))
+    case Power(l, r) => Power(at(l), at(r))
+    case Ln(i) => Ln(at(i))
+    case Log10(i) => Log10(at(i))
+    case Exp(i) => Exp(at(i))
     case lit: Lit => lit
     case Compare(op, l, r) => Compare(op, at(l), at(r))
     case And(l, r) => And(at(l), at(r))
@@ -130,6 +163,7 @@ private[scarlet] object ColumnExpr:
     case Len(i) => Len(at(i))
     case Substr(i, start, units) => Substr(at(i), start, units)
     case Host(i) => Host(at(i))
+    case RegexpMatches(i, pattern) => RegexpMatches(at(i), pattern)
     case Upper(i) => Upper(at(i))
     case Lower(i) => Lower(at(i))
     case Trim(i, end, chars) => Trim(at(i), end, chars.map(at))
@@ -163,10 +197,16 @@ private[scarlet] object ColumnExpr:
     case Week(i) => Week(at(i))
     case Isodow(i) => Isodow(at(i))
     case Isoyear(i) => Isoyear(at(i))
+    case DateDiff(part, l, r) => DateDiff(part, at(l), at(r))
     case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
     case IsNull(i) => IsNull(at(i))
     case IsTrue(i) => IsTrue(at(i))
     case Half(i, high) => Half(at(i), high)
+    case Floor(i) => Floor(at(i))
+    case Ceil(i) => Ceil(at(i))
+    case Sign(i) => Sign(at(i))
+    case MakeDate(y, m, d) => MakeDate(at(y), at(m), at(d))
+    case LastDay(i) => LastDay(at(i))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -181,6 +221,12 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKindCapped)
     case ColumnExpr.Mul(left, right) => arithmetic(fields, left, right, DecimalRules.mulKind)
     case ColumnExpr.Div(left, right) => arithmetic(fields, left, right, DecimalRules.divKind)
+    case ColumnExpr.Round(input, digits) => roundKind(fields, input, digits)
+    case ColumnExpr.Sqrt(input) => mathKind(fields, input)
+    case ColumnExpr.Power(left, right) => mathBinaryKind(fields, left, right)
+    case ColumnExpr.Ln(input) => mathKind(fields, input)
+    case ColumnExpr.Log10(input) => mathKind(fields, input)
+    case ColumnExpr.Exp(input) => mathKind(fields, input)
     case ColumnExpr.Lit(value) =>
       if listed(value) then None else Some(value.kind)
     case ColumnExpr.Compare(_, left, right) =>
@@ -203,6 +249,7 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)
         .map(_ => ColumnKind.Utf8)
+    case ColumnExpr.RegexpMatches(input, _) => regexpKind(fields, input)
     case ColumnExpr.Upper(input) => textKind(fields, input)
     case ColumnExpr.Lower(input) => textKind(fields, input)
     case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
@@ -245,6 +292,12 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Week(input) => datePartKind(fields, input)
     case ColumnExpr.Isodow(input) => datePartKind(fields, input)
     case ColumnExpr.Isoyear(input) => datePartKind(fields, input)
+    case ColumnExpr.DateDiff(_, left, right) =>
+      for
+        start <- field(fields, left)
+        end <- field(fields, right)
+        if start.kind == ColumnKind.Date && end.kind == ColumnKind.Date
+      yield ColumnKind.Int64
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       for
         cond <- field(fields, condition)
@@ -259,6 +312,28 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Bool)
         .map(_ => ColumnKind.Bool)
+    case ColumnExpr.Floor(input) => roundingKind(fields, input)
+    case ColumnExpr.Ceil(input) => roundingKind(fields, input)
+    case ColumnExpr.Sign(input) =>
+      field(fields, input)
+        .filter(column =>
+          column.kind match
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+                ColumnKind.Decimal(_, _) =>
+              true
+            case _ => false,
+        )
+        .map(_ => ColumnKind.Int32)
+    case ColumnExpr.MakeDate(year, month, day) =>
+      for
+        _ <- field(fields, year).filter(column => integerKind(column.kind))
+        _ <- field(fields, month).filter(column => integerKind(column.kind))
+        _ <- field(fields, day).filter(column => integerKind(column.kind))
+      yield ColumnKind.Date
+    case ColumnExpr.LastDay(input) =>
+      field(fields, input)
+        .filter(column => column.kind == ColumnKind.Date || column.kind == ColumnKind.Timestamp)
+        .map(_ => ColumnKind.Date)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -422,6 +497,12 @@ private[scarlet] object ColumnExpr:
       if fill.kind == ColumnKind.Utf8
     yield ColumnKind.Utf8
 
+  /** `regexp_matches` of a string, always a bool; a null input stays null. */
+  private def regexpKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input)
+      .filter(column => column.kind == ColumnKind.Utf8)
+      .map(_ => ColumnKind.Bool)
+
   private def textKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
 
     field(fields, input)
@@ -544,6 +625,20 @@ private[scarlet] object ColumnExpr:
           if listed.kind == ColumnKind.Utf8
         yield ColumnKind.Utf8
 
+  /**
+   * `Round` keeps the input kind, except a decimal whose scale drops to `digits` (never below 0 or
+   * above the input scale). A digits count past 18 is refused, as the decimal power needs it.
+   */
+  private def roundKind(fields: Vector[ColumnField], input: Int, digits: Int): Option[ColumnKind] =
+    if digits < -18 || digits > 18 then None
+    else
+      field(fields, input).map { column =>
+        column.kind match
+          case ColumnKind.Decimal(precision, scale) =>
+            ColumnKind.Decimal(precision, math.min(scale, math.max(digits, 0)))
+          case kind => kind
+      }
+
   /** A membership list is a filter, not a column this compute can append. */
   private def listed(value: ColumnLiteral): Boolean = value match
     case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
@@ -588,6 +683,20 @@ private[scarlet] object ColumnExpr:
       if boolKind(leftField.kind) && boolKind(rightField.kind)
     yield ColumnKind.Bool
 
+  /**
+   * Floor and ceil keep a float or double kind and drop a decimal's scale, as DuckDB does. An int
+   * or a long becomes a double, matching DuckDB's `floor` of an integer.
+   */
+  private def roundingKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input).flatMap { column =>
+      column.kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Float64)
+        case ColumnKind.Float32 => Some(ColumnKind.Float32)
+        case ColumnKind.Float64 => Some(ColumnKind.Float64)
+        case ColumnKind.Decimal(precision, _) => Some(ColumnKind.Decimal(precision, 0))
+        case _ => None
+    }
+
   private def datePartKind(
       fields: Vector[ColumnField],
       input: Int,
@@ -597,11 +706,36 @@ private[scarlet] object ColumnExpr:
       .filter(column => dateKind(column.kind, clock))
       .map(_ => ColumnKind.Int32)
 
+  private def integerKind(kind: ColumnKind): Boolean =
+    kind == ColumnKind.Int32 || kind == ColumnKind.Int64
+
   private def dateKind(kind: ColumnKind, clock: Boolean): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp => true
     case ColumnKind.Time => clock
     case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Bool | ColumnKind.Utf8 |
         ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
+      false
+
+  /** `sqrt`, `ln`, `log10`, and `exp` of an int or float, always a double. */
+  private def mathKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input).filter(column => mathInput(column.kind)).map(_ => ColumnKind.Float64)
+
+  /** `power` of two ints or floats, always a double. */
+  private def mathBinaryKind(
+      fields: Vector[ColumnField],
+      left: Int,
+      right: Int,
+  ): Option[ColumnKind] =
+    for
+      l <- field(fields, left)
+      r <- field(fields, right)
+      if mathInput(l.kind) && mathInput(r.kind)
+    yield ColumnKind.Float64
+
+  private def mathInput(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Binary |
+        ColumnKind.Uuid | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
       false
 
   private def minuteKind(kind: ColumnKind): Boolean = kind match

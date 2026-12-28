@@ -46,6 +46,90 @@ private[scarlet] object WideDate:
   def isoyear(column: Column, count: Int): Int32Column =
     part(column, count, DateRule.isoyearOfDay, DateRule.isoyearOfEpoch, "isoyear")
 
+  /**
+   * Part boundaries crossed from `start` to `end`: part 0 is days, 1 is calendar months, 2 is
+   * calendar years. A null on either side stays null. Both sides are dates.
+   */
+  def diff(start: Column, end: Column, part: Int, count: Int): Int64Column =
+    (start, end) match
+      case (starts: DateColumn, ends: DateColumn) =>
+        val values = new Array[Long](count)
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if starts.isValid(row) && ends.isValid(row) then
+            present(row) = true
+            values(row) = crossed(starts.values(row), ends.values(row), part)
+          row += 1
+        Int64Column.of(values, Validity.pack(count, at => present(at)), count)
+      case (start, end) =>
+        throw new IllegalArgumentException(
+          s"date_diff of ${start.logicalType} and ${end.logicalType} is not supported",
+        )
+
+  private def crossed(start: Int, end: Int, part: Int): Long =
+    part match
+      case 0 => end.toLong - start.toLong
+      case 1 =>
+        (DateRule.yearOfDay(end) - DateRule.yearOfDay(start)).toLong * 12L +
+          (DateRule.monthOfDay(end) - DateRule.monthOfDay(start)).toLong
+      case _ => (DateRule.yearOfDay(end) - DateRule.yearOfDay(start)).toLong
+
+  /** `MAKE_DATE` of int or long year, month, and day columns. A null part stays null. */
+  def makeDate(year: Column, month: Column, day: Column, count: Int): DateColumn =
+    def partOf(column: Column, row: Int, name: String): Option[Int] = column match
+      case values: Int32Column => if values.isValid(row) then Some(values.values(row)) else None
+      case values: Int64Column =>
+        if values.isValid(row) then
+          if values.values(row) >= Int.MinValue && values.values(row) <= Int.MaxValue then
+            Some(values.values(row).toInt)
+          else
+            throw new IllegalArgumentException(
+              s"make_date $name ${values.values(row)} is outside int range",
+            )
+        else None
+      case other =>
+        throw new IllegalArgumentException(
+          s"make_date $name of ${other.logicalType} is not supported",
+        )
+    val out = new Array[Int](count)
+    val present = new Array[Boolean](count)
+    var row = 0
+    while (row < count) {
+      (partOf(year, row, "year"), partOf(month, row, "month"), partOf(day, row, "day")) match
+        case (Some(y), Some(m), Some(d)) =>
+          DateRule.dayOf(y, m, d) match
+            case Some(days) =>
+              present(row) = true
+              out(row) = days
+            case None =>
+              throw new IllegalArgumentException(s"make_date($y, $m, $d) is not a calendar date")
+        case _ => ()
+      row += 1
+    }
+    DateColumn.of(out, Validity.pack(count, at => present(at)), count)
+
+  /** `LAST_DAY` of a date or timestamp. A null stays null. */
+  def lastDay(column: Column, count: Int): DateColumn =
+    val out = new Array[Int](count)
+    val present = new Array[Boolean](count)
+    var row = 0
+    while (row < count) {
+      column match
+        case dates: DateColumn =>
+          if dates.isValid(row) then
+            present(row) = true
+            out(row) = DateRule.lastDayOf(dates.values(row))
+        case stamps: TimestampColumn =>
+          if stamps.isValid(row) then
+            present(row) = true
+            out(row) = DateRule.lastDayOf(DateRule.floorDay(stamps.values(row)))
+        case other =>
+          throw new IllegalArgumentException(s"last_day of ${other.logicalType} is not supported")
+      row += 1
+    }
+    DateColumn.of(out, Validity.pack(count, at => present(at)), count)
+
   private def part(
       column: Column,
       count: Int,

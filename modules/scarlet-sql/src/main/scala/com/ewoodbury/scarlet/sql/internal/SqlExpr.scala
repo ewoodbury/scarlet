@@ -164,6 +164,11 @@ private[sql] object SqlExpr:
       (SqlTextCall.mentioned, SqlTextCall.bind),
       (SqlPosition.mentioned, SqlPosition.bind),
       (SqlConcatWs.mentioned, SqlConcatWs.bind),
+      (modFunction, modOf),
+      (SqlRound.mentioned, SqlRound.bind),
+      (SqlMath.mentioned, SqlMath.bind),
+      (SqlDateDiff.mentioned, SqlDateDiff.bind),
+      (SqlRegexp.mentioned, SqlRegexp.bind),
       (length, lengthOf),
     )
 
@@ -229,17 +234,40 @@ private[sql] object SqlExpr:
     placed.bind(ColumnExpr.Len(ordinal))
 
   /**
-   * Integer `%` is `a - (a / b) * b`, which truncates toward zero. A zero divisor fails in the
-   * division. A null input stays null. Any other kind stays refused.
+   * Integer `%` and the function form `MOD(a, b)` are `a - (a / b) * b`, which truncates toward
+   * zero. A zero divisor fails in the division. A null input stays null. Any other kind stays
+   * refused.
    */
   private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (leftFrame, left) = side(expr.getLeftExpression, frame)
     val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
     if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
     then SqlConvert.unsupported(expr)
-    val (quoted, quot) = rightFrame.bind(ColumnExpr.Div(left, right))
+    remainderOf(rightFrame, left, right)
+
+  private def remainderOf(
+      frame: SqlConvert.Frame,
+      left: Int,
+      right: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (quoted, quot) = frame.bind(ColumnExpr.Div(left, right))
     val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
     product.bind(ColumnExpr.Sub(left, prod))
+
+  private def modFunction(function: Function): Boolean =
+    SqlString.named(function.getName, "mod") && !function.isDistinct && !function.isUnique
+
+  private def modOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.scalarFunction(function)
+    SqlConvert.arguments(function) match
+      case List(leftExpr, rightExpr) =>
+        val (leftFrame, left) = side(leftExpr, frame)
+        val (rightFrame, right) = side(rightExpr, leftFrame)
+        if !whole(SqlConvert.kindAt(rightFrame, left)) ||
+          !whole(SqlConvert.kindAt(rightFrame, right))
+        then SqlConvert.unsupported(function)
+        remainderOf(rightFrame, left, right)
+      case _ => SqlConvert.unsupported(function)
 
   private def whole(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => true
