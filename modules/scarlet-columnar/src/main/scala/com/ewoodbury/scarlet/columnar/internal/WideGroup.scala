@@ -177,10 +177,20 @@ private[scarlet] object WideGroup:
   ): Vector[Measures] =
     kinds.zipWithIndex.map { (kind, index) =>
       val side = new Measures(kind, present)
-      if (!sumKept(kind, index, picks)) then side.skipSum()
+      applyWants(side, index, picks)
       if (countOnly) then side.onlyCount()
       side
     }
+
+  /** Keeps only the aggregates `picks` names for side `index`: slots 1 sum, 2 min, 3 max. */
+  private def applyWants(
+      side: Measures,
+      index: Int,
+      picks: Vector[(Int, Int)],
+  ): Unit =
+    if (picks.nonEmpty) then
+      val has = (at: Int) => picks.exists((sideIndex, slot) => sideIndex == index && slot == at)
+      side.restrict(has(1), has(2), has(3))
 
   private def keysFor(
       kinds: Vector[ColumnKind],
@@ -352,13 +362,6 @@ private[scarlet] object WideGroup:
                        else built(0)(0) +: picks.map((side, at) => built(side)(at)))
     new ColumnBatch(out.map(_.logicalType), out, rows)
 
-  /** A decimal sum is kept only when this list asks for it. Min and max must not sum. */
-  private def sumKept(kind: ColumnKind, index: Int, picks: Vector[(Int, Int)]): Boolean =
-    kind match
-      case ColumnKind.Decimal(_, _) =>
-        picks.isEmpty || picks.exists((side, at) => side == index && at == 1)
-      case _ => true
-
   private def temporalKey(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => Some(kind)
     case _ => None
@@ -443,14 +446,13 @@ private[scarlet] object WideGroup:
     private def nullSlotOrDrop(): Int = if (keepNullKeys) then nullSlotOf() else -1
     private val sides = measureKinds.map(new Measures(_, keepPresent, minOnly))
 
-    /** A decimal min or max must not sum. Int and long measures always sum. */
+    /** Keeps only the aggregates `picks` names, per side. */
     private[WideGroup] def keepRequestedSums(
         picks: Vector[(Int, Int)],
         countOnly: Boolean = false,
     ): Unit =
-      sides.zip(measureKinds).zipWithIndex.foreach { pair =>
-        val ((side, kind), index) = pair
-        if (!sumKept(kind, index, picks)) then side.skipSum()
+      sides.zipWithIndex.foreach { (side, index) =>
+        applyWants(side, index, picks)
         if (countOnly) then side.onlyCount()
       }
     private val measures = sides.headOption.getOrElse(
