@@ -646,13 +646,16 @@ private[scarlet] object WideWindow:
         BoolColumn.of(values, Validity.packed(present), length)
       case texts: DictUtf8Column =>
         val fallback = utf8Default(default)
-        val values = Array.tabulate[Option[String]](length) { row =>
+        val values = new Array[String](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
           if from >= 0 then
-            if texts.isValid(from) then Some(texts.dictionary(texts.codes(from))) else None
-          else fallback
-        }
-        DictUtf8Column.fromNullable(values.toSeq)
+            if texts.isValid(from) then values(row) = texts.dictionary(texts.codes(from))
+          else fallback.foreach { value => values(row) = value }
+          row += 1
+        // Null slots are absent, as in BatchCodec.
+        DictUtf8Column.fromIterable(values)
       case decimals: DecimalColumn =>
         val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)

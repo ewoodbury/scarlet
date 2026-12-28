@@ -498,9 +498,14 @@ private[scarlet] object WideExpr:
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
       case ColumnKind.Utf8 =>
-        DictUtf8Column.fromNullable(
-          (0 until length).map(row => if live(row) then Some(castText(column, row)) else None),
-        )
+        val values = new Array[String](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then values(row) = castText(column, row)
+          row += 1
+        }
+        // Null slots are absent, as in BatchCodec.
+        DictUtf8Column.fromIterable(values)
       case ColumnKind.Date => dateTarget(column, length)
       case ColumnKind.Timestamp => timestampTarget(column, length)
       case ColumnKind.Time => timeTarget(column, length)
