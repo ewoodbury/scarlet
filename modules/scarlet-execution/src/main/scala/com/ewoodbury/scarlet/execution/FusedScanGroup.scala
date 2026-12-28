@@ -434,7 +434,8 @@ private[execution] object FusedScanGroup:
                 (acc, inputs, count, group, chunk) => acc.addChunk(inputs, count, group, chunk),
               ).map { workerStates =>
                 val _ = fusedRuns.incrementAndGet()
-                // The rows a worker still holds are often most of a small file, so the workers fold
+                /* The rows a worker still holds are often most of a small file, so the workers
+                 * fold */
                 // their own at the same time.
                 val folds = mode.get() == ModeLocal || mode.get() == ModeClustered
                 if !ordered && folds && workerStates.iterator.map(_.pendingRows).sum >= SampleRows

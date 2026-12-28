@@ -171,11 +171,12 @@ class TestTableScanExact extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
-  "a filter a scan applies" should "leave its column out of the projection" in withTables { (stored, _) =>
-    val plan = Sql.explain("select id from l where note not like '%special%'", stored)
-    plan should include("projection: id")
-    plan should not include "projection: id, note"
-    plan should include("predicates: note NOT LIKE '%special%'")
+  "a filter a scan applies" should "leave its column out of the projection" in withTables {
+    (stored, _) =>
+      val plan = Sql.explain("select id from l where note not like '%special%'", stored)
+      plan should include("projection: id")
+      plan should not include "projection: id, note"
+      plan should include("predicates: note NOT LIKE '%special%'")
   }
 
   it should "take a list with it, unless the list is long" in withTables { (stored, _) =>
