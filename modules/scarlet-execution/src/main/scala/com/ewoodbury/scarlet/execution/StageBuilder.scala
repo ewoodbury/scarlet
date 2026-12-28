@@ -347,6 +347,35 @@ private[scarlet] object StageBuilder:
         appendOperation(ctx, sourceStageId, Operation.fromPlan(plan), builderMap, dependencies)
       (resultId, Some(plan))
 
+    // Partition, repartition, and coalesce share one shell: build the source stage, and
+    // either append the local op when the source partitioning lets it bypass the shuffle
+    // or create the shuffle stage. Each op keeps its own bypass test, partition count,
+    // local/wide op, and kind.
+    def redistribute(
+        plan: Plan[?],
+        source: Plan[?],
+        numPartitions: Int,
+        local: Int => Operation[Any, Any],
+        kind: WideOpKind,
+        wide: SimpleWideOpMeta => WideOp,
+    ): (StageId, Option[Plan[?]]) =
+      val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
+      val src = builderMap(sourceStageId)
+      if (Operation.canBypassShuffle(plan, src.outputPartitioning, ctx.query.conf)) {
+        val resultId =
+          appendOperation(ctx, sourceStageId, local(numPartitions), builderMap, dependencies)
+        (resultId, Some(plan))
+      } else {
+        val shuffleId = createShuffleStageUnified(
+          ctx,
+          Seq(sourceStageId),
+          wide(SimpleWideOpMeta(kind = kind, numPartitions = numPartitions)),
+          builderMap,
+          dependencies,
+        )
+        (shuffleId, Some(plan))
+      }
+
     plan match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
@@ -436,35 +465,23 @@ private[scarlet] object StageBuilder:
         // The count-sum operators are dispatch records: the row stage witnesses the pair
         // family from the first present key and value, so one pair of operators folds an
         // `(Int, Int)`, a `(Long, Long)`, an `(Int, Long)`, and a `(String, Int)` stack alike.
+        def extremum(minimum: Boolean) =
+          attachKeyed(
+            ctx,
+            source,
+            agg,
+            ExtremumByKeyLocalOp(minimum = minimum).asInstanceOf[Operation[Any, Any]],
+            partitions =>
+              ExtremumByKeyWideOp(
+                SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
+                minimum = minimum,
+              ),
+            builderMap,
+            dependencies,
+          )
         measures match
-          case Vector(Measure.Min(_)) =>
-            attachKeyed(
-              ctx,
-              source,
-              agg,
-              ExtremumByKeyLocalOp(minimum = true).asInstanceOf[Operation[Any, Any]],
-              partitions =>
-                ExtremumByKeyWideOp(
-                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
-                  minimum = true,
-                ),
-              builderMap,
-              dependencies,
-            )
-          case Vector(Measure.Max(_)) =>
-            attachKeyed(
-              ctx,
-              source,
-              agg,
-              ExtremumByKeyLocalOp(minimum = false).asInstanceOf[Operation[Any, Any]],
-              partitions =>
-                ExtremumByKeyWideOp(
-                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
-                  minimum = false,
-                ),
-              builderMap,
-              dependencies,
-            )
+          case Vector(Measure.Min(_)) => extremum(minimum = true)
+          case Vector(Measure.Max(_)) => extremum(minimum = false)
           case Vector(Measure.Sum(column), Measure.Min(min), Measure.Max(max))
               if column == min && min == max && column != 0 =>
             hashKeyed(
@@ -533,182 +550,85 @@ private[scarlet] object StageBuilder:
         )
 
       case sort @ Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+        // Each kind keeps its own source cast, key function, and ordering; only the
+        // `SortStages.shuffle` call shape repeats, so that call is the shared helper.
+        def typed[A, B](
+            pairs: Plan[A],
+            key: A => B,
+            ordering: Ordering[B],
+        ): (StageId, Option[Plan[?]]) =
+          SortStages.shuffle(ctx, pairs, key, ordering, sort, builderMap, dependencies)
         kind match
           case SortKind.IntKey =>
-            val pairs = source.asInstanceOf[Plan[(Int, Int)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(Int, Int)]],
               (pair: (Int, Int)) => pair._1,
               Ordering.Int,
-              sort,
-              builderMap,
-              dependencies,
             )
           case SortKind.IntValueDesc =>
-            val pairs = source.asInstanceOf[Plan[(Int, Int)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(Int, Int)]],
               (pair: (Int, Int)) => (pair._2, pair._1),
               Ordering.Tuple2(using Ordering.Int.reverse, Ordering.Int),
-              sort,
-              builderMap,
-              dependencies,
             )
           case SortKind.LongKey =>
-            val pairs = source.asInstanceOf[Plan[(Long, Long)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(Long, Long)]],
               (pair: (Long, Long)) => pair._1,
               Ordering.Long,
-              sort,
-              builderMap,
-              dependencies,
             )
           case SortKind.StringKey =>
-            val pairs = source.asInstanceOf[Plan[(String, Int)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
-              SortStages.stringKey,
-              Ordering.String,
-              sort,
-              builderMap,
-              dependencies,
-            )
+            typed(source.asInstanceOf[Plan[(String, Int)]], SortStages.stringKey, Ordering.String)
           case SortKind.LongValueDesc =>
-            val pairs = source.asInstanceOf[Plan[(Long, Long)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(Long, Long)]],
               SortStages.longValueKey,
               Ordering.Tuple2(using Ordering.Long.reverse, Ordering.Long),
-              sort,
-              builderMap,
-              dependencies,
             )
           case SortKind.StringValueDesc =>
-            val pairs = source.asInstanceOf[Plan[(String, Int)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(String, Int)]],
               SortStages.stringValueKey,
               Ordering.Tuple2(using Ordering.Int.reverse, Ordering.String),
-              sort,
-              builderMap,
-              dependencies,
             )
           case SortKind.IntLongKey =>
-            val pairs = source.asInstanceOf[Plan[(Int, Long)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
-              SortStages.intLongKey,
-              Ordering.Int,
-              sort,
-              builderMap,
-              dependencies,
-            )
+            typed(source.asInstanceOf[Plan[(Int, Long)]], SortStages.intLongKey, Ordering.Int)
           case SortKind.IntLongValueDesc =>
-            val pairs = source.asInstanceOf[Plan[(Int, Long)]]
-            SortStages.shuffle(
-              ctx,
-              pairs,
+            typed(
+              source.asInstanceOf[Plan[(Int, Long)]],
               SortStages.intLongValueKey,
               Ordering.Tuple2(using Ordering.Long.reverse, Ordering.Int),
-              sort,
-              builderMap,
-              dependencies,
             )
 
       case pby: Plan.PartitionByOp[_, _] =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, pby.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-
-        if (Operation.canBypassShuffle(pby, src.outputPartitioning, ctx.query.conf)) {
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            PartitionByLocalOp[Any, Any](pby.numPartitions).asInstanceOf[Operation[Any, Any]],
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(pby))
-        } else {
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
-            PartitionByWideOp(
-              SimpleWideOpMeta(
-                kind = WideOpKind.PartitionBy,
-                numPartitions = pby.numPartitions,
-              ),
-            ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(pby))
-        }
+        redistribute(
+          pby,
+          pby.source,
+          pby.numPartitions,
+          num => PartitionByLocalOp[Any, Any](num).asInstanceOf[Operation[Any, Any]],
+          WideOpKind.PartitionBy,
+          meta => PartitionByWideOp(meta),
+        )
 
       case rep: Plan.RepartitionOp[_] =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, rep.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-
-        if (Operation.canBypassShuffle(rep, src.outputPartitioning, ctx.query.conf)) {
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            RepartitionOp[Any](rep.numPartitions),
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(rep))
-        } else {
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
-            RepartitionWideOp(
-              SimpleWideOpMeta(
-                kind = WideOpKind.Repartition,
-                numPartitions = rep.numPartitions,
-              ),
-            ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(rep))
-        }
+        redistribute(
+          rep,
+          rep.source,
+          rep.numPartitions,
+          num => RepartitionOp[Any](num).asInstanceOf[Operation[Any, Any]],
+          WideOpKind.Repartition,
+          meta => RepartitionWideOp(meta),
+        )
 
       case coal: Plan.CoalesceOp[_] =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, coal.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-
-        if (Operation.canBypassShuffle(coal, src.outputPartitioning, ctx.query.conf)) {
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            CoalesceOp[Any](coal.numPartitions),
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(coal))
-        } else {
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
-            CoalesceWideOp(
-              SimpleWideOpMeta(
-                kind = WideOpKind.Coalesce,
-                numPartitions = coal.numPartitions,
-              ),
-            ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(coal))
-        }
+        redistribute(
+          coal,
+          coal.source,
+          coal.numPartitions,
+          num => CoalesceOp[Any](num).asInstanceOf[Operation[Any, Any]],
+          WideOpKind.Coalesce,
+          meta => CoalesceWideOp(meta),
+        )
 
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
           if place != JoinPlace.Wide =>
