@@ -17,7 +17,12 @@ import RankRunsCore.{clearWords, trimWords}
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object RankSplitLongRuns
-    extends RankRunsCore[RankSplitLongRuns.RunCursor, OrderedRunHeapLong, Long, RankScatterLong.Sink](
+    extends RankRunsCore[
+      RankSplitLongRuns.RunCursor,
+      OrderedRunHeapLong,
+      Long,
+      RankScatterLong.Sink,
+    ](
       "long sort rank-split spill write failed",
       "long sort rank-split spill failed",
       true,
@@ -116,7 +121,8 @@ private[scarlet] object RankSplitLongRuns
     )
 
   /** A null key orders as zero and is not read from the payload. */
-  private[scarlet] final class RunCursor(id: Int, file: SpillFile) extends RankRunsCore.Cursor(id, file):
+  private[scarlet] final class RunCursor(id: Int, file: SpillFile)
+      extends RankRunsCore.Cursor(id, file):
     private var keys: Array[Long] = Array.emptyLongArray
     private var values: Array[Long] = Array.emptyLongArray
 

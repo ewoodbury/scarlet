@@ -21,7 +21,12 @@ import RankRunsCore.clearWords
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object StringRankSplitRuns
-    extends RankRunsCore[StringRankSplitRuns.RunCursor, OrderedRunHeapString, String, StringRankScatter.Sink](
+    extends RankRunsCore[
+      StringRankSplitRuns.RunCursor,
+      OrderedRunHeapString,
+      String,
+      StringRankScatter.Sink,
+    ](
       "string sort rank-split spill write failed",
       "string sort rank-split spill failed",
       false,
@@ -129,7 +134,8 @@ private[scarlet] object StringRankSplitRuns
     gathering.toBatch
 
   /** A null key orders as `""` and is not read from the dictionary. */
-  private[scarlet] final class RunCursor(id: Int, file: SpillFile) extends RankRunsCore.Cursor(id, file):
+  private[scarlet] final class RunCursor(id: Int, file: SpillFile)
+      extends RankRunsCore.Cursor(id, file):
     private var dictionary: Array[String] = Array.empty[String]
     private var codes: Array[Int] = Array.emptyIntArray
     private var values: Array[Int] = Array.emptyIntArray

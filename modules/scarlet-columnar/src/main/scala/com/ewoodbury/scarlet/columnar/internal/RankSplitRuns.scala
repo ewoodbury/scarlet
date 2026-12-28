@@ -111,7 +111,8 @@ private[scarlet] object RankSplitRuns
     )
 
   /** A null key orders as zero and is not read from the payload. */
-  private[scarlet] final class RunCursor(id: Int, file: SpillFile) extends RankRunsCore.Cursor(id, file):
+  private[scarlet] final class RunCursor(id: Int, file: SpillFile)
+      extends RankRunsCore.Cursor(id, file):
     private var keys: Array[Int] = Array.emptyIntArray
     private var values: Array[Int] = Array.emptyIntArray
 
