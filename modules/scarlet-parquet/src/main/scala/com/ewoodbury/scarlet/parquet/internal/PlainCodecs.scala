@@ -13,6 +13,42 @@ import java.io.ByteArrayOutputStream
 )
 private[parquet] object PlainCodecs:
 
+  // ----- bulk decoding -----
+
+  /** `count` little-endian INT64 values at `from`. */
+  def longs(bytes: Array[Byte], from: Int, count: Int): Array[Long] =
+    val out = new Array[Long](count)
+    val _ = littleEndian(bytes, from, count, 8).asLongBuffer().get(out)
+    out
+
+  /** `count` little-endian INT32 values at `from`, widened. */
+  def widenedInts(bytes: Array[Byte], from: Int, count: Int): Array[Long] =
+    val view = littleEndian(bytes, from, count, 4).asIntBuffer()
+    val out = new Array[Long](count)
+    var at = 0
+    while at < count do
+      out(at) = view.get(at).toLong
+      at += 1
+    out
+
+  def doubles(bytes: Array[Byte], from: Int, count: Int): Array[Double] =
+    val out = new Array[Double](count)
+    val _ = littleEndian(bytes, from, count, 8).asDoubleBuffer().get(out)
+    out
+
+  def floats(bytes: Array[Byte], from: Int, count: Int): Array[Float] =
+    val out = new Array[Float](count)
+    val _ = littleEndian(bytes, from, count, 4).asFloatBuffer().get(out)
+    out
+
+  private def littleEndian(
+      bytes: Array[Byte],
+      from: Int,
+      count: Int,
+      width: Int,
+  ): java.nio.ByteBuffer =
+    java.nio.ByteBuffer.wrap(bytes, from, count * width).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
   // ----- encoding (writer side) -----
 
   /** Four little-endian bytes. Page lengths, the footer length, and INT32 values share this. */
@@ -94,23 +130,6 @@ private[parquet] object PlainCodecs:
     while i < count do
       sink(read(cursor))
       i += 1
-
-  def readInt32(cursor: Cursor, count: Int, sink: Int => Unit): Unit =
-    each(cursor, count, cursor => cursor.littleEndian(4).toInt, sink)
-
-  def readInt64(cursor: Cursor, count: Int, sink: Long => Unit): Unit =
-    each(cursor, count, cursor => cursor.littleEndian(8), sink)
-
-  def readDouble(cursor: Cursor, count: Int, sink: Double => Unit): Unit =
-    each(cursor, count, cursor => java.lang.Double.longBitsToDouble(cursor.littleEndian(8)), sink)
-
-  def readFloat(cursor: Cursor, count: Int, sink: Float => Unit): Unit =
-    each(
-      cursor,
-      count,
-      cursor => java.lang.Float.intBitsToFloat(cursor.littleEndian(4).toInt),
-      sink,
-    )
 
   def readBool(cursor: Cursor, count: Int, sink: Boolean => Unit): Unit =
     (0 until count).foreach { i =>

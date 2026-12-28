@@ -18,8 +18,9 @@ import com.ewoodbury.scarlet.core.internal.{CompareOp, DecimalRules}
 )
 private[columnar] object NarrowKernels:
 
-  // Kind codes. F (float) and M (decimal) are read only through a cast to double. U is a
-  // dictionary string code, A a date day count, S/T timestamp/time micros, N binary, Q uuid.
+  // Kind codes. F (float) is read only through a cast to double, and so is M (decimal) beside a
+  /* float; exact decimal arithmetic is [[NarrowDecimal]]. U is a dictionary string code, A a date
+   * day count, S/T timestamp/time micros, N binary, Q uuid. */
   private[columnar] val I = 0
   private[columnar] val L = 1
   private[columnar] val D = 2
@@ -53,16 +54,41 @@ private[columnar] object NarrowKernels:
   private[columnar] trait Kernel:
     def run(s: State): Unit
 
-  /** One output column, filled with each chunk's survivors in order. */
-  private[columnar] final class Out(kind: Int, nullable: Boolean, capacity: Int):
-    private val ints = if kind == I then new Array[Int](capacity) else null
-    private val longs = if kind == L then new Array[Long](capacity) else null
-    private val doubles = if kind == D then new Array[Double](capacity) else null
-    private val bytes = if kind == B then new Array[Byte](capacity) else null
+  /**
+   * One output column, filled with each chunk's survivors in order. `digits` is a decimal column's
+   * precision and scale.
+   */
+  private[columnar] final class Out(
+      kind: Int,
+      nullable: Boolean,
+      capacity: Int,
+      digits: (Int, Int),
+  ):
+    private var ints: Array[Int] = null
+    private var longs: Array[Long] = null
+    private var doubles: Array[Double] = null
+    private var bytes: Array[Byte] = null
     private val present = if nullable then new Array[Boolean](capacity) else null
+
+    private def open(): Unit = kind match
+      case I => if ints == null then ints = new Array[Int](capacity)
+      case L | M => if longs == null then longs = new Array[Long](capacity)
+      case D => if doubles == null then doubles = new Array[Double](capacity)
+      case _ => if bytes == null then bytes = new Array[Byte](capacity)
+
+    /**
+     * Takes scratch register `r` as the whole column. The caller has one chunk, every row of it
+     * survives, and no later chunk writes the scratch.
+     */
+    def adopt(s: State, r: Int): Unit =
+      ints = s.ints(r)
+      longs = s.longs(r)
+      doubles = s.doubles(r)
+      bytes = s.bytes(r)
 
     /** A null slot stores 0: a scratch column may hold an earlier chunk's value there. */
     def append(s: State, r: Int, at: Int): Unit =
+      open()
       val (p, o, n, sel) = (s.pres(r), s.off(r), s.n, s.sel)
       var i = 0
       if present != null then
@@ -74,9 +100,30 @@ private[columnar] object NarrowKernels:
             i += 1
       kind match
         case I => copy(s, at, ints, s.ints(r), o, 0)
-        case L => copy(s, at, longs, s.longs(r), o, 0L)
+        case L | M => copy(s, at, longs, s.longs(r), o, 0L)
         case D => copy(s, at, doubles, s.doubles(r), o, 0.0)
         case _ => copy(s, at, bytes, s.bytes(r), o, 0.toByte)
+
+    /** The first `total` rows of `column`, as if every chunk of them had been appended. */
+    def prefix(column: Column, total: Int): Unit =
+      open()
+      column match
+        case c: Int32Column => System.arraycopy(c.values, 0, ints, 0, total)
+        case c: Int64Column => System.arraycopy(c.values, 0, longs, 0, total)
+        case c: Float64Column => System.arraycopy(c.values, 0, doubles, 0, total)
+        case c: BoolColumn => System.arraycopy(c.values, 0, bytes, 0, total)
+        case other => throw new IllegalStateException(s"${other.logicalType} is not copied")
+      if present != null then
+        var row = 0
+        while row < total do
+          if column.validity.isValid(row) then present(row) = true
+          else
+            kind match
+              case I => ints(row) = 0
+              case L => longs(row) = 0L
+              case D => doubles(row) = 0.0
+              case _ => bytes(row) = 0.toByte
+          row += 1
 
     private inline def copy[A](s: State, at: Int, out: Array[A], in: Array[A], o: Int, zero: A) =
       val (n, sel) = (s.n, s.sel)
@@ -97,12 +144,14 @@ private[columnar] object NarrowKernels:
           i += 1
 
     def column(total: Int): Column =
+      open()
       val valid =
         if present == null then Validity.allValid(total)
         else pack(present, total)
       kind match
         case I => Int32Column.of(fit(ints, total), valid, total)
         case L => Int64Column.of(fit(longs, total), valid, total)
+        case M => DecimalColumn.trusted(digits._1, digits._2, fit(longs, total), valid, total)
         case D => Float64Column.of(fit(doubles, total), valid, total)
         case _ => BoolColumn.of(fit(bytes, total), valid, total)
 
@@ -125,7 +174,7 @@ private[columnar] object NarrowKernels:
     private inline def fit[A](values: Array[A], total: Int): Array[A] =
       if values.length == total then values else values.slice(0, total)
 
-  private[columnar] def filled(kind: Int, bits: Long, total: Int): Column =
+  private[columnar] def filled(kind: Int, bits: Long, total: Int, digits: (Int, Int)): Column =
     val valid = Validity.allValid(total)
     kind match
       case I =>
@@ -136,6 +185,10 @@ private[columnar] object NarrowKernels:
         val values = new Array[Long](total)
         java.util.Arrays.fill(values, bits)
         Int64Column.of(values, valid, total)
+      case M =>
+        val values = new Array[Long](total)
+        java.util.Arrays.fill(values, bits)
+        DecimalColumn.trusted(digits._1, digits._2, values, valid, total)
       case D =>
         val values = new Array[Double](total)
         java.util.Arrays.fill(values, java.lang.Double.longBitsToDouble(bits))
@@ -530,6 +583,11 @@ private[columnar] object NarrowKernels:
   private[columnar] def isNull(a: Int, d: Int): Kernel = s =>
     val (pa, z) = (s.pres(a), s.bytes(d))
     rows(s, r => z(r) = if pa == null || pa(r) then 0.toByte else 1.toByte)
+
+  /** One 32-bit half of a long. */
+  private[columnar] def half(a: Int, d: Int, high: Boolean): Kernel =
+    if high then longs(a, a, d, (x, _) => x >> 32)
+    else longs(a, a, d, (x, _) => x & 0xffffffffL)
 
   /** Writes `IsTrue`: true only when `a` is a present true. Never null. */
   private[columnar] def isTrue(a: Int, d: Int): Kernel = s =>

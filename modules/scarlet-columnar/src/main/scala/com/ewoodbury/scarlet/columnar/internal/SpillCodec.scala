@@ -87,7 +87,8 @@ private[columnar] object SpillCodec:
           )
         writeValidity(channel, crc, int64.validity, int64.length) +
           writeLongs(channel, crc, int64.values, int64.length)
-      case utf8: DictUtf8Column =>
+      case text: DictUtf8Column =>
+        val utf8 = text.fitted(text.length)
         writeValidity(channel, crc, utf8.validity, utf8.length) +
           writeDictionary(channel, crc, utf8.dictionary) +
           writeInts(channel, crc, utf8.codes, utf8.length)

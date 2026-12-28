@@ -81,12 +81,41 @@ private[execution] object JoinRuntimePushdown:
           next(mapping.length) = -1
           walkSteps(steps, index + 1, next)
 
+  /** True for a table of more than `least` rows with only projections and computes on it. */
+  def wholeTable(tree: Tree, least: Long): Boolean = tree match
+    case Tree.Scan(scan) =>
+      TableScanRun.streamedTests(scan.partitions).isEmpty &&
+      TableScanRun.streamedRows(scan.partitions).exists(_ > least)
+    case Tree.Chain(input, pieces) => wholeTable(input, least) && pieces.forall(keepsRows)
+    case _ => false
+
+  /** True when the groups are filtered after they are made. */
+  def having(tree: Tree): Boolean = tree match
+    case Tree.Chain(_, pieces) =>
+      pieces
+        .dropWhile {
+          case _: Piece.Group | _: Piece.GroupList => false
+          case _ => true
+        }
+        .drop(1)
+        .exists(!keepsRows(_))
+    case _ => false
+
+  private def keepsRows(piece: Piece): Boolean = piece match
+    case Piece.Narrow(steps) =>
+      steps.forall {
+        case Step.Filter(_, _) => false
+        case Step.Project(_) | Step.Compute(_, _) => true
+      }
+    case _ => false
+
   /**
-   * The streamed scan and key field when the tree is a chain over one scan whose single group
-   * piece (a `Group` or `GroupList`) feeds the join key, and `key` names a group key in the final
-   * output. `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for
-   * anything else), through narrow pieces before and after the group. Any other barrier, a second
-   * group, or a join key that is not a group key returns `None`.
+   * The streamed scan and key field when the tree is a chain over one scan whose group pieces
+   * (`Group` or `GroupList`) feed the join key, and `key` names a group key in the final output.
+   * `keyAt` tracks, per current output ordinal, the scan ordinal of a group key (`-1` for anything
+   * else), through narrow pieces before and after a group. A key of every group in the chain, as
+   * [[DistinctGroup]] makes, still names whole groups, so rows without it change no other group.
+   * Any other barrier, or a join key that is not a group key, returns `None`.
    */
   def groupScanInfo(
       tree: Tree,
@@ -120,7 +149,7 @@ private[execution] object JoinRuntimePushdown:
           walkGroupSteps(steps.toArray, 0, keyAt) match
             case Some(next) => walkGroupPieces(pieces, index + 1, next, seenGroup, stream, key)
             case None => None
-        case Piece.Group(groupKey, _, key2, distinct, _) if !seenGroup =>
+        case Piece.Group(groupKey, _, key2, distinct, _) =>
           if groupKey >= 0 && groupKey < keyAt.length && keyAt(groupKey) >= 0 then
             // Classic group emits key, optional second key, count, up to three classic measures
             // (sum/min/max or min/max/textMin), and an optional distinct count. Only key ordinals
@@ -135,7 +164,7 @@ private[execution] object JoinRuntimePushdown:
             val next = keySlots ++ Array.fill(measureSlots)(-1)
             walkGroupPieces(pieces, index + 1, next, true, stream, key)
           else None
-        case Piece.GroupList(keys, measures) if !seenGroup =>
+        case Piece.GroupList(keys, measures) =>
           if keys.forall(k => k >= 0 && k < keyAt.length && keyAt(k) >= 0) then
             val keyArray = keys.toArray
             // Output is the keys, a count, then one column per measure.

@@ -284,6 +284,7 @@ private[scarlet] object WideGroupList:
       feed(sides, sources, batch, slots)
     }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def absorbText(
       batches: Seq[ColumnBatch],
       key: Int,
@@ -291,14 +292,18 @@ private[scarlet] object WideGroupList:
       sides: Array[Measures],
       sources: Array[Int],
   ): Unit =
+    var last = Array.empty[String]
+    var mapped = Array.emptyIntArray
     batches.foreach { batch =>
       val column = WideGroupText.textColumn(batch, key)
       val dictionary = column.dictionary
       val codes = column.codes
       val words = column.validity.words
       val rows = batch.length
-      val mapped = new Array[Int](dictionary.length)
-      Arrays.fill(mapped, -1)
+      if !(last eq dictionary) then
+        last = dictionary
+        mapped = new Array[Int](dictionary.length)
+        Arrays.fill(mapped, -1)
       val slots = new Array[Int](rows)
       @tailrec
       def note(row: Int): Unit =
@@ -334,10 +339,11 @@ private[scarlet] object WideGroupList:
       batch: ColumnBatch,
       slots: Array[Int],
   ): Unit =
+    val tally = new SlotTally(slots, batch.length, sides.headOption.fold(0)(_.capacity))
     @tailrec
     def take(index: Int): Unit =
       if index < sides.length then
-        sides(index).take(batch, sources(index))(slots(_))
+        sides(index).takeFound(batch, sources(index), slots, tally)
         take(index + 1)
     take(0)
 
@@ -827,19 +833,17 @@ private[scarlet] object WideGroupList:
     private val slots = new Array[Int](cap)
     private val used = new Array[Int](1)
     private val counts = new Array[Long](rows)
-    private val numbers = Array.tabulate(width) { key =>
-      if tags(key) == textTag then new Array[Long](0) else new Array[Long](rows)
-    }
-    private val texts = Array.tabulate(width) { key =>
-      if tags(key) == textTag then new Array[String](rows) else new Array[String](0)
-    }
+    // A string key is the id its table gave the string, so rows and groups compare ids.
+    private val texts = Array.fill(width)(DictUtf8Column.Words.empty)
+    private val numbers = Array.fill(width)(new Array[Long](rows))
     private val presents = Array.fill(width)(new Array[Boolean](rows))
     private val scratchNum = new Array[Long](width)
-    private val scratchText = new Array[String](width)
     private val scratchPresent = new Array[Boolean](width)
     private val emptyInts = new Array[Int](0)
     private val emptyLongs = new Array[Long](0)
     private val emptyText = new Array[String](0)
+    private val lastDict = Array.fill(width)(emptyText)
+    private val lastIds = Array.fill(width)(emptyInts)
 
     def absorb(batch: ColumnBatch): Unit =
       val prepared = prepare(batch)
@@ -888,12 +892,18 @@ private[scarlet] object WideGroupList:
         val present = Validity.isSet(prepared.words(key), row)
         scratchPresent(key) = present
         if present then remember(prepared, row, key)
-        else if tags(key) == textTag then scratchText(key) = ""
         else scratchNum(key) = 0L
         load(prepared, row, key + 1)
 
     private def remember(prepared: Prepared, row: Int, key: Int): Unit =
-      if tags(key) == textTag then scratchText(key) = prepared.dict(key)(prepared.codes(key)(row))
+      if tags(key) == textTag then
+        val code = prepared.codes(key)(row)
+        val ids = prepared.ints(key)
+        if ids(code) == 0 then
+          val dictionary = prepared.dict(key)
+          val hash = DictUtf8Column.hashAt(prepared.hashes(key), dictionary, code)
+          ids(code) = texts(key).intern(dictionary(code), hash) + 1
+        scratchNum(key) = ids(code).toLong
       else if tags(key) == intTag then scratchNum(key) = prepared.ints(key)(row).toLong
       else scratchNum(key) = prepared.longs(key)(row)
 
@@ -903,7 +913,6 @@ private[scarlet] object WideGroupList:
       else
         val piece =
           if !scratchPresent(key) then ColumnHash.mixLong(Long.MinValue)
-          else if tags(key) == textTag then scratchText(key).hashCode
           else ColumnHash.mixLong(scratchNum(key))
         mixParts(key + 1, ColumnHash.mixHash(acc ^ piece))
 
@@ -912,16 +921,14 @@ private[scarlet] object WideGroupList:
       if key == width then true
       else if presents(key)(group) != scratchPresent(key) then false
       else if !scratchPresent(key) then sameGroup(group, key + 1)
-      else if tags(key) == textTag && texts(key)(group) != scratchText(key) then false
-      else if tags(key) != textTag && numbers(key)(group) != scratchNum(key) then false
+      else if numbers(key)(group) != scratchNum(key) then false
       else sameGroup(group, key + 1)
 
     @tailrec
     private def copyParts(group: Int, key: Int): Unit =
       if key < width then
         presents(key)(group) = scratchPresent(key)
-        if tags(key) == textTag then texts(key)(group) = scratchText(key)
-        else numbers(key)(group) = scratchNum(key)
+        numbers(key)(group) = scratchNum(key)
         copyParts(group, key + 1)
 
     private def prepare(batch: ColumnBatch): Prepared =
@@ -930,8 +937,9 @@ private[scarlet] object WideGroupList:
       val longs = new Array[Array[Long]](width)
       val dict = new Array[Array[String]](width)
       val codes = new Array[Array[Int]](width)
-      fill(batch, words, ints, longs, dict, codes, 0)
-      new Prepared(words, ints, longs, dict, codes)
+      val hashes = new Array[Array[Int]](width)
+      fill(batch, words, ints, longs, dict, codes, hashes, 0)
+      new Prepared(words, ints, longs, dict, codes, hashes)
 
     @tailrec
     private def fill(
@@ -941,6 +949,7 @@ private[scarlet] object WideGroupList:
         longs: Array[Array[Long]],
         dict: Array[Array[String]],
         codes: Array[Array[Int]],
+        hashes: Array[Array[Int]],
         key: Int,
     ): Unit =
       if key < width then
@@ -965,11 +974,17 @@ private[scarlet] object WideGroupList:
           codes(key) = emptyInts
         else
           val text = WideGroupText.textColumn(batch, ordinals(key))
-          ints(key) = emptyInts
+          // The id of each code used so far, zero for the rest. Ids never change, so batches over
+          // one dictionary share them.
+          if !(lastDict(key) eq text.dictionary) then
+            lastDict(key) = text.dictionary
+            lastIds(key) = new Array[Int](text.dictionary.length)
+          ints(key) = lastIds(key)
           longs(key) = emptyLongs
           dict(key) = text.dictionary
           codes(key) = text.codes
-        fill(batch, words, ints, longs, dict, codes, key + 1)
+          hashes(key) = text.hashesFor(batch.length)
+        fill(batch, words, ints, longs, dict, codes, hashes, key + 1)
 
     @tailrec
     private def checkFields(out: Vector[ColumnField], key: Int): Unit =
@@ -1010,16 +1025,16 @@ private[scarlet] object WideGroupList:
             n,
           )
         else
-          val out = new Array[String](n)
-          copyTexts(key, out, n, 0)
-          DictUtf8Column.fromIterable(out)
+          val codes = new Array[Int](n)
+          copyIds(key, codes, n, 0)
+          texts(key).column(codes, validity, n)
         writeKeys(columns, n, key + 1)
 
     @tailrec
-    private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+    private def copyIds(key: Int, into: Array[Int], n: Int, row: Int): Unit =
       if row < n then
-        if presents(key)(row) then into(row) = texts(key)(row)
-        copyTexts(key, into, n, row + 1)
+        if presents(key)(row) then into(row) = numbers(key)(row).toInt - 1
+        copyIds(key, into, n, row + 1)
 
     @tailrec
     private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =
@@ -1033,4 +1048,5 @@ private[scarlet] object WideGroupList:
         val longs: Array[Array[Long]],
         val dict: Array[Array[String]],
         val codes: Array[Array[Int]],
+        val hashes: Array[Array[Int]],
     )

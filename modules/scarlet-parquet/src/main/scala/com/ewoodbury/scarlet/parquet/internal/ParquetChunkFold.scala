@@ -35,7 +35,7 @@ private[parquet] object ParquetChunkFold:
       compares: Vector[ScanColumnCompare],
       workers: Int,
       newState: () => S,
-      consume: (S, Vector[WideInput], Int) => Unit,
+      consume: (S, Vector[WideInput], Int, Int, Int) => Unit,
   ): Vector[S] =
     val indices = ParquetReaderInternal.projected(schema, projection)
     val bloomLeaf = ParquetGroupDecode.resolveBloomLeaf(schema, bloom, bloomColumn)
@@ -77,13 +77,22 @@ private[parquet] object ParquetChunkFold:
                 sel: Array[Int],
                 selCount: Int,
             ): Unit =
+              onChunk(columns, sel, selCount, -1, -1)
+
+            override def onChunk(
+                columns: Array[ReusableChunk],
+                sel: Array[Int],
+                selCount: Int,
+                group: Int,
+                chunk: Int,
+            ): Unit =
               if !stopping.get() then
                 val arr = new Array[WideInput](columns.length)
                 var i = 0
                 while i < columns.length do
                   arr(i) = columns(i).toSelectedWideInput(sel, selCount)
                   i += 1
-                consume(state, arr.toVector, selCount)
+                consume(state, arr.toVector, selCount, group, chunk)
 
           var group = nextClaim.getAndIncrement()
           while group < groupCount && !stopping.get() do

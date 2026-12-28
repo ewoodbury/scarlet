@@ -648,12 +648,9 @@ private[execution] object Executor:
                 Tree.Scan(scan),
                 Piece.Narrow(steps) +: Piece.GroupList(keys, measures) +: _,
               ) =>
-            FusedScanGroup
-              .foldGroupList(scan, steps, keys, measures, query)
-              .orElse(
-                if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
-                else None,
-              )
+            (if keys.isEmpty then RunColumns.foldAffineSums(scan, steps, measures, query)
+             else None)
+              .orElse(FusedScanGroup.foldGroupList(scan, steps, keys, measures, query))
               .map((2, _))
           case (
                 Tree.Scan(scan),
@@ -740,7 +737,13 @@ private[execution] object Executor:
         // row can match, for inner and left joins alike (right/full outer joins never reach
         // this tree). Evaluate the left first and push its keys into the right scan, so the
         // group reads only the rows that can survive the join.
-        val sideways = JoinRuntimePushdown.groupScanInfo(right, rightKey)
+        // A `HAVING` group against a whole table goes the other way: the few groups that are left
+        // filter the table's scan.
+        val sideways =
+          if !outer && JoinRuntimePushdown.having(right) &&
+            JoinRuntimePushdown.wholeTable(left, query.conf.broadcastJoinThreshold)
+          then None
+          else JoinRuntimePushdown.groupScanInfo(right, rightKey)
         val (probeParts, buildParts) =
           sideways match
             case Some((parts, field)) =>
@@ -767,7 +770,14 @@ private[execution] object Executor:
                     RuntimeFilter.build(slices.map(_.batch), rightKey, field.kind)
                   },
                 )
-                val probeScan = JoinRuntimePushdown.probeScanInfo(left, leftKey)
+                // Rows of a group whose key cannot match are not needed either.
+                val probeScan = JoinRuntimePushdown
+                  .probeScanInfo(left, leftKey)
+                  .orElse(
+                    JoinRuntimePushdown
+                      .groupScanInfo(left, leftKey)
+                      .filter((_, field) => built.exists(_.kind == field.kind)),
+                  )
                 probeScan.foreach { (parts, field) =>
                   built.foreach { found =>
                     val _ = TableScanRun.installRuntimeFilter(parts, found, field.name)

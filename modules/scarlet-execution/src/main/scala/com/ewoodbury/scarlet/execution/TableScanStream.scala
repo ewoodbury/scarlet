@@ -20,6 +20,7 @@ private[execution] object TableScanStream:
       basePredicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
       input: TableScanRun.InputRows,
+      val tests: Vector[ScanTest] = Vector.empty,
   ) extends StreamedPartitions:
     private val closed = new AtomicBoolean(false)
     private val claimed = new AtomicBoolean(false)
@@ -34,6 +35,14 @@ private[execution] object TableScanStream:
     private val skip = new AtomicLong(0L)
     private val nulls = new NullPool()
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
+    def footerRange(column: Int): Option[(Double, Double)] =
+      schema.lift(column).flatMap { field =>
+        TableScanFooter.footerRange(source, source.schema.indexWhere(_.name == field.name))
+      }
+    def footerSpread(column: Int): Option[Double] =
+      schema.lift(column).flatMap { field =>
+        TableScanFooter.footerSpread(source, source.schema.indexWhere(_.name == field.name))
+      }
 
     def canFoldChunks: Boolean =
       limit.isEmpty &&
@@ -46,7 +55,7 @@ private[execution] object TableScanStream:
     def foldChunks[S](
         workers: Int,
         newState: () => S,
-        consume: (S, Vector[WideInput], Int) => Unit,
+        consume: (S, Vector[WideInput], Int, Int, Int) => Unit,
     ): Option[Vector[S]] =
       source match
         case chunked: ChunkedTableSource
@@ -65,9 +74,9 @@ private[execution] object TableScanStream:
               compares,
               workers,
               newState,
-              (state, cols, count) => {
+              (state, cols, count, group, chunk) => {
                 val _ = totalRows.addAndGet(count.toLong)
-                consume(state, cols, count)
+                consume(state, cols, count, group, chunk)
               },
             )
             val seen = totalRows.get()
@@ -294,22 +303,16 @@ private[execution] object TableScanStream:
     }
     WideColumns(inputs)
 
-  // Reusable all-null arrays per batch length: never written after fill, so string/binary
-  // arrays are shared across partitions and skip per-field fill, clone, and validation.
-  private val sharedStrings = new java.util.concurrent.ConcurrentHashMap[Int, Array[String]]()
-  private val sharedBinaries =
-    new java.util.concurrent.ConcurrentHashMap[Int, Array[BinaryBytes]]()
-  private[execution] final class NullArrays(length: Int):
+  // Reusable all-null arrays for one batch length: never written after fill.
+  private[execution] final class NullArrays(val length: Int):
     lazy val present = new Array[Boolean](length)
     lazy val ints = new Array[Int](length)
     lazy val longs = new Array[Long](length)
     lazy val doubles = new Array[Double](length)
     lazy val floats = new Array[Float](length)
     lazy val bools = new Array[Boolean](length)
-    lazy val strings: Array[String] =
-      sharedStrings.computeIfAbsent(length, (len: Int) => Array.fill(len)(""))
-    lazy val binaries: Array[BinaryBytes] =
-      sharedBinaries.computeIfAbsent(length, (len: Int) => Array.fill(len)(BinaryBytes.empty))
+    lazy val strings: Array[String] = Array.fill(length)("")
+    lazy val binaries: Array[BinaryBytes] = Array.fill(length)(BinaryBytes.empty)
     private val inputs = new java.util.HashMap[ColumnField, WideInput]()
 
     def input(field: ColumnField): WideInput =
@@ -319,15 +322,19 @@ private[execution] object TableScanStream:
         built
       }
 
+  /**
+   * The arrays of the last batch length. A filtered scan yields a new length almost every time.
+   */
   private[execution] final class NullPool:
-    private val arrays = new java.util.HashMap[Int, NullArrays]()
+    private val last = new AtomicReference(new NullArrays(0))
 
     def at(length: Int): NullArrays =
-      Option(arrays.get(length)).getOrElse {
+      val held = last.get()
+      if held.length == length then held
+      else
         val built = new NullArrays(length)
-        val _ = arrays.put(length, built)
+        last.set(built)
         built
-      }
 
   private def allNull(field: ColumnField, pool: NullArrays): WideInput =
     field.kind match
@@ -353,7 +360,7 @@ private[execution] object TableScanStream:
           pool.present,
         )
       case ColumnKind.Date =>
-        WideInput.nullableDates(field.name, pool.ints, pool.present)
+        WideInput.ownedNullableDates(field.name, pool.ints, pool.present)
       case ColumnKind.Timestamp =>
         WideInput.nullableTimestamps(field.name, pool.longs, pool.present)
       case ColumnKind.Time =>

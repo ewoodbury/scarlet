@@ -744,6 +744,8 @@ private[scarlet] object WideJoin:
       val out = outputs(part)
       val words = if whole then Array.emptyLongArray else bitWords(part)
       val builder = DictUtf8Column.Words.empty
+      var mappedFrom = Array.empty[String]
+      var remap = Array.emptyIntArray
       var at = 0
       var batchIndex = 0
       while batchIndex < sourceArray.length do
@@ -760,14 +762,18 @@ private[scarlet] object WideJoin:
             )
           else
             val dictionary = source.dictionary
-            val remap = new Array[Int](dictionary.length)
+            val hashes = source.hashesFor(count)
+            if !(mappedFrom eq dictionary) then
+              mappedFrom = dictionary
+              remap = new Array[Int](dictionary.length)
             // Intern only codes this part writes; the source dictionary is the whole batch.
             at = scatterSpan(rows, count, at, whole, live(batchIndex), sourceWords)(
               (output, row) => {
                 val old = codes(row)
                 var mapped = remap(old)
                 if mapped == 0 then
-                  mapped = builder.intern(dictionary(old)) + 1
+                  mapped = builder
+                    .intern(dictionary(old), DictUtf8Column.hashAt(hashes, dictionary, old)) + 1
                   remap(old) = mapped
                 out(output) = mapped - 1
               },

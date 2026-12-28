@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import java.util.{Arrays, HashMap}
+import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.internal.{TextRule, Utf8Codes}
 
@@ -58,7 +58,10 @@ private[columnar] object DictCode:
       fullyPresent: Boolean,
   ): DictUtf8Column =
     require(values.length == length, s"values length ${values.length} does not match $length")
-    require(present.length == length, s"presence length ${present.length} does not match $length")
+    require(
+      fullyPresent || present.length == length,
+      s"presence length ${present.length} does not match $length",
+    )
     val codes = new Array[Int](length)
     val words = DictUtf8Column.Words.withExpected(length)
     // A dictionary-decoded column repeats one String instance per value across rows; this small
@@ -84,12 +87,41 @@ private[columnar] object DictCode:
             cachedCount += 1
             codes(row) = code
       row += 1
-    DictUtf8Column.of(
-      words.toArray,
+    words.column(
       codes,
       if fullyPresent then Validity.allValid(length) else Validity.packed(present),
       length,
     )
+
+  /**
+   * The rows of `view` over its own dictionary, when no entry repeats. Every batch cut from one
+   * decoded dictionary then holds the same array, so joining them again and mapping their entries
+   * is done once. An absent row is code zero.
+   */
+  def share(
+      view: Utf8Codes,
+      present: Array[Boolean],
+      length: Int,
+      fullyPresent: Boolean,
+  ): Option[DictUtf8Column] =
+    if !view.hashes.distinct then None
+    else if fullyPresent then
+      Some(
+        DictUtf8Column
+          .hashed(view.dictionary, view.hashes, view.codes, Validity.allValid(length), length),
+      )
+    else
+      var codes = view.codes
+      var row = 0
+      while row < length do
+        if !present(row) && codes(row) != 0 then
+          if codes eq view.codes then codes = view.codes.clone()
+          codes(row) = 0
+        row += 1
+      Some(
+        DictUtf8Column
+          .hashed(view.dictionary, view.hashes, codes, Validity.packed(present), length),
+      )
 
   /**
    * [[encode]] for rows that already carry dictionary codes. The result is the same column: codes
@@ -106,9 +138,13 @@ private[columnar] object DictCode:
     val source = view.codes
     val dictionary = view.dictionary
     require(source.length == length, s"codes length ${source.length} does not match $length")
-    require(present.length == length, s"presence length ${present.length} does not match $length")
+    require(
+      fullyPresent || present.length == length,
+      s"presence length ${present.length} does not match $length",
+    )
     // The output code plus one for each input code; zero marks an entry no row has used yet.
     val mapped = new Array[Int](dictionary.length)
+    val hashes = view.hashes.values
     val words = DictUtf8Column.Words.withExpected(math.min(dictionary.length, length))
     var codes = source
     var row = 0
@@ -118,15 +154,14 @@ private[columnar] object DictCode:
         val from = source(row)
         var found = mapped(from)
         if found == 0 then
-          found = words.intern(dictionary(from)) + 1
+          found = words.intern(dictionary(from), hashes(from)) + 1
           mapped(from) = found
         code = found - 1
       if code != codes(row) then
         if codes eq source then codes = source.clone()
         codes(row) = code
       row += 1
-    DictUtf8Column.of(
-      words.toArray,
+    words.column(
       codes,
       if fullyPresent then Validity.allValid(length) else Validity.packed(present),
       length,
@@ -203,22 +238,65 @@ private[columnar] object DictCode:
   ),
 )
 private[columnar] final class DictIntern:
-  private val ids = new HashMap[String, Integer]
-  private var hashes = new Array[Int](16)
-  private var nextId = 1
+  private val words = DictUtf8Column.Words.empty
+  // What [[hashOf]] gives, by code. Group order follows it, so it is not `String.hashCode`.
+  private var orders = new Array[Int](16)
 
-  def idOf(text: String): Int =
-    val existing = ids.get(text)
-    if existing eq null then
-      val id = nextId
-      nextId += 1
-      if id >= hashes.length then hashes = Arrays.copyOf(hashes, hashes.length * 2)
-      hashes(id) = fnv(text)
-      ids.put(text, Integer.valueOf(id))
-      id
-    else existing.intValue()
+  // The last few dictionaries [[idsOf]] mapped, and the ids found so far for each.
+  private val mapped = new Array[Array[String]](DictIntern.Remembered)
+  private val mappedIds = new Array[Array[Int]](DictIntern.Remembered)
+  private val mappedWhole = new Array[Boolean](DictIntern.Remembered)
+  private var nextMapped = 0
 
-  def hashOf(id: Int): Int = hashes(id)
+  def idOf(text: String): Int = idOf(text, StringHash.hash(text))
+
+  private[columnar] def idOf(text: String, hash: Int): Int =
+    val before = words.count
+    val code = words.intern(text, hash)
+    if code == before then
+      if code == orders.length then orders = Arrays.copyOf(orders, code * 2)
+      orders(code) = fnv(text)
+    code + 1
+
+  /**
+   * The id of each dictionary code of `column`. A dictionary longer than the column maps only the
+   * codes on valid rows, and leaves `0` for the rest. The array is kept with its dictionary, and a
+   * later column over the same one adds the codes it uses. Ids already in it never change.
+   */
+  def idsOf(column: DictUtf8Column): Array[Int] =
+    val dictionary = column.dictionary
+    val hashes = column.hashesFor(column.length)
+    val known = mapped.indexWhere(_ eq dictionary)
+    val out =
+      if known >= 0 then mappedIds(known)
+      else
+        val made = new Array[Int](dictionary.length)
+        mapped(nextMapped) = dictionary
+        mappedIds(nextMapped) = made
+        mappedWhole(nextMapped) = false
+        nextMapped = (nextMapped + 1) % DictIntern.Remembered
+        made
+    // A dictionary no longer than its batch gets every id the first time it is seen.
+    if known >= 0 && mappedWhole(known) then ()
+    else if known < 0 && dictionary.length <= column.length then
+      mappedWhole((nextMapped + DictIntern.Remembered - 1) % DictIntern.Remembered) = true
+      var code = 0
+      while code < dictionary.length do
+        out(code) = idOf(dictionary(code), hashes(code))
+        code += 1
+    else
+      val codes = column.codes
+      val bits = column.validity.words
+      var row = 0
+      while row < column.length do
+        if Validity.isSet(bits, row) then
+          val code = codes(row)
+          if out(code) == 0 then
+            out(code) = idOf(dictionary(code), DictUtf8Column.hashAt(hashes, dictionary, code))
+        row += 1
+    out
+
+  def hashOf(id: Int): Int = orders(id - 1)
 
   private def fnv(text: String): Int =
     if text eq null then 0
@@ -230,3 +308,7 @@ private[columnar] final class DictIntern:
         hash *= 0x01000193
         index += 1
       hash
+
+private[columnar] object DictIntern:
+  /** One dictionary for each of a few key columns. */
+  private inline val Remembered = 4

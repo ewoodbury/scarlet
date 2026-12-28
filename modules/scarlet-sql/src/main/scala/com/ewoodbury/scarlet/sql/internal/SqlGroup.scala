@@ -101,7 +101,7 @@ private[sql] object SqlGroup:
     val hidden = exactMeasures(havingBounds)
     val measures = classic match
       case Some(bundle) if hidden.forall(bundle.contains) => bundle
-      case _ => withHaving(exact, havingBounds)
+      case _ => withHaving(exact, havingBounds) ++ lowSums(bounds ++ havingBounds)
     val grouped =
       boundFrame.copy(rows = SqlRel.group(boundFrame.rows, retainedKeys.toVector, measures))
     val fields = SqlConvert.schema(grouped)
@@ -111,7 +111,7 @@ private[sql] object SqlGroup:
     val at = keyedAt(placedAt, bounds, slots, fields, positions)
     val pieces =
       outputPieces(slots, bounds, aligned, at, fields, positions, groupedDerived, derivedNames)
-    val (averaged, spec, havingAt) = attachAvgs(grouped, pieces, at)
+    val (averaged, spec, havingAt) = attachAvgs(grouped, pieces, at, bounds.flatMap(lowOf).toMap)
     val filtered = applyHaving(plain, averaged, boundFrame, havingAt)
     SqlConvert.Prepared.Rows(filtered.rows, spec)
 
@@ -216,7 +216,14 @@ private[sql] object SqlGroup:
     val (finalFrame, boundRev) =
       asked.foldLeft((frame, List.empty[Bound])) { case ((current, acc), item) =>
         val (next, source) = sourceOf(item.kind, current)
-        (next, Bound(item.kind, item.alias, source) :: acc)
+        val integral = item.kind match
+          case SqlConvert.Aggregate.Avg(_) =>
+            source.map(SqlConvert.kindAt(next, _)).collect {
+              case ColumnKind.Int32 => Integral.Narrow
+              case ColumnKind.Int64 => Integral.Split
+            }
+          case _ => None
+        (next, Bound(item.kind, item.alias, source, integral) :: acc)
       }
     (finalFrame, boundRev.reverse)
 
@@ -234,9 +241,10 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Avg(expr) =>
       val (next, ordinal) = place(expr, frame)
       SqlConvert.kindAt(next, ordinal) match
-        case ColumnKind.Int32 | ColumnKind.Int64 =>
-          val (cast, castAt) = next.bind(ColumnExpr.Cast(ordinal, ColumnKind.Float64))
-          (cast, Some(castAt))
+        case ColumnKind.Int64 =>
+          val (upper, high) = next.bind(ColumnExpr.Half(ordinal, high = true))
+          val (lower, _) = upper.bind(ColumnExpr.Half(ordinal, high = false))
+          (lower, Some(high))
         case _ => (next, Some(ordinal))
     case SqlConvert.Aggregate.Distinct(expr) =>
       val (next, ordinal) = place(expr, frame)
@@ -428,11 +436,28 @@ private[sql] object SqlGroup:
           acc :+ Measure.Present(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Avg(_) =>
           val ordinal = bound.source.getOrElse(refused())
-          val summed = if hasSum(acc, ordinal) then acc else acc :+ Measure.Sum(ordinal)
+          // An integer average keeps its own sum, so the default names of later sums do not move.
+          val summed =
+            if bound.integral.isEmpty && hasSum(acc, ordinal) then acc
+            else if bound.integral.isDefined && hasPresent(acc, ordinal) && hasSum(acc, ordinal)
+            then acc
+            else acc :+ Measure.Sum(ordinal)
           if hasPresent(summed, ordinal) then summed
           else summed :+ Measure.Present(ordinal)
         case SqlConvert.Aggregate.Of(_, _) => acc
     }
+
+  /**
+   * The low-half column of a long average. [[sourceOf]] binds it right after the high half, which
+   * is the average's source.
+   */
+  private def lowOf(bound: Bound): Option[(Int, Int)] =
+    if bound.integral.contains(Integral.Split) then bound.source.map(high => high -> (high + 1))
+    else None
+
+  /** Low-half sums follow every other measure, so they do not move a default output name. */
+  private def lowSums(bounds: List[Bound]): Vector[Measure] =
+    bounds.flatMap(lowOf).map((_, low) => Measure.Sum(low)).distinct.toVector
 
   private def hasSum(measures: Vector[Measure], ordinal: Int): Boolean =
     measures.exists {
@@ -447,7 +472,7 @@ private[sql] object SqlGroup:
     }
 
   private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
-    bounds.collectFirst { case Bound(SqlConvert.Aggregate.Distinct(_), _, Some(ordinal)) =>
+    bounds.collectFirst { case Bound(SqlConvert.Aggregate.Distinct(_), _, Some(ordinal), _) =>
       ordinal
     }
 
@@ -593,11 +618,11 @@ private[sql] object SqlGroup:
     case SqlConvert.Aggregate.Count =>
       (Piece.Col(at.countAt, bound.alias.getOrElse("count")), rest, avgs)
     case SqlConvert.Aggregate.Present(_) =>
-      val (ordinal, left) = take(rest, "present")
+      val (ordinal, left) = takeOf(rest, "present", bound.source.getOrElse(refused()))
       (Piece.Col(ordinal, bound.alias.getOrElse("count")), left, avgs)
     case SqlConvert.Aggregate.Of(name, _) =>
       val (ordinal, left) =
-        if name == "sum" then takeSum(rest, bound.source.getOrElse(refused()))
+        if name == "sum" then takeOf(rest, name, bound.source.getOrElse(refused()))
         else take(rest, name)
       val column = fields.lift(ordinal).map(_.name).getOrElse(name)
       (Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
@@ -610,16 +635,21 @@ private[sql] object SqlGroup:
       val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
       (Piece.Avg(source, label), rest, avgs + 1)
 
-  /** The sum of this source, not the float sum an integer average inserted ahead of it. */
-  private def takeSum(rest: List[(Measure, Int)], source: Int): (Int, List[(Measure, Int)]) =
-    val index = rest.indexWhere((measure, _) => isSum(measure) && measure.source == source)
-    if index < 0 then throw ScarletFailure.user("a group did not emit sum")
-    rest.splitAt(index) match
-      case (prefix, (_, ordinal) :: tail) => (ordinal, prefix ++ tail)
-      case _ => throw ScarletFailure.user("a group did not emit sum")
+  /** The `stem` measure of this source, not one an average ahead of it asked for. */
+  private def takeOf(
+      rest: List[(Measure, Int)],
+      stem: String,
+      source: Int,
+  ): (Int, List[(Measure, Int)]) =
+    takeAt(rest, stem)(measure => baseOf(measure) == stem && measure.source == source)
 
   private def take(rest: List[(Measure, Int)], stem: String): (Int, List[(Measure, Int)]) =
-    val index = rest.indexWhere((measure, _) => baseOf(measure) == stem)
+    takeAt(rest, stem)(baseOf(_) == stem)
+
+  private def takeAt(rest: List[(Measure, Int)], stem: String)(
+      wanted: Measure => Boolean,
+  ): (Int, List[(Measure, Int)]) =
+    val index = rest.indexWhere((measure, _) => wanted(measure))
     if index < 0 then throw ScarletFailure.user(s"a group did not emit $stem")
     rest.splitAt(index) match
       case (prefix, (_, ordinal) :: tail) => (ordinal, prefix ++ tail)
@@ -629,6 +659,7 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
       pieces: List[Piece],
       at: AggAt,
+      lows: Map[Int, Int],
   ): (SqlConvert.Frame, Vector[(Int, String)], AggAt) =
     val (updated, divs) = pieces.foldLeft((frame, Map.empty[Int, Int])) {
       case ((current, found), Piece.Avg(source, _)) if !found.contains(source) =>
@@ -640,7 +671,10 @@ private[sql] object SqlGroup:
           source,
           throw ScarletFailure.user("a group did not emit present"),
         )
-        val (divided, divOrdinal) = averageColumn(current, sumAt, presentAt)
+        val lowAt = lows
+          .get(source)
+          .map(low => at.sum.getOrElse(low, throw ScarletFailure.user("a group did not emit sum")))
+        val (divided, divOrdinal) = averageColumn(current, sumAt, lowAt, presentAt)
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }
@@ -723,9 +757,20 @@ private[sql] object SqlGroup:
   private def averageColumn(
       frame: SqlConvert.Frame,
       sumAt: Int,
+      lowAt: Option[Int],
       presentAt: Int,
-  ): (SqlConvert.Frame, Int) =
-    floatDiv(frame, sumAt, presentAt)
+  ): (SqlConvert.Frame, Int) = lowAt match
+    case None => floatDiv(frame, sumAt, presentAt)
+    case Some(low) =>
+      val (withHigh, highAt) = frame.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
+      val (withUnit, unitAt) = withHigh.bind(ColumnExpr.Lit(ColumnLiteral.Float64(HalfUnit)))
+      val (scaled, scaledAt) = withUnit.bind(ColumnExpr.Mul(highAt, unitAt))
+      val (withLow, castLow) = scaled.bind(ColumnExpr.Cast(low, ColumnKind.Float64))
+      val (added, sum) = withLow.bind(ColumnExpr.Add(scaledAt, castLow))
+      floatDiv(added, sum, presentAt)
+
+  /** What one unit of the high half of a long is worth. */
+  private val HalfUnit = 4294967296.0
 
   private def floatDiv(frame: SqlConvert.Frame, left: Int, right: Int): (SqlConvert.Frame, Int) =
     val (castLeft, leftOrdinal) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
@@ -1094,7 +1139,12 @@ private[sql] object SqlGroup:
       kind: SqlConvert.Aggregate,
       alias: Option[String],
       source: Option[Int],
+      integral: Option[Integral] = None,
   )
+
+  /** How an average adds an integer input: as it is, or as the two halves of a long. */
+  private enum Integral:
+    case Narrow, Split
 
   private final case class AggAt(
       countAt: Int,

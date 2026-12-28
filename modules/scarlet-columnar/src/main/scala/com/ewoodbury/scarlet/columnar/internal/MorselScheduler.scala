@@ -108,6 +108,18 @@ private[scarlet] final class MorselScheduler(
   ): Vector[A] =
     dispatch(morsels, parallelism, byThread = false, (_, index, morsel) => worker(index, morsel))
 
+  /** [[map]] without the visit it notes for each morsel. */
+  override def mapSteps[M, A](steps: Vector[M], parallelism: Int)(
+      worker: (Int, M) => A,
+  ): Vector[A] =
+    dispatch(
+      steps,
+      parallelism,
+      byThread = false,
+      (_, index, step) => worker(index, step),
+      visits = false,
+    )
+
   /**
    * Same schedule as [[map]]. The worker receives the thread id instead of the morsel index.
    *
@@ -151,24 +163,26 @@ private[scarlet] final class MorselScheduler(
       parallelism: Int,
       byThread: Boolean,
       worker: (Int, Int, M) => A,
+      visits: Boolean = true,
   ): Vector[A] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     CancellationToken.checkCurrent()
     if (morsels.isEmpty) then Vector.empty
     else if (parallelism <= 1 || morsels.length == 1 || (MorselScheduler.onInstance.get() eq this))
-    then onCaller(morsels, byThread, worker)
+    then onCaller(morsels, byThread, worker, visits)
     else
       val width = math.min(parallelism, morsels.length)
-      run(width, morsels, worker)
+      run(width, morsels, worker, visits)
 
   private def onCaller[M, A](
       morsels: Vector[M],
       byThread: Boolean,
       worker: (Int, Int, M) => A,
+      visits: Boolean,
   ): Vector[A] =
     morsels.iterator.zipWithIndex.map { (morsel, index) =>
       CancellationToken.checkCurrent()
-      ColumnMetrics.visit()
+      if visits then ColumnMetrics.visit()
       val id = if (byThread) then 0 else index
       worker(id, index, morsel)
     }.toVector
@@ -180,6 +194,7 @@ private[scarlet] final class MorselScheduler(
       width: Int,
       morsels: Vector[M],
       worker: (Int, Int, M) => A,
+      visits: Boolean,
   ): Vector[A] =
     val deques = Array.fill(width)(new ConcurrentLinkedDeque[Int])
     morsels.indices.foreach(index => deques(index % width).addLast(index))
@@ -197,7 +212,7 @@ private[scarlet] final class MorselScheduler(
             MorselScheduler.bindWorker(this) {
               try
                 val id = claim(ids, slot)
-                try drain(slot, id, deques, slots, failure, morsels, worker)
+                try drain(slot, id, deques, slots, failure, morsels, worker, visits)
                 catch
                   case thrown: Throwable =>
                     val _ = failure.compareAndSet(None, Some(thrown))
@@ -260,6 +275,7 @@ private[scarlet] final class MorselScheduler(
       failure: AtomicReference[Option[Throwable]],
       morsels: Vector[M],
       worker: (Int, Int, M) => A,
+      visits: Boolean,
   ): Unit =
     if (failure.get().isEmpty) then
       CancellationToken.checkCurrent()
@@ -270,10 +286,10 @@ private[scarlet] final class MorselScheduler(
             throw new IllegalArgumentException(s"missing morsel $index")
           }
           try
-            ColumnMetrics.visit()
+            if visits then ColumnMetrics.visit()
             slots(index).set(Some(worker(id, index, morsel)))
           catch case thrown: Throwable => { val _ = failure.compareAndSet(None, Some(thrown)) }
-          drain(slot, id, deques, slots, failure, morsels, worker)
+          drain(slot, id, deques, slots, failure, morsels, worker, visits)
 
   private def take(
       slot: Int,
@@ -340,6 +356,11 @@ private[scarlet] object MorselScheduler:
       worker: (Int, M) => A,
   ): Vector[A] =
     current.map(morsels, parallelism)(worker)
+
+  def mapSteps[M, A](steps: Vector[M], parallelism: Int)(
+      worker: (Int, M) => A,
+  ): Vector[A] =
+    current.mapSteps(steps, parallelism)(worker)
 
   def mapByThread[M, A](morsels: Vector[M], parallelism: Int)(
       worker: (Int, M) => A,

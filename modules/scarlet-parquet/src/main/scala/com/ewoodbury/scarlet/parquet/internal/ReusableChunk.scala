@@ -143,6 +143,37 @@ private[parquet] final class ReusableChunk(
       }
       codesOnly = false
 
+  /** [[materialize]] for a reader of rows `sel(0 until selCount)` only, all of them present. */
+  def materializeAt(sel: Array[Int], selCount: Int): Unit =
+    val from = codes
+    (field.kind, dictionary) match
+      case (ColumnKind.Int32 | ColumnKind.Date, Some(Dictionary.Ints(values, _))) =>
+        val out = ensureInts()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row)).toInt
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Some(Dictionary.Ints(values, valid))) =>
+        val out = ensureLongs()
+        decimalValidated = valid
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case (ColumnKind.Float64, Some(Dictionary.Doubles(values))) =>
+        val out = ensureDoubles()
+        var i = 0
+        while i < selCount do
+          val row = sel(i)
+          out(row) = values(from(row))
+          i += 1
+        codesOnly = false
+      case _ => materialize()
+
   private[parquet] def expandDictionary(
       dict: Dictionary,
       srcCodes: Array[Int],
@@ -154,22 +185,14 @@ private[parquet] final class ReusableChunk(
     (field.kind, dict) match
       case (ColumnKind.Int32 | ColumnKind.Date, Dictionary.Ints(values, _)) =>
         val out = ensureInts()
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at)).toInt
-          else out(at) = 0
-          i += 1
+        if chunkAllPresent then pickInts(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentInts(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Int64 | ColumnKind.Decimal(_, _), Dictionary.Ints(values, valid)) =>
-        val out = ensureLongs()
         if dstOffset == 0 then decimalValidated = valid
         else decimalValidated = decimalValidated && valid
-        var i = 0
-        while i < count do
-          val at = dstOffset + i
-          if chunkAllPresent || pres(at) then out(at) = values(srcCodes(at))
-          else out(at) = 0L
-          i += 1
+        val out = ensureLongs()
+        if chunkAllPresent then pickLongs(values, srcCodes, out, dstOffset, dstOffset + count)
+        else pickPresentLongs(values, srcCodes, out, dstOffset, dstOffset + count)
       case (ColumnKind.Timestamp, Dictionary.Ints(values, _)) =>
         val out = ensureLongs()
         val millis = leaf.timestampMillis
@@ -247,6 +270,55 @@ private[parquet] final class ReusableChunk(
         throw new IllegalArgumentException(
           s"column '${field.name}': unsupported dictionary kind for ${field.kind}",
         )
+
+  // Short methods, so that each compiles early in a first run.
+  private def pickInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at)).toInt
+      at += 1
+
+  private def pickPresentInts(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Int],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)).toInt else 0
+      at += 1
+
+  private def pickLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = values(codes(at))
+      at += 1
+
+  private def pickPresentLongs(
+      values: Array[Long],
+      codes: Array[Int],
+      out: Array[Long],
+      from: Int,
+      until: Int,
+  ): Unit =
+    var at = from
+    while at < until do
+      out(at) = if present(at) then values(codes(at)) else 0L
+      at += 1
 
   private def scaleMillis(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
@@ -534,8 +606,8 @@ private[parquet] final class ReusableChunk(
     // Fast path for dictionary-encoded UTF-8: keep codes without expanding to String[].
     if field.kind == ColumnKind.Utf8 then
       dictionary match
-        case Some(Dictionary.Strings(dictVals))
-            if codes.length >= length && dictVals.length <= math.max(1024, selCount.toLong * 4) =>
+        case Some(found @ Dictionary.Strings(dictVals))
+            if codes.length >= length && Utf8Codes.indexes(dictVals.length, selCount) =>
           val outCodes =
             if dense then java.util.Arrays.copyOf(codes, selCount)
             else
@@ -547,11 +619,11 @@ private[parquet] final class ReusableChunk(
                 c(i) = if allPresent || srcPres(r) then sc(r) else 0
                 i += 1
               c
-          return WideInput.ownedCodedStrings(
+          return WideInput.codedText(
             field.name,
-            ReusableChunk.emptyStrings(selCount),
+            Utf8Codes(outCodes, dictVals, found.textHashes),
+            Array.empty[String],
             bits,
-            Some(Utf8Codes(outCodes, dictVals)),
             keptAll,
           )
         case _ => ()
@@ -687,11 +759,8 @@ private[parquet] final class ReusableChunk(
 end ReusableChunk
 
 private[parquet] object ReusableChunk:
-  private val FullTrue4096: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
-  private val EmptyStrings4096: Array[String] = Array.fill(ParquetChunkDecode.ChunkSize)("")
+  private val AllTrue: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
 
+  /** At least `n` set flags. Shared and never written. */
   def allTrue(n: Int): Array[Boolean] =
-    if n == FullTrue4096.length then FullTrue4096 else Array.fill(n)(true)
-
-  def emptyStrings(n: Int): Array[String] =
-    if n == EmptyStrings4096.length then EmptyStrings4096 else Array.fill(n)("")
+    if n <= AllTrue.length then AllTrue else Array.fill(n)(true)

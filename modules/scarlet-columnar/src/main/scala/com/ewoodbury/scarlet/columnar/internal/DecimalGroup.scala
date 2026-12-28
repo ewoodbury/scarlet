@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.core.internal.DecimalRules
 )
 private[columnar] object DecimalGroup:
 
-  /** The 18-digit limit, resolved once instead of per row. */
-  private val maxLimit: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
+  /** The 18-digit limit, resolved once instead of per row. A sum stays below it. */
+  val MaxSum: Long = DecimalRules.pow10(DecimalRules.MaxPrecision)
 
   inline def rows(
       batch: ColumnBatch,
@@ -42,7 +42,7 @@ private[columnar] object DecimalGroup:
         )
     val words = column.validity.words
     val values = column.values
-    val limit = maxLimit
+    val limit = MaxSum
     var row = 0
     while (row < batch.length) {
       val slot = slotAt(row)
@@ -69,6 +69,86 @@ private[columnar] object DecimalGroup:
             limit,
           )
           if (keepPresent) then presentsNow(slot) += 1L
+      row += 1
+    }
+
+  /**
+   * Every bit set in the magnitude of some of the first `rows` values, so at least the largest.
+   */
+  def magnitude(values: Array[Long], rows: Int): Long =
+    var bits = 0L
+    var row = 0
+    while (row < rows) {
+      val value = values(row)
+      bits |= value ^ (value >> 63)
+      row += 1
+    }
+    // The complement of a negative value is one less than its magnitude.
+    bits + 1L
+
+  /**
+   * The most a sum that is at most `held` can be after `rows` more values of `magnitude`, or -1
+   * when that is not below `limit`.
+   */
+  def reach(held: Long, magnitude: Long, rows: Int, limit: Long): Long =
+    if (held < 0L || magnitude < 0L || magnitude > (limit - held) / math.max(rows, 1) - 1L) then
+      -1L
+    else held + magnitude * rows
+
+  /** Sums present values into slots already found. The caller knows that no sum can overflow. */
+  def addAll(
+      values: Array[Long],
+      slots: Array[Int],
+      rows: Int,
+      counts: Array[Long],
+      seen: Array[Boolean],
+      sums: Array[Long],
+  ): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        seen(slot) = true
+        sums(slot) += values(row)
+      row += 1
+    }
+
+  /** [[addAll]] for an int column. */
+  def addInts(
+      values: Array[Int],
+      slots: Array[Int],
+      rows: Int,
+      counts: Array[Long],
+      seen: Array[Boolean],
+      sums: Array[Long],
+  ): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        seen(slot) = true
+        sums(slot) += values(row)
+      row += 1
+    }
+
+  /** [[addAll]] for values that are all zero. */
+  def noteAll(slots: Array[Int], rows: Int, counts: Array[Long], seen: Array[Boolean]): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then
+        counts(slot) += 1L
+        seen(slot) = true
+      row += 1
+    }
+
+  def countAll(slots: Array[Int], rows: Int, counts: Array[Long]): Unit =
+    var row = 0
+    while (row < rows) {
+      val slot = slots(row)
+      if (slot >= 0) then counts(slot) += 1L
       row += 1
     }
 

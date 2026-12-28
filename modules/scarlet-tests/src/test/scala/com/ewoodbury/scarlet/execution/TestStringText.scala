@@ -143,7 +143,9 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         2,
       )
       .groupStringMin(0, 1, 2, 3)
-    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+      "WideProject(WideGroupList(WideGroupList(Scan)))",
+    )
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(

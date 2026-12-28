@@ -78,6 +78,40 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     run(steps, 4000, 9000).map(_.cells) shouldBe expected(source.slice(4000, 9000))
   }
 
+  it should "keep every column right when a filter first drops a row late, or never" in {
+    val source = WideColumns(
+      Vector(
+        WideInput.nullableInts(
+          "k",
+          Array.tabulate(rows)(row => if row % 11 == 0 then 0 else row * 3),
+          Array.tabulate(rows)(_ % 11 != 0),
+        ),
+        WideInput.nullableBools(
+          "b",
+          Array.tabulate(rows)(row => row % 5 != 0 && row % 3 == 0),
+          Array.tabulate(rows)(_ % 5 != 0),
+        ),
+        WideInput.doubles("d", Array.tabulate(rows)(_ * 0.5)),
+        WideInput.strings("t", Array.tabulate(rows)(row => s"t${row % 50}")),
+        WideInput.ints("at", Array.tabulate(rows)(identity)),
+      ),
+    )
+    val batch = WideBatch.encode(source)
+    val expected = WideBatch.decode(batch, source.fields).map(_.cells)
+    Vector(1, 4095, 4096, 4097, 8192, 9000, rows - 1, rows).foreach { first =>
+      val step =
+        Step.Filter(4, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(first)))
+      val (fields, kept) = NarrowPipeline.run(source.fields, batch, Vector(step), 0, rows)
+      withClue(s"first $first rows: ") {
+        kept.length shouldBe first
+        WideBatch.decode(kept, fields).map(_.cells) shouldBe expected.take(first)
+      }
+    }
+    val holes = Step.Filter(4, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(5000)))
+    val (fields, kept) = NarrowPipeline.run(source.fields, batch, Vector(holes), 0, rows)
+    WideBatch.decode(kept, fields).map(_.cells) shouldBe expected.patch(5000, Nil, 1)
+  }
+
   it should "split into ranges whose union is the whole run" in {
     import ColumnExpr.*
     val steps = Vector(

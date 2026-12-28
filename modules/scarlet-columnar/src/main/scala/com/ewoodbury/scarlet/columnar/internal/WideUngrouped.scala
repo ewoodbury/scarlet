@@ -100,18 +100,8 @@ private[scarlet] object WideUngrouped:
         )
         side
       }
-      val sumsOnly =
-        body.forall {
-          case Measure.Sum(_) => true
-          case _ => false
-        } && !kinds.exists {
-          case ColumnKind.Decimal(_, _) => true
-          case _ => false
-        }
       batches.foreach { batch =>
-        if sumsOnly then
-          sides.lazyZip(sources).foreach((side, col) => side.sumIntoZero(batch, col))
-        else sides.lazyZip(sources).foreach((side, col) => side.take(batch, col)(_ => 0))
+        sides.lazyZip(sources).foreach((side, col) => side.takeZero(batch, col))
       }
       val chosen = body.map {
         case Measure.Sum(at) => (sources.indexOf(at), 1)

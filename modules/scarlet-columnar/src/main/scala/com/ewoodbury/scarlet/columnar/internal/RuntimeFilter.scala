@@ -431,7 +431,8 @@ private[scarlet] object RuntimeFilter:
       if Validity.livePresent(words, length) then dense(rowStart, writtenStart, 0)
       else loop(rowStart, writtenStart, 0)
 
-    private def collectUtf8(column: DictUtf8Column, rows: Array[Int]): Int =
+    private def collectUtf8(source: DictUtf8Column, rows: Array[Int]): Int =
+      val column = source.fitted(source.length)
       val dictionary = column.dictionary
       val keep = Array.tabulate(dictionary.length)(index => keepText(dictionary(index)))
       val codes = column.codes

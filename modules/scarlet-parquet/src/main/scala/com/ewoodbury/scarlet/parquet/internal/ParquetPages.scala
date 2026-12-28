@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.parquet.internal
 
+import com.ewoodbury.scarlet.core.internal.DictHashes
+
 /** How many data pages a scan decoded. Footer reads and dictionary inspection do not count. */
 private[parquet] object ParquetPages:
   private val decoded = new java.util.concurrent.atomic.AtomicInteger
@@ -21,6 +23,11 @@ private[parquet] enum Dictionary:
   case Texts(values: Array[Array[Byte]])
   case Strings(values: Array[String])
   case Uuids(msbs: Array[Long], lssbs: Array[Long])
+
+  /** The hashes of a string dictionary, shared by every chunk that reads it. */
+  lazy val textHashes: DictHashes = this match
+    case Strings(values) => new DictHashes(values)
+    case other => throw new IllegalArgumentException(s"$other holds no strings")
 
   def size: Int = this match
     case Ints(values, _) => values.length

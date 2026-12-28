@@ -433,13 +433,8 @@ private final class MultiKeys(
         ints(key) = emptyInts
         longs(key) = emptyLongs
         val d = text.dictionary
-        val hashes = new Array[Int](d.length)
-        var i = 0
-        while i < d.length do
-          hashes(i) = d(i).hashCode
-          i += 1
         dict(key) = d
-        dictHashes(key) = hashes
+        dictHashes(key) = text.hashes
         codes(key) = text.codes
       fill(batch, words, ints, longs, dict, dictHashes, codes, key + 1)
 
