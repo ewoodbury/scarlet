@@ -211,11 +211,16 @@ function emit(verdict, k,   name) {
     cell(k, "b1"), cell(k, "b2"), cell(k, "h1"), cell(k, "h2")
 }
 
-function duck_moved(k,   d1, d2) {
-  d1 = duck[k SUBSEP "b1"]
-  d2 = duck[k SUBSEP "h1"]
-  if (d1 > 0 && (d2 > d1 * 1.15 || d2 < d1 * 0.85)) return 1
-  return 0
+# DuckDB is the same program on both sides. When both of its head passes are
+# more than 15% away from both base passes, the machine changed, not Scarlet.
+# One pass against one pass is not enough: a DuckDB query of a few
+# milliseconds moves 15% between launches by itself.
+function duck_moved(k,   b1, b2, h1, h2, bl, bh, hl, hh) {
+  b1 = duck[k SUBSEP "b1"]; b2 = duck[k SUBSEP "b2"]
+  h1 = duck[k SUBSEP "h1"]; h2 = duck[k SUBSEP "h2"]
+  bl = b1 < b2 ? b1 : b2; bh = b1 < b2 ? b2 : b1
+  hl = h1 < h2 ? h1 : h2; hh = h1 < h2 ? h2 : h1
+  return bl > 0 && hl > 0 && (hl > bh * 1.15 || hh < bl * 0.85)
 }
 
 BEGIN {

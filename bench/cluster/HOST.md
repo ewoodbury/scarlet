@@ -1,64 +1,74 @@
-# Host changes that are not applied
+# The host side
 
-The measurement pins itself with `taskset -c 8-15`. That is affinity, not a
-reservation. This file records the host change that would make those CPUs
-quiet. Nothing here has been applied. There is no passwordless sudo on
-`sjc-gpu-01`, and a NixOS rebuild needs an approval.
+The benchmark needs CPUs 8-15 to itself, with the SMT siblings 24-31 idle, and
+a steady clock. `scarlet-bench-cpus.nix` does that. The harness works without
+it, and then most timed runs end in exit 2 while the workers are building.
 
-## What the machine is doing now
+## The machine
 
 `sjc-gpu-01` is a Ryzen 9 5900XT, 16 cores and 32 threads.
 
-| CCD | Logical CPUs | SMT siblings |
-| --- | --- | --- |
-| CCD0 | 0–7 | 16–23 |
-| CCD1 | 8–15 | 24–31 |
+| CCD | Logical CPUs | SMT siblings | Who runs there |
+| --- | --- | --- | --- |
+| CCD0 | 0-7 | 16-23 | everything else |
+| CCD1 | 8-15 | 24-31 | the benchmark, siblings idle |
 
-The bench Job asks for 8 CPU and 24 GiB with requests equal to limits, so it
-is Guaranteed. Kubelet `cpuManagerPolicy` is unset, so those 8 CPUs are a CFS
-quota. The container cgroup has no exclusive cpuset. `taskset` keeps the JVM
-on 8–15, and the threads on 24–31 still share the same physical cores.
+## Who was on the benchmark CPUs
 
-The governor is `powersave`. A sample of `scaling_cur_freq` at the start of a
-pass has moved between about 1.7 GHz and 3.9 GHz. That sample is one instant
-before the queries, not a sustained clock.
+Measured from the host on 2026-12-27 with `hostwatch.pl` during a benchmark:
 
-The old gate read whole-machine load once, at process start, and refused a
-run above 6. A later pass on 2026-12-27 still recorded load 7.41. Whole-machine
-load counts the benchmark's own threads, so it cannot tell interference from
-the run itself. The harness now samples CPUs 8–15 and their siblings 24–31
-before every pass and during every pass, and subtracts the benchmark process.
-A run that still sees another workload on those CPUs is marked invalid and
-exits 2.
+| Container | Cores on 8-15 | Cores on 24-31 |
+| --- | ---: | ---: |
+| `dev/opencode` (sbt and scalac of the workers) | 0.46 | 1.72 |
+| `inference/muse-glimmer` (xe-serve) | 0.04 | 0.22 |
+| containerd, kubelet, kube-apiserver together | 0.02 | 0.03 |
+| the benchmark itself | the rest | 0.00 |
 
-## Change to reserve the benchmark CPUs
+The benchmark uses none of 24-31, so the sibling reading was not the harness
+seeing its own threads.
 
-Do not reserve 0–7 and 16–31. That leaves only CPUs 8–15 for every pod.
-Inference requests 8 CPUs (limit 16) and the dev pod requests 4 (limit 8), so
-that reservation would starve them.
+## The change
 
-A reservation that leaves CCD0 for the other pods:
+`scarlet-bench-cpus` is a root service that looks for a benchmark pod every
+two seconds. While one exists, everything else is limited to CPUs 0-7 and
+16-23, and 8-15 and 24-31 use the `performance` governor. When the pod is
+gone, all 32 CPUs are shared again on `powersave`.
 
-1. Set kubelet `cpuManagerPolicy` to `static`. A Guaranteed pod with a whole
-   number of CPUs then gets exclusive CPUs. The bench pod already requests 8.
-   Static policy does not by itself choose CCD1. If the script kept a
-   hardcoded `taskset -c 8-15` and the manager assigned a different set, the
-   process would be pinned to the intersection and could lose CPUs. After
-   this change the script should read the cgroup cpuset it was given instead
-   of forcing 8–15.
-2. Set `reservedSystemCPUs` to `24-31`. Those are the SMT siblings of the
-   benchmark cores. Reserving them keeps other pods off the sibling threads.
-   It does not stop the manager from handing 8–15 to a different Guaranteed
-   pod. CCD0 (0–7 and 16–23) is 16 logical CPUs, which is enough for the
-   inference pod and the dev pod if they are the ones placed there.
-3. Set the governor of the benchmark CPUs to `performance`. The current
-   governor is `powersave`. Prefer a per-CPU governor over a machine-wide
-   change if inference should stay on powersave.
+Kubelet puts a Guaranteed pod directly under `kubepods.slice`. All other pods
+go under `kubepods-burstable.slice` or `kubepods-besteffort.slice`. The
+benchmark is the only Guaranteed pod on the machine, so its cgroup is the
+signal. The service sets `AllowedCPUs` on those two slices and on
+`kubernetes.slice`, `system.slice`, and `user.slice`.
 
-`isolcpus=8-15,24-31` would also keep the scheduler off those threads, and
-the bench cgroup would then need permission to use them. That is a kernel
-command line change, not a kubelet setting, and it is easier to get wrong
-than the two kubelet settings above.
+- It is a live cgroup setting. No pod, kubelet, or containerd restarts.
+- During a run everything else shares 8 cores, 16 threads.
+- Another Guaranteed pod would hold the reservation. Do not create one.
+- Kernel threads and interrupts are not moved. They used about 0.05 core.
+- Memory bandwidth is still shared.
+
+Install it with sudo, from a terminal:
+
+```sh
+ssh -t ethanw@sjc-gpu-01 sh /home/ethanw/scarlet-bench/apply-host.sh
+```
+
+Turn it off and on:
+
+```sh
+sudo systemctl stop scarlet-bench-cpus     # release now and stop watching
+sudo systemctl start scarlet-bench-cpus
+journalctl -u scarlet-bench-cpus           # every reserve and release
+```
+
+To remove it, delete the import from `/etc/nixos/configuration.nix` and run
+`sudo nixos-rebuild switch`.
+
+## Why not the kubelet static CPU manager
+
+An earlier version of this file proposed `cpuManagerPolicy: static` with
+`reservedSystemCPUs: 24-31`. By default that policy gives an 8 CPU pod four
+whole cores with both threads, not eight cores with idle siblings. It also
+needs a kubelet restart and a removed state file.
 
 ## What not to change
 

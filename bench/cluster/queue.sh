@@ -10,6 +10,7 @@ QUEUE=${QUEUE:-/data/opencode-state/scarlet-bench-queue}
 RESULTS=${RESULTS:-/data/opencode-state/scarlet-bench-results}
 LOCK=${LOCK:-/home/ethanw/scarlet-bench/drain.lock}
 KUBECTL=${KUBECTL:-kubectl}
+HOSTWATCH=${HOSTWATCH:-$(CDPATH= cd -- "$(dirname "$0")" && pwd)/hostwatch.pl}
 
 mkdir -p "$QUEUE/pending" "$QUEUE/inflight" "$QUEUE/done" "$RESULTS/_jobs" "$(dirname "$LOCK")"
 exec 9>"$LOCK"
@@ -53,8 +54,9 @@ reap() {
     fi
     echo "reap $name succeeded=$succeeded failed=$failed"
     $KUBECTL -n "$NS" logs "job/$name" > "$RESULTS/_jobs/${name}.log" 2>/dev/null || true
-    $KUBECTL -n "$NS" delete job "$name" --wait=false >/dev/null
+    # Read the id before the Job is gone.
     jid=$($KUBECTL -n "$NS" get job "$name" -o jsonpath='{.metadata.labels.bench\.scarlet\.dev/id}' 2>/dev/null || true)
+    $KUBECTL -n "$NS" delete job "$name" --wait=false >/dev/null
     if [ -n "$jid" ] && [ -e "$QUEUE/inflight/$jid" ]; then
       mv "$QUEUE/inflight/$jid" "$QUEUE/done/$jid"
       echo "job=$name" >> "$QUEUE/done/$jid"
@@ -154,6 +156,17 @@ submit_one() {
   fi
   echo "job=$name" >> "$QUEUE/inflight/$item_id"
   echo "started $name id=$item_id mode=$item_mode"
+  watch_host "$item_id" "$name"
+}
+
+# Record which containers use the benchmark CPUs. The pod cannot see them.
+# It runs off those CPUs, does not hold the drainer lock, and a failure here
+# does not affect the measurement.
+watch_host() {
+  [ -f "$HOSTWATCH" ] && command -v perl >/dev/null 2>&1 || return 0
+  mkdir -p "$RESULTS/$1"
+  taskset -c 0-7,16-23 perl "$HOSTWATCH" "$RESULTS/$1" "$2" \
+    > "$RESULTS/_jobs/$2.hostwatch.log" 2>&1 < /dev/null 9>&- &
 }
 
 while true; do

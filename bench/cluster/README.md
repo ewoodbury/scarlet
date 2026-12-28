@@ -1,5 +1,9 @@
 # Cluster benchmark
 
+Change a file here, then run `deploy.sh`. It runs the tests, installs the live
+copies, and restarts the drainer. `deploy.sh --check` says whether the live
+copies match this checkout.
+
 One Guaranteed pod in namespace `bench` on `sjc-gpu-01` runs TPC-H SF1 and
 ClickBench. The scripts in this directory are the source of truth. The dirty
 `sjc-cluster` checkout is not. Namespace, quota, and RBAC are already applied;
@@ -18,17 +22,57 @@ queries (`Q00`–`Q42`) unless `part` or `query` narrows that set. A query has
 to appear once. `Q15` is both a TPC-H query and a ClickBench query, so a
 targeted rerun names the suite.
 
-A full run whose noise set is 8 queries or fewer runs those queries again
-from the cached build. A larger noise set is reported and left alone.
+## How a query is called
+
+Both head passes have to be more than 5% beyond both base passes. That alone
+is not enough: two launches of one commit differ by about 6% on a quiet
+machine, and four passes of a commit against itself then call about six
+queries of 65. So every `faster` or `slower` is measured again, four passes of
+only the queries still in question, twice. It stands when both repeats agree.
+Otherwise the row says `unconfirmed`, which means no change was shown. A gap
+of 40% between the closest passes stands without a repeat.
+
+`unstable` means DuckDB moved by more than 15% in both head passes against
+both base passes, so the machine changed.
+
+These numbers come from two self-comparisons on 2026-12-27. The estimate for
+this rule is 0.1 false calls in a full run. It finds about half of real 20%
+changes and nearly all of 40%. A change of 10% is usually missed.
+
+## When the CPUs are busy
+
+Before each timed pass the harness waits up to 10 minutes for three quiet
+seconds. It samples CPUs 8-15 and 24-31 once a second during the pass. A
+disturbed pass is thrown away and run again, three attempts in all. The first
+complete run of each commit is allowed to finish, because it is also the
+correctness check. Later attempts are cut short as soon as they are invalid.
+
+When three attempts were not enough, the timing stops there. Both commits
+still get a correctness check, and the run exits 2, or 3 when an answer was
+wrong. A wrong answer in a discarded attempt fails the run too.
+
+`check` does not wait and does not exit 2. It records `interfered=1`.
+
+`host-cpu.md` names the containers that used those CPUs in each pass, and
+`host-cpu.tsv` has every second. `hostwatch.pl` writes them from the host,
+because the pod cannot see other containers.
 
 ## Build once
 
 The pod keeps a bare mirror in `/cache/scarlet.git` and one worktree per
-commit under `/cache/src/<full-sha>`. sbt exports `scarlet-bench/Test/fullClasspath`
-once. Later passes run `java` on that classpath. A second run of the same
-commit reuses the cache. The base and the head do not share a `target/`
-directory. Each pass records `RAN_SHA` and refuses to continue when the
-worktree is not the requested commit.
+commit under `/cache/src/`. It fetches every branch and every pull request
+head, so a commit only has to be pushed, not merged. sbt exports
+`scarlet-bench/Test/fullClasspath` once. Later passes run `java` on that
+classpath. A second run of the same commit reuses the cache. The base and the
+head do not share a `target/` directory. Each pass records `RAN_SHA` and
+refuses to continue when the worktree is not the requested commit.
+
+The timing program, `DuckDbProfile.scala` and `ProfileCompare.scala`, is part
+of the repository it measures. When the two commits have different versions,
+the base is built with the head's copy, in `/cache/src/<sha>-p<id>`. Without
+that, a change to the program is scored as a change to the engine. When the
+base cannot compile the head's copy, it runs its own and `table.md` has a
+warning.
 
 ## Results
 
@@ -43,7 +87,7 @@ process status.
 | Exit | Meaning |
 | --- | --- |
 | 0 | The expected queries were scored. Noise is a result, not a failure. |
-| 2 | Another workload ran on CPUs 8–15 or their SMT siblings 24–31. Invalid. |
+| 2 | The CPUs stayed busy through every retry. No timing, correctness passed. |
 | 3 | New mismatch, missing query, extra query, duplicate row, or a crash. |
 | 4 | The logs had no ranked query row. |
 
@@ -90,5 +134,11 @@ artifact. The workflow does nothing until it is on `main`.
 
 ## CPUs
 
-The pod is not exclusive. See `HOST.md` for the kubelet and governor change
-that would reserve CPUs 8–15 and siblings 24–31. That change is not applied.
+While a benchmark pod exists, the host service `scarlet-bench-cpus` keeps every
+other workload off CPUs 8-15 and 24-31. See `HOST.md`.
+
+## Tests
+
+`test-score.sh` covers the scorer and the sampler. `test-run.sh` drives
+`run.sh` with a fake JVM and a local repository. `test-cpus.sh` drives the host
+service with a fake cgroup tree. None of them needs the cluster.
