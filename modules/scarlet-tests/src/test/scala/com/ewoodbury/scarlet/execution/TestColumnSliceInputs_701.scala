@@ -21,7 +21,8 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
 
   "single batch" should "gather values and nulls" in {
     val column = Int32Column.of(Array(1, 0, 3), Validity.pack(3, row => row != 1), 3)
-    ColumnSliceInputs.inputs(Seq(batch(Vector(column), Vector(LogicalType.Int32))), Vector(intsField))
+    ColumnSliceInputs
+      .inputs(Seq(batch(Vector(column), Vector(LogicalType.Int32))), Vector(intsField))
       .map(cells) shouldBe Some(Vector(Vector(Cell.Int32(1), Cell.Null, Cell.Int32(3))))
   }
 
@@ -37,13 +38,14 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
         Vector(intsField),
       )
       .map(cells) shouldBe Some(
-        Vector(Vector(Cell.Int32(1), Cell.Null, Cell.Int32(3), Cell.Int32(4))),
-      )
+      Vector(Vector(Cell.Int32(1), Cell.Null, Cell.Int32(3), Cell.Int32(4))),
+    )
   }
 
   "empty input" should "gather an empty column" in {
     val column = Int32Column.of(Array.empty[Int], Validity.allValid(0), 0)
-    ColumnSliceInputs.inputs(Seq(batch(Vector(column), Vector(LogicalType.Int32))), Vector(intsField))
+    ColumnSliceInputs
+      .inputs(Seq(batch(Vector(column), Vector(LogicalType.Int32))), Vector(intsField))
       .map(cells) shouldBe Some(Vector(Vector.empty[Cell]))
   }
 
@@ -70,7 +72,8 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
       3,
     )
     val field = ColumnField("s", ColumnKind.Utf8)
-    ColumnSliceInputs.inputs(Seq(batch(Vector(column), Vector(LogicalType.Utf8Dict))), Vector(field))
+    ColumnSliceInputs
+      .inputs(Seq(batch(Vector(column), Vector(LogicalType.Utf8Dict))), Vector(field))
       .map(cells) shouldBe Some(Vector(Vector(Cell.Utf8("a"), Cell.Null, Cell.Utf8("a"))))
   }
 
@@ -92,22 +95,30 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
         Vector(binaryField),
       )
       .map(cells) shouldBe Some(
-        Vector(Vector(Cell.Binary(BinaryBytes(Array(1, 2))), Cell.Null, Cell.Binary(BinaryBytes(Array(3))))),
-      )
+      Vector(
+        Vector(
+          Cell.Binary(BinaryBytes(Array(1, 2))),
+          Cell.Null,
+          Cell.Binary(BinaryBytes(Array(3))),
+        ),
+      ),
+    )
     val uuid = UuidColumn.of(Array(1L, 2L), Array(10L, 20L), Validity.allValid(2), 2)
     val uuidField = ColumnField("u", ColumnKind.Uuid)
-    ColumnSliceInputs.inputs(Seq(batch(Vector(uuid), Vector(LogicalType.Uuid))), Vector(uuidField))
+    ColumnSliceInputs
+      .inputs(Seq(batch(Vector(uuid), Vector(LogicalType.Uuid))), Vector(uuidField))
       .map(cells) shouldBe Some(
-        Vector(
-          Vector(Cell.Uuid(1L, 10L), Cell.Uuid(2L, 20L)),
-        ),
-      )
+      Vector(
+        Vector(Cell.Uuid(1L, 10L), Cell.Uuid(2L, 20L)),
+      ),
+    )
   }
 
   "decimal columns" should "accept an Int64 column and a matching DecimalColumn" in {
     val ints = Int64Column.of(Array(150L, 0L), Validity.pack(2, row => row == 0), 2)
     val field = ColumnField("d", ColumnKind.Decimal(10, 2))
-    ColumnSliceInputs.inputs(Seq(batch(Vector(ints), Vector(LogicalType.Int64))), Vector(field))
+    ColumnSliceInputs
+      .inputs(Seq(batch(Vector(ints), Vector(LogicalType.Int64))), Vector(field))
       .map(cells) shouldBe Some(Vector(Vector(Cell.Decimal(10, 2, 150L), Cell.Null)))
     val decimals = DecimalColumn.of(10, 2, Array(250L), Validity.allValid(1), 1)
     ColumnSliceInputs
@@ -116,7 +127,7 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
     val wrongScale = DecimalColumn.of(10, 3, Array(250L), Validity.allValid(1), 1)
     ColumnSliceInputs
       .inputs(Seq(batch(Vector(wrongScale), Vector(LogicalType.Decimal(10, 3)))), Vector(field))
-      .map(cells) shouldBe None
+      .map(cells) shouldBe (None: Option[Vector[Vector[Cell]]])
   }
 
   "width and kind mismatches" should "decline" in {
@@ -125,12 +136,12 @@ class TestColumnSliceInputs_701 extends AnyFlatSpec with Matchers:
       .inputs(
         Seq(batch(Vector(column), Vector(LogicalType.Int32))),
         Vector(intsField, ColumnField("m", ColumnKind.Int32)),
-      ) shouldBe None
+      ) shouldBe (None: Option[Vector[WideInput]])
     ColumnSliceInputs
       .inputs(
         Seq(batch(Vector(column), Vector(LogicalType.Int32))),
         Vector(ColumnField("n", ColumnKind.Int64)),
-      ) shouldBe None
+      ) shouldBe (None: Option[Vector[WideInput]])
   }
 
 end TestColumnSliceInputs_701
