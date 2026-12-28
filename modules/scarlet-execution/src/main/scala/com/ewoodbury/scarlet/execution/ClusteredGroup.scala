@@ -112,7 +112,9 @@ private[execution] object ClusteredGroup:
         }
       }
 
-  /** The groups in as many partitions as an exchange would make, however many pieces there were. */
+  /**
+   * The groups in as many partitions as an exchange would make, however many pieces there were.
+   */
   private def inParts(
       pieces: Vector[ColumnBatch],
       fields: Vector[ColumnField],
