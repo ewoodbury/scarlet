@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar.internal
 
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
 
 /**
  * In-memory sort of published `(Int32, Int64)` pairs.
@@ -56,13 +56,7 @@ private[scarlet] object IntLongSort:
   private[scarlet] def heldBytesForTest: Long = heldBytes.get()
 
   private def withReservation[A](bytes: Long)(body: => A): A =
-    val next = heldBytes.get() + bytes
-    QueryOptions.current.memoryLimitBytes.foreach { limit =>
-      if next > limit then throw new MemoryLimitExceededException(limit, next)
-    }
-    heldBytes.set(next)
-    try body
-    finally heldBytes.set(heldBytes.get() - bytes)
+    MemoryLimitCheck.withReservation(heldBytes, bytes)(body)
 
   // Floor estimate, not a heap measurement: one Ref object and its order-array slot, plus the
   // gathered key and value arrays and validity bits for the row.
