@@ -50,7 +50,7 @@ private[execution] object TableScanStream:
     def foldChunks[S](
         workers: Int,
         newState: () => S,
-        consume: (S, Vector[WideInput], Int) => Unit,
+        consume: (S, Vector[WideInput], Int, Int, Int) => Unit,
     ): Option[Vector[S]] =
       source match
         case chunked: ChunkedTableSource
@@ -69,9 +69,9 @@ private[execution] object TableScanStream:
               compares,
               workers,
               newState,
-              (state, cols, count) => {
+              (state, cols, count, group, chunk) => {
                 val _ = totalRows.addAndGet(count.toLong)
-                consume(state, cols, count)
+                consume(state, cols, count, group, chunk)
               },
             )
             val seen = totalRows.get()

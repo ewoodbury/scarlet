@@ -16,6 +16,17 @@ private[parquet] trait DecodedChunkConsumer:
       selCount: Int,
   ): Unit
 
+  /** Position-aware form; the default drops the position for position-blind consumers. */
+  def onChunk(
+      columns: Array[ReusableChunk],
+      sel: Array[Int],
+      selCount: Int,
+      _group: Int,
+      _chunk: Int,
+  ): Unit =
+    val _ = (_group, _chunk)
+    onChunk(columns, sel, selCount)
+
 /**
  * Chunked Parquet row-group decoder (Audit 3 item 1). Decodes row groups in 4096-row chunks with
  * reused column buffers and selection vectors, represents "all present" as a flag, evaluates
@@ -102,6 +113,7 @@ private[parquet] object ParquetChunkDecode:
     val totalRows = math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
     if totalRows > 0 then
       var projChunks: Array[ReusableChunk] = Array.empty
+      var chunkOrdinal = 0
       runChunkLoop(reader, group, schema.toArray, indices, predicate, bloom, bloomLeaf, compares) {
         (cursors, chunks, pendingSkip, decodedInChunk, projSlots, _, chunkLen, sel, selCount) =>
           if projChunks.isEmpty && projSlots.nonEmpty then
@@ -120,7 +132,8 @@ private[parquet] object ParquetChunkDecode:
               decodedInChunk(slot) = true
             else if !keepCodes then chunks(slot).materialize()
             k += 1
-          consumer.onChunk(projChunks, sel, selCount)
+          consumer.onChunk(projChunks, sel, selCount, group, chunkOrdinal)
+          chunkOrdinal += 1
       }
 
   private def runChunkLoop(
