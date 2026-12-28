@@ -18,9 +18,13 @@ private[execution] object ColumnSort:
 
   /**
    * Kept rows at or under a quarter of the input use the bounded heap. A larger `k + offset`, or a
-   * count that already covers every row, stays on the full sort.
+   * count that already covers every row, stays on the full sort. A wide row uses the heap whenever
+   * the limit is smaller than the input, because sorting copies every payload column.
    */
   private val HeapRowsPerKept = 4L
+
+  /** Payload columns at which a full sort copies more than a small top-N heap. */
+  private val WideColumns = 8
 
   private val heapRuns = new AtomicInteger(0)
 
@@ -51,8 +55,9 @@ private[execution] object ColumnSort:
 
   /**
    * The first `count` rows of [[run]]. The kept rows are small, so only the key columns are
-   * reserved. When `count` covers every row, is more than a quarter of the input, or even the keys
-   * would spill, this is [[run]], so the full sort keeps its spill.
+   * reserved. When `count` covers every row, a narrow input keeps more than a quarter of its rows,
+   * or even the keys would spill, this is [[run]], so the full sort keeps its spill. A wide input
+   * uses the heap for any smaller limit.
    */
   def top(
       parts: Seq[Partition[?]],
@@ -64,7 +69,9 @@ private[execution] object ColumnSort:
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val rows = input.iterator.map(_.length.toLong).sum
     val estimate = rows * 9L * keys.size
-    val small = count >= 0 && rows > count.toLong && count.toLong * HeapRowsPerKept <= rows
+    val fits = count >= 0 && rows > count.toLong
+    val narrowHeap = count.toLong * HeapRowsPerKept <= rows
+    val small = fits && (narrowHeap || fields.size >= WideColumns)
     if !small || query.memory.shouldSpill(estimate) then run(parts, keys, query)
     else
       val _ = heapRuns.incrementAndGet()
