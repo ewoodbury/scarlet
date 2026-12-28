@@ -312,10 +312,95 @@ private[execution] object TableScanRun:
   def describePredicate(predicate: TablePredicate): String =
     TableScanPredicate.describePredicate(predicate)
 
+  /** Cache key for decoded scan batches: same source instance, shape, and pushed hints. */
+  private[execution] final case class DecodeKey(
+      schema: Vector[ColumnField],
+      projection: Option[Vector[String]],
+      predicate: Option[TablePredicate],
+      compares: Vector[ScanColumnCompare],
+  )
+
+  /** Decoded batches for one key, completed only once the populating scan is exhausted. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private final class DecodeEntry:
+    private val batches = new ArrayList[WideColumns]()
+    private var bytes = 0L
+    private var done = false
+    private var dropped = false
+
+    /** Batches stored so far, with whether the populating scan has finished them. */
+    def snapshot(): Option[(Vector[WideColumns], Boolean)] =
+      synchronized {
+        if !dropped then Some((Vector.tabulate(batches.size)(batches.get), done)) else None
+      }
+
+    def store(batch: WideColumns, estimate: Long, limit: Option[Long]): Boolean =
+      synchronized {
+        if dropped || done then false
+        else if limit.exists(limit => bytes + estimate > limit) then
+          dropped = true
+          false
+        else
+          val _ = batches.add(batch)
+          bytes += estimate
+          true
+      }
+
+    def complete(): Unit = synchronized { done = true }
+    def abort(): Unit = synchronized { dropped = true }
+
   /** Pulled scan rows plus in-memory leaf rows, checked against `maxInputRows`. */
   private[execution] final class InputRows(initial: Long):
     private val read = new java.util.concurrent.atomic.AtomicLong(initial)
     private val streams = new ArrayList[TableScanStream.ScanPartitions]()
+    // Query-scoped only: built in withBound, dropped when the query ends. Keyed by source
+    // identity, so a file that changes between queries is never served stale batches.
+    private val decodeCache =
+      new java.util.IdentityHashMap[TableSource, java.util.HashMap[DecodeKey, DecodeEntry]]()
+
+    def decodeReplay(source: TableSource, key: DecodeKey): Option[(Vector[WideColumns], Boolean)] =
+      decodeCache.synchronized {
+        Option(decodeCache.get(source)).flatMap { entries =>
+          Option(entries.get(key)).flatMap(_.snapshot())
+        }
+      }
+
+    /** Claims the populating role for `key`; only the first scan for a key stores batches. */
+    def beginDecode(source: TableSource, key: DecodeKey): Boolean =
+      decodeCache.synchronized {
+        val entries = Option(decodeCache.get(source)).getOrElse {
+          val built = new java.util.HashMap[DecodeKey, DecodeEntry]()
+          val _ = decodeCache.put(source, built)
+          built
+        }
+        if entries.containsKey(key) then false
+        else
+          val _ = entries.put(key, new DecodeEntry())
+          true
+      }
+
+    def storeDecoded(source: TableSource, key: DecodeKey, batch: WideColumns): Boolean =
+      decodeCache.synchronized {
+        Option(decodeCache.get(source)).flatMap(entries => Option(entries.get(key))) match
+          case Some(entry) =>
+            val estimate = batch.length.toLong * (8L * batch.fields.size + 16L)
+            entry.store(batch, estimate, QueryOptions.current.memoryLimitBytes)
+          case None => false
+      }
+
+    def completeDecode(source: TableSource, key: DecodeKey): Unit =
+      decodeCache.synchronized {
+        Option(decodeCache.get(source)).foreach { entries =>
+          Option(entries.get(key)).foreach(_.complete())
+        }
+      }
+
+    def abortDecode(source: TableSource, key: DecodeKey): Unit =
+      decodeCache.synchronized {
+        Option(decodeCache.get(source)).foreach { entries =>
+          Option(entries.get(key)).foreach(_.abort())
+        }
+      }
 
     def add(batchRows: Long): Unit =
       val observed = read.addAndGet(batchRows)
