@@ -27,11 +27,7 @@ final class TestLocalGroupSample621 extends AnyFlatSpec with Matchers:
     )
 
   private def batchesOf(first: Array[Int], second: Array[Int], size: Int): Vector[ColumnBatch] =
-    first
-      .grouped(size)
-      .zip(second.grouped(size))
-      .map((a, b) => twoKeyBatch(a.toArray, b.toArray))
-      .toVector
+    first.grouped(size).zip(second.grouped(size)).map((a, b) => twoKeyBatch(a.toArray, b.toArray)).toVector
 
   private val fields = Vector(
     ColumnField("k1", ColumnKind.Int32),
@@ -91,15 +87,13 @@ final class TestLocalGroupSample621 extends AnyFlatSpec with Matchers:
       Array.tabulate(10000)(row => row % 5),
       1000,
     )
-    LocalGroup
-      .partials(repeated, fields, Vector(0, 1), Vector(Measure.Sum(2)), query)(fold)
+    LocalGroup.partials(repeated, fields, Vector(0, 1), Vector(Measure.Sum(2)), query)(fold)
       .isDefined shouldBe true
     val distinct = batchesOf(
       Array.tabulate(10000)(identity),
       Array.tabulate(10000)(identity),
       1000,
     )
-    LocalGroup
-      .partials(distinct, fields, Vector(0, 1), Vector(Measure.Sum(2)), query)(fold)
+    LocalGroup.partials(distinct, fields, Vector(0, 1), Vector(Measure.Sum(2)), query)(fold)
       .isDefined shouldBe false
   }

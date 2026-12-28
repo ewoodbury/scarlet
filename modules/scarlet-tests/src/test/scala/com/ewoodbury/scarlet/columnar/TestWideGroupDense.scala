@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Int and long group keys take direct `key - base` slots when the sampled key span is narrow and
- * hash otherwise. Both tables give the same groups: null keys fold into one null group, and a null
- * measure counts but leaves sum, min, and max alone. Spans that overflow a long, or a single batch
- * that is too wide, hash.
+ * hash otherwise. Both tables give the same groups: null keys fold into one null group, and a
+ * null measure counts but leaves sum, min, and max alone. Spans that overflow a long, or a single
+ * batch that is too wide, hash.
  */
 final class TestWideGroupDense extends AnyFlatSpec with Matchers:
 

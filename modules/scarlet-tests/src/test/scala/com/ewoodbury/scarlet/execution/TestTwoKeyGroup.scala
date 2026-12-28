@@ -258,10 +258,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         Map.empty[(Option[Int], Option[Int]), (Long, Long, Int, Int, Boolean)],
       ) { (acc, index) =>
         val key =
-          (
-            Option.when(leftPresent(index))(left(index)),
-            Option.when(rightPresent(index))(right(index)),
-          )
+          (Option.when(leftPresent(index))(left(index)), Option.when(rightPresent(index))(right(index)))
         val (count, sum, min, max, seen) = acc.getOrElse(key, (0L, 0L, 0, 0, false))
         val next =
           if (!measurePresent(index)) then (count + 1L, sum, min, max, seen)
