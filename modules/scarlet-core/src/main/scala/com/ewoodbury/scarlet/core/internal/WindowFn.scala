@@ -13,7 +13,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * literal offset from the current row in the partition order, default 1, and may name a literal
  * default when that row is outside the partition. `first_value` and `last_value` use the window
  * frame. `IGNORE NULLS` on lag, lead, first_value, and last_value skips null source rows; the
- * default is RESPECT NULLS.
+ * default is RESPECT NULLS. `ntile` splits each partition into a literal positive number of
+ * buckets as evenly as possible, the earlier buckets taking the extra rows, and numbers rows
+ * 1-based in the partition order.
  */
 private[scarlet] enum WindowFn:
   case RowNumber
@@ -27,6 +29,7 @@ private[scarlet] enum WindowFn:
   case Lead(column: Int, offset: Int, default: Option[ColumnLiteral], ignoreNulls: Boolean = false)
   case FirstValue(column: Int, ignoreNulls: Boolean = false)
   case LastValue(column: Int, ignoreNulls: Boolean = false)
+  case Ntile(buckets: Int)
 
   def defaultName: String = this match
     case RowNumber => "row_number"
@@ -39,13 +42,14 @@ private[scarlet] enum WindowFn:
     case Lead(_, _, _, _) => "lead"
     case FirstValue(_, _) => "first_value"
     case LastValue(_, _) => "last_value"
+    case Ntile(_) => "ntile"
 
 private[scarlet] object WindowFn:
 
   /** Output kind of one call, given the input schema. */
   def outputKind(fn: WindowFn, fields: Vector[ColumnField]): ColumnKind = fn match
     case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Count(_) |
-        WindowFn.CountStar =>
+        WindowFn.CountStar | WindowFn.Ntile(_) =>
       ColumnKind.Int64
     case WindowFn.Sum(column) => summed(kindAt(fields, column, "sum"))
     case WindowFn.Avg(column) => averaged(kindAt(fields, column, "avg"))
