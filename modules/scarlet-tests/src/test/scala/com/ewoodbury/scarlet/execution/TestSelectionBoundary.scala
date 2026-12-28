@@ -325,7 +325,8 @@ class TestSelectionBoundary
     // selected survivors directly and publishes no more than the unfiltered join; neither
     // publishes the compact.
     joinedBatches should be <= 7L
-    joinedVisits shouldBe 3L
+    // Two exchanges, each visiting one pass-two morsel for its single partition.
+    joinedVisits shouldBe 5L
     batches should be <= joinedBatches
     visits shouldBe joinedVisits + 1L
 

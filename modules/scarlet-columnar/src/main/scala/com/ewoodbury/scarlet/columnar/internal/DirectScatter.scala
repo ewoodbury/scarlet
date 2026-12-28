@@ -14,7 +14,9 @@ private[scarlet] object DirectScatter:
   /**
    * Two-pass direct scatter. Pass one computes each batch's `dest` in parallel; pass two fills
    * right-sized per-part buffers column by column in input order, so no per-batch slice and no
-   * `ColumnBatches.concat` copy exists. `dest` arrays stay live for pass two, then drop.
+   * `ColumnBatches.concat` copy exists. `dest` arrays stay live for pass two, then drop. Pass two
+   * fills one partition at a time in parallel: prefix offsets per (batch, partition) give each
+   * partition a disjoint output range, so partitions never share a cursor.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def directPublish(
@@ -104,14 +106,20 @@ private[scarlet] object DirectScatter:
         .map(batches, parallelism)((index, batch) => destOf(index, batch))
         .toArray
     val totals = new Array[Int](parts)
+    // Prefix offset of each batch's rows within each partition: starts(b)(p) is the output
+    // position of batch b's first row destined for p, so partitions fill disjoint ranges.
+    val starts = new Array[Array[Int]](dests.length)
     var d = 0
     while (d < dests.length) {
       val counts = dests(d)._2
+      val row = new Array[Int](parts)
       var p = 0
       while (p < parts) {
+        if (d > 0) then row(p) = starts(d - 1)(p) + dests(d - 1)._2(p)
         totals(p) += counts(p)
         p += 1
       }
+      starts(d) = row
       d += 1
     }
     val schema = batches(0).schema
@@ -121,11 +129,17 @@ private[scarlet] object DirectScatter:
       perPart(p) = new Array[Column](schema.size)
       p += 1
     }
-    var ordinal = 0
-    while (ordinal < schema.size) {
-      fillColumn(batches, dests, totals, ordinal, perPart, rowAt)
-      ordinal += 1
-    }
+    // One dispatch for the whole pass: each morsel fills one partition's every column, so a
+    // partition's disjoint ranges are written by a single worker and no cursor is shared.
+    MorselScheduler
+      .map(Vector.tabulate(parts)(identity), parallelism) { (_, part) =>
+        var ordinal = 0
+        while (ordinal < schema.size) {
+          fillColumn(batches, dests, starts, totals, ordinal, perPart, part, rowAt)
+          ordinal += 1
+        }
+        ()
+      }: Unit
     Vector.tabulate(parts)(part => new ColumnBatch(schema, perPart(part).toVector, totals(part)))
 
   private def extract[V, A <: Column: ClassTag](column: Column, f: A => Array[V]): Array[V] =
@@ -141,14 +155,16 @@ private[scarlet] object DirectScatter:
   private def fillColumn(
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   ): Unit =
     batches(0).columns(ordinal) match
       case _: Int32Column =>
-        fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Int](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: Int32Column) => x.values),
           hasAbsence = true,
         ) { (values, validity, length, absence) =>
@@ -157,7 +173,7 @@ private[scarlet] object DirectScatter:
             case None => Int32Column.of(values, validity, length)
         }
       case _: Int64Column =>
-        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Long](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: Int64Column) => x.values),
           hasAbsence = true,
         ) { (values, validity, length, absence) =>
@@ -166,46 +182,52 @@ private[scarlet] object DirectScatter:
             case None => Int64Column.of(values, validity, length)
         }
       case _: Float64Column =>
-        fillNumeric[Double](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Double](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: Float64Column) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => Float64Column.of(values, validity, length))
       case _: Float32Column =>
-        fillNumeric[Float](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Float](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: Float32Column) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => Float32Column.of(values, validity, length))
       case _: BoolColumn =>
-        fillNumeric[Byte](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Byte](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: BoolColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => BoolColumn.of(values, validity, length))
       case _: DateColumn =>
-        fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Int](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: DateColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => DateColumn.of(values, validity, length))
       case _: TimestampColumn =>
-        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Long](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: TimestampColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => TimestampColumn.of(values, validity, length))
       case _: TimeColumn =>
-        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+        fillNumeric[Long](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
           c => extract(c, (x: TimeColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => TimeColumn.of(values, validity, length))
-      case _: DecimalColumn => fillDecimal(batches, dests, totals, ordinal, perPart, rowAt)
-      case _: DictUtf8Column => fillUtf8(batches, dests, totals, ordinal, perPart, rowAt)
-      case _: BinaryColumn => fillBinary(batches, dests, totals, ordinal, perPart, rowAt)
-      case _: UuidColumn => fillUuid(batches, dests, totals, ordinal, perPart, rowAt)
+      case _: DecimalColumn =>
+        fillDecimal(batches, dests, starts, totals, ordinal, perPart, part, rowAt)
+      case _: DictUtf8Column =>
+        fillUtf8(batches, dests, starts, totals, ordinal, perPart, part, rowAt)
+      case _: BinaryColumn =>
+        fillBinary(batches, dests, starts, totals, ordinal, perPart, part, rowAt)
+      case _: UuidColumn =>
+        fillUuid(batches, dests, starts, totals, ordinal, perPart, part, rowAt)
 
   private inline def fillNumeric[V: ClassTag](
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   )(valuesOf: Column => Array[V], hasAbsence: Boolean)(
       build: (Array[V], Validity, Int, Option[Validity]) => Column,
@@ -220,25 +242,22 @@ private[scarlet] object DirectScatter:
           case c: Int64Column => c.absence.isDefined
           case _ => false
       }
-    val outputs = totals.map(total => new Array[V](total))
-    val words = if allPresent then Array.empty[Array[Long]] else totals.map(Validity.allocate)
-    val absentWords =
-      if anyAbsence then totals.map(Validity.allocate) else Array.empty[Array[Long]]
-    val cursor = new Array[Int](totals.length)
+    val outputs = new Array[V](totals(part))
+    val words = if allPresent then Array.empty[Long] else Validity.allocate(totals(part))
+    val absentWords = if anyAbsence then Validity.allocate(totals(part)) else Array.empty[Long]
     var b = 0
     while (b < batches.length) {
       val column = batches(b).columns(ordinal)
       val values = valuesOf(column)
       val bits = column.validity.words
       val dest = dests(b)._1
+      var at = starts(b)(part)
       var row = 0
       while (row < dest.length) {
         val source = rowAt(b, row)
-        val part = dest(row)
-        if (part >= 0) then
-          val at = cursor(part)
-          outputs(part)(at) = values(source)
-          if (!allPresent && Validity.isSet(bits, source)) then Validity.setBit(words(part), at)
+        if (dest(row) == part) then
+          outputs(at) = values(source)
+          if (!allPresent && Validity.isSet(bits, source)) then Validity.setBit(words, at)
           if (anyAbsence) then
             val absence = column match
               case c: Int32Column => c.absence
@@ -246,30 +265,25 @@ private[scarlet] object DirectScatter:
               case _ => None
             absence.foreach(sourceBits =>
               if (Validity.isSet(sourceBits.words, source)) then
-                Validity.setBit(absentWords(part), at),
+                Validity.setBit(absentWords, at),
             )
-          cursor(part) = at + 1
+          at += 1
         row += 1
       }
       b += 1
     }
-    var p = 0
-    while (p < totals.length) {
-      val validity =
-        if allPresent then Validity.allValid(totals(p))
-        else Validity.fromWords(words(p), totals(p))
-      val absence =
-        if anyAbsence then Some(Validity.fromWords(absentWords(p), totals(p))) else None
-      perPart(p)(ordinal) = build(outputs(p), validity, totals(p), absence)
-      p += 1
-    }
+    val validity = if allPresent then Validity.allValid(totals(part)) else Validity.fromWords(words, totals(part))
+    val absence = if anyAbsence then Some(Validity.fromWords(absentWords, totals(part))) else None
+    perPart(part)(ordinal) = build(outputs, validity, totals(part), absence)
 
   private def fillDecimal(
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   ): Unit =
     val first = columnAt[DecimalColumn](batches(0).columns(ordinal))
@@ -280,7 +294,7 @@ private[scarlet] object DirectScatter:
         "cannot scatter decimals with different precision or scale",
       )
     }
-    fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+    fillNumeric[Long](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
       c => extract(c, (x: DecimalColumn) => x.values),
       hasAbsence = false,
     ) { (values, validity, length, _) =>
@@ -290,9 +304,11 @@ private[scarlet] object DirectScatter:
   private def fillUtf8(
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   ): Unit =
     val head = columnAt[DictUtf8Column](batches(0).columns(ordinal))
@@ -303,153 +319,140 @@ private[scarlet] object DirectScatter:
       ),
     )
     if (shared) then
-      fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
+      fillNumeric[Int](batches, dests, starts, totals, ordinal, perPart, part, rowAt)(
         c => extract(c, (x: DictUtf8Column) => x.codes),
         hasAbsence = false,
       )((codes, validity, length, _) =>
         DictUtf8Column.of(head.dictionary, codes, validity, length),
       )
     else
-      val outputs = totals.map(total => new Array[Int](total))
-      val builders = Array.fill(totals.length)(DictUtf8Column.Words.withExpected(16))
-      val words = totals.map(Validity.allocate)
-      val cursor = new Array[Int](totals.length)
-      val remaps = Array.fill(batches.length, totals.length)(null: Array[Int])
+      val outputs = new Array[Int](totals(part))
+      val builder = DictUtf8Column.Words.withExpected(16)
+      val words = Validity.allocate(totals(part))
+      val remaps = Array.fill(batches.length)(null: Array[Int])
       var b = 0
       while (b < batches.length) {
         val column = columnAt[DictUtf8Column](batches(b).columns(ordinal))
         val codes = column.codes
         val bits = column.validity.words
         val dest = dests(b)._1
+        var at = starts(b)(part)
         var row = 0
         while (row < dest.length) {
           val source = rowAt(b, row)
-          val part = dest(row)
-          if (part >= 0) then
-            val at = cursor(part)
+          if (dest(row) == part) then
             if (Validity.isSet(bits, source)) then
-              var remap = remaps(b)(part)
+              var remap = remaps(b)
               if (remap eq null) then
                 remap = Array.fill(column.dictionary.length)(-1)
-                remaps(b)(part) = remap
+                remaps(b) = remap
               var mapped = remap(codes(source))
               if (mapped < 0) then
-                mapped = builders(part).intern(column.dictionary(codes(source)))
+                mapped = builder.intern(column.dictionary(codes(source)))
                 remap(codes(source)) = mapped
-              outputs(part)(at) = mapped
-              Validity.setBit(words(part), at)
-            else outputs(part)(at) = 0
-            cursor(part) = at + 1
+              outputs(at) = mapped
+              Validity.setBit(words, at)
+            else outputs(at) = 0
+            at += 1
           row += 1
         }
         b += 1
       }
-      var p = 0
-      while (p < totals.length) {
-        // An empty part keeps the head dictionary, as the slice-then-concat
-        // `concat` of empty slices did; non-empty parts keep only interned strings.
-        val dictionary = if (totals(p) == 0) head.dictionary else builders(p).toArray
-        perPart(p)(ordinal) = DictUtf8Column.of(
-          dictionary,
-          outputs(p),
-          Validity.fromWords(words(p), totals(p)),
-          totals(p),
-        )
-        p += 1
-      }
+      // An empty part keeps the head dictionary, as the slice-then-concat
+      // `concat` of empty slices did; non-empty parts keep only interned strings.
+      val dictionary = if (totals(part) == 0) head.dictionary else builder.toArray
+      perPart(part)(ordinal) = DictUtf8Column.of(
+        dictionary,
+        outputs,
+        Validity.fromWords(words, totals(part)),
+        totals(part),
+      )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def fillBinary(
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   ): Unit =
-    val byteTotals = new Array[Int](totals.length)
+    // Total bytes for this partition, so the output byte array is right-sized.
+    var byteTotal = 0
     var b = 0
     while (b < batches.length) {
       val column = columnAt[BinaryColumn](batches(b).columns(ordinal))
       val dest = dests(b)._1
-      var row = 0
-      while (row < dest.length) {
-        val source = rowAt(b, row)
-        val part = dest(row)
-        if (part >= 0) then byteTotals(part) += column.offsets(source + 1) - column.offsets(source)
-        row += 1
+      var r = 0
+      while (r < dest.length) {
+        if (dest(r) == part) then
+          val source = rowAt(b, r)
+          byteTotal += column.offsets(source + 1) - column.offsets(source)
+        r += 1
       }
       b += 1
     }
-    val offsets = totals.map(total => new Array[Int](total + 1))
-    val bytes = byteTotals.map(total => new Array[Byte](total))
-    val words = totals.map(Validity.allocate)
-    val rowCursor = new Array[Int](totals.length)
-    val byteCursor = new Array[Int](totals.length)
-    b = 0
-    while (b < batches.length) {
-      val column = columnAt[BinaryColumn](batches(b).columns(ordinal))
+    val offsets = new Array[Int](totals(part) + 1)
+    val bytes = new Array[Byte](byteTotal)
+    val words = Validity.allocate(totals(part))
+    var byteCursor = 0
+    var bb = 0
+    while (bb < batches.length) {
+      val column = columnAt[BinaryColumn](batches(bb).columns(ordinal))
       val bits = column.validity.words
-      val dest = dests(b)._1
+      val dest = dests(bb)._1
+      var at = starts(bb)(part)
       var row = 0
       while (row < dest.length) {
-        val source = rowAt(b, row)
-        val part = dest(row)
-        if (part >= 0) then
-          val at = rowCursor(part)
+        val source = rowAt(bb, row)
+        if (dest(row) == part) then
           val from = column.offsets(source)
           val len = column.offsets(source + 1) - from
-          offsets(part)(at) = byteCursor(part)
-          System.arraycopy(column.bytes, from, bytes(part), byteCursor(part), len)
-          byteCursor(part) += len
-          if (Validity.isSet(bits, source)) then Validity.setBit(words(part), at)
-          rowCursor(part) = at + 1
+          offsets(at) = byteCursor
+          System.arraycopy(column.bytes, from, bytes, byteCursor, len)
+          byteCursor += len
+          if (Validity.isSet(bits, source)) then Validity.setBit(words, at)
+          at += 1
         row += 1
       }
-      b += 1
+      bb += 1
     }
-    var p = 0
-    while (p < totals.length) {
-      offsets(p)(rowCursor(p)) = byteCursor(p)
-      perPart(p)(ordinal) =
-        BinaryColumn.of(offsets(p), bytes(p), Validity.fromWords(words(p), totals(p)), totals(p))
-      p += 1
-    }
+    offsets(totals(part)) = byteCursor
+    perPart(part)(ordinal) =
+      BinaryColumn.of(offsets, bytes, Validity.fromWords(words, totals(part)), totals(part))
 
   private def fillUuid(
       batches: Vector[ColumnBatch],
       dests: Array[(Array[Int], Array[Int])],
+      starts: Array[Array[Int]],
       totals: Array[Int],
       ordinal: Int,
       perPart: Array[Array[Column]],
+      part: Int,
       rowAt: (Int, Int) => Int,
   ): Unit =
-    val msbs = totals.map(total => new Array[Long](total))
-    val lssbs = totals.map(total => new Array[Long](total))
-    val words = totals.map(Validity.allocate)
-    val cursor = new Array[Int](totals.length)
+    val msbs = new Array[Long](totals(part))
+    val lssbs = new Array[Long](totals(part))
+    val words = Validity.allocate(totals(part))
     var b = 0
     while (b < batches.length) {
       val column = columnAt[UuidColumn](batches(b).columns(ordinal))
       val bits = column.validity.words
       val dest = dests(b)._1
+      var at = starts(b)(part)
       var row = 0
       while (row < dest.length) {
         val source = rowAt(b, row)
-        val part = dest(row)
-        if (part >= 0) then
-          val at = cursor(part)
-          msbs(part)(at) = column.msbs(source)
-          lssbs(part)(at) = column.lssbs(source)
-          if (Validity.isSet(bits, source)) then Validity.setBit(words(part), at)
-          cursor(part) = at + 1
+        if (dest(row) == part) then
+          msbs(at) = column.msbs(source)
+          lssbs(at) = column.lssbs(source)
+          if (Validity.isSet(bits, source)) then Validity.setBit(words, at)
+          at += 1
         row += 1
       }
       b += 1
     }
-    var p = 0
-    while (p < totals.length) {
-      perPart(p)(ordinal) =
-        UuidColumn.of(msbs(p), lssbs(p), Validity.fromWords(words(p), totals(p)), totals(p))
-      p += 1
-    }
+    perPart(part)(ordinal) =
+      UuidColumn.of(msbs, lssbs, Validity.fromWords(words, totals(part)), totals(part))

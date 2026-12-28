@@ -866,11 +866,12 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     )
     val expected = Map(
       "left-broadcast" -> ((12L, 4L)),
-      "left-shuffle" -> ((20L, 12L)),
-      "left-absent" -> ((20L, 12L)),
+      // Shuffle plans visit `parts` extra morsels per side for the parallel pass-two fill.
+      "left-shuffle" -> ((20L, 20L)),
+      "left-absent" -> ((20L, 20L)),
       "right-broadcast" -> ((16L, 4L)),
-      "right-shuffle" -> ((24L, 12L)),
-      "right-absent" -> ((24L, 12L)),
+      "right-shuffle" -> ((24L, 20L)),
+      "right-absent" -> ((24L, 20L)),
     )
     plans.foreach { case (label, plan) =>
       withClue(s"$label: ") {
