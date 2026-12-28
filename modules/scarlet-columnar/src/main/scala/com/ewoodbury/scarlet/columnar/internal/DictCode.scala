@@ -58,7 +58,10 @@ private[columnar] object DictCode:
       fullyPresent: Boolean,
   ): DictUtf8Column =
     require(values.length == length, s"values length ${values.length} does not match $length")
-    require(present.length == length, s"presence length ${present.length} does not match $length")
+    require(
+      fullyPresent || present.length == length,
+      s"presence length ${present.length} does not match $length",
+    )
     val codes = new Array[Int](length)
     val words = DictUtf8Column.Words.withExpected(length)
     // A dictionary-decoded column repeats one String instance per value across rows; this small
@@ -135,7 +138,10 @@ private[columnar] object DictCode:
     val source = view.codes
     val dictionary = view.dictionary
     require(source.length == length, s"codes length ${source.length} does not match $length")
-    require(present.length == length, s"presence length ${present.length} does not match $length")
+    require(
+      fullyPresent || present.length == length,
+      s"presence length ${present.length} does not match $length",
+    )
     // The output code plus one for each input code; zero marks an entry no row has used yet.
     val mapped = new Array[Int](dictionary.length)
     val hashes = view.hashes.values

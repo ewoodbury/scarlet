@@ -173,7 +173,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
 ) extends WideColumn:
-  def length: Int = values.length
+  def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =

@@ -578,11 +578,11 @@ private[parquet] final class ReusableChunk(
                 c(i) = if allPresent || srcPres(r) then sc(r) else 0
                 i += 1
               c
-          return WideInput.ownedCodedStrings(
+          return WideInput.codedText(
             field.name,
-            ReusableChunk.emptyStrings(selCount),
+            Utf8Codes(outCodes, dictVals, found.textHashes),
+            Array.empty[String],
             bits,
-            Some(Utf8Codes(outCodes, dictVals, found.textHashes)),
             keptAll,
           )
         case _ => ()
@@ -718,29 +718,8 @@ private[parquet] final class ReusableChunk(
 end ReusableChunk
 
 private[parquet] object ReusableChunk:
-  private val FullTrue4096: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
-  private val EmptyStrings4096: Array[String] = Array.fill(ParquetChunkDecode.ChunkSize)("")
+  private val AllTrue: Array[Boolean] = Array.fill(ParquetChunkDecode.ChunkSize)(true)
 
-  /** The last filled arrays a decode thread made. Every column of a chunk asks for one length. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class Filled:
-    var flags: Array[Boolean] = FullTrue4096
-    var texts: Array[String] = EmptyStrings4096
-
-  private val filled: ThreadLocal[Filled] = ThreadLocal.withInitial(() => new Filled)
-
-  /** Shared and never written. */
+  /** At least `n` set flags. Shared and never written. */
   def allTrue(n: Int): Array[Boolean] =
-    if n == FullTrue4096.length then FullTrue4096
-    else
-      val last = filled.get()
-      if last.flags.length != n then last.flags = Array.fill(n)(true)
-      last.flags
-
-  /** Shared and never written. */
-  def emptyStrings(n: Int): Array[String] =
-    if n == EmptyStrings4096.length then EmptyStrings4096
-    else
-      val last = filled.get()
-      if last.texts.length != n then last.texts = Array.fill(n)("")
-      last.texts
+    if n <= AllTrue.length then AllTrue else Array.fill(n)(true)
