@@ -187,5 +187,6 @@ while true; do
       submit_one "$QUEUE/pending/$next" || echo "submit failed for $next"
     fi
   fi
-  sleep 15
+  # Without the lock, or a restart waits for this sleep to end.
+  sleep 15 9>&-
 done
