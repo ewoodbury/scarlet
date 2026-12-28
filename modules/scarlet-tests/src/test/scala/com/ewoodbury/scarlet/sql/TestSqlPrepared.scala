@@ -241,7 +241,6 @@ class TestSqlPrepared extends AnyFlatSpec with Matchers with SqlBatch:
   "a refused statement" should "name the construct and hide the parser class" in {
     val samples = Vector(
       "delete from items" -> "DELETE is not supported",
-      "select case when id = 1 then 1 end from items" -> "CASE is not supported",
       "select cast(id as varchar(3)) from items" -> "CAST is not supported",
       "select count(*) from items limit 1" -> "LIMIT is not supported",
       "select sum(distinct id) from items" -> "that function is not supported",

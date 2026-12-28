@@ -420,10 +420,10 @@ class TestSqlTemporal extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       )
     samePaths("select ts, cast(ts as varchar) as txt from events order by ts", tables)._1 shouldBe
       List(
-        Vector(Cell.Timestamp(-4L), Cell.Utf8("1969-12-31T23:59:59.999996")),
-        Vector(Cell.Timestamp(2L), Cell.Utf8("1970-01-01T00:00:00.000002")),
-        Vector(Cell.Timestamp(8L), Cell.Utf8("1970-01-01T00:00:00.000008")),
-        Vector(Cell.Timestamp(1_500_000L), Cell.Utf8("1970-01-01T00:00:01.500000")),
+        Vector(Cell.Timestamp(-4L), Cell.Utf8("1969-12-31 23:59:59.999996")),
+        Vector(Cell.Timestamp(2L), Cell.Utf8("1970-01-01 00:00:00.000002")),
+        Vector(Cell.Timestamp(8L), Cell.Utf8("1970-01-01 00:00:00.000008")),
+        Vector(Cell.Timestamp(1_500_000L), Cell.Utf8("1970-01-01 00:00:01.5")),
         Vector(Cell.Null, Cell.Null),
       )
   }

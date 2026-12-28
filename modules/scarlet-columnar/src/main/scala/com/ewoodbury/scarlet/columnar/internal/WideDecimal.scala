@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import java.math.{BigDecimal, RoundingMode}
+
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.core.ColumnKind
@@ -497,10 +499,108 @@ private[scarlet] object WideDecimal:
           row += 1
         }
         DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+      case source: Float64Column =>
+        fillDecimal(
+          length,
+          source.isValid,
+          row => unscaledDouble(source.values(row), precision, scale),
+          precision,
+          scale,
+        )
+      case source: Float32Column =>
+        fillDecimal(
+          length,
+          source.isValid,
+          row => unscaledDouble(source.values(row).toDouble, precision, scale),
+          precision,
+          scale,
+        )
+      case source: DictUtf8Column =>
+        fillDecimal(
+          length,
+          source.isValid,
+          row => unscaledText(source.dictionary(source.codes(row)), precision, scale),
+          precision,
+          scale,
+        )
       case other =>
         throw new IllegalArgumentException(
           s"cannot cast ${other.logicalType} to decimal($precision, $scale)",
         )
+
+  /**
+   * The decimal as plain text: the point sits `scale` digits from the right, and scale 0 writes no
+   * point. This matches DuckDB, including trailing zeros. `WideExpr` cannot call the I/O writer,
+   * so the same layout lives here.
+   */
+  def decimalText(scale: Int, value: Long): String =
+    val digits = java.lang.Math.abs(value).toString
+    val body =
+      if scale == 0 then digits
+      else
+        val padded =
+          if digits.length <= scale then "0" * (scale - digits.length + 1) + digits else digits
+        val point = padded.length - scale
+        padded.substring(0, point) + "." + padded.substring(point)
+    if value < 0 then "-" + body else body
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def fillDecimal(
+      length: Int,
+      presentAt: Int => Boolean,
+      read: Int => Long,
+      precision: Int,
+      scale: Int,
+  ): Column =
+    val out = new Array[Long](length)
+    val present = new Array[Boolean](length)
+    var row = 0
+    while row < length do
+      if presentAt(row) then
+        present(row) = true
+        out(row) = read(row)
+      row += 1
+    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
+
+  private def unscaledDouble(value: Double, precision: Int, scale: Int): Long =
+    if java.lang.Double.isNaN(value) || java.lang.Double.isInfinite(value) then
+      val name = if java.lang.Double.isNaN(value) then "NaN" else "Infinity"
+      throw new IllegalArgumentException(s"cannot cast $name to decimal($precision, $scale)")
+    // The exact binary value, not Double.toString, so 1.005 rounds to 1.00 the way DuckDB does.
+    scaled(new BigDecimal(value), precision, scale, "")
+
+  private def unscaledText(text: String, precision: Int, scale: Int): Long =
+    val body = trimmed(text)
+    if body.isEmpty then notNumber(text)
+    val parsed =
+      try new BigDecimal(body)
+      catch case _: NumberFormatException => notNumber(text)
+    scaled(parsed, precision, scale, text)
+
+  private def scaled(exact: BigDecimal, precision: Int, scale: Int, text: String): Long =
+    val rounded =
+      try exact.setScale(scale, RoundingMode.HALF_UP)
+      catch case _: ArithmeticException => unfit(text, precision, scale)
+    val unscaled =
+      try rounded.unscaledValue.longValueExact()
+      catch case _: ArithmeticException => unfit(text, precision, scale)
+    if !DecimalRules.fits(unscaled, precision) then unfit(text, precision, scale)
+    unscaled
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def trimmed(text: String): String =
+    var start = 0
+    var end = text.length
+    while start < end && Character.isWhitespace(text.charAt(start)) do start += 1
+    while end > start && Character.isWhitespace(text.charAt(end - 1)) do end -= 1
+    if start == 0 && end == text.length then text else text.substring(start, end)
+
+  private def notNumber(text: String): Nothing =
+    throw new IllegalArgumentException(s"$text is not a number")
+
+  private def unfit(text: String, precision: Int, scale: Int): Nothing =
+    val where = if text.isEmpty then "value" else text
+    throw new IllegalArgumentException(s"$where does not fit decimal($precision, $scale)")
 
   /**
    * Keeps rows whose decimal column passes `op` against `constant`. A null does not pass. Other

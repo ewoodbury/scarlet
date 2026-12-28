@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.sql.Sql
 /**
  * SQL CAST of a column or expression reuses ColumnExpr.Cast. Results match optimize off, the row
  * path, and a small DuckDB oracle. CAST to an unsized varchar runs for int, long, bool, and
- * string; float, decimal, a sized varchar, or a conversion that would disagree with DuckDB names
- * the node.
+ * string, and decimal; float, a sized varchar, or a conversion that would disagree with DuckDB
+ * names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -126,9 +126,8 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
   }
 
-  it should "name the node for a float, a decimal, or a sized varchar" in {
+  it should "name the node for a float or a sized varchar" in {
     List(
-      "select cast(price as varchar) from prices" -> prices,
       "select cast(cast(k as double) as varchar) from nums" -> nums,
       "select cast(k as varchar(3)) from nums" -> nums,
     ).foreach { (sql, input) =>
