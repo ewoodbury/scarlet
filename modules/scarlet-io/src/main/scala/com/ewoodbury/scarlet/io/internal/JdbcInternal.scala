@@ -13,8 +13,7 @@ private[io] final case class JdbcColumn(
     sqlType: Int,
     typeName: String,
 ):
-  def label: String =
-    if typeName.nonEmpty then s"$typeName (JDBC $sqlType)" else s"JDBC $sqlType"
+  def label: String = JdbcPlan.typeLabel(sqlType, typeName)
 
 private[io] final case class JdbcPlan(schema: Vector[ColumnField], columns: Vector[JdbcColumn])
 
@@ -88,17 +87,18 @@ private[io] object JdbcPlan:
     then ColumnKind.Decimal(precision, scale)
     else
       throw ScarletFailure.unsupported(
-        s"column $name has SQL type ${labelOf(sqlType, typeName)} with precision $precision and " +
+        s"column $name has SQL type ${typeLabel(sqlType, typeName)} with precision $precision and " +
           s"scale $scale; Scarlet decimals support precision 1..${DecimalRules.MaxPrecision} and " +
           "scale 0..precision",
       )
 
   private def unsupported(name: String, sqlType: Int, typeName: String): Nothing =
     throw ScarletFailure.unsupported(
-      s"column $name has unsupported SQL type ${labelOf(sqlType, typeName)}",
+      s"column $name has unsupported SQL type ${typeLabel(sqlType, typeName)}",
     )
 
-  private def labelOf(sqlType: Int, typeName: String): String =
+  /** The `typeName (JDBC sqlType)` form, or plain `JDBC sqlType` when the driver gave no name. */
+  def typeLabel(sqlType: Int, typeName: String): String =
     if typeName.nonEmpty then s"$typeName (JDBC $sqlType)" else s"JDBC $sqlType"
 
 private[io] object JdbcReaders:
