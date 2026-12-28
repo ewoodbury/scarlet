@@ -76,34 +76,73 @@ private[execution] object SourceEncode:
       nullableDoubles,
     )
 
-  /** Builds one nullable column, keeping a null cell as a clear bit. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullable[V: scala.reflect.ClassTag](
-      values: Iterable[Any],
-      kind: String,
-      expected: String,
-      dense: Vector[V] => ColumnBatch,
-      sparse: Vector[Option[V]] => ColumnBatch,
-  ): ColumnBatch =
-    val built = values.iterator.map {
-      case null => None
-      case value: V => Some(value)
-      case other => rejectCell(kind, expected, other)
-    }.toVector
-    if (built.forall(_.isDefined)) then dense(built.flatten)
-    else sparse(built)
-
+  /**
+   * Builds one nullable column in a single pass: the primitive buffer and a presence array, no
+   * `Option` per cell. A fully present buffer takes the dense builder; a null row takes the
+   * validity-packed column. A later cell of the wrong kind rejects with [[ColumnarFallback]].
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
   private def nullableLongs(values: Iterable[Any]): ColumnBatch =
-    nullable(values, "long", "a Long", BatchCodec.longs, BatchCodec.nullableLongs)
+    val cells = values.toArray
+    val buffer = new Array[Long](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Long =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("long", "a Long", other)
+      row += 1
+    }
+    if (allPresent) then BatchCodec.fromFilledLongs(buffer)
+    else
+      val column = Int64Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Int64), Vector(column), buffer.length)
 
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
   private def nullableDoubles(values: Iterable[Any]): ColumnBatch =
-    nullable(values, "double", "a Double", BatchCodec.float64s, BatchCodec.nullableFloat64s)
+    val cells = values.toArray
+    val buffer = new Array[Double](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Double =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("double", "a Double", other)
+      row += 1
+    }
+    if (allPresent) then BatchCodec.fromFilledFloat64s(buffer)
+    else
+      val column = Float64Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Float64), Vector(column), buffer.length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
+    val cells = values.toArray
+    val buffer = new Array[Float](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Float =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("float", "a Float", other)
+      row += 1
+    }
+    if (allPresent) then Float32Codec.fromFilled(buffer)
+    else
+      val column = Float32Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Float32), Vector(column), buffer.length)
 
   private[execution] def encodeFloat32s(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.FloatArrays
@@ -127,9 +166,6 @@ private[execution] object SourceEncode:
       { case holder: FloatArrays => Some(Float32Codec.copied(holder.values)); case _ => None },
       nullableFloat32s,
     )
-
-  private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
-    nullable(values, "float", "a Float", Float32Codec.fromIterable, Float32Codec.fromNullable)
 
   private[execution] def encodeBools(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.BoolArrays
