@@ -236,7 +236,10 @@ private[parquet] final class ThriftReader(val bytes: Array[Byte]):
    */
   def skipElement(kind: Int): Unit = skipValue(kind, element = true)
 
-  /** Skips one field value or list element of `kind`. A boolean field carries no bytes; an element does. */
+  /**
+   * Skips one field value or list element of `kind`. A boolean field carries no bytes; an element
+   * does.
+   */
   private def skipValue(kind: Int, element: Boolean): Unit = kind match
     case Thrift.BooleanTrue | Thrift.BooleanFalse => if element then pos += 1
     case Thrift.ByteType => pos += 1
