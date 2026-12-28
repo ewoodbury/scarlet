@@ -35,6 +35,9 @@ private[execution] object FusedScanGroup:
   /** Rows accumulated per worker before folding into a partial group table or coalescing. */
   private val FlushRows = 65536
 
+  /** Up to this many groups, a table for every batch costs less than leaving the CPU cache. */
+  private val CacheGroups = 128
+
   /** Rows accumulated on the first worker before sampling key shrinkage for keyed groups. */
   private val SampleRows = 16384
 
@@ -253,7 +256,11 @@ private[execution] object FusedScanGroup:
           final class WorkerAcc:
             var absent = new AbsentColumns(ChunkRows)
             val pending = new ArrayBuffer[ColumnBatch](16)
+            // The first and the last chunk of the file in each pending batch.
             val pendingPositions = new ArrayBuffer[Long](16)
+            private val pendingEnds = new ArrayBuffer[Long](16)
+            // Whether each batch is folded at once, while the CPU cache still holds it.
+            private var inCache = keys.isEmpty && !ordered
             var pendingRows: Int = 0
             var pendingGroup: Int = -1
             private val pipeline = new NarrowPipeline.Repeated(schema, steps)
@@ -293,18 +300,17 @@ private[execution] object FusedScanGroup:
                 }
                 new ColumnBatch(aligned.map(_.logicalType), aligned, count)
 
-            def addChunk(
-                inputs: Vector[WideInput],
-                count: Int,
-                group: Int,
-                chunk: Int,
-            ): Unit =
-              if count > 0 then
+            /** True when no array of `inputs` is read again. */
+            def addChunk(inputs: Vector[WideInput], span: ChunkSpan): Boolean =
+              val (count, group) = (span.rows, span.group)
+              if count == 0 then false
+              else
                 val batch = alignChunk(inputs, count)
                 val post =
                   if steps.isEmpty then batch
                   else pipeline.run(batch)
-                if post.length > 0 then
+                if post.length == 0 then true
+                else
                   // A worker's next row group is far from its last. Folding them apart keeps the
                   // key range of each partial table narrow.
                   if group != pendingGroup then
@@ -312,20 +318,36 @@ private[execution] object FusedScanGroup:
                     pendingGroup = group
                   pending += post
                   pendingRows += post.length
-                  pendingPositions += (group.toLong << 32) | (chunk.toLong & 0xffffffffL)
-                  updateReservation()
-                  if keys.isEmpty then
-                    if !ordered && pendingRows >= FlushRows then flushPending()
+                  pendingPositions += (group.toLong << 32) | (span.first.toLong & 0xffffffffL)
+                  pendingEnds += (group.toLong << 32) | (span.last.toLong & 0xffffffffL)
+                  if inCache && pending.sizeIs == 1 then
+                    // The table takes what it keeps out of the rows, so their arrays are free.
+                    flushPending()
+                    pipeline.reuse()
+                    true
                   else
-                    var currentMode = mode.get()
-                    if currentMode == ModeUndecided && pendingRows >= SampleRows then
-                      currentMode =
-                        decideMode(pending.toVector, pendingRows, pendingPositions.toVector)
-                    if (currentMode == ModeLocal || currentMode == ModeClustered) &&
-                      pendingRows >= FlushRows
-                    then flushPending()
-                    else if currentMode == ModeDirect && pendingRows >= FlushRows then
-                      coalescePending()
+                    hold()
+                    false
+
+            private def hold(): Unit =
+              updateReservation()
+              if keys.isEmpty then
+                if !ordered && pendingRows >= FlushRows then flushPending()
+              else
+                var currentMode = mode.get()
+                if currentMode == ModeUndecided && pendingRows >= SampleRows then
+                  currentMode = decideMode(
+                    pending.toVector,
+                    pendingRows,
+                    (pendingPositions ++ pendingEnds).toVector,
+                  )
+                  // The first fold tells whether the groups are few enough for [[inCache]].
+                  if currentMode == ModeLocal then flushPending()
+                if (currentMode == ModeLocal || currentMode == ModeClustered) &&
+                  pendingRows >= FlushRows
+                then flushPending()
+                else if currentMode == ModeDirect && pendingRows >= FlushRows then
+                  coalescePending()
 
             def coalescePending(): Unit =
               if pending.nonEmpty then
@@ -340,6 +362,7 @@ private[execution] object FusedScanGroup:
             private def clearPending(): Unit =
               pending.clear()
               pendingPositions.clear()
+              pendingEnds.clear()
               pendingRows = 0
 
             def flushPending(): Unit =
@@ -356,6 +379,7 @@ private[execution] object FusedScanGroup:
 
             private def foldHeld(held: Vector[ColumnBatch]): Unit =
               val (fields, partial) = fold(held, postFields)
+              if mode.get() == ModeLocal && !ordered then inCache = partial.length <= CacheGroups
               if outFields.isEmpty then outFields = fields
               if partial.length > 0 then
                 partials += partial
@@ -434,7 +458,7 @@ private[execution] object FusedScanGroup:
                   val _ = trackedAccs.add(acc)
                   acc
                 },
-                (acc, inputs, count, group, chunk) => acc.addChunk(inputs, count, group, chunk),
+                (acc, inputs, span) => acc.addChunk(inputs, span),
               ).map { workerStates =>
                 val _ = fusedRuns.incrementAndGet()
                 /* The rows a worker still holds are often most of a small file, so the workers

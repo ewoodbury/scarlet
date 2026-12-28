@@ -110,6 +110,9 @@ private[scarlet] object NarrowPipeline:
         }
       }
 
+    /** Nothing reads the last result again, so the next one may take its arrays. */
+    def reuse(): Unit = if plan != null then plan.reuse()
+
     def run(batch: ColumnBatch): ColumnBatch =
       if picks.isDefined then picks.fold(batch)(WideBatch.project(batch, _))
       else if plan != null && plan.rebind(batch) then plan.execute()._2
@@ -964,9 +967,29 @@ private[scarlet] object NarrowPipeline:
             s.whole(r) = null
             setup(s, r)
           r += 1
-        // The last batch's result may have taken these arrays, so they are new, at its length.
-        outputs.foreach(reg => if !regs(reg).isInstanceOf[Reg.Src] then scratch(s, reg, until))
+        // The last batch's result may have taken these arrays. Unless its reader is finished they
+        // are new, at this batch's length.
+        outputs.foreach { reg =>
+          if !regs(reg).isInstanceOf[Reg.Src] && !(free && ownLength(s, reg) == until) then
+            scratch(s, reg, until)
+        }
+        free = false
         s
+
+    // Whether the arrays of the last result can be written again.
+    private var free = false
+
+    def reuse(): Unit = free = true
+
+    /** The length of `reg`'s array, or -1 when a null row must find a zero in it. */
+    private def ownLength(s: State, reg: Int): Int =
+      if s.pres(reg) != null then -1
+      else
+        regs(reg).kind match
+          case I => s.ints(reg).length
+          case L | M => s.longs(reg).length
+          case D => s.doubles(reg).length
+          case _ => s.bytes(reg).length
 
     /** Runs the kernels chunk by chunk; `chunk(base, total)` sees each chunk's survivors. */
     private inline def sweep(s: State)(inline chunk: (Int, Int) => Unit): Int =
