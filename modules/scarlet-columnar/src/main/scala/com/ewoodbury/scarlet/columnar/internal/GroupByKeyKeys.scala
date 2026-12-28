@@ -23,18 +23,7 @@ private[scarlet] object GroupByKeyKeys:
       batches: Vector[ColumnBatch],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (batches.isEmpty) then empty(partitions)
-    else
-      require(batches.forall(isIntKey), "groupByKey keys expects an Int32 key column")
-      val keys = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
-      distinctBuckets(
-        HashExchange.partitionAll(keys, 0, partitions, parallelism),
-        parallelism,
-        distinct,
-      )
+  ): Vector[ColumnBatch] = keysOf(batches, partitions, parallelism, LogicalType.Int32)
 
   /**
    * [[int32]] for a selection. Only present keys in `rows(0 until count)` are copied. A null value
@@ -44,38 +33,14 @@ private[scarlet] object GroupByKeyKeys:
       selected: Vector[Selected],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (selected.isEmpty) then empty(partitions)
-    else
-      require(selected.forall(one => isIntKey(one.batch)), "groupByKey keys expects an Int32 key")
-      val dense = selected.flatMap(presentKeys)
-      if (dense.isEmpty) then empty(partitions)
-      else
-        distinctBuckets(
-          HashExchange.partitionAll(dense, 0, partitions, parallelism),
-          parallelism,
-          distinct,
-        )
+  ): Vector[ColumnBatch] = selectedKeys(selected, partitions, parallelism, LogicalType.Int32)
 
   /** [[int32]] for a `Long` key. The exchange is [[HashExchange.partitionAllInt64]]. */
   def int64(
       batches: Vector[ColumnBatch],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (batches.isEmpty) then emptyLong(partitions)
-    else
-      require(batches.forall(isLongKey), "groupByKey keys expects an Int64 key column")
-      val keys = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
-      distinctBuckets(
-        HashExchange.partitionAllInt64(keys, 0, partitions, parallelism),
-        parallelism,
-        distinctLong,
-      )
+  ): Vector[ColumnBatch] = keysOf(batches, partitions, parallelism, LogicalType.Int64)
 
   /**
    * [[int64]] for a selection. Only present keys in `rows(0 until count)` are copied. A null value
@@ -85,38 +50,14 @@ private[scarlet] object GroupByKeyKeys:
       selected: Vector[Selected],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (selected.isEmpty) then emptyLong(partitions)
-    else
-      require(selected.forall(one => isLongKey(one.batch)), "groupByKey keys expects an Int64 key")
-      val dense = selected.flatMap(presentLongKeys)
-      if (dense.isEmpty) then emptyLong(partitions)
-      else
-        distinctBuckets(
-          HashExchange.partitionAllInt64(dense, 0, partitions, parallelism),
-          parallelism,
-          distinctLong,
-        )
+  ): Vector[ColumnBatch] = selectedKeys(selected, partitions, parallelism, LogicalType.Int64)
 
   /** [[int32]] for a dictionary string key. The exchange is [[HashExchange.partitionAllUtf8]]. */
   def strings(
       batches: Vector[ColumnBatch],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (batches.isEmpty) then emptyString(partitions)
-    else
-      require(batches.forall(isStringKey), "groupByKey keys expects a Utf8Dict key column")
-      val keys = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
-      distinctBuckets(
-        HashExchange.partitionAllUtf8(keys, 0, partitions, parallelism),
-        parallelism,
-        distinctUtf8,
-      )
+  ): Vector[ColumnBatch] = keysOf(batches, partitions, parallelism, LogicalType.Utf8Dict)
 
   /**
    * [[strings]] for a selection. Only present keys in `rows(0 until count)` are copied. `""` is
@@ -126,23 +67,7 @@ private[scarlet] object GroupByKeyKeys:
       selected: Vector[Selected],
       partitions: Int,
       parallelism: Int,
-  ): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    if (selected.isEmpty) then emptyString(partitions)
-    else
-      require(
-        selected.forall(one => isStringKey(one.batch)),
-        "groupByKey keys expects a Utf8Dict key",
-      )
-      val dense = selected.flatMap(presentStringKeys)
-      if (dense.isEmpty) then emptyString(partitions)
-      else
-        distinctBuckets(
-          HashExchange.partitionAllUtf8(dense, 0, partitions, parallelism),
-          parallelism,
-          distinctUtf8,
-        )
+  ): Vector[ColumnBatch] = selectedKeys(selected, partitions, parallelism, LogicalType.Utf8Dict)
 
   private def distinctBuckets(
       buckets: Vector[ColumnBatch],
@@ -150,6 +75,74 @@ private[scarlet] object GroupByKeyKeys:
       one: ColumnBatch => ColumnBatch,
   ): Vector[ColumnBatch] =
     MorselScheduler.map(buckets, parallelism)((_, bucket) => one(bucket))
+
+  /** Shared argument checks for the six entry points. */
+  private def checked(partitions: Int, parallelism: Int): Unit =
+    require(partitions > 0, s"partitions must be positive, got $partitions")
+    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+
+  /** The exchange, distinct, present, and empty batch of one key kind. */
+  private def forKind(kind: LogicalType): (
+      (Vector[ColumnBatch], Int, Int, Int) => Vector[ColumnBatch],
+      ColumnBatch => ColumnBatch,
+      Selected => Option[ColumnBatch],
+      ColumnBatch,
+  ) = kind match
+    case LogicalType.Int32 =>
+      ((keys, column, parts, parallel) => HashExchange.partitionAll(keys, column, parts, parallel), distinct, presentKeys, emptyInts)
+    case LogicalType.Int64 =>
+      ((keys, column, parts, parallel) => HashExchange.partitionAllInt64(keys, column, parts, parallel), distinctLong, presentLongKeys, emptyLongs)
+    case LogicalType.Utf8Dict =>
+      ((keys, column, parts, parallel) => HashExchange.partitionAllUtf8(keys, column, parts, parallel), distinctUtf8, presentStringKeys, emptyStrings)
+    case other => throw new IllegalArgumentException(s"groupByKey keys has no kind for $other")
+
+  /**
+   * Shared entry shell: check the argument, return the kind's empty result for empty input, check
+   * the key kind of each batch, exchange column 0, then publish each bucket.
+   */
+  private def keysOf(
+      batches: Vector[ColumnBatch],
+      partitions: Int,
+      parallelism: Int,
+      kind: LogicalType,
+  ): Vector[ColumnBatch] =
+    checked(partitions, parallelism)
+    val (exchange, one, _, emptyKind) = forKind(kind)
+    if (batches.isEmpty) then empty(emptyKind, partitions)
+    else
+      require(batches.forall(isKind(_, kind)), expects(kind, column = true))
+      distinctBuckets(
+        exchange(batches.map(batch => ColumnBatches.takeColumn(batch, 0)), 0, partitions, parallelism),
+        parallelism,
+        one,
+      )
+
+  /**
+   * Selection entry: check the argument, return the kind's empty result for an empty selection,
+   * check the key kind of each batch before compacting, then hand the present keys to [[keysOf]].
+   * An empty survivor list publishes `partitions` empty batches.
+   */
+  private def selectedKeys(
+      selected: Vector[Selected],
+      partitions: Int,
+      parallelism: Int,
+      kind: LogicalType,
+  ): Vector[ColumnBatch] =
+    checked(partitions, parallelism)
+    val (_, _, present, emptyKind) = forKind(kind)
+    if (selected.isEmpty) then empty(emptyKind, partitions)
+    else
+      require(selected.forall(one => isKind(one.batch, kind)), expects(kind, column = false))
+      keysOf(selected.flatMap(present), partitions, parallelism, kind)
+
+  /** The refusal message for one key kind, with or without the trailing `column`. */
+  private def expects(kind: LogicalType, column: Boolean): String =
+    val article = if (kind == LogicalType.Utf8Dict) "a" else "an"
+    if (column) then s"groupByKey keys expects $article $kind key column"
+    else s"groupByKey keys expects $article $kind key"
+
+  private def isKind(batch: ColumnBatch, kind: LogicalType): Boolean =
+    batch.schema.headOption.contains(kind)
 
   private def distinct(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int32At(batch, 0)
@@ -176,12 +169,7 @@ private[scarlet] object GroupByKeyKeys:
           seen(group) = table.key(group)
           group += 1
         }
-        val out = rowKeyOrder(seen)
-        new ColumnBatch(
-          Vector(LogicalType.Int32),
-          Vector(Int32Column.of(out, Validity.allValid(groups), groups)),
-          groups,
-        )
+        intBatch(rowKeyOrder(seen))
 
   /** Present keys of one selection, in row-id order. A null key is omitted. */
   private def presentKeys(selected: Selected): Option[ColumnBatch] =
@@ -319,18 +307,10 @@ private[scarlet] object GroupByKeyKeys:
       rows,
     )
 
-  private def isIntKey(batch: ColumnBatch): Boolean =
-    batch.schema.headOption.contains(LogicalType.Int32)
+  private def empty(kind: ColumnBatch, partitions: Int): Vector[ColumnBatch] =
+    Vector.fill(partitions)(kind)
 
-  private def empty(partitions: Int): Vector[ColumnBatch] =
-    Vector.fill(partitions)(emptyInts)
-
-  private def emptyInts: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int32),
-      Vector(Int32Column.of(Array.emptyIntArray, Validity.allValid(0), 0)),
-      0,
-    )
+  private def emptyInts: ColumnBatch = intBatch(Array.emptyIntArray)
 
   private def longBatch(values: Array[Long]): ColumnBatch =
     val rows = values.length
@@ -350,24 +330,7 @@ private[scarlet] object GroupByKeyKeys:
     val column = DictUtf8Column.of(dictionary, codes, Validity.allValid(rows), rows)
     new ColumnBatch(Vector(LogicalType.Utf8Dict), Vector(column), rows)
 
-  private def isLongKey(batch: ColumnBatch): Boolean =
-    batch.schema.headOption.contains(LogicalType.Int64)
-
-  private def isStringKey(batch: ColumnBatch): Boolean =
-    batch.schema.headOption.contains(LogicalType.Utf8Dict)
-
-  private def emptyLong(partitions: Int): Vector[ColumnBatch] =
-    Vector.fill(partitions)(emptyLongs)
-
-  private def emptyString(partitions: Int): Vector[ColumnBatch] =
-    Vector.fill(partitions)(emptyStrings)
-
-  private def emptyLongs: ColumnBatch =
-    new ColumnBatch(
-      Vector(LogicalType.Int64),
-      Vector(Int64Column.of(Array.emptyLongArray, Validity.allValid(0), 0)),
-      0,
-    )
+  private def emptyLongs: ColumnBatch = longBatch(Array.emptyLongArray)
 
   private def emptyStrings: ColumnBatch =
     new ColumnBatch(
