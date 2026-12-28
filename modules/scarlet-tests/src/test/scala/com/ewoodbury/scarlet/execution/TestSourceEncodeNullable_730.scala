@@ -11,7 +11,14 @@ import com.ewoodbury.scarlet.core.internal.Partition
  * a null as a clear validity bit. These tests pin nulls, all-null, no-null, `-0.0`, and a late
  * wrong-kind cell against the decoders that keep nulls.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.IterableOps", "org.wartremover.warts.SeqApply"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Any",
+    "org.wartremover.warts.Null",
+    "org.wartremover.warts.IterableOps",
+    "org.wartremover.warts.SeqApply",
+  ),
+)
 final class TestSourceEncodeNullable_730 extends AnyFlatSpec with Matchers:
 
   private def longs(cells: Seq[Any]): Seq[Long] =

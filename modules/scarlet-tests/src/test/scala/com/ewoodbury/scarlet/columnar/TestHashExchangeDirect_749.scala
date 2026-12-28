@@ -101,7 +101,11 @@ class TestHashExchangeDirect_749 extends AnyFlatSpec with Matchers:
     def batch(pairs: Seq[(Option[String], Int)]): ColumnBatch =
       val keys = DictUtf8Column.fromNullable(pairs.map(_._1))
       val values = Int32Column.fromNullable(pairs.map(pair => Some(pair._2)))
-      new ColumnBatch(Vector(LogicalType.Utf8Dict, LogicalType.Int32), Vector(keys, values), pairs.length)
+      new ColumnBatch(
+        Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+        Vector(keys, values),
+        pairs.length,
+      )
     val first = batch(Seq((Some("red"), 1), (Some("blue"), 2), (None, 3)))
     val second = batch(Seq((Some("red"), 4), (Some("green"), 5), (Some(""), 6)))
     val parts = HashExchange.partitionAllUtf8(
@@ -162,7 +166,11 @@ class TestHashExchangeDirect_749 extends AnyFlatSpec with Matchers:
         Math.floorMod(int32(part, 0).values(row), 2) shouldBe bucket
       }
     }
-    dec.flatMap(part => (0 until part.length).map(row => (int32(part, 0).values(row), decimal(part, 1).values(row))))
+    dec
+      .flatMap(part =>
+        (0 until part.length)
+          .map(row => (int32(part, 0).values(row), decimal(part, 1).values(row))),
+      )
       .toSet shouldBe Set((1, 150L), (2, 250L), (3, 350L))
 
     def binaryBatch(offsets: Array[Int], bytes: Array[Byte], keys: Array[Int]): ColumnBatch =
@@ -186,7 +194,10 @@ class TestHashExchangeDirect_749 extends AnyFlatSpec with Matchers:
     val decoded = bin.flatMap { part =>
       val column = binary(part, 1)
       (0 until part.length).map { row =>
-        (int32(part, 0).values(row), column.bytes.slice(column.offsets(row), column.offsets(row + 1)).toSeq)
+        (
+          int32(part, 0).values(row),
+          column.bytes.slice(column.offsets(row), column.offsets(row + 1)).toSeq,
+        )
       }
     }
     decoded.toSet shouldBe Set(
@@ -220,7 +231,9 @@ class TestHashExchangeDirect_749 extends AnyFlatSpec with Matchers:
     }
     uuidParts.flatMap { part =>
       val column = uuid(part, 1)
-      (0 until part.length).map(row => (int32(part, 0).values(row), column.msbs(row), column.lssbs(row)))
+      (0 until part.length).map(row =>
+        (int32(part, 0).values(row), column.msbs(row), column.lssbs(row)),
+      )
     }.toSet shouldBe Set((1, 10L, 100L), (2, 20L, 200L), (3, 30L, 300L))
   }
 

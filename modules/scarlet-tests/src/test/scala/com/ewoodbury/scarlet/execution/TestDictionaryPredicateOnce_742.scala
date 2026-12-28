@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.columnar.internal.*
 /**
  * `Utf8Pipeline` filter-only patterns decide a dictionary entry once per batch, not once per row.
  * The predicate count is the observable: a small dictionary over a long range must be evaluated
- * once per entry (plus one shared decision for holes), and the survivors must match the
- * per-row result.
+ * once per entry (plus one shared decision for holes), and the survivors must match the per-row
+ * result.
  */
 final class TestDictionaryPredicateOnce_742 extends AnyFlatSpec with Matchers:
 

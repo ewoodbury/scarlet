@@ -2,7 +2,13 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import scala.reflect.ClassTag
 
-@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply", "org.wartremover.warts.Null"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.SeqApply",
+    "org.wartremover.warts.Null",
+  ),
+)
 private[scarlet] object DirectScatter:
 
   /**
@@ -18,8 +24,10 @@ private[scarlet] object DirectScatter:
   )(destOf: ColumnBatch => (Array[Int], Array[Int])): Vector[ColumnBatch] =
     run(batches, parts, parallelism, (_, slot) => slot, (_, batch) => destOf(batch))
 
-  /** [[directPublish]] over a [[Selected]]'s live slots: `dest` is indexed by slot and the
-    * source row for a slot is `rows(slot)`. Only the selected rows are scattered. */
+  /**
+   * [[directPublish]] over a [[Selected]]'s live slots: `dest` is indexed by slot and the source
+   * row for a slot is `rows(slot)`. Only the selected rows are scattered.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def directPublishSelected(
       selected: Vector[Selected],
@@ -34,19 +42,31 @@ private[scarlet] object DirectScatter:
       (batch, _) => destOf(selected(batch)),
     )
 
-  /** `destSelected` assignment for an `Int32` key: `floorMod` per selected row, null keys
-    * dropped. Mirrors `HashExchange.partitionSelected`. */
-  def destSelectedInt32(selected: Selected, keyOrdinal: Int, parts: Int): (Array[Int], Array[Int]) =
+  /**
+   * `destSelected` assignment for an `Int32` key: `floorMod` per selected row, null keys dropped.
+   * Mirrors `HashExchange.partitionSelected`.
+   */
+  def destSelectedInt32(
+      selected: Selected,
+      keyOrdinal: Int,
+      parts: Int,
+  ): (Array[Int], Array[Int]) =
     val keys = ColumnHash.int32At(selected.batch, keyOrdinal)
-    destSelected(selected, keys.validity.words, parts)(row => Math.floorMod(keys.values(row), parts))
+    destSelected(selected, keys.validity.words, parts)(row =>
+      Math.floorMod(keys.values(row), parts),
+    )
 
-  /** `destSelected` assignment for a dictionary `Utf8` key: dictionary-hash `floorMod` per
-    * selected row, null keys dropped. Mirrors `HashExchange.partitionSelectedUtf8`. */
+  /**
+   * `destSelected` assignment for a dictionary `Utf8` key: dictionary-hash `floorMod` per selected
+   * row, null keys dropped. Mirrors `HashExchange.partitionSelectedUtf8`.
+   */
   def destSelectedUtf8(selected: Selected, keyOrdinal: Int, parts: Int): (Array[Int], Array[Int]) =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(selected.batch, keyOrdinal), keyOrdinal)
     val hashes = StringHash.hashDictionary(keys.dictionary)
     val codes = keys.codes
-    destSelected(selected, keys.validity.words, parts)(row => Math.floorMod(hashes(codes(row)), parts))
+    destSelected(selected, keys.validity.words, parts)(row =>
+      Math.floorMod(hashes(codes(row)), parts),
+    )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def destSelected(
@@ -127,7 +147,8 @@ private[scarlet] object DirectScatter:
       rowAt: (Int, Int) => Int,
   ): Unit =
     batches(0).columns(ordinal) match
-      case _: Int32Column => fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: Int32Column =>
+        fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: Int32Column) => x.values),
           hasAbsence = true,
         ) { (values, validity, length, absence) =>
@@ -135,7 +156,8 @@ private[scarlet] object DirectScatter:
             case Some(bits) => Int32Column.withAbsence(values, validity, bits, length)
             case None => Int32Column.of(values, validity, length)
         }
-      case _: Int64Column => fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: Int64Column =>
+        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: Int64Column) => x.values),
           hasAbsence = true,
         ) { (values, validity, length, absence) =>
@@ -143,27 +165,33 @@ private[scarlet] object DirectScatter:
             case Some(bits) => Int64Column.withAbsence(values, validity, bits, length)
             case None => Int64Column.of(values, validity, length)
         }
-      case _: Float64Column => fillNumeric[Double](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: Float64Column =>
+        fillNumeric[Double](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: Float64Column) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => Float64Column.of(values, validity, length))
-      case _: Float32Column => fillNumeric[Float](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: Float32Column =>
+        fillNumeric[Float](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: Float32Column) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => Float32Column.of(values, validity, length))
-      case _: BoolColumn => fillNumeric[Byte](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: BoolColumn =>
+        fillNumeric[Byte](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: BoolColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => BoolColumn.of(values, validity, length))
-      case _: DateColumn => fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: DateColumn =>
+        fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: DateColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => DateColumn.of(values, validity, length))
-      case _: TimestampColumn => fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: TimestampColumn =>
+        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: TimestampColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => TimestampColumn.of(values, validity, length))
-      case _: TimeColumn => fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+      case _: TimeColumn =>
+        fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
           c => extract(c, (x: TimeColumn) => x.values),
           hasAbsence = false,
         )((values, validity, length, _) => TimeColumn.of(values, validity, length))
@@ -182,7 +210,9 @@ private[scarlet] object DirectScatter:
   )(valuesOf: Column => Array[V], hasAbsence: Boolean)(
       build: (Array[V], Validity, Int, Option[Validity]) => Column,
   ): Unit =
-    val allPresent = batches.forall(batch => Validity.livePresent(batch.columns(ordinal).validity, batch.columns(ordinal).length))
+    val allPresent = batches.forall(batch =>
+      Validity.livePresent(batch.columns(ordinal).validity, batch.columns(ordinal).length),
+    )
     val anyAbsence =
       hasAbsence && batches.exists {
         _.columns(ordinal) match
@@ -192,7 +222,8 @@ private[scarlet] object DirectScatter:
       }
     val outputs = totals.map(total => new Array[V](total))
     val words = if allPresent then Array.empty[Array[Long]] else totals.map(Validity.allocate)
-    val absentWords = if anyAbsence then totals.map(Validity.allocate) else Array.empty[Array[Long]]
+    val absentWords =
+      if anyAbsence then totals.map(Validity.allocate) else Array.empty[Array[Long]]
     val cursor = new Array[Int](totals.length)
     var b = 0
     while (b < batches.length) {
@@ -213,7 +244,10 @@ private[scarlet] object DirectScatter:
               case c: Int32Column => c.absence
               case c: Int64Column => c.absence
               case _ => None
-            absence.foreach(sourceBits => if (Validity.isSet(sourceBits.words, source)) then Validity.setBit(absentWords(part), at))
+            absence.foreach(sourceBits =>
+              if (Validity.isSet(sourceBits.words, source)) then
+                Validity.setBit(absentWords(part), at),
+            )
           cursor(part) = at + 1
         row += 1
       }
@@ -221,8 +255,11 @@ private[scarlet] object DirectScatter:
     }
     var p = 0
     while (p < totals.length) {
-      val validity = if allPresent then Validity.allValid(totals(p)) else Validity.fromWords(words(p), totals(p))
-      val absence = if anyAbsence then Some(Validity.fromWords(absentWords(p), totals(p))) else None
+      val validity =
+        if allPresent then Validity.allValid(totals(p))
+        else Validity.fromWords(words(p), totals(p))
+      val absence =
+        if anyAbsence then Some(Validity.fromWords(absentWords(p), totals(p))) else None
       perPart(p)(ordinal) = build(outputs(p), validity, totals(p), absence)
       p += 1
     }
@@ -243,9 +280,11 @@ private[scarlet] object DirectScatter:
         "cannot scatter decimals with different precision or scale",
       )
     }
-    fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(c => extract(c, (x: DecimalColumn) => x.values), hasAbsence = false) {
-      (values, validity, length, _) =>
-        DecimalColumn.trusted(first.precision, first.scale, values, validity, length)
+    fillNumeric[Long](batches, dests, totals, ordinal, perPart, rowAt)(
+      c => extract(c, (x: DecimalColumn) => x.values),
+      hasAbsence = false,
+    ) { (values, validity, length, _) =>
+      DecimalColumn.trusted(first.precision, first.scale, values, validity, length)
     }
 
   private def fillUtf8(
@@ -257,12 +296,19 @@ private[scarlet] object DirectScatter:
       rowAt: (Int, Int) => Int,
   ): Unit =
     val head = columnAt[DictUtf8Column](batches(0).columns(ordinal))
-    val shared = batches.forall(batch => ColumnBatches.sameDictionary(columnAt[DictUtf8Column](batch.columns(ordinal)).dictionary, head.dictionary))
+    val shared = batches.forall(batch =>
+      ColumnBatches.sameDictionary(
+        columnAt[DictUtf8Column](batch.columns(ordinal)).dictionary,
+        head.dictionary,
+      ),
+    )
     if (shared) then
       fillNumeric[Int](batches, dests, totals, ordinal, perPart, rowAt)(
         c => extract(c, (x: DictUtf8Column) => x.codes),
         hasAbsence = false,
-      )((codes, validity, length, _) => DictUtf8Column.of(head.dictionary, codes, validity, length))
+      )((codes, validity, length, _) =>
+        DictUtf8Column.of(head.dictionary, codes, validity, length),
+      )
     else
       val outputs = totals.map(total => new Array[Int](total))
       val builders = Array.fill(totals.length)(DictUtf8Column.Words.withExpected(16))
@@ -303,7 +349,12 @@ private[scarlet] object DirectScatter:
         // An empty part keeps the head dictionary, as the slice-then-concat
         // `concat` of empty slices did; non-empty parts keep only interned strings.
         val dictionary = if (totals(p) == 0) head.dictionary else builders(p).toArray
-        perPart(p)(ordinal) = DictUtf8Column.of(dictionary, outputs(p), Validity.fromWords(words(p), totals(p)), totals(p))
+        perPart(p)(ordinal) = DictUtf8Column.of(
+          dictionary,
+          outputs(p),
+          Validity.fromWords(words(p), totals(p)),
+          totals(p),
+        )
         p += 1
       }
 
@@ -360,7 +411,8 @@ private[scarlet] object DirectScatter:
     var p = 0
     while (p < totals.length) {
       offsets(p)(rowCursor(p)) = byteCursor(p)
-      perPart(p)(ordinal) = BinaryColumn.of(offsets(p), bytes(p), Validity.fromWords(words(p), totals(p)), totals(p))
+      perPart(p)(ordinal) =
+        BinaryColumn.of(offsets(p), bytes(p), Validity.fromWords(words(p), totals(p)), totals(p))
       p += 1
     }
 
@@ -397,6 +449,7 @@ private[scarlet] object DirectScatter:
     }
     var p = 0
     while (p < totals.length) {
-      perPart(p)(ordinal) = UuidColumn.of(msbs(p), lssbs(p), Validity.fromWords(words(p), totals(p)), totals(p))
+      perPart(p)(ordinal) =
+        UuidColumn.of(msbs(p), lssbs(p), Validity.fromWords(words(p), totals(p)), totals(p))
       p += 1
     }
