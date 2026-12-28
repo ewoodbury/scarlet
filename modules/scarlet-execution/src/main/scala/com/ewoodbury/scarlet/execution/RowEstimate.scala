@@ -91,7 +91,14 @@ private[execution] object RowEstimate:
       val distinct = span.fold(rows)((low, high) => math.min(rows, high - low + 1.0))
       ColumnEstimate(math.max(distinct, 1.0), span, Expr.Col(at), aggregate = false)
     val slots = Vector.tabulate(width)(at => new Slot(read(at)))
-    fresh(rows, rows, width, at => slots.lift(at).fold(unknown(rows, at))(_.value))
+    val whole = fresh(rows, rows, width, at => slots.lift(at).fold(unknown(rows, at))(_.value))
+    val tests = op match
+      case PhysicalOp.Scan(_, stream: StreamedPartitions) => TableScanRun.streamedTests(stream)
+      case _ => Vector.empty[ScanTest]
+    tests.foldLeft(whole) {
+      case (left, ScanTest.Column(at, compare)) => filter(left, at, compare)
+      case (left, ScanTest.Flag(expr)) => flagged(left, expr)
+    }
 
   private def unknown(rows: Double, at: Int): ColumnEstimate =
     ColumnEstimate(math.max(rows, 1.0), None, Expr.Col(at), aggregate = false)

@@ -132,9 +132,8 @@ private[execution] object FusedScanGroup:
           val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
           val modeLock = new Object
 
-          /* Rows can follow a key for a while and then start over, as users do within each day of
-           * a */
-          // log. The footer tells that apart from a key the whole file is ordered by.
+          // Rows can follow a key for a while and then start over, as users do within each day of
+          // a log. The footer tells that apart from a key the whole file is ordered by.
           def followsFile(sampleBatches: Vector[ColumnBatch], positions: Vector[Long]): Boolean =
             // The filters may have dropped most rows of these chunks, and whole chunks between.
             val read = positions
@@ -148,7 +147,10 @@ private[execution] object FusedScanGroup:
             ClusteredGroup.key(sampleBatches, keys).exists { at =>
               val whole = for
                 field <- postFields.lift(at)
-                (low, high) <- sp.footerRange(schema.indexWhere(_.name == field.name))
+                column = schema.indexWhere(_.name == field.name)
+                spread <- sp.footerSpread(column)
+                if spread <= ClusteredGroup.MaxSpread
+                (low, high) <- sp.footerRange(column)
                 rows <- sp.footerRows
               yield (high - low + 1.0, rows)
               whole.exists((span, rows) =>

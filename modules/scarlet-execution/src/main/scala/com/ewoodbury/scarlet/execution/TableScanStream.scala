@@ -20,6 +20,7 @@ private[execution] object TableScanStream:
       basePredicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
       input: TableScanRun.InputRows,
+      val tests: Vector[ScanTest] = Vector.empty,
   ) extends StreamedPartitions:
     private val closed = new AtomicBoolean(false)
     private val claimed = new AtomicBoolean(false)
@@ -37,6 +38,10 @@ private[execution] object TableScanStream:
     def footerRange(column: Int): Option[(Double, Double)] =
       schema.lift(column).flatMap { field =>
         TableScanFooter.footerRange(source, source.schema.indexWhere(_.name == field.name))
+      }
+    def footerSpread(column: Int): Option[Double] =
+      schema.lift(column).flatMap { field =>
+        TableScanFooter.footerSpread(source, source.schema.indexWhere(_.name == field.name))
       }
 
     def canFoldChunks: Boolean =

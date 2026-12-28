@@ -83,7 +83,9 @@ private[execution] object JoinRuntimePushdown:
 
   /** True for a table of more than `least` rows with only projections and computes on it. */
   def wholeTable(tree: Tree, least: Long): Boolean = tree match
-    case Tree.Scan(scan) => TableScanRun.streamedRows(scan.partitions).exists(_ > least)
+    case Tree.Scan(scan) =>
+      TableScanRun.streamedTests(scan.partitions).isEmpty &&
+      TableScanRun.streamedRows(scan.partitions).exists(_ > least)
     case Tree.Chain(input, pieces) => wholeTable(input, least) && pieces.forall(keepsRows)
     case _ => false
 

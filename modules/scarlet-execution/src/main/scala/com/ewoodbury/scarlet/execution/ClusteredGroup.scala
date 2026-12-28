@@ -20,6 +20,9 @@ private[execution] object ClusteredGroup:
   /** How much more of a key's span than of the file's rows a sample may cover. */
   private val SampleSlack = 4.0
 
+  /** How far the row groups' ranges of a key may overlap: their sum over the file's range. */
+  val MaxSpread = 1.5
+
   /** Rows below which an exchange costs too little to avoid. */
   private val MinRows = 8192L
 
