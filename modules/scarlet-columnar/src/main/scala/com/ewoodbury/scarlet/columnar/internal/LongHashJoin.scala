@@ -71,6 +71,17 @@ private[scarlet] object LongHashJoin:
       if (probeKeys.length == 0) then (Array.emptyIntArray, Array.emptyIntArray, 0)
       else table.writeIndices(probeKeys)
 
+    /**
+     * Probes one batch against the built table. The table is only read here, so probe batches can
+     * run on several workers at once.
+     */
+    def probeBatch(buildValues: Int64Column, probe: HashJoin.JoinSide): ColumnBatch =
+      table.write(
+        buildValues,
+        ColumnHash.int64At(probe.batch, probe.key),
+        ColumnHash.int64At(probe.batch, probe.value),
+      )
+
   object BuildOnce:
     private[scarlet] def apply(table: BuildTable): BuildOnce = new BuildOnce(table)
 
