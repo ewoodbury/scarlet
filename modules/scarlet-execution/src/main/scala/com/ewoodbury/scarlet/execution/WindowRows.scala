@@ -32,13 +32,16 @@ private[execution] object WindowRows:
       case None =>
         throw new IllegalStateException("window has no schema")
       case Some(known) =>
-        val batch = WideWindow.rank(
-          Seq(WideBatch.encode(WidePack.toColumns(rows, known))),
-          partitions,
-          keys,
-          calls,
-          frame,
-        )
         val out = known ++ calls.map(call => WindowFn.fieldOf(call, known))
-        val decoded = WideBatch.decode(batch, out)
+        val estimate = WideOrderSpill.retainedBytes(rows.size, out.size)
+        val decoded = PhysicalPlanner.activeQueryContext.memory.withReservation(estimate) {
+          val batch = WideWindow.rank(
+            Seq(WideBatch.encode(WidePack.toColumns(rows, known))),
+            partitions,
+            keys,
+            calls,
+            frame,
+          )
+          WideBatch.decode(batch, out)
+        }
         Seq(Partition(decoded.asInstanceOf[Seq[A]]))
