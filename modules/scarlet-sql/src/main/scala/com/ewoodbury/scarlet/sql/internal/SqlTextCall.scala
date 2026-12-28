@@ -201,7 +201,8 @@ private[sql] object SqlTextCall:
     SqlString.named(name, "abs") || SqlString.named(name, "char_length") ||
     SqlString.named(name, "floor") || SqlString.named(name, "ceil") ||
     SqlString.named(name, "ceiling") || SqlString.named(name, "sign") ||
-    SqlString.named(name, "make_date") || SqlString.named(name, "last_day")
+    SqlString.named(name, "make_date") || SqlString.named(name, "last_day") ||
+    SqlString.named(name, "strftime")
 
   /** True for a listed call whose result is boolean, so a predicate can bind it directly. */
   def boolean(function: Function): Boolean = callOf(function).exists(_.result == Result.Bool)
@@ -218,6 +219,7 @@ private[sql] object SqlTextCall:
       else if SqlString.named(name, "sign") then signOf(function, frame)
       else if SqlString.named(name, "make_date") then makeDateOf(function, frame)
       else if SqlString.named(name, "last_day") then lastDayOf(function, frame)
+      else if SqlString.named(name, "strftime") then strftimeOf(function, frame)
       else extremeOf(function, frame, greater = SqlString.named(name, "greatest"))
     else
       callOf(function) match
@@ -476,6 +478,125 @@ private[sql] object SqlTextCall:
           case ColumnKind.Date | ColumnKind.Timestamp => placed.bind(ColumnExpr.LastDay(ordinal))
           case other => throw ScarletFailure.unsupported(s"last_day of $other is not supported")
       case _ => SqlConvert.unsupported(function)
+
+  /**
+   * `STRFTIME(d, fmt)`: a date or timestamp and a literal format, as a `Concat` chain of
+   * zero-padded date parts. `%Y %m %d %H %M %S %j %%` only; any other specifier, a trailing `%`,
+   * an empty format, or a non-literal format stays refused. A null date stays null.
+   */
+  private def strftimeOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(sourceExpr, formatExpr) =>
+        formatOf(formatExpr) match
+          case Some(format) =>
+            val (placed, ordinal) = SqlExpr.side(sourceExpr, frame)
+            SqlConvert.kindAt(placed, ordinal) match
+              case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp =>
+                buildFormat(
+                  placed,
+                  ordinal,
+                  SqlConvert.kindAt(placed, ordinal),
+                  format,
+                  0,
+                  None,
+                ) match
+                  case (finalFrame, Some(result)) => (finalFrame, result)
+                  case _ => SqlConvert.unsupported(function)
+              case other =>
+                throw ScarletFailure.unsupported(s"${function.getName} of $other is not supported")
+          case None => SqlConvert.unsupported(formatExpr)
+      case _ => SqlConvert.unsupported(function)
+
+  private def formatOf(expr: Expression): Option[String] =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue =>
+        val format = value.getValue
+        if format == null || format.isEmpty then None
+        else if validFormat(format) then Some(format)
+        else
+          throw ScarletFailure.unsupported(
+            s"strftime format $format is not supported",
+          )
+      case _ => None
+
+  private def validFormat(format: String, at: Int = 0): Boolean =
+    if at >= format.length then true
+    else if format.charAt(at) != '%' then validFormat(format, at + 1)
+    else if at + 1 >= format.length then false
+    else
+      format.charAt(at + 1) match
+        case 'Y' | 'm' | 'd' | 'H' | 'M' | 'S' | 'j' | '%' => validFormat(format, at + 2)
+        case _ => false
+
+  private def buildFormat(
+      frame: SqlConvert.Frame,
+      source: Int,
+      kind: ColumnKind,
+      format: String,
+      at: Int,
+      acc: Option[Int],
+  ): (SqlConvert.Frame, Option[Int]) =
+    if at >= format.length then (frame, acc)
+    else if format.charAt(at) == '%' then
+      val spec = format.charAt(at + 1)
+      val (pieceFrame, piece) =
+        if spec == '%' then frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("%")))
+        else paddedPart(frame, source, kind, spec)
+      joinPiece(pieceFrame, acc, piece, format, source, kind, at + 2)
+    else
+      val found = format.indexOf('%', at)
+      val end = if found < 0 then format.length else found
+      val (pieceFrame, piece) =
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(format.substring(at, end))))
+      joinPiece(pieceFrame, acc, piece, format, source, kind, end)
+
+  private def joinPiece(
+      frame: SqlConvert.Frame,
+      acc: Option[Int],
+      piece: Int,
+      format: String,
+      source: Int,
+      kind: ColumnKind,
+      next: Int,
+  ): (SqlConvert.Frame, Option[Int]) =
+    acc match
+      case Some(held) =>
+        val (joined, result) = frame.bind(ColumnExpr.Concat(held, piece, skipNull = false))
+        buildFormat(joined, source, kind, format, next, Some(result))
+      case None => buildFormat(frame, source, kind, format, next, Some(piece))
+
+  private def paddedPart(
+      frame: SqlConvert.Frame,
+      source: Int,
+      kind: ColumnKind,
+      spec: Char,
+  ): (SqlConvert.Frame, Int) =
+    val (partFrame, part) = spec match
+      case 'Y' => frame.bind(ColumnExpr.Year(source))
+      case 'm' => frame.bind(ColumnExpr.Month(source))
+      case 'd' => frame.bind(ColumnExpr.Day(source))
+      case 'H' => frame.bind(ColumnExpr.Hour(source))
+      case 'M' if kind == ColumnKind.Int32 => minuteZero(frame, source)
+      case 'M' => frame.bind(ColumnExpr.Minute(source))
+      case 'S' => frame.bind(ColumnExpr.Second(source))
+      case 'j' => frame.bind(ColumnExpr.Doy(source))
+      case _ => SqlConvert.unsupported(spec.toString)
+    val (castFrame, text) = partFrame.bind(ColumnExpr.Cast(part, ColumnKind.Utf8))
+    val (widthFrame, width) = castFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int32(widthOf(spec))))
+    val (padFrame, pad) = widthFrame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("0")))
+    padFrame.bind(ColumnExpr.Lpad(text, width, pad))
+
+  /** A day count is midnight: minute 0, null only when the day count is null. */
+  private def minuteZero(frame: SqlConvert.Frame, source: Int): (SqlConvert.Frame, Int) =
+    val (checked, isNull) = frame.bind(ColumnExpr.IsNull(source))
+    val (withZero, zero) = checked.bind(ColumnExpr.Lit(ColumnLiteral.Int32(0)))
+    withZero.bind(ColumnExpr.Case(isNull, None, Some(zero)))
+
+  private def widthOf(spec: Char): Int =
+    spec match
+      case 'Y' => 4
+      case 'j' => 3
+      case _ => 2
 
   private def integerKind(kind: ColumnKind): Boolean =
     kind == ColumnKind.Int32 || kind == ColumnKind.Int64
