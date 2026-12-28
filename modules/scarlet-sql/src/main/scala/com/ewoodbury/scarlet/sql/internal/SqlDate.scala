@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule,
  * microseconds; compared with a timestamp column a date is midnight microseconds and a timestamp
  * is microseconds. A `HH:MM:SS[.ffffff]` literal is a time microsecond count beside a time column.
  * A month or a year is [[DateRule.plusMonth]] repeated, and only from the first of a month. A day
- * interval subtracts with [[DateRule.minusDays]]. Anything else is absent, so the caller keeps its
- * old refusal.
+ * interval adds or subtracts days, including a zero count. Anything else is absent, so the caller
+ * keeps its old refusal.
  */
 private[sql] object SqlDate:
 
@@ -186,13 +186,14 @@ private[sql] object SqlDate:
     if parameter == null || kind == null then
       Found.Bad("that interval is not supported", unsupported = true)
     else
-      countOf(parameter) match
+      countOf(parameter, kind) match
         case None => Found.Bad("that interval is not supported", unsupported = true)
         case Some(count) => step(day, count, kind, subtract)
 
   private def step(day: Int, count: Int, kind: String, subtract: Boolean): Found =
     kind.toLowerCase(Locale.ENGLISH) match
-      case "day" if subtract => Found.Day(DateRule.minusDays(day, count))
+      case "day" | "days" if subtract => Found.Day(DateRule.minusDays(day, count))
+      case "day" | "days" => Found.Day(DateRule.minusDays(day, -count))
       case "month" if !subtract => plusMonths(day, count)
       case "year" if !subtract => plusMonths(day, count * 12)
       case _ => Found.Bad("that interval is not supported", unsupported = true)
@@ -206,13 +207,14 @@ private[sql] object SqlDate:
       case Some(next) => Found.Day(next)
       case None => Found.Bad("a month interval needs the first of the month", unsupported = false)
 
-  private def countOf(parameter: String): Option[Int] =
+  private def countOf(parameter: String, kind: String): Option[Int] =
     val text = unquoted(parameter)
     val digits = text.nonEmpty && text.length <= 4 && text.forall(ch => ch >= '0' && ch <= '9')
     if !digits then None
     else
       val value = Integer.parseInt(text)
-      if value <= 0 then None else Some(value)
+      val dayKind = kind != null && (kind.equalsIgnoreCase("day") || kind.equalsIgnoreCase("days"))
+      if value == 0 && !dayKind then None else Some(value)
 
   private def unquoted(parameter: String): String =
     if parameter.length >= 2 && parameter.charAt(0) == '\'' &&
