@@ -146,27 +146,14 @@ private[execution] object FilterChain:
 
   /** [[MapIntKey.inTree]] except a stack of two or more slots above one map. */
   private def mapKeyDecline(op: PhysicalOp): Boolean =
-    MapIntKey.inTree(op) && !twoSlotsAboveMap(op, 0)
+    MapIntKey.inTree(op) && !slotsAbove(op, 0, mapKey = true)
 
   /**
    * A filter over a string-pair project, except two or more key or value slots above one
    * [[PhysicalOp.MapValue]]. That stack is [[selectIndexed]].
    */
   private def stringProjectDecline(op: PhysicalOp): Boolean =
-    StringPairSlot.filterCoversProject(op) && !twoSlotsAboveMapValue(op, 0)
-
-  /** True when `depth` key or value slots sit on one [[PhysicalOp.MapKey]]. */
-  @tailrec
-  private def twoSlotsAboveMap(op: PhysicalOp, depth: Int): Boolean =
-    op match
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key, _) =>
-        twoSlotsAboveMap(child, depth + 1)
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value, _) =>
-        twoSlotsAboveMap(child, depth + 1)
-      case _: PhysicalOp.MapKey =>
-        depth >= 2
-      case _ =>
-        false
+    StringPairSlot.filterCoversProject(op) && !slotsAbove(op, 0, mapKey = false)
 
   /**
    * Two or more key or value slots above one [[PhysicalOp.MapValue]]. A row slot, a project, and
@@ -174,18 +161,21 @@ private[execution] object FilterChain:
    * [[com.ewoodbury.scarlet.columnar.internal.LongHashReduce.byKeySelected]].
    */
   private[execution] def twoOrMoreSlotsAboveMapValue(op: PhysicalOp): Boolean =
-    twoSlotsAboveMapValue(op, 0)
+    slotsAbove(op, 0, mapKey = false)
 
-  /** True when `depth` key or value slots sit on one [[PhysicalOp.MapValue]]. */
+  /**
+   * Key and value slots count toward `depth`. `mapKey` chooses [[PhysicalOp.MapKey]] or
+   * [[PhysicalOp.MapValue]]. A row slot, a project, and one slot are false.
+   */
   @tailrec
-  private def twoSlotsAboveMapValue(op: PhysicalOp, depth: Int): Boolean =
+  private def slotsAbove(op: PhysicalOp, depth: Int, mapKey: Boolean): Boolean =
     op match
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key, _) =>
-        twoSlotsAboveMapValue(child, depth + 1)
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value, _) =>
-        twoSlotsAboveMapValue(child, depth + 1)
+      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
+        slotsAbove(child, depth + 1, mapKey)
+      case _: PhysicalOp.MapKey =>
+        mapKey && depth >= 2
       case _: PhysicalOp.MapValue =>
-        depth >= 2
+        !mapKey && depth >= 2
       case _ =>
         false
 
@@ -324,11 +314,7 @@ private[execution] object FilterChain:
     case Columns.Ints(_) | Columns.Longs(_) | Columns.Floats(_) | Columns.Strings(_) |
         Columns.Bools(_) | Columns.StringPairs(_) =>
       RunNarrow.batchesOf(columns)
-    case Columns.LongCounts(_) | Columns.CountSums(_) | Columns.LongCountSums(_) |
-        Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
-        Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
-        Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
-      missing
+    case _ => missing
 
   private def copy(columns: Columns, parts: Vector[ColumnBatch]): Columns = columns match
     case Columns.Ints(_) => Columns.Ints(parts)
@@ -340,11 +326,7 @@ private[execution] object FilterChain:
     case Columns.LongPairs(_) => Columns.LongPairs(parts)
     case Columns.Triples(_) => Columns.Triples(parts)
     case Columns.StringPairs(_) => Columns.StringPairs(parts)
-    case Columns.LongCounts(_) | Columns.CountSums(_) | Columns.LongCountSums(_) |
-        Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
-        Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
-        Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
-      missing
+    case _ => missing
 
   /**
    * A pure triple-slot stack rejects a clear bit, so the stored `0` is published first. A stack
