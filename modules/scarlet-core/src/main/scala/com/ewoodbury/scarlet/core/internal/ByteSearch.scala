@@ -8,8 +8,8 @@ import java.util.Arrays
 /**
  * Finds one ASCII literal of at least one character in byte windows, eight positions at a time.
  *
- * Its first and last characters are compared at once against eight consecutive start positions, and
- * only a position where both agree is compared in full. The reads go through a byte-array view
+ * Its first and last characters are compared at once against eight consecutive start positions,
+ * and only a position where both agree is compared in full. The reads go through a byte-array view
  * handle, so they are bounds checked and stay on the heap.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))

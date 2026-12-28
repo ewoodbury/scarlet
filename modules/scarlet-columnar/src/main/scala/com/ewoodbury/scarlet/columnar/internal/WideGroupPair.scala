@@ -56,7 +56,7 @@ private[scarlet] object WideGroupPair:
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
-    private var index = new Array[Long](16)
+    private var index = new Array[Long](32)
     private var groups = 16
     private var keys0 = new Array[Long](groups)
     private var keys1 = new Array[Long](groups)
@@ -67,13 +67,22 @@ private[scarlet] object WideGroupPair:
     def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
       val rows = batches.foldLeft(0L)(_ + _.length)
       reserve(math.min(rows, FirstGroups).toInt)
-      index = new Array[Long](slotsFor(groups))
       var slots = Array.emptyIntArray
+      var left = rows
       batches.foreach { batch =>
-        val left = pairKey(batch, key, leftKind)
-        val right = pairKey(batch, key2, rightKind)
+        val first = pairKey(batch, key, leftKind)
+        val second = pairKey(batch, key2, rightKind)
         if slots.length < batch.length then slots = new Array[Int](batch.length)
-        find(left, right, slots, batch.length)
+        var from = 0
+        while from < batch.length do
+          val until = math.min(batch.length, from + StretchRows)
+          val before = size
+          find(first, second, slots, from, until)
+          left -= until - from
+          // Nearly every row was a new group, so the rows still to come will be too.
+          if (size - before) * 8L >= (until - from) * 7L && size + (until - from) > groups then
+            reserve(math.min(size + left, Int.MaxValue.toLong >>> 3).toInt)
+          from = until
         val found = slots
         val tally = new SlotTally(found, batch.length, sides.headOption.fold(0)(_.capacity))
         sides
@@ -81,15 +90,21 @@ private[scarlet] object WideGroupPair:
           .foreach((side, ordinal) => side.takeFound(batch, ordinal, found, tally))
       }
 
-    private def find(left: KeyLongs, right: KeyLongs, slots: Array[Int], rows: Int): Unit =
+    private def find(
+        left: KeyLongs,
+        right: KeyLongs,
+        slots: Array[Int],
+        from: Int,
+        until: Int,
+    ): Unit =
       val (values0, values1) = (left.values, right.values)
       if left.present.isEmpty && right.present.isEmpty then
         // Rows of one group often come one after another.
         var last = -1
         var last0 = 0L
         var last1 = 0L
-        var row = 0
-        while row < rows do
+        var row = from
+        while row < until do
           val (value0, value1) = (values0(row), values1(row))
           if last < 0 || value0 != last0 || value1 != last1 then
             last = slotOf(value0, value1, 3)
@@ -98,8 +113,8 @@ private[scarlet] object WideGroupPair:
           slots(row) = last
           row += 1
       else
-        var row = 0
-        while row < rows do
+        var row = from
+        while row < until do
           val first = if left.present.isEmpty || left.present(row) then 1 else 0
           val second = if right.present.isEmpty || right.present(row) then 2 else 0
           slots(row) = slotOf(values0(row), values1(row), first | second)
@@ -139,32 +154,37 @@ private[scarlet] object WideGroupPair:
         keys0(group) = left
         keys1(group) = right
         flags(group) = present.toByte
+        // `reserve` can move the index, and the group is not in it yet.
+        if index.length - 1 != mask then at = freeSlot(hash)
         index(at) = (hash & TagBits) | size.toLong
-        if size * 2 > index.length then growIndex()
         group
 
     private def same(group: Int, left: Long, right: Long, present: Int): Boolean =
       keys0(group) == left && keys1(group) == right && flags(group) == present
 
-    /** Room for `wanted` groups, at least doubling. */
+    /** Room for `wanted` groups, at least doubling, in an index that stays under half full. */
     private def reserve(wanted: Int): Unit =
       if wanted > groups then
         groups = math.max(wanted, Math.multiplyExact(groups, 2))
         keys0 = Arrays.copyOf(keys0, groups)
         keys1 = Arrays.copyOf(keys1, groups)
         flags = Arrays.copyOf(flags, groups)
+        index = new Array[Long](slotsFor(groups))
+        refill()
       sides.foreach(_.resizeTo(groups))
 
-    private def growIndex(): Unit =
-      index = new Array[Long](Math.multiplyExact(index.length, 4))
-      val mask = index.length - 1
+    private def refill(): Unit =
       var group = 0
       while group < size do
         val hash = mix(keys0(group), keys1(group))
-        var at = hash.toInt & mask
-        while index(at) != 0L do at = (at + 1) & mask
-        index(at) = (hash & TagBits) | (group + 1).toLong
+        index(freeSlot(hash)) = (hash & TagBits) | (group + 1).toLong
         group += 1
+
+    private def freeSlot(hash: Long): Int =
+      val mask = index.length - 1
+      var at = hash.toInt & mask
+      while index(at) != 0L do at = (at + 1) & mask
+      at
 
     /** The low half picks the slot and the high half is the tag. */
     private def mix(left: Long, right: Long): Long =
@@ -177,6 +197,9 @@ private[scarlet] object WideGroupPair:
 
   /** The most groups given room before any row is read. */
   private val FirstGroups = 1L << 14
+
+  /** Rows read between two looks at how many of them were new groups. */
+  private val StretchRows = 1 << 13
 
   /** A power of two that keeps `groups` groups under half full. */
   private def slotsFor(groups: Int): Int =

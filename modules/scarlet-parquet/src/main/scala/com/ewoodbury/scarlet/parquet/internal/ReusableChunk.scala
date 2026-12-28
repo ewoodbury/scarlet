@@ -2,14 +2,7 @@ package com.ewoodbury.scarlet.parquet.internal
 
 import java.nio.charset.StandardCharsets
 
-import com.ewoodbury.scarlet.core.internal.{
-  ByteLike,
-  ByteSearch,
-  LikeMatch,
-  Utf8Codes,
-  WideColumn,
-  WideInput,
-}
+import com.ewoodbury.scarlet.core.internal.*
 import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
 
 /**

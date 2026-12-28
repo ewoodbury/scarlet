@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.columnar.internal.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -641,6 +643,46 @@ private[execution] object Executor:
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
     case _ => pieces :+ Piece.Narrow(Vector(step))
 
+  /** Runs `pieces` over `parts`, one stage each. */
+  @tailrec
+  private def runPieces(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      pieces: Vector[Piece],
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val width = parts.iterator.flatMap(WideColumnExchange.slicesOf).nextOption().map(_.fields.size)
+    width.flatMap(TopFirst.move(pieces, _)).getOrElse(pieces) match
+      case piece +: after => runPieces(runPiece(parts, piece, query), after, query)
+      case _ => parts
+
+  private def runPiece(
+      parts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      piece: Piece,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    piece match
+      case Piece.Top(keys, count) =>
+        ColumnSort.top(parts, keys, count, query)
+      case Piece.Narrow(steps) =>
+        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+          ExecutorBounded.narrowSlices(parts, steps, query)
+        }
+      case Piece.Limit(count, skip) =>
+        query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
+          Seq(ExecutorBounded.limitSlices(parts, count, skip))
+        }
+      // Group and sort already reserve their working set in ColumnSpill.
+      case Piece.Group(key, measure, key2, distinct, textMin) =>
+        ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
+      case Piece.GroupList(keys, measures) =>
+        ColumnGroup.list(parts, keys, measures, query)
+      case Piece.Sort(keys) =>
+        ColumnSort.run(parts, keys, query)
+      case Piece.Pair(op) =>
+        throw new IllegalStateException(
+          s"a pair step $op runs only in a fused typed count, not the wide stage loop",
+        )
+
   private[execution] def eval(
       tree: Tree,
       query: QueryContext,
@@ -726,30 +768,7 @@ private[execution] object Executor:
             (pieces, ExecutorBounded.narrowSlices(scan.partitions, Vector.empty, query))
           case (other, _) =>
             (pieces, eval(other, query))
-        topped(rest).foldLeft(started) { (parts, piece) =>
-          piece match
-            case Piece.Top(keys, count) =>
-              ColumnSort.top(parts, keys, count, query)
-            case Piece.Narrow(steps) =>
-              query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-                ExecutorBounded.narrowSlices(parts, steps, query)
-              }
-            case Piece.Limit(count, skip) =>
-              query.memory.withReservation(ExecutorBounded.liveBytes(parts)) {
-                Seq(ExecutorBounded.limitSlices(parts, count, skip))
-              }
-            // Group and sort already reserve their working set in ColumnSpill.
-            case Piece.Group(key, measure, key2, distinct, textMin) =>
-              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
-            case Piece.GroupList(keys, measures) =>
-              ColumnGroup.list(parts, keys, measures, query)
-            case Piece.Sort(keys) =>
-              ColumnSort.run(parts, keys, query)
-            case Piece.Pair(op) =>
-              throw new IllegalStateException(
-                s"a pair step $op runs only in a fused typed count, not the wide stage loop",
-              )
-        }
+        runPieces(started, topped(rest), query)
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer, keep, sides) =>
         // A right side that groups a scan on the join key only needs groups that some left
         // row can match, for inner and left joins alike (right/full outer joins never reach

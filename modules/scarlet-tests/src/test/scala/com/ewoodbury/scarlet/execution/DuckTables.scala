@@ -62,6 +62,7 @@ trait DuckTables extends BeforeAndAfterAll with Matchers:
     case Cell.Null => "null"
     case Cell.Int32(v) => s"$v"
     case Cell.Int64(v) => s"$v"
+    case Cell.Float64(v) => s"$v"
     case Cell.Utf8(v) => v
     case Cell.Decimal(_, scale, v) => java.math.BigDecimal.valueOf(v, scale).toPlainString
     case other => fail(s"unexpected $other")
