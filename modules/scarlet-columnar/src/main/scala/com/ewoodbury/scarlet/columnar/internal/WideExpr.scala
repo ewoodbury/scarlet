@@ -136,6 +136,12 @@ private[scarlet] object WideExpr:
         isNull(at(batch, input), length)
       case ColumnExpr.IsTrue(input) =>
         isTrue(at(batch, input), length)
+      case ColumnExpr.Floor(input) =>
+        rounding(at(batch, input), length, floor = true)
+      case ColumnExpr.Ceil(input) =>
+        rounding(at(batch, input), length, floor = false)
+      case ColumnExpr.Sign(input) =>
+        signOf(at(batch, input), length)
       case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) =>
         throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
 
@@ -820,6 +826,105 @@ private[scarlet] object WideExpr:
       out
     case _ =>
       throw new IllegalArgumentException(s"expected a float input, found ${column.logicalType}")
+
+  /**
+   * Floor or ceil of one numeric column. An int or long becomes a double, a float or double rounds
+   * in its own kind, and a decimal drops its scale. A null stays null.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def rounding(column: Column, length: Int, floor: Boolean): Column =
+    val live = presence(column, length)
+    column match
+      case values: Int32Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble)
+              else math.ceil(values.values(row).toDouble)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: Int64Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble)
+              else math.ceil(values.values(row).toDouble)
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: Float32Column =>
+        val out = new Array[Float](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row).toDouble).toFloat
+              else math.ceil(values.values(row).toDouble).toFloat
+          row += 1
+        }
+        Float32Column.of(out, Validity.packed(live), length)
+      case values: Float64Column =>
+        val out = new Array[Double](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            out(row) =
+              if (floor) then math.floor(values.values(row)) else math.ceil(values.values(row))
+          row += 1
+        }
+        Float64Column.of(out, Validity.packed(live), length)
+      case values: DecimalColumn =>
+        val divisor = DecimalRules.pow10(values.scale)
+        val out = new Array[Long](length)
+        var row = 0
+        while (row < length) {
+          if (live(row)) then
+            val unscaled = values.values(row)
+            val quotient = unscaled / divisor
+            val rest = unscaled % divisor
+            out(row) =
+              if (floor && rest != 0L && unscaled < 0L) then quotient - 1L
+              else if (!floor && rest != 0L && unscaled > 0L) then quotient + 1L
+              else quotient
+          row += 1
+        }
+        DecimalColumn.of(values.precision, 0, out, Validity.packed(live), length)
+      case other =>
+        throw new IllegalArgumentException(
+          s"floor or ceil of ${other.logicalType} is not supported",
+        )
+
+  /** -1, 0, or 1 for a negative, zero, or positive numeric column, as int32. A null stays null. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def signOf(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Int](length)
+    var row = 0
+    while (row < length) {
+      if (live(row)) then
+        out(row) = column match
+          case values: Int32Column =>
+            if (values.values(row) < 0) then -1 else if (values.values(row) > 0) then 1 else 0
+          case values: Int64Column =>
+            if (values.values(row) < 0L) then -1 else if (values.values(row) > 0L) then 1 else 0
+          case values: Float32Column =>
+            if (values.values(row) < 0.0f) then -1
+            else if (values.values(row) > 0.0f) then 1
+            else 0
+          case values: Float64Column =>
+            if (values.values(row) < 0.0) then -1 else if (values.values(row) > 0.0) then 1 else 0
+          case values: DecimalColumn =>
+            if (values.values(row) < 0L) then -1 else if (values.values(row) > 0L) then 1 else 0
+          case other =>
+            throw new IllegalArgumentException(s"sign of ${other.logicalType} is not supported")
+      row += 1
+    }
+    Int32Column.of(out, Validity.packed(live), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isNull(column: Column, length: Int): Column =

@@ -107,6 +107,15 @@ private[scarlet] enum ColumnExpr:
    */
   case IsTrue(input: Int)
 
+  /** The greatest whole number at or below `input`, as a float, double, or scale-0 decimal. */
+  case Floor(input: Int)
+
+  /** The least whole number at or above `input`, as a float, double, or scale-0 decimal. */
+  case Ceil(input: Int)
+
+  /** -1, 0, or 1 for a negative, zero, or positive `input`, as an int32. */
+  case Sign(input: Int)
+
 private[scarlet] object ColumnExpr:
 
   /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
@@ -160,6 +169,9 @@ private[scarlet] object ColumnExpr:
     case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
     case IsNull(i) => IsNull(at(i))
     case IsTrue(i) => IsTrue(at(i))
+    case Floor(i) => Floor(at(i))
+    case Ceil(i) => Ceil(at(i))
+    case Sign(i) => Sign(at(i))
 
   /** Distinct operand ordinals of `expr`, in first-use order. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -250,6 +262,18 @@ private[scarlet] object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Bool)
         .map(_ => ColumnKind.Bool)
+    case ColumnExpr.Floor(input) => roundingKind(fields, input)
+    case ColumnExpr.Ceil(input) => roundingKind(fields, input)
+    case ColumnExpr.Sign(input) =>
+      field(fields, input)
+        .filter(column =>
+          column.kind match
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+                ColumnKind.Decimal(_, _) =>
+              true
+            case _ => false,
+        )
+        .map(_ => ColumnKind.Int32)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -578,6 +602,20 @@ private[scarlet] object ColumnExpr:
       rightField <- field(fields, right)
       if boolKind(leftField.kind) && boolKind(rightField.kind)
     yield ColumnKind.Bool
+
+  /**
+   * Floor and ceil keep a float or double kind and drop a decimal's scale, as DuckDB does. An int
+   * or a long becomes a double, matching DuckDB's `floor` of an integer.
+   */
+  private def roundingKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input).flatMap { column =>
+      column.kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Float64)
+        case ColumnKind.Float32 => Some(ColumnKind.Float32)
+        case ColumnKind.Float64 => Some(ColumnKind.Float64)
+        case ColumnKind.Decimal(precision, _) => Some(ColumnKind.Decimal(precision, 0))
+        case _ => None
+    }
 
   private def datePartKind(
       fields: Vector[ColumnField],
