@@ -252,11 +252,10 @@ class TestSqlTextTables extends SqlStringFixture:
       "concat_ws of Int32 is not supported",
       concatWsJoined,
     )
-    refusedAtCollect(
-      "select concat_ws(s, k, b) from joined",
-      "concat_ws of Int32 is not supported",
-      concatWsJoined,
-    )
+    // A non-string value is now cast to text, matching DuckDB.
+    val sql = "select k, concat_ws(s, k, b) as joined from joined order by k"
+    val (columnar, _) = rows(sql, concatWsJoined, optimize = true)
+    sameRows(columnar, DuckConformance.query(sql, concatWsJoined, Set.empty)) shouldBe true
   }
 
   private def concatWsJoined: Map[String, Dataset[Row]] =
