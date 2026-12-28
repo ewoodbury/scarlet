@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar.internal
 
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
+
 /**
  * In-memory sort of published `(Int32, Int64)` pairs.
  *
@@ -13,28 +15,59 @@ private[scarlet] object IntLongSort:
   private val Schema = Vector(LogicalType.Int32, LogicalType.Int64)
 
   def byKey(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    PairSortSupport.sortedPairs(
-      batches,
-      partitions,
-      "int-long sort needs at least one batch",
-      empty,
-      batch => { val _ = checked(batch) },
-      refs,
-      keyCompare,
-      gather,
-    )
+    withReservation(estimate(batches)) {
+      PairSortSupport.sortedPairs(
+        batches,
+        partitions,
+        "int-long sort needs at least one batch",
+        empty,
+        batch => { val _ = checked(batch) },
+        refs,
+        keyCompare,
+        gather,
+      )
+    }
 
   def byValueDesc(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    PairSortSupport.sortedPairs(
-      batches,
-      partitions,
-      "int-long sort needs at least one batch",
-      empty,
-      batch => { val _ = checked(batch) },
-      refs,
-      valueCompare,
-      gather,
-    )
+    withReservation(estimate(batches)) {
+      PairSortSupport.sortedPairs(
+        batches,
+        partitions,
+        "int-long sort needs at least one batch",
+        empty,
+        batch => { val _ = checked(batch) },
+        refs,
+        valueCompare,
+        gather,
+      )
+    }
+
+  /**
+   * Holds this sort's working set against `QueryOptions.current.memoryLimitBytes`, when a limit is
+   * bound on this thread. The execution module's query account is not visible from this module, so
+   * the reservation is a local per-thread held-bytes total: nested sorts on the same thread
+   * accumulate, and every reservation is released in `finally`, on success and on failure. It
+   * bounds only what this object holds, not the query's other working sets.
+   */
+  private val heldBytes = new ThreadLocal[Long]:
+    override def initialValue(): Long = 0L
+
+  /** Bytes currently held by reservations on this thread; zero outside a sort. */
+  private[scarlet] def heldBytesForTest: Long = heldBytes.get()
+
+  private def withReservation[A](bytes: Long)(body: => A): A =
+    val next = heldBytes.get() + bytes
+    QueryOptions.current.memoryLimitBytes.foreach { limit =>
+      if next > limit then throw new MemoryLimitExceededException(limit, next)
+    }
+    heldBytes.set(next)
+    try body
+    finally heldBytes.set(heldBytes.get() - bytes)
+
+  // Floor estimate, not a heap measurement: one Ref object and its order-array slot, plus the
+  // gathered key and value arrays and validity bits for the row.
+  private def estimate(batches: Vector[ColumnBatch]): Long =
+    batches.foldLeft(0L)((total, batch) => total + batch.length) * 48L
 
   private def refs(batches: Vector[ColumnBatch], rows: Int): Array[Ref] =
     val batchArr = batches.toArray
