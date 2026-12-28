@@ -76,7 +76,11 @@ class TestStreamedJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     "select u_name, id from t join u on u_ref = u_id order by cost desc, id limit 20",
   )
 
-  private def run(sql: String, paths: Map[String, (Path, Vector[ColumnField])], columnar: Boolean) =
+  private def run(
+      sql: String,
+      paths: Map[String, (Path, Vector[ColumnField])],
+      columnar: Boolean,
+  ) =
     EngineConfig.set(base.copy(columnarExecution = columnar))
     val tables = paths.map { case (name, (path, schema)) =>
       name -> Dataset.fromSource(ParquetReader.source(path, schema))
@@ -124,7 +128,9 @@ class TestStreamedJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     pipe.run(batch(-1)).length shouldBe 0
     pipe.reuse()
     val next = pipe.run(batch(2))
-    def last(of: ColumnBatch) = of.columns.lastOption.collect { case c: Int32Column => c.values(0) }
+    def last(of: ColumnBatch) = of.columns.lastOption.collect { case c: Int32Column =>
+      c.values(0)
+    }
     last(next) shouldBe Some(4)
     last(kept) shouldBe Some(2)
   }
