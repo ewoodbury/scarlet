@@ -675,12 +675,30 @@ class TestSqlSliceTables extends SqlStringFixture:
     substringRefused("select substring(phone from id for 2) from customer", "a column")
   }
 
-  "a start below 1" should "name the literal" in {
-    substringRefused("select substring(phone from 0 for 2) from customer", "an integer")
+  "a start below 1" should "sit just before the first character" in {
+    val sql = "select id, substring(phone from 0 for 2) as s from customer order by id"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("1")),
+      Vector(Cell.Int32(2), Cell.Utf8("")),
+      Vector(Cell.Int32(3), Cell.Null),
+      Vector(Cell.Int32(4), Cell.Utf8("a")),
+      Vector(Cell.Int32(5), Cell.Utf8("é")),
+    )
+    substringCells(sql, Map("customer" -> substringPhones()), columnar = true) shouldBe expected
+    substringCells(sql, Map("customer" -> substringPhones()), columnar = false) shouldBe expected
   }
 
-  "a negative length" should "name the sign" in {
-    substringRefused("select substring(phone from 1 for -1) from customer", "a signed value")
+  "a negative length" should "take the range ending just before the start" in {
+    val sql = "select id, substring(phone from 1 for -1) as s from customer order by id"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("")),
+      Vector(Cell.Int32(2), Cell.Utf8("")),
+      Vector(Cell.Int32(3), Cell.Null),
+      Vector(Cell.Int32(4), Cell.Utf8("")),
+      Vector(Cell.Int32(5), Cell.Utf8("")),
+    )
+    substringCells(sql, Map("customer" -> substringPhones()), columnar = true) shouldBe expected
+    substringCells(sql, Map("customer" -> substringPhones()), columnar = false) shouldBe expected
   }
 
   "an int column" should "name the kind" in {
