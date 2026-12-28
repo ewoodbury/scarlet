@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.runtime
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.{MemoryLimitExceededException, QueryOptions}
 import com.ewoodbury.scarlet.runtime.api.ShuffleService
 import com.ewoodbury.scarlet.runtime.local.{HashPartitioner, LocalShuffleService}
 
