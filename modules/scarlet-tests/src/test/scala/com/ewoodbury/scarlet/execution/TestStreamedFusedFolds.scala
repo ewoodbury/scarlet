@@ -34,6 +34,7 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
       original.copy(optimize = true, spillEnabled = false, columnarExecution = true),
     )
     RunColumns.resetFoldedGroupsForTest()
+    FusedScanGroup.resetFusedRunsForTest()
 
   override def afterEach(): Unit =
     EngineConfig.set(original)
@@ -68,9 +69,9 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
   "a streamed group" should "fold and match the in-memory group" in {
     withTempPath { path =>
       val sql = "select k, sum(v) from t where v >= 0 group by k order by k"
-      RunColumns.resetFoldedGroupsForTest()
+      FusedScanGroup.resetFusedRunsForTest()
       run(sql, parquet(path)) shouldBe run(sql, memory)
-      RunColumns.foldedGroupsForTest shouldBe 1
+      FusedScanGroup.fusedRunsForTest shouldBe 1
     }
   }
 
@@ -102,6 +103,15 @@ class TestStreamedFusedFolds extends AnyFlatSpec with Matchers with BeforeAndAft
       )
       val fromMemory = cells(Sql.run(sql, Map("t" -> memory, "u" -> small)))
       fromParquet shouldBe fromMemory
+    }
+  }
+
+  "a streamed narrow chain" should "match the in-memory chain, including an empty result" in {
+    withTempPath { path =>
+      val sql = "select k, v + 1 as up from t where v >= 990"
+      run(sql, parquet(path)) shouldBe run(sql, memory)
+      val emptySql = "select k, v + 1 as up from t where v > 100000"
+      run(emptySql, parquet(path)) shouldBe run(emptySql, memory)
     }
   }
 

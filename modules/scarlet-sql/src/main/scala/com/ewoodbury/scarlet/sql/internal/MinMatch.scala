@@ -14,6 +14,7 @@ import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.Dataset
+import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.*
@@ -208,17 +209,31 @@ private[sql] object MinMatch:
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val outerKeys = pairs.map(_._1)
     val innerKeys = pairs.map(_._2)
-    val mins = projected(
-      restricted(frame, filtered, pairs),
-      innerKeys,
-      measureOrdinal,
-      aggregate,
-      coefficient,
-    )
-    val width = SqlConvert.schema(frame).size
+    /* Group the outer frame when it already holds the inner population. Otherwise restrict the
+     * inner scan to the outer keys. Copy the outer frame when that copy is shared with an inner
+     * table, so the join back does not scan it again. Query 20's part side is not in the lineitem
+     * aggregate, and copying every part column was slower than reading the filtered side twice. */
+    val covered = coveredOrdinal(frame, inner, pairs, measureOrdinal, aggregate, local)
+    val share =
+      !SqlConvert.explaining.value && (covered.isDefined ||
+        (restrictible(frame, filtered, pairs) && holdsInner(frame, inner)))
+    val held =
+      if share then frame.copy(rows = SqlShared.materialize(frame.rows)) else frame
+    val mins = covered match
+      case Some(outerOrdinal) =>
+        projected(frame.copy(rows = held.rows), outerKeys, outerOrdinal, aggregate, coefficient)
+      case None =>
+        projected(
+          restricted(held, filtered, pairs),
+          innerKeys,
+          measureOrdinal,
+          aggregate,
+          coefficient,
+        )
+    val width = SqlConvert.schema(held).size
     val first = outerKeys.lift(0).getOrElse(refuse())
-    val joinedRows = frame.rows.joinColumns(mins, first, 0)
-    val keyed = secondKey(frame, joinedRows, outerKeys, width)
+    val joinedRows = held.rows.joinColumns(mins, first, 0)
+    val keyed = secondKey(held, joinedRows, outerKeys, width)
     val valueAt = width + outerKeys.size - 1
     val compared = keyed.compute(ColumnExpr.Compare(op, outerValue, valueAt), "m")
     val flag = WideFields
@@ -236,15 +251,23 @@ private[sql] object MinMatch:
    * are simply unused. A null inner key never joins back, so dropping it here changes nothing.
    * Other key kinds keep the unrestricted aggregate.
    */
+  /** The first pair restricts only when both keys are int or long, so `joinColumns` applies. */
+  private def restrictible(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      pairs: Vector[(Int, Int)],
+  ): Boolean =
+    pairs.lift(0).exists { case (outerKey, innerKey) =>
+      intLong(SqlConvert.kindAt(frame, outerKey)) && intLong(SqlConvert.kindAt(filtered, innerKey))
+    }
+
   private def restricted(
       frame: SqlConvert.Frame,
       filtered: SqlConvert.Frame,
       pairs: Vector[(Int, Int)],
   ): SqlConvert.Frame =
     pairs.lift(0) match
-      case Some((outerKey, innerKey))
-          if intLong(SqlConvert.kindAt(frame, outerKey)) &&
-            intLong(SqlConvert.kindAt(filtered, innerKey)) =>
+      case Some((outerKey, innerKey)) if restrictible(frame, filtered, pairs) =>
         val keyRows = frame.rows.projectColumns(Vector((outerKey, "k"))).distinct()
         filtered.copy(rows = filtered.rows.joinColumns(keyRows, innerKey, 0))
       case _ => filtered
@@ -252,6 +275,195 @@ private[sql] object MinMatch:
   private def intLong(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => true
     case _ => false
+
+  /**
+   * The measure ordinal in the outer frame when grouping that frame by the correlation keys
+   * produces the correlated aggregate, so the inner tables are not scanned again.
+   *
+   * The inner query must not add a predicate the outer frame lacks. Sum is kept only when the two
+   * plans scan and join the same tables: an extra join duplicates rows and would change it.
+   * Minimum, maximum, and average survive an extra join that attaches a table on a correlation
+   * key, because every row of one key is duplicated by the same factor or the key disappears. An
+   * extra filter on an inner column, an outer join, or a renamed column keeps the inner scan.
+   */
+  private def coveredOrdinal(
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+      pairs: Vector[(Int, Int)],
+      measureOrdinal: Int,
+      aggregate: String,
+      local: Vector[Expression],
+  ): Option[Int] =
+    if local.nonEmpty || !heldAggregate(aggregate) then None
+    else
+      val innerFields = SqlConvert.schema(inner)
+      val outerFields = SqlConvert.schema(frame)
+      val measure = innerFields.lift(measureOrdinal)
+      val candidates =
+        outerFields.zipWithIndex.collect {
+          case (field, ordinal)
+              if measure.exists(m => sameName(field.name, m.name) && field.kind == m.kind) =>
+            ordinal
+        }
+      val keyNames = pairs.flatMap { (outerKey, innerKey) =>
+        for
+          outerName <- outerFields.lift(outerKey).map(field => lower(field.name))
+          innerName <- innerFields.lift(innerKey).map(field => lower(field.name))
+        yield (outerName, innerName)
+      }
+      candidates match
+        case Vector(ordinal)
+            if keyNames.size == pairs.size && covers(frame, inner, keyNames, aggregate) =>
+          Some(ordinal)
+        case _ => None
+
+  private def heldAggregate(aggregate: String): Boolean =
+    aggregate == "avg" || aggregate == "min" || aggregate == "max" || aggregate == "sum"
+
+  private def sameName(left: String, right: String): Boolean =
+    left.equalsIgnoreCase(right)
+
+  private def lower(name: String): String = name.toLowerCase(Locale.ENGLISH)
+
+  /** Scans, filters, and inner-join key names of a scan/filter/join/project tree. */
+  private final case class Pop(
+      scans: Vector[Vector[String]],
+      filters: Vector[(String, ColumnCompare)],
+      joins: Vector[(String, String)],
+  )
+
+  /**
+   * The outer plan reads a table the inner aggregate also reads, so one copy serves both. A single
+   * table stays a table scan, and a semi-join may hide its scan under an aggregate.
+   */
+  private def holdsInner(frame: SqlConvert.Frame, inner: SqlConvert.Frame): Boolean =
+    (tableScans(frame.rows), tableScans(inner.rows)) match
+      case (Some(outerScans), Some(innerScans)) => contained(innerScans, outerScans)
+      case _ => true
+
+  private def tableScans(rows: Dataset[Row]): Option[Vector[Vector[String]]] =
+    DatasetPlans.plan(rows) match
+      case Plan.RelOp(rel, _) => Some(collectScans(rel))
+      case Plan.TableScan(source) => namedScan(source.schema).map(_._2.scans)
+      case _ => None
+
+  private def collectScans(rel: Rel): Vector[Vector[String]] = rel match
+    case Rel.Scan(schema, _) => namedScan(schema.fields).map(_._2.scans).getOrElse(Vector.empty)
+    case Rel.Filter(input, _, _) => collectScans(input)
+    case Rel.FilterOpaque(input, _, _) => collectScans(input)
+    case Rel.Project(input, _, _) => collectScans(input)
+    case Rel.Join(left, right, _, _, _, _, _, _) => collectScans(left) ++ collectScans(right)
+    case Rel.Aggregate(input, _, _, _) => collectScans(input)
+    case Rel.Sort(input, _, _) => collectScans(input)
+    case Rel.Limit(input, _, _) => collectScans(input)
+    case Rel.Distinct(input) => collectScans(input)
+    case Rel.Union(left, right) => collectScans(left) ++ collectScans(right)
+    case Rel.Intersect(left, right, _) => collectScans(left) ++ collectScans(right)
+    case Rel.Except(left, right, _) => collectScans(left) ++ collectScans(right)
+    case Rel.Window(input, _, _, _, _) => collectScans(input)
+    case Rel.ElemScan(_) => Vector.empty[Vector[String]]
+
+  private def covers(
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+      keys: Vector[(String, String)],
+      aggregate: String,
+  ): Boolean =
+    (planned(frame.rows), planned(inner.rows)) match
+      case (Some((outerNames, outer)), Some((_, innerPop))) =>
+        fits(outer, innerPop, outerNames, keys, aggregate)
+      case _ => false
+
+  private def fits(
+      outer: Pop,
+      inner: Pop,
+      outerNames: Vector[String],
+      keys: Vector[(String, String)],
+      aggregate: String,
+  ): Boolean =
+    val names = outer.scans.flatten
+    if names.size != names.distinct.size || outerNames.size != outerNames.distinct.size then false
+    else if !contained(inner.scans, outer.scans) || !contained(inner.filters, outer.filters) ||
+      !contained(inner.joins, outer.joins)
+    then false
+    else
+      val innerCols = inner.scans.flatten.toSet
+      val extraFilter = dropped(outer.filters, inner.filters).exists { (name, _) =>
+        innerCols.contains(name)
+      }
+      val extraJoins = dropped(outer.joins, inner.joins)
+      val extraScans = dropped(outer.scans, inner.scans)
+      val allowed = keys.flatMap((outerName, innerName) => Vector(outerName, innerName)).toSet
+      if extraFilter then false
+      else if aggregate == "sum" && (extraScans.nonEmpty || extraJoins.nonEmpty) then false
+      else
+        extraJoins.forall { (left, right) =>
+          val leftInner = innerCols.contains(left)
+          val rightInner = innerCols.contains(right)
+          if leftInner && rightInner then false
+          else if !leftInner && !rightInner then true
+          else allowed.contains(if leftInner then left else right)
+        }
+
+  private def contained[A](small: Vector[A], big: Vector[A]): Boolean =
+    dropped(big, small).size == big.size - small.size
+
+  private def dropped[A](items: Vector[A], gone: Vector[A]): Vector[A] =
+    gone.foldLeft(items) { (left, item) =>
+      val at = left.indexOf(item)
+      if at < 0 then left else left.patch(at, Nil, 1)
+    }
+
+  private def planned(rows: Dataset[Row]): Option[(Vector[String], Pop)] =
+    DatasetPlans.plan(rows) match
+      case Plan.RelOp(rel, _) => population(rel)
+      case Plan.TableScan(source) => namedScan(source.schema)
+      case _ => None
+
+  private def namedScan(fields: Vector[ColumnField]): Option[(Vector[String], Pop)] =
+    val names = fields.map(field => lower(field.name))
+    if names.isEmpty || names.distinct.size != names.size then None
+    else Some((names, Pop(Vector(names), Vector.empty, Vector.empty)))
+
+  private def population(rel: Rel): Option[(Vector[String], Pop)] = rel match
+    case Rel.Scan(schema, _) => namedScan(schema.fields)
+    case Rel.Filter(input, column, compare) =>
+      population(input).flatMap { (names, pop) =>
+        names.lift(column).map { name =>
+          (names, pop.copy(filters = pop.filters :+ (name, compare)))
+        }
+      }
+    case Rel.Join(left, right, leftKey, rightKey, _, false, JoinPlace.Wide, _) =>
+      for
+        (leftNames, leftPop) <- population(left)
+        (rightNames, rightPop) <- population(right)
+        leftName <- leftNames.lift(leftKey.ordinal)
+        rightName <- rightNames.lift(rightKey.ordinal)
+      yield
+        val pair = if leftName <= rightName then (leftName, rightName) else (rightName, leftName)
+        val names = leftNames ++ rightNames.patch(rightKey.ordinal, Nil, 1)
+        val pop = Pop(
+          leftPop.scans ++ rightPop.scans,
+          leftPop.filters ++ rightPop.filters,
+          leftPop.joins ++ rightPop.joins :+ pair,
+        )
+        (names, pop)
+    case Rel.Project(input, spec, None) =>
+      population(input).flatMap { (names, pop) =>
+        val projected = spec.foldLeft(Option(Vector.empty[String])) { (acc, item) =>
+          item._1 match
+            case Expr.Col(source) =>
+              acc.flatMap { found =>
+                names
+                  .lift(source)
+                  .filter(sourceName => sameName(sourceName, item._2))
+                  .map(found :+ _)
+              }
+            case _ => None
+        }
+        projected.map(namesOut => (namesOut, pop))
+      }
+    case _ => None
 
   /** The join drops the first key. A second key is the first column that remains. */
   private def secondKey(

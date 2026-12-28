@@ -26,11 +26,13 @@ private def allPresent(count: Int): Array[Boolean] =
   java.util.Arrays.fill(flags, true)
   flags
 
-private[parquet] abstract class ValueBuffer(val name: String, initial: Int) extends ColumnBuffer:
+private[parquet] abstract class ValueBuffer(val name: String) extends ColumnBuffer:
+  /* Allocated lazily on the first absent row; while `!anyAbsent`, presence is tracked by flag
+   * only. */
   protected val presentRef = new Array[Array[Boolean]](1)
   protected val absentRef = new Array[Boolean](1)
   protected val sizeRef = new Array[Int](1)
-  presentRef(0) = new Array[Boolean](math.max(16, initial))
+  presentRef(0) = Array.emptyBooleanArray
 
   final def rows: Int = sizeRef(0)
 
@@ -43,11 +45,12 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
     if slot == capacity then
       val next = math.max(16, capacity * 2)
       growValues(next)
-      presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+      if absentRef(0) then presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
     sizeRef(0) = slot + 1
     slot
 
-  protected inline def markPresent(slot: Int): Unit = presentRef(0)(slot) = true
+  protected inline def markPresent(slot: Int): Unit =
+    if absentRef(0) then presentRef(0)(slot) = true
 
   /** Reserves `count` consecutive slots, growing once when needed; returns the first slot. */
   protected def reserveMany(count: Int): Int =
@@ -56,14 +59,20 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
     if needed > capacity then
       val next = math.max(16, Integer.highestOneBit(math.max(1, needed - 1)) << 1)
       growValues(next)
-      presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
+      if absentRef(0) then presentRef(0) = java.util.Arrays.copyOf(presentRef(0), next)
     sizeRef(0) = needed
     slot
 
   protected final def presentArray: Array[Boolean] = presentRef(0)
 
   protected final def presentSnapshot: Array[Boolean] =
-    java.util.Arrays.copyOf(presentRef(0), rows)
+    if !absentRef(0) then allPresent(rows)
+    else java.util.Arrays.copyOf(presentRef(0), rows)
+
+  protected final def presentForInput(n: Int): Array[Boolean] =
+    if !absentRef(0) then allPresent(n)
+    else if presentRef(0).length == n then presentRef(0)
+    else java.util.Arrays.copyOf(presentRef(0), n)
 
   protected inline def eachRow(count: Int)(inline body: Int => Unit): Unit =
     @tailrec def loop(index: Int): Unit =
@@ -75,15 +84,20 @@ private[parquet] abstract class ValueBuffer(val name: String, initial: Int) exte
   protected final def anyAbsent: Boolean = absentRef(0)
 
   final def addAbsent(): Unit =
-    absentRef(0) = true
+    val firstAbsent = !absentRef(0)
     val slot = reserve()
+    if firstAbsent then
+      val bits = new Array[Boolean](capacity)
+      if slot > 0 then java.util.Arrays.fill(bits, 0, slot, true)
+      presentRef(0) = bits
+      absentRef(0) = true
     writeAbsent(slot)
     onAbsent()
 
   protected def onAbsent(): Unit = ()
 
 private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Int], present: Array[Boolean]): WideInput =
     build(values, present)
@@ -114,7 +128,7 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
             ((page(p + 3) & 0xff) << 24)
           loop(at + 1, p + 4)
       loop(slot, start)
-      java.util.Arrays.fill(presentRef(0), slot, end, true)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   /** Appends dictionary-selected int values, all present, validating each index. */
   def addIndexedInts(
@@ -137,20 +151,16 @@ private[parquet] abstract class IntValueBuffer(name: String, initial: Int)
           values(slot + index) = dictionary(found).toInt
           loop(index + 1)
       loop(0)
-      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
   // Buffers are single-use: `input` runs once per decoded batch, so when the values array is
-  // already exact-size it is handed over instead of copied. `presentRef` is exact-size too, since
-  // it grows alongside the values array.
+  // already exact-size it is handed over instead of copied.
   def input: WideInput =
     val n = rows
-    if valuesRef(0).length == n then
-      if !anyAbsent then buildDense(valuesRef(0), presentRef(0))
-      else build(valuesRef(0), presentRef(0))
-    else
-      val values = java.util.Arrays.copyOf(valuesRef(0), n)
-      if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-      else build(values, java.util.Arrays.copyOf(presentArray, n))
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
+    if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -181,10 +191,10 @@ private[parquet] final class DateBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDates(name, values, present)
   override protected def buildDense(values: Array[Int], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDates(name, values, present)
+    WideInput.ownedNullableDates(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
     build(values, present)
@@ -207,19 +217,12 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
       val slot = reserveMany(count)
       val values = valuesRef(0)
       val end = slot + count
-      @tailrec def loop(at: Int, p: Int): Unit =
-        if at < end then
-          values(at) = (page(p) & 0xffL) |
-            ((page(p + 1) & 0xffL) << 8) |
-            ((page(p + 2) & 0xffL) << 16) |
-            ((page(p + 3) & 0xffL) << 24) |
-            ((page(p + 4) & 0xffL) << 32) |
-            ((page(p + 5) & 0xffL) << 40) |
-            ((page(p + 6) & 0xffL) << 48) |
-            ((page(p + 7) & 0xffL) << 56)
-          loop(at + 1, p + 8)
-      loop(slot, start)
-      java.util.Arrays.fill(presentRef(0), slot, end, true)
+      val _ = java.nio.ByteBuffer
+        .wrap(page, start, count * 8)
+        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        .asLongBuffer()
+        .get(values, slot, count)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   /** Appends `count` sign-extended little-endian 32-bit values, all present. */
   def addPlainInt32s(page: Array[Byte], start: Int, count: Int): Unit =
@@ -235,7 +238,7 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
             ((page(p + 3) & 0xff) << 24)).toLong
           loop(at + 1, p + 4)
       loop(slot, start)
-      java.util.Arrays.fill(presentRef(0), slot, end, true)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, end, true)
 
   /** Appends dictionary-selected long values, all present, validating each index. */
   def addIndexedLongs(
@@ -258,20 +261,16 @@ private[parquet] abstract class LongValueBuffer(name: String, initial: Int)
           values(slot + index) = dictionary(found)
           loop(index + 1)
       loop(0)
-      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
   // Buffers are single-use: `input` runs once per decoded batch, so when the values array is
-  // already exact-size it is handed over instead of copied. `presentRef` is exact-size too, since
-  // it grows alongside the values array.
+  // already exact-size it is handed over instead of copied.
   def input: WideInput =
     val n = rows
-    if valuesRef(0).length == n then
-      if !anyAbsent then buildDense(valuesRef(0), presentRef(0))
-      else build(valuesRef(0), presentRef(0))
-    else
-      val values = java.util.Arrays.copyOf(valuesRef(0), n)
-      if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-      else build(values, java.util.Arrays.copyOf(presentArray, n))
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
+    if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -295,7 +294,7 @@ private[parquet] final class Int64Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableLongs(name, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableLongs(name, values, present)
+    WideInput.ownedLongs(name, values, present, fullyPresent = true)
 
 private[parquet] final class DecimalBuffer(
     name: String,
@@ -303,20 +302,74 @@ private[parquet] final class DecimalBuffer(
     scale: Int,
     initial: Int = 16,
 ) extends LongValueBuffer(name, initial):
+  // True while every written value is already known to fit `precision` (e.g., from a
+  // range-checked dictionary or INT32 with precision >= 10).
+  private val validatedRef = Array(true)
+
+  override def add(value: Long): Unit =
+    validatedRef(0) = false
+    super.add(value)
+
+  /** Appends a value already proven to fit `precision` (e.g. from a validated dictionary). */
+  def addValidated(value: Long): Unit =
+    super.add(value)
+
+  override def addPlainLongs(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 then validatedRef(0) = false
+    super.addPlainLongs(page, start, count)
+
+  override def addPlainInt32s(page: Array[Byte], start: Int, count: Int): Unit =
+    if count > 0 && precision < 10 then validatedRef(0) = false
+    super.addPlainInt32s(page, start, count)
+
+  override def addIndexedLongs(
+      dictionary: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+  ): Unit =
+    if count > 0 then validatedRef(0) = false
+    super.addIndexedLongs(dictionary, indices, count, where)
+
+  def addIndexedValidatedLongs(
+      dictionary: Array[Long],
+      indices: Array[Int],
+      count: Int,
+      where: String,
+      dictValidated: Boolean,
+  ): Unit =
+    if count > 0 && !dictValidated then validatedRef(0) = false
+    super.addIndexedLongs(dictionary, indices, count, where)
+
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+    if validatedRef(0) then
+      WideInput.trustedNullableDecimals(name, precision, scale, values, present)
+    else WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDecimals(name, precision, scale, values, present)
+    if validatedRef(0) then
+      WideInput.trustedNullableDecimals(
+        name,
+        precision,
+        scale,
+        values,
+        present,
+        fullyPresent = true,
+      )
+    else WideInput.ownedDecimals(name, precision, scale, values, present, fullyPresent = true)
 
 private[parquet] final class TimestampBuffer(name: String, millis: Boolean, initial: Int = 16)
     extends LongValueBuffer(name, initial):
   override def add(value: Long): Unit =
     super.add(if millis then scaledToMicros(value) else value)
 
+  /** Appends an already-scaled microsecond timestamp without re-scaling. */
+  def addMicros(value: Long): Unit = super.add(value)
+
   protected def build(values: Array[Long], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableTimestamps(name, values, present)
   override protected def buildDense(values: Array[Long], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableTimestamps(name, values, present)
+    WideInput.ownedNullableTimestamps(name, values, present, fullyPresent = true)
 
   private def scaledToMicros(value: Long): Long =
     if value > Long.MaxValue / 1000L || value < Long.MinValue / 1000L then
@@ -326,7 +379,7 @@ private[parquet] final class TimestampBuffer(name: String, millis: Boolean, init
     else value * 1000L
 
 private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Double], present: Array[Boolean]): WideInput =
     build(values, present)
@@ -345,9 +398,10 @@ private[parquet] abstract class DoubleValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
+    if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -371,10 +425,10 @@ private[parquet] final class Float64Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Double], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableDoubles(name, values, present)
   override protected def buildDense(values: Array[Double], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableDoubles(name, values, present)
+    WideInput.ownedDoubles(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Float], present: Array[Boolean]): WideInput =
     build(values, present)
@@ -393,9 +447,10 @@ private[parquet] abstract class FloatValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
+    if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -419,10 +474,10 @@ private[parquet] final class Float32Buffer(name: String, initial: Int = 16)
   protected def build(values: Array[Float], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableFloats(name, values, present)
   override protected def buildDense(values: Array[Float], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableFloats(name, values, present)
+    WideInput.ownedFloats(name, values, present, fullyPresent = true)
 
 private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput
   protected def buildDense(values: Array[Boolean], present: Array[Boolean]): WideInput =
     build(values, present)
@@ -441,9 +496,10 @@ private[parquet] abstract class BoolValueBuffer(name: String, initial: Int)
 
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    if !anyAbsent then buildDense(values, java.util.Arrays.copyOf(presentArray, n))
-    else build(values, java.util.Arrays.copyOf(presentArray, n))
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
+    if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -467,7 +523,7 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[Boolean], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableBools(name, values, present)
   override protected def buildDense(values: Array[Boolean], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableBools(name, values, present)
+    WideInput.ownedBools(name, values, present, fullyPresent = true)
 
 /**
  * A UTF-8 column that keeps a dictionary page's `(codes, dictionary)` while its rows are all
@@ -479,7 +535,7 @@ private[parquet] final class BoolBuffer(name: String, initial: Int = 16)
 private[parquet] final class Utf8Buffer(
     name: String,
     initial: Int = 16,
-) extends ValueBuffer(name, initial):
+) extends ValueBuffer(name):
   private val valuesRef = new Array[Array[String]](1)
   valuesRef(0) = new Array[String](math.max(16, initial))
   private val dictionaryStore = Array[Array[String]](Array.empty[String])
@@ -529,7 +585,7 @@ private[parquet] final class Utf8Buffer(
           values(slot + index) = dictionary(found)
           loop(index + 1)
       loop(0)
-      java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
+      if anyAbsent then java.util.Arrays.fill(presentRef(0), slot, slot + count, true)
 
   /** Adds one row through the chunk's dictionary; `index` indexes `dictionary`. */
   def addFromDictionary(dictionary: Array[String], index: Int): Unit =
@@ -549,28 +605,36 @@ private[parquet] final class Utf8Buffer(
 
   /** The codes and dictionary of every row when the whole chunk stayed dictionary-encoded. */
   def codedColumn: Option[CodedUtf8] =
-    if coded then Some(CodedUtf8(dictionaryStore(0), codeSnapshot, presentSnapshot))
+    if coded then
+      val n = rows
+      val codes =
+        if codeStore(0).length == n then codeStore(0)
+        else java.util.Arrays.copyOf(codeStore(0), n)
+      if !anyAbsent then Some(CodedUtf8(dictionaryStore(0), codes, Array.emptyBooleanArray, true))
+      else Some(CodedUtf8(dictionaryStore(0), codes, presentSnapshot, false))
     else None
 
   private def coded: Boolean = codedStore(0) && hasDictionary(0)
 
-  private def codeSnapshot: Array[Int] = java.util.Arrays.copyOf(codeStore(0), rows)
+  private def codeSnapshot: Array[Int] =
+    val n = rows
+    if codeStore(0).length == n then codeStore(0) else java.util.Arrays.copyOf(codeStore(0), n)
 
   private def built(
       values: Array[String],
       present: Array[Boolean],
       codes: => Array[Int],
+      dense: Boolean,
   ): WideInput =
     val view = if coded then Some(new Utf8Codes(codes, dictionaryStore(0))) else None
-    WideInput.ownedCodedStrings(name, values, present, view)
+    if dense then WideInput.ownedCodedStrings(name, values, present, view, fullyPresent = true)
+    else WideInput.ownedCodedStrings(name, values, present, view)
 
   def input: WideInput =
     val n = rows
-    built(
-      java.util.Arrays.copyOf(valuesRef(0), n),
-      java.util.Arrays.copyOf(presentArray, n),
-      codeSnapshot,
-    )
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    built(values, presentForInput(n), codeSnapshot, dense = !anyAbsent)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
@@ -582,7 +646,7 @@ private[parquet] final class Utf8Buffer(
       selected
     if !anyAbsent then
       eachRow(count)(index => selectedValues(index) = source(rows(index)))
-      built(selectedValues, allPresent(count), codes)
+      built(selectedValues, allPresent(count), codes, dense = true)
     else
       val present = presentArray
       val selectedPresent = new Array[Boolean](count)
@@ -593,17 +657,18 @@ private[parquet] final class Utf8Buffer(
           selectedPresent(index) = true
         else selectedValues(index) = ""
       }
-      built(selectedValues, selectedPresent, codes)
+      built(selectedValues, selectedPresent, codes, dense = false)
 
 /** One dictionary-encoded UTF-8 column decoded for code-based predicate evaluation. */
 private[parquet] final case class CodedUtf8(
     dictionary: Array[String],
     codes: Array[Int],
     present: Array[Boolean],
+    fullyPresent: Boolean = false,
 )
 
 private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
-    extends ValueBuffer(name, initial):
+    extends ValueBuffer(name):
   private val valuesRef = new Array[Array[BinaryBytes]](1)
   valuesRef(0) = new Array[BinaryBytes](math.max(16, initial))
 
@@ -620,28 +685,32 @@ private[parquet] final class BinaryBuffer(name: String, initial: Int = 16)
   protected def build(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
     WideInput.ownedNullableBinaries(name, values, present)
   protected def buildDense(values: Array[BinaryBytes], present: Array[Boolean]): WideInput =
-    WideInput.ownedNullableBinaries(name, values, present)
+    WideInput.ownedNullableBinaries(name, values, present, fullyPresent = true)
 
   def input: WideInput =
     val n = rows
-    val values = java.util.Arrays.copyOf(valuesRef(0), n)
-    val present = java.util.Arrays.copyOf(presentArray, n)
+    val values =
+      if valuesRef(0).length == n then valuesRef(0) else java.util.Arrays.copyOf(valuesRef(0), n)
+    val present = presentForInput(n)
     if !anyAbsent then buildDense(values, present) else build(values, present)
 
   def select(rows: Array[Int], count: Int): WideInput =
     val source = valuesRef(0)
-    val present = presentArray
     val selectedValues = new Array[BinaryBytes](count)
-    val selectedPresent = new Array[Boolean](count)
-    eachRow(count) { index =>
-      val row = rows(index)
-      if present(row) then
-        selectedValues(index) = source(row)
-        selectedPresent(index) = true
-      else selectedValues(index) = BinaryBytes.empty
-    }
-    if !anyAbsent then buildDense(selectedValues, selectedPresent)
-    else build(selectedValues, selectedPresent)
+    if !anyAbsent then
+      eachRow(count)(index => selectedValues(index) = source(rows(index)))
+      buildDense(selectedValues, allPresent(count))
+    else
+      val present = presentArray
+      val selectedPresent = new Array[Boolean](count)
+      eachRow(count) { index =>
+        val row = rows(index)
+        if present(row) then
+          selectedValues(index) = source(row)
+          selectedPresent(index) = true
+        else selectedValues(index) = BinaryBytes.empty
+      }
+      build(selectedValues, selectedPresent)
 
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[parquet] final class UuidBuffer(val name: String) extends ColumnBuffer:

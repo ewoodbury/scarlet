@@ -122,11 +122,34 @@ private[execution] object CountByGroup:
   /**
    * The compiled pair stack folded in the group kernel's own pass, or [[scala.None]] when the
    * compiled route does not cover the stack or the fold declines it: the staged path runs then.
+   * [[CountSumByGroup]] reuses it.
    */
-  private def fused(group: PhysicalOp.WideGroup): Option[ColumnBatch] =
+  private[execution] def fused(group: PhysicalOp.WideGroup): Option[ColumnBatch] =
     Executor
       .compiled(group)
       .flatMap(tree => RunColumns.foldPairGroup(tree, PhysicalPlanner.activeQueryContext))
+
+  /**
+   * The staged chunk fold: each chunk of the interpreted stack fills a fresh key table through
+   * [[WideGroup.Keys.absorb]] on `measures`, run on the query's pool, the tables merge, and the
+   * merged groups emit once.
+   */
+  private[execution] def chunkedEmit(
+      parts: Vector[ColumnBatch],
+      workers: Int,
+      make: () => WideGroup.Keys,
+      measures: Vector[Int],
+  ): ColumnBatch =
+    val perChunk = math.max(1, (parts.length + workers - 1) / workers)
+    val tables = MorselScheduler.map(parts.grouped(perChunk).toVector, workers) { (_, chunk) =>
+      val table = make()
+      table.absorb(chunk, 0, measures)
+      table
+    }
+    tables
+      .reduceOption((acc, table) => acc.merge(table))
+      .getOrElse(make())
+      .emit()
 
   /**
    * The keys or values pick over this group: one column of the published pairs. Ordinal 0 is the
@@ -166,20 +189,11 @@ private[execution] object CountByGroup:
   ): Vector[ColumnBatch] =
     if parts.isEmpty then Vector.fill(width)(emptyCounts(intArm))
     else
-      val perChunk = math.max(1, (parts.length + workers - 1) / workers)
       val keyKind = fields.headOption
         .map(_.kind)
         .getOrElse(if intArm then ColumnKind.Int32 else ColumnKind.Int64)
-      val tables = MorselScheduler.map(parts.grouped(perChunk).toVector, workers) { (_, chunk) =>
-        val table = new WideGroup.Keys(intArm, keyKind)
-        table.absorb(chunk, 0, Vector(0))
-        table
-      }
       publish(
-        tables
-          .reduceOption((acc, table) => acc.merge(table))
-          .getOrElse(new WideGroup.Keys(intArm, keyKind))
-          .emit(),
+        chunkedEmit(parts, workers, () => new WideGroup.Keys(intArm, keyKind), Vector(0)),
         fields,
         width,
         workers,
@@ -209,12 +223,7 @@ private[execution] object CountByGroup:
       ),
       ColumnField("count", ColumnKind.Int32),
     )
-    val split =
-      if narrowed.length == 0 then Vector.empty[ColumnBatch]
-      else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
-    (0 until width)
-      .map(index => split.lift(index).getOrElse(emptyCounts(intArm)))
-      .toVector
+    GroupPublish.publish(narrowed, out, width, workers, emptyCounts(intArm))
 
   private def emptyCounts(intArm: Boolean): ColumnBatch =
     if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts

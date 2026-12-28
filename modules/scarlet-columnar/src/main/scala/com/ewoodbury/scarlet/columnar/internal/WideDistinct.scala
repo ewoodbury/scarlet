@@ -5,7 +5,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
 
 /**
- * Exact distinct count of one int, long, string, date, timestamp, time, binary, or uuid column.
+ * Exact distinct count of one int, long, decimal, string, date, timestamp, time, binary, or uuid
+ * column.
  *
  * Nulls are skipped. An empty string and an empty binary count. `"é"` and `"e\u0301"` stay
  * distinct because each string keeps one canonical id, not its batch-local dictionary code. Binary
@@ -13,8 +14,10 @@ import DistinctKernel.{BinaryIntern, IntSet, LongSet, UuidIntern}
  * and a column of only nulls, count as zero. The grouped form is a second pass over the same
  * batches: the group kernel is unchanged, and each output row gains the size of that key's set.
  * Primitive and dictionary-coded arguments use open-addressed sets, and binary and uuid keys or
- * values are interned into unboxed canonical ids instead of boxed cells. A binary or uuid group
- * key keeps one null group. There is no spill.
+ * values are interned into unboxed canonical ids instead of boxed cells. A dictionary mapping is
+ * cached while the same dictionary array recurs, and a run of equal group keys reuses its slot
+ * without re-probing the group table. A null key component keeps its own group, so a null group
+ * gains the distinct count of its rows. There is no spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
 private[scarlet] object WideDistinct:
@@ -79,10 +82,6 @@ private[scarlet] object WideDistinct:
     inputs.foreach(batch => groups.observe(batch, key, key2, distinct))
     val counts = groups.counts(grouped)
     append(grouped, counts)
-
-  private def isWideKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Binary | ColumnKind.Uuid => true
-    case _ => false
 
   private def addLongs(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
     val column = WideGroup.columnAt(batch, ordinal)
@@ -230,7 +229,6 @@ private[scarlet] object WideDistinct:
     private val textual = distinctKind == ColumnKind.Utf8
     private val binaryValue = distinctKind == ColumnKind.Binary
     private val uuidValue = distinctKind == ColumnKind.Uuid
-    private val keepNullKeys = isWideKind(leftKind) || rightKind.exists(isWideKind)
     private val leftByRow = leftBinary || leftUuid
     private val rightByRow = rightBinary || rightUuid
     private val intern = new DictIntern
@@ -253,7 +251,21 @@ private[scarlet] object WideDistinct:
       else new Array[IntSet](cap)
     private val numericOne = !two && numericKind(leftKind) && numericKind(distinctKind)
     private var lastKey = 0L
+    private var lastAbsent = false
     private var lastSlot = -1
+    private var lastGenLeft = 0L
+    private var lastGenRight = 0L
+    private var lastGenLeftAbsent = false
+    private var lastGenRightAbsent = false
+    private var lastGenSlot = -1
+    // One cached dictionary mapping per role. Intern ids never change during
+    // this table's life, so a dictionary array seen again maps to the same ids.
+    private var cachedLeftDict: Array[String] = null
+    private var cachedLeftIds: Array[Int] = Array.emptyIntArray
+    private var cachedRightDict: Array[String] = null
+    private var cachedRightIds: Array[Int] = Array.emptyIntArray
+    private var cachedValueDict: Array[String] = null
+    private var cachedValueIds: Array[Int] = Array.emptyIntArray
 
     private def numericKind(kind: ColumnKind): Boolean = kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp |
@@ -288,19 +300,21 @@ private[scarlet] object WideDistinct:
       val rows = batch.length
       var row = 0
       while row < rows do
-        if Validity.isSet(keyWords, row) then
-          val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
-          val slot =
-            if lastSlot >= 0 && left == lastKey then lastSlot
-            else
-              if (size + 1) * 10 > cap * 7 then grow()
-              val found = locateNumeric(left, create = true)
-              lastKey = left
-              lastSlot = found
-              found
-          if Validity.isSet(valueWords, row) then
-            val value = if valueInts != null then valueInts(row).toLong else valueLongs(row)
-            val _ = longs(slot).add(value)
+        val absent = !Validity.isSet(keyWords, row)
+        val left =
+          if absent then 0L else if keyInts != null then keyInts(row).toLong else keyLongs(row)
+        val slot =
+          if lastSlot >= 0 && left == lastKey && absent == lastAbsent then lastSlot
+          else
+            if (size + 1) * 10 > cap * 7 then grow()
+            val found = locateNumeric(left, absent, create = true)
+            lastKey = left
+            lastAbsent = absent
+            lastSlot = found
+            found
+        if Validity.isSet(valueWords, row) then
+          val value = if valueInts != null then valueInts(row).toLong else valueLongs(row)
+          val _ = longs(slot).add(value)
         row += 1
 
     private def observeGeneral(
@@ -313,17 +327,17 @@ private[scarlet] object WideDistinct:
       val key2Col = key2.map(ordinal => WideGroup.columnAt(batch, ordinal))
       val distinctCol = WideGroup.columnAt(batch, distinct)
       val leftIds =
-        if leftText then DictCode.map(asUtf8(keyCol), 0)(intern.idOf)
+        if leftText then mapText(asUtf8(keyCol), 0)
         else if leftBinary then binaryIds(requireIntern(leftBinaryIntern), keyCol)
         else if leftUuid then uuidIds(requireIntern(leftUuidIntern), keyCol)
         else Array.emptyIntArray
       val rightIds = key2Col match
-        case Some(column) if rightText => DictCode.map(asUtf8(column), 0)(intern.idOf)
+        case Some(column) if rightText => mapText(asUtf8(column), 1)
         case Some(column) if rightBinary => binaryIds(requireIntern(rightBinaryIntern), column)
         case Some(column) if rightUuid => uuidIds(requireIntern(rightUuidIntern), column)
         case _ => Array.emptyIntArray
       val valueIds =
-        if textual then DictCode.map(asUtf8(distinctCol), 0)(intern.idOf)
+        if textual then mapText(asUtf8(distinctCol), 2)
         else if binaryValue then binaryIds(requireIntern(valueBinaryIntern), distinctCol)
         else if uuidValue then uuidIds(requireIntern(valueUuidIntern), distinctCol)
         else Array.emptyIntArray
@@ -331,19 +345,31 @@ private[scarlet] object WideDistinct:
       while row < batch.length do
         val leftValid = keyCol.isValid(row)
         val rightValid = key2Col.forall(_.isValid(row))
-        if keepNullKeys || (leftValid && rightValid) then
-          val left =
-            if leftValid then keyNumber(keyCol, leftIds, row, leftText, leftByRow) else 0L
-          val right =
-            if !two then 0L
-            else
-              key2Col match
-                case Some(column) =>
-                  if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
-                  else 0L
-                case None => 0L
-          val slot = slotOf(left, !leftValid, right, two && !rightValid)
-          if distinctCol.isValid(row) then addValue(slot, distinctCol, distinct, row, valueIds)
+        val left =
+          if leftValid then keyNumber(keyCol, leftIds, row, leftText, leftByRow) else 0L
+        val right =
+          if !two then 0L
+          else
+            key2Col match
+              case Some(column) =>
+                if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
+                else 0L
+              case None => 0L
+        val leftAbsent = !leftValid
+        val rightAbsent = two && !rightValid
+        val slot =
+          if lastGenSlot >= 0 && left == lastGenLeft && right == lastGenRight &&
+            leftAbsent == lastGenLeftAbsent && rightAbsent == lastGenRightAbsent
+          then lastGenSlot
+          else
+            val found = slotOf(left, leftAbsent, right, rightAbsent)
+            lastGenLeft = left
+            lastGenRight = right
+            lastGenLeftAbsent = leftAbsent
+            lastGenRightAbsent = rightAbsent
+            lastGenSlot = found
+            found
+        if distinctCol.isValid(row) then addValue(slot, distinctCol, distinct, row, valueIds)
         row += 1
 
     def counts(grouped: ColumnBatch): Array[Long] =
@@ -359,10 +385,11 @@ private[scarlet] object WideDistinct:
         val (keyLongs, keyInts, keyWords) = numericArrays(keyCol)
         var row = 0
         while row < rows do
-          if Validity.isSet(keyWords, row) then
-            val left = if keyInts != null then keyInts(row).toLong else keyLongs(row)
-            val slot = locateNumeric(left, create = false)
-            out(row) = if slot < 0 then 0L else longs(slot).count
+          val absent = !Validity.isSet(keyWords, row)
+          val left =
+            if absent then 0L else if keyInts != null then keyInts(row).toLong else keyLongs(row)
+          val slot = locateNumeric(left, absent, create = false)
+          out(row) = if slot < 0 then 0L else longs(slot).count
           row += 1
         out
 
@@ -373,13 +400,13 @@ private[scarlet] object WideDistinct:
       else
         val leftCol = WideGroup.columnAt(grouped, 0)
         val leftIds =
-          if leftText then DictCode.map(asUtf8(leftCol), 0)(intern.idOf)
+          if leftText then mapText(asUtf8(leftCol), 0)
           else if leftBinary then findBinaryIds(requireIntern(leftBinaryIntern), leftCol)
           else if leftUuid then findUuidIds(requireIntern(leftUuidIntern), leftCol)
           else Array.emptyIntArray
         val rightCol = if two then Some(WideGroup.columnAt(grouped, 1)) else None
         val rightIds = rightCol match
-          case Some(column) if rightText => DictCode.map(asUtf8(column), 0)(intern.idOf)
+          case Some(column) if rightText => mapText(asUtf8(column), 1)
           case Some(column) if rightBinary =>
             findBinaryIds(requireIntern(rightBinaryIntern), column)
           case Some(column) if rightUuid => findUuidIds(requireIntern(rightUuidIntern), column)
@@ -388,20 +415,17 @@ private[scarlet] object WideDistinct:
         while row < rows do
           val leftValid = leftCol.isValid(row)
           val rightValid = rightCol.forall(_.isValid(row))
-          val slot =
-            if keepNullKeys || (leftValid && rightValid) then
-              val left =
-                if leftValid then keyNumber(leftCol, leftIds, row, leftText, leftByRow) else 0L
-              val right =
-                if !two then 0L
-                else
-                  rightCol match
-                    case Some(column) =>
-                      if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
-                      else 0L
-                    case None => 0L
-              locate(left, !leftValid, right, two && !rightValid, create = false)
-            else -1
+          val left =
+            if leftValid then keyNumber(leftCol, leftIds, row, leftText, leftByRow) else 0L
+          val right =
+            if !two then 0L
+            else
+              rightCol match
+                case Some(column) =>
+                  if rightValid then keyNumber(column, rightIds, row, rightText, rightByRow)
+                  else 0L
+                case None => 0L
+          val slot = locate(left, !leftValid, right, two && !rightValid, create = false)
           out(row) = if slot < 0 then 0L else sizeAt(slot)
           row += 1
         out
@@ -471,9 +495,30 @@ private[scarlet] object WideDistinct:
                 throw new IllegalStateException(
                   s"column $distinct is ${other.logicalType}, expected Time",
                 )
+          case ColumnKind.Decimal(_, _) =>
+            column match
+              case decimals: DecimalColumn =>
+                decimalKey(decimals.values(row), decimals.scale)
+              case other =>
+                throw new IllegalStateException(
+                  s"column $distinct is ${other.logicalType}, expected Decimal",
+                )
           case other =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")
         val _ = longs(slot).add(value)
+
+    /**
+     * Decimal identity across scales: strip trailing zeros while scale allows, then pack the
+     * normalized unscaled value (at most 18 digits, so below 2^60) with its scale in the low 4
+     * bits. Packing is injective, so equal decimals at different scales share one set entry.
+     */
+    private def decimalKey(unscaled: Long, scale: Int): Long =
+      var value = unscaled
+      var digits = scale
+      while digits > 0 && value % 10L == 0L do
+        value /= 10L
+        digits -= 1
+      (value << 4) | digits.toLong
 
     private def binaryIds(inter: BinaryIntern, column: Column): Array[Int] =
       val binary = asBinary(column)
@@ -532,15 +577,16 @@ private[scarlet] object WideDistinct:
       if (size + 1) * 10 > cap * 7 then grow()
       locate(left, leftAbsent, right, rightAbsent, create = true)
 
-    private def locateNumeric(left: Long, create: Boolean): Int =
-      var index = ColumnHash.mixLong(left) & (cap - 1)
-      while used(index) && leftNum(index) != left do index = (index + 1) & (cap - 1)
+    private def locateNumeric(left: Long, absent: Boolean, create: Boolean): Int =
+      var index = (if absent then 0x51ed270b else ColumnHash.mixLong(left)) & (cap - 1)
+      while used(index) && (leftNulls(index) != absent || (!absent && leftNum(index) != left)) do
+        index = (index + 1) & (cap - 1)
       if used(index) then index
       else if !create then -1
       else
         used(index) = true
         leftNum(index) = left
-        leftNulls(index) = false
+        leftNulls(index) = absent
         rightNulls(index) = false
         longs(index) = new LongSet(8)
         size += 1
@@ -588,8 +634,31 @@ private[scarlet] object WideDistinct:
         (leftAbsent || leftNum(index) == left) &&
         (!two || rightAbsent || rightNum(index) == right)
 
+    /** Dictionary mapping for one role, reused while the same dictionary array recurs. */
+    private def mapText(column: DictUtf8Column, role: Int): Array[Int] =
+      val dictionary = column.dictionary
+      val (cachedDict, cachedIds) = role match
+        case 0 => (cachedLeftDict, cachedLeftIds)
+        case 1 => (cachedRightDict, cachedRightIds)
+        case _ => (cachedValueDict, cachedValueIds)
+      if cachedDict eq dictionary then cachedIds
+      else
+        val mapped = DictCode.map(column, 0)(intern.idOf)
+        role match
+          case 0 =>
+            cachedLeftDict = dictionary
+            cachedLeftIds = mapped
+          case 1 =>
+            cachedRightDict = dictionary
+            cachedRightIds = mapped
+          case _ =>
+            cachedValueDict = dictionary
+            cachedValueIds = mapped
+        mapped
+
     private def grow(): Unit =
       lastSlot = -1
+      lastGenSlot = -1
       val oldCap = cap
       val oldUsed = used
       val oldLeftNulls = leftNulls
@@ -611,7 +680,7 @@ private[scarlet] object WideDistinct:
       while row < oldCap do
         if oldUsed(row) then
           if numericOne then
-            val slot = locateNumeric(oldLeftNum(row), create = true)
+            val slot = locateNumeric(oldLeftNum(row), oldLeftNulls(row), create = true)
             longs(slot) = oldLongs(row)
           else
             val slot = locate(

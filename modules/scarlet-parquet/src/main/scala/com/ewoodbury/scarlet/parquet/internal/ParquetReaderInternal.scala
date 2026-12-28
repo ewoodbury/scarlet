@@ -186,7 +186,8 @@ object ParquetReaderInternal:
    */
   final class ParquetTable(val path: Path, fields: Vector[ColumnField])
       extends BloomTableSource
-      with ColumnCompareSource:
+      with ColumnCompareSource
+      with ChunkedTableSource:
 
     def schema: Vector[ColumnField] = fields
 
@@ -225,5 +226,38 @@ object ParquetReaderInternal:
         compares: Vector[ScanColumnCompare],
     ): ColumnarCursor =
       openCursor(path, fields, projection, limit, predicate, compares = compares)
+
+    override def scanFiltered(
+        projection: Option[Seq[String]],
+        limit: Option[Long],
+        predicate: Option[TablePredicate],
+        bloom: Option[ScanBloom],
+        bloomColumn: Option[String],
+        compares: Vector[ScanColumnCompare],
+    ): ColumnarCursor =
+      openCursor(path, fields, projection, limit, predicate, bloom, bloomColumn, compares)
+
+    override def foldChunks[S](
+        projection: Option[Seq[String]],
+        predicate: Option[TablePredicate],
+        bloom: Option[ScanBloom],
+        bloomColumn: Option[String],
+        compares: Vector[ScanColumnCompare],
+        workers: Int,
+        newState: () => S,
+        onChunk: (S, Vector[WideInput], Int) => Unit,
+    ): Vector[S] =
+      ParquetChunkFold.foldChunks(
+        path,
+        fields,
+        projection.map(_.toVector),
+        predicate,
+        bloom,
+        bloomColumn,
+        compares,
+        workers,
+        newState,
+        onChunk,
+      )
 
 end ParquetReaderInternal

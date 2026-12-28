@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.internal.*
  * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and measure
  * rules. This does not call [[GroupList.fold]].
  *
- * A null key is dropped. A null measure increments count and is skipped by sum, min, and max. A
+ * A null key forms its own group. A null measure increments count and is skipped by sum, min, and max. A
  * key whose measures are all null still emits a row. A string measure emits count, min, and max,
  * and has no sum. `textMin` appends the min of one other string. String order is
  * [[TextRule.compare]]. `sum2` appends the sum of one other int or long. `distinct` appends the
@@ -141,7 +141,7 @@ private[execution] object WideGroupRows:
             s"columns $keys of ${fields.map(_.kind)} do not group",
           )
       cellAt(row.cells, ordinal) match
-        case Cell.Null => None
+        case Cell.Null => Some((Cell.Null, Cell.Null))
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
             Cell.Timestamp(_) | Cell.Time(_)) =>
           Some((cell, cell))
@@ -447,15 +447,15 @@ private[execution] object WideGroupRows:
   ): Vector[Row] =
     val groups = mutable.LinkedHashMap.empty[Cell, Acc]
     rows.foreach { row =>
-      cellAt(row, key) match
-        case Cell.Null => ()
-        case keyCell =>
-          val acc = groups.getOrElseUpdate(keyCell, new Acc(distinct.isDefined))
+      val keyCell = cellAt(row, key)
+      {
+        val acc = groups.getOrElseUpdate(keyCell, new Acc(distinct.isDefined))
           acc.count += 1L
           addMeasure(acc, cellAt(row, measure))
           noteSecond(acc, row, second)
           noteSum(acc, row, sum2)
           distinct.foreach(ordinal => acc.noteDistinct(cellAt(row, ordinal)))
+      }
     }
     groups.iterator.map { (keyCell, acc) =>
       finished(
@@ -508,7 +508,7 @@ private[execution] object WideGroupRows:
 
   private def keptKey(row: Row, ordinal: Int): Option[Cell] =
     cellAt(row, ordinal) match
-      case Cell.Null => None
+      case Cell.Null => Some(Cell.Null)
       case value @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
           Cell.Timestamp(_) | Cell.Time(_)) =>
         Some(value)

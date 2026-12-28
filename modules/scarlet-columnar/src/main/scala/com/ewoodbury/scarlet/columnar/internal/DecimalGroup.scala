@@ -31,6 +31,8 @@ private[columnar] object DecimalGroup:
       inline presents: Array[Long],
       keepPresent: Boolean,
       sumWanted: Boolean,
+      wantMin: Boolean,
+      wantMax: Boolean,
   )(inline slotAt: Int => Int): Unit =
     val column = WideGroup.columnAt(batch, ordinal) match
       case found: DecimalColumn => found
@@ -54,7 +56,18 @@ private[columnar] object DecimalGroup:
         val presentsNow = presents
         countsNow(slot) += 1L
         if (Validity.isSet(words, row)) then
-          note(slot, values(row), seenNow, lowNow, highNow, sumsNow, sumWanted, limit)
+          note(
+            slot,
+            values(row),
+            seenNow,
+            lowNow,
+            highNow,
+            sumsNow,
+            sumWanted,
+            wantMin,
+            wantMax,
+            limit,
+          )
           if (keepPresent) then presentsNow(slot) += 1L
       row += 1
     }
@@ -67,18 +80,20 @@ private[columnar] object DecimalGroup:
       high: Array[Long],
       sums: Array[Long],
       sumWanted: Boolean,
+      wantMin: Boolean,
+      wantMax: Boolean,
       limit: Long,
   ): Unit =
     if (!seen(slot)) then
       seen(slot) = true
-      low(slot) = value
-      high(slot) = value
+      if (wantMin) then low(slot) = value
+      if (wantMax) then high(slot) = value
       if (sumWanted) then
         if (value >= limit || value <= -limit) then refuse()
         sums(slot) = value
     else
-      if (value < low(slot)) then low(slot) = value
-      if (value > high(slot)) then high(slot) = value
+      if (wantMin && value < low(slot)) then low(slot) = value
+      if (wantMax && value > high(slot)) then high(slot) = value
       if (sumWanted) then add(slot, value, sums, limit)
 
   private def add(slot: Int, value: Long, sums: Array[Long], limit: Long): Unit =

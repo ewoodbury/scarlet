@@ -1,0 +1,377 @@
+package com.ewoodbury.scarlet.execution
+
+import java.util.concurrent.atomic.AtomicInteger
+
+import scala.collection.mutable.ArrayBuffer
+
+import com.ewoodbury.scarlet.columnar.internal.*
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.core.internal.*
+
+/**
+ * Fuses a chunked Parquet scan with narrow filter/compute/project steps and partial aggregation
+ * directly inside the parallel Parquet decode workers (Audit 3 item 2).
+ *
+ * Each decode worker receives 4096-row surviving chunks and runs [[NarrowPipeline.run]] in L1/L2
+ * cache without materializing whole row-group batches. For ungrouped or low-cardinality keyed
+ * groups (decided via [[LocalGroup.shrinks]] on the first sample), workers fold chunks into
+ * bounded per-worker partial tables and merge them with [[WideUngrouped]] /
+ * [[ColumnGroup.finishPartials]]. For high-cardinality keyed groups where local pre-aggregation
+ * would build dozens of nearly full hash tables only to re-hash them in the final exchange (e.g.
+ * TPC-H Q18, Q20, ClickBench Q39), workers skip local pre-aggregation and pass coalesced
+ * post-pipeline batches straight to [[ColumnGroup.exchangeDirect]].
+ */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.MutableDataStructures",
+    "org.wartremover.warts.SeqApply",
+  ),
+)
+private[execution] object FusedScanGroup:
+
+  /** Rows accumulated per worker before folding into a partial group table or coalescing. */
+  private val FlushRows = 65536
+
+  /** Rows accumulated on the first worker before sampling key shrinkage for keyed groups. */
+  private val SampleRows = 16384
+
+  /**
+   * Collapse accumulated partials on a worker once this many low-cardinality partials build up.
+   */
+  private val CollapseCount = 16
+
+  /** Maximum total partial rows on a worker to trigger an intermediate collapse. */
+  private val MaxCollapseRows = 16384
+
+  private val ModeUndecided = 0
+  private val ModeLocal = 1
+  private val ModeDirect = 2
+
+  private val fusedRuns = new AtomicInteger(0)
+  private val directExchangeRuns = new AtomicInteger(0)
+
+  private[execution] def fusedRunsForTest: Int = fusedRuns.get()
+
+  private[execution] def directExchangeRunsForTest: Int = directExchangeRuns.get()
+
+  private[execution] def resetFusedRunsForTest(): Unit =
+    fusedRuns.set(0)
+    directExchangeRuns.set(0)
+
+  def foldGroupList(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    runFused(scan, steps, keys, _ => measures, query) { (batches, fields) =>
+      val ungrouped =
+        if keys.isEmpty then WideUngrouped.aggregate(batches, fields, measures) else None
+      ungrouped
+        .orElse(WideGroup.listed(batches, fields, keys, measures))
+        .getOrElse(WideGroupList.aggregate(batches, fields, keys, measures))
+    }
+
+  def foldClassicGroup(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      textMin: Option[Int],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val keys = Vector(key) ++ key2.toVector
+    def measuresOf(fields: Vector[ColumnField]): Vector[Measure] =
+      ColumnSpill.classicMeasures(fields, measure, None, textMin)
+    runFused(scan, steps, keys, measuresOf, query) { (batches, fields) =>
+      WideGroup.aggregate(batches, fields, key, measure, key2, None, textMin)
+    }
+
+  private def runFused(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Executor.Step],
+      keys: Vector[Int],
+      measuresOf: Vector[ColumnField] => Vector[Measure],
+      query: QueryContext,
+  )(
+      fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    scan.partitions match
+      case sp: TableScanStream.ScanPartitions if sp.canFoldChunks && !query.memory.enabled =>
+        val schema = sp.schema
+        val (postFields, _) =
+          if steps.isEmpty then (schema, ColumnSlices.empty(schema))
+          else NarrowPipeline.run(schema, ColumnSlices.empty(schema), steps, 0, 0)
+        val measures = measuresOf(postFields)
+        if !eligible(postFields, keys, measures) then None
+        else
+          val names = sp.projection.getOrElse(schema.map(_.name))
+          val byName = names.zipWithIndex.toMap
+          val schemaSlot = schema.map(f => byName.getOrElse(f.name, -1)).toArray
+          // Float addition is not associative. One worker, with no intermediate flush, folds the
+          // surviving chunks in file order. Keyed float sums stay on the unfused path.
+          val ordered = keys.isEmpty && measures.exists(floatSum(postFields, _))
+          val par = if ordered then 1 else math.max(query.conf.threadPoolSize, 1)
+          val merge = LocalGroup.mergeOf(keys.size, measures)
+          val mode = new AtomicInteger(if keys.isEmpty then ModeLocal else ModeUndecided)
+          val modeLock = new Object
+
+          def decideMode(sampleBatches: Vector[ColumnBatch], sampleRows: Int): Int =
+            val current = mode.get()
+            if current != ModeUndecided then current
+            else
+              modeLock.synchronized {
+                val again = mode.get()
+                if again != ModeUndecided then again
+                else
+                  val chosen =
+                    if LocalGroup.shrinks(sampleBatches, keys, sampleRows, par) then ModeLocal
+                    else ModeDirect
+                  mode.set(chosen)
+                  chosen
+              }
+
+          val trackedAccs = new java.util.concurrent.ConcurrentLinkedQueue[WorkerAcc]()
+
+          final class WorkerAcc:
+            val nulls = new TableScanStream.NullPool()
+            val pending = new ArrayBuffer[ColumnBatch](16)
+            var pendingRows: Int = 0
+            val partials = new ArrayBuffer[ColumnBatch](8)
+            var partialRows: Int = 0
+            val rawBatches = new ArrayBuffer[ColumnBatch](8)
+            var rawRows: Int = 0
+            var outFields: Vector[ColumnField] = Vector.empty
+            var reservedBytes: Long = 0L
+
+            private def updateReservation(): Unit =
+              val outWidth = if outFields.nonEmpty then outFields.size else postFields.size
+              val want =
+                WideGroupSpill.retainedBytes(pendingRows + rawRows, postFields.size) +
+                  WideGroupSpill.retainedBytes(partialRows, outWidth)
+              val delta = want - reservedBytes
+              if delta > 0L then
+                val _ = query.memory.reserve(delta)
+                reservedBytes = want
+              else if delta < 0L then
+                val _ = query.memory.release(-delta)
+                reservedBytes = want
+
+            def releaseAll(): Unit =
+              if reservedBytes > 0L then
+                val _ = query.memory.release(reservedBytes)
+                reservedBytes = 0L
+
+            def alignChunk(inputs: Vector[WideInput], count: Int): ColumnBatch =
+              val pool = if sp.projection.isEmpty then None else Some(nulls.at(count))
+              val aligned = new Array[WideInput](schema.length)
+              var i = 0
+              while i < schema.length do
+                val slot = schemaSlot(i)
+                aligned(i) =
+                  if slot >= 0 then inputs(slot)
+                  else
+                    pool match
+                      case Some(arrays) => arrays.input(schema(i))
+                      case None => WideInput.allNull(schema(i), count)
+                i += 1
+              WideBatch.encode(WideColumns(aligned.toVector))
+
+            def addChunk(inputs: Vector[WideInput], count: Int): Unit =
+              if count > 0 then
+                val batch = alignChunk(inputs, count)
+                val post =
+                  if steps.isEmpty then batch
+                  else NarrowPipeline.run(schema, batch, steps, 0, batch.length)._2
+                if post.length > 0 then
+                  pending += post
+                  pendingRows += post.length
+                  updateReservation()
+                  if keys.isEmpty then
+                    if !ordered && pendingRows >= FlushRows then flushPending()
+                  else
+                    var currentMode = mode.get()
+                    if currentMode == ModeUndecided && pendingRows >= SampleRows then
+                      currentMode = decideMode(pending.toVector, pendingRows)
+                    if currentMode == ModeLocal && pendingRows >= FlushRows then flushPending()
+                    else if currentMode == ModeDirect && pendingRows >= FlushRows then
+                      coalescePending()
+
+            def coalescePending(): Unit =
+              if pending.nonEmpty then
+                val combined =
+                  if pending.size == 1 then pending(0)
+                  else ColumnBatches.concat(pending.toVector)
+                pending.clear()
+                pendingRows = 0
+                if combined.length > 0 then
+                  rawBatches += combined
+                  rawRows += combined.length
+                updateReservation()
+
+            def flushPending(): Unit =
+              if pending.nonEmpty then
+                val (fields, partial) = fold(pending.toVector, postFields)
+                if outFields.isEmpty then outFields = fields
+                pending.clear()
+                pendingRows = 0
+                if partial.length > 0 then
+                  partials += partial
+                  partialRows += partial.length
+                  if partials.size >= CollapseCount &&
+                    (keys.isEmpty || partialRows <= MaxCollapseRows)
+                  then collapsePartials()
+                updateReservation()
+
+            def collapsePartials(): Unit =
+              if partials.size > 1 && outFields.nonEmpty then
+                val merged = mergePartialBatches(partials.toVector, outFields, merge)
+                partials.clear()
+                partials += merged
+                partialRows = merged.length
+                updateReservation()
+
+            def finish(): (Vector[ColumnField], Vector[ColumnBatch], Vector[ColumnBatch]) =
+              mode.get() match
+                case ModeLocal =>
+                  flushPending()
+                  if partials.size > 1 && (keys.isEmpty || partialRows <= MaxCollapseRows) then
+                    collapsePartials()
+                  (outFields, partials.toVector, Vector.empty[ColumnBatch])
+                case ModeDirect =>
+                  coalescePending()
+                  (Vector.empty[ColumnField], Vector.empty[ColumnBatch], rawBatches.toVector)
+                case _ =>
+                  // Table was smaller than SampleRows per worker; return raw chunks so the
+                  // post-fold step makes one consistent decision across all workers.
+                  (Vector.empty[ColumnField], Vector.empty[ColumnBatch], pending.toVector)
+
+          val workerResult =
+            try
+              sp.foldChunks(
+                par,
+                () => {
+                  val acc = new WorkerAcc
+                  val _ = trackedAccs.add(acc)
+                  acc
+                },
+                (acc, inputs, count) => acc.addChunk(inputs, count),
+              ).map { workerStates =>
+                val _ = fusedRuns.incrementAndGet()
+                workerStates.map(_.finish())
+              }
+            finally
+              val it = trackedAccs.iterator()
+              while it.hasNext do it.next().releaseAll()
+
+          workerResult.map { finished =>
+            val finalMode = mode.get()
+            if keys.isEmpty then
+              val allPartials = finished.flatMap(_._2).filter(_.length > 0)
+              val resolvedOut = finished.collectFirst { case (f, _, _) if f.nonEmpty => f }
+              val (doneFields, doneBatch) =
+                if allPartials.isEmpty then fold(Seq(ColumnSlices.empty(postFields)), postFields)
+                else
+                  val f = resolvedOut.getOrElse(
+                    throw new IllegalStateException("fused ungrouped scan missing output schema"),
+                  )
+                  val merged =
+                    if allPartials.size == 1 then
+                      allPartials.headOption.getOrElse(ColumnSlices.empty(f))
+                    else mergePartialBatches(allPartials, f, merge)
+                  (f, merged)
+              Seq(Partition(Seq(WideColumnExchange.ColumnSlice(doneFields, doneBatch))))
+            else if finalMode == ModeLocal then
+              val allPartials = finished.flatMap(_._2).filter(_.length > 0)
+              val resolvedOut = finished.collectFirst { case (f, _, _) if f.nonEmpty => f }
+              if allPartials.isEmpty then emptyKeyed(postFields, query, fold)
+              else
+                val f = resolvedOut.getOrElse(
+                  throw new IllegalStateException("fused keyed scan missing output schema"),
+                )
+                ColumnGroup.finishPartials(allPartials, f, keys, measures, query)
+            else
+              val allRaw = finished.flatMap(_._3).filter(_.length > 0)
+              if allRaw.isEmpty then emptyKeyed(postFields, query, fold)
+              else
+                val totalRaw = allRaw.iterator.map(_.length).sum
+                if finalMode == ModeUndecided && LocalGroup.shrinks(allRaw, keys, totalRaw, par)
+                then
+                  val (f, partial) = fold(allRaw, postFields)
+                  ColumnGroup.finishPartials(Vector(partial), f, keys, measures, query)
+                else
+                  val _ = directExchangeRuns.incrementAndGet()
+                  ColumnGroup.exchangeDirect(allRaw, postFields, keys, query)(fold)
+          }
+      case _ => None
+
+  private def emptyKeyed(
+      postFields: Vector[ColumnField],
+      query: QueryContext,
+      fold: (Seq[ColumnBatch], Vector[ColumnField]) => (Vector[ColumnField], ColumnBatch),
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val (emptyFields, emptyBatch) = fold(Seq.empty, postFields)
+    val width = math.max(query.conf.defaultPartitions, 1)
+    Vector.fill(width)(
+      Partition(Seq(WideColumnExchange.ColumnSlice(emptyFields, emptyBatch))),
+    )
+
+  private def eligible(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Boolean =
+    val keysOk =
+      keys.distinct.size == keys.size && keys.forall(LocalGroup.groups(fields, _))
+    val measuresOk =
+      if keys.isEmpty then measures.forall(m => ungroupedMergeable(fields, m))
+      else measures.forall(m => LocalGroup.mergeable(fields, m))
+    keysOk && measuresOk
+
+  private def ungroupedMergeable(fields: Vector[ColumnField], measure: Measure): Boolean =
+    LocalGroup.mergeable(fields, measure) || {
+      val kind = fields.lift(measure.source).map(_.kind)
+      val floating = kind.exists {
+        case ColumnKind.Float32 | ColumnKind.Float64 => true
+        case _ => false
+      }
+      measure match
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) =>
+          floating || kind.exists {
+            case ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time => true
+            case _ => false
+          }
+        case Measure.Sum(_) => floating
+        case _ => false
+    }
+
+  /** True when this measure is a float sum. Parallel partials would change its result. */
+  private def floatSum(fields: Vector[ColumnField], measure: Measure): Boolean =
+    measure match
+      case Measure.Sum(at) =>
+        fields.lift(at).map(_.kind).exists {
+          case ColumnKind.Float32 | ColumnKind.Float64 => true
+          case _ => false
+        }
+      case _ => false
+
+  private def mergePartialBatches(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      merge: LocalGroup.Merge,
+  ): ColumnBatch =
+    val (_, merged) =
+      if merge.keys.isEmpty then
+        WideUngrouped
+          .aggregate(batches, fields, merge.measures)
+          .orElse(WideGroup.listed(batches, fields, merge.keys, merge.measures))
+          .getOrElse(WideGroupList.aggregate(batches, fields, merge.keys, merge.measures))
+      else
+        WideGroup
+          .listed(batches, fields, merge.keys, merge.measures)
+          .getOrElse(WideGroupList.aggregate(batches, fields, merge.keys, merge.measures))
+    val columns = merged.columns.toVector.patch(merge.keys.size, Nil, 1)
+    new ColumnBatch(columns.map(_.logicalType), columns, merged.length)

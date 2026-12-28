@@ -17,6 +17,15 @@ private[execution] object WideDistinctCount:
       kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Date |
             ColumnKind.Timestamp | ColumnKind.Time | ColumnKind.Binary | ColumnKind.Uuid =>
-          Some(WideDistinct.count(Executor.batches(op, query), ordinal, kind))
+          val batches = Executor.batches(op, query)
+          val rows = batches.iterator.map(_.length.toLong).sum
+          val width = batches.headOption.map(_.columns.length).getOrElse(1)
+          val estimate = WideOrderSpill.retainedBytes(
+            math.min(rows, Int.MaxValue.toLong).toInt,
+            math.max(width, 1),
+          )
+          Some(query.memory.withReservation(estimate) {
+            WideDistinct.count(batches, ordinal, kind)
+          })
         case _ => None
     }

@@ -122,6 +122,16 @@ private[scarlet] object StringHashJoin:
   private[scarlet] def joinBucket(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
     joinPartition(build, probe)
 
+  /** A build table inserted once and probed from many probe batches, as a broadcast join does. */
+  final class BuildOnce private[scarlet] (private val table: BuildTable):
+    def write(probe: ColumnBatch): ColumnBatch =
+      table.probe(utf8At(probe, 0), ColumnHash.int32At(probe, 1))
+
+  private[scarlet] def buildOnce(build: ColumnBatch): BuildOnce =
+    val table = new BuildTable(utf8At(build, 0), ColumnHash.int32At(build, 1))
+    table.insert()
+    new BuildOnce(table)
+
   private def exchange(
       input: StringJoinInput,
       numPartitions: Int,
@@ -157,7 +167,7 @@ private[scarlet] object StringHashJoin:
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
-  private final class BuildTable(buildKeys: DictUtf8Column, buildValues: Int32Column):
+  private[scarlet] final class BuildTable(buildKeys: DictUtf8Column, buildValues: Int32Column):
     private val rows: Int = buildKeys.length
     private val head: Array[Int] = new Array[Int](rows)
     private val next: Array[Int] = new Array[Int](rows)
@@ -171,6 +181,13 @@ private[scarlet] object StringHashJoin:
 
     def write(probeKeys: DictUtf8Column, probeValues: Int32Column): ColumnBatch =
       insert()
+      probe(probeKeys, probeValues)
+
+    /**
+     * Probes against the inserted table. The table is only read here, so probe batches can run on
+     * several workers at once.
+     */
+    def probe(probeKeys: DictUtf8Column, probeValues: Int32Column): ColumnBatch =
       val probeRows = probeKeys.length
       var outCapacity = math.max(16, probeRows)
       var filled = 0
@@ -225,7 +242,7 @@ private[scarlet] object StringHashJoin:
           filled,
         )
 
-    private def insert(): Unit =
+    private[scarlet] def insert(): Unit =
       val codeId = DictCode.map(buildKeys, Int.MinValue)(idOf)
       val codes = buildKeys.codes
       val keyWords = buildKeys.validity.words

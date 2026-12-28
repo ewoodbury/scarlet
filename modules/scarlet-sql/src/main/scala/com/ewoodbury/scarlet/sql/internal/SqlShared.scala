@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql.internal
 import java.util.Locale
 
 import scala.annotation.tailrec
+import scala.reflect.ClassTag
 
 import net.sf.jsqlparser.statement.Statement
 import net.sf.jsqlparser.statement.select.Select
@@ -17,19 +18,21 @@ import com.ewoodbury.scarlet.sql.QueryResult
 /**
  * Structurally identical non-correlated subqueries in one statement run once. The first occurrence
  * converts and, when the statement rendering shows the subquery text at least twice, materializes
- * its rows; later identical occurrences read the cached rows. Derived tables do not see the outer
- * row, and a CTE body shared with a derived table converts through the same path. The cache lives
- * only inside one `dispatch` call, so a later execution sees current data, and `EXPLAIN` installs
- * no cache and executes nothing. Volatile-looking text skips sharing.
+ * its rows (or caches a scalar value); later identical occurrences read the cached result. The key
+ * also carries the resolved table bindings in scope, so identical text under a shadowing CTE does
+ * not share. Derived tables do not see the outer row, and a CTE body shared with a derived table
+ * converts through the same path. The cache lives only inside one `dispatch` call, so a later
+ * execution sees current data, and `EXPLAIN` installs no cache and executes nothing.
+ * Volatile-looking text skips sharing.
  */
 private[sql] object SqlShared:
 
   private[sql] final class Cache(val rendering: String):
-    private val rows = new java.util.LinkedHashMap[String, Dataset[Row]]()
+    private val rows = new java.util.LinkedHashMap[String, QueryResult]()
 
-    def get(key: String): Option[Dataset[Row]] = Option(rows.get(key))
+    def get(key: String): Option[QueryResult] = Option(rows.get(key))
 
-    def put(key: String, value: Dataset[Row]): Unit =
+    def put(key: String, value: QueryResult): Unit =
       val _ = rows.put(key, value)
 
     /** Non-overlapping occurrences of the subquery's rendering in the statement. */
@@ -71,43 +74,283 @@ private[sql] object SqlShared:
 
   def rows(
       select: Select,
+      tables: Map[String, Dataset[Row]],
       explainOnly: Boolean,
   )(convert: => QueryResult): QueryResult =
     cache.value match
       case Some(active) if !explainOnly =>
-        val key = select.toString
-        if volatileFragments.exists(fragment => key.toLowerCase(Locale.ENGLISH).contains(fragment))
+        val text = select.toString
+        if volatileFragments.exists(fragment =>
+            text.toLowerCase(Locale.ENGLISH).contains(fragment),
+          )
         then convert
         else
+          // Identical text can resolve to different relations when a CTE shadows a
+          // base table (or another CTE). Key on the resolved bindings too, by the
+          // identity of each dataset in scope, so only occurrences converted against
+          // the same bindings share a result.
+          val key = text + "|" + bindingOf(select, tables)
           active.get(key) match
-            case Some(cached) => QueryResult.Rows(cached)
+            case Some(cached) => cached
             case None =>
               val result = convert
               result match
-                case QueryResult.Rows(built) if active.occurrences(key) >= 2 =>
-                  val materialized = materialize(built)
+                case QueryResult.Rows(built) if active.occurrences(text) >= 2 =>
+                  val materialized = QueryResult.Rows(materialize(built))
                   active.put(key, materialized)
-                  QueryResult.Rows(materialized)
+                  materialized
+                case value: QueryResult.Value if active.occurrences(text) >= 2 =>
+                  // A scalar value is an immutable cell; a repeated identical scalar
+                  // subquery folds to the same value, so reuse it instead of re-running.
+                  active.put(key, value)
+                  value
                 case _ => result
       case _ => convert
+
+  /** [[rows]] for a select that must produce rows; a scalar value is unsupported. */
+  private[sql] def rowsOnly(
+      select: Select,
+      tables: Map[String, Dataset[Row]],
+      node: AnyRef,
+  )(convert: => QueryResult): Dataset[Row] =
+    rows(select, tables, SqlConvert.explaining.value)(convert) match
+      case QueryResult.Rows(built) => built
+      case QueryResult.Value(_, _) => SqlConvert.unsupported(node)
+
+  /**
+   * The resolved bindings the select can reference, by dataset identity, sorted by name. Bindings
+   * whose name never appears in the select text cannot change its result, so excluding them keeps
+   * a CTE body and an identical derived table shareable.
+   */
+  private def bindingOf(select: Select, tables: Map[String, Dataset[Row]]): String =
+    val text = select.toString
+    tables
+      .filter { case (name, _) => referenced(text, name) }
+      .toVector
+      .sortBy { case (name, _) => name.toLowerCase(Locale.ENGLISH) }
+      .map { case (name, rows) =>
+        s"${name.toLowerCase(Locale.ENGLISH)}=${System.identityHashCode(rows)}"
+      }
+      .mkString(",")
+
+  private def referenced(text: String, name: String): Boolean =
+    java.util.regex.Pattern
+      .compile(
+        "(?i)(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(name) + "(?![A-Za-z0-9_])",
+      )
+      .matcher(text)
+      .find()
 
   /**
    * Executes `rows` once and caches it as column arrays. When the plan lowers to the column
    * executor, the batches become `WideInput`s directly, with no `Cell` round trip; any other shape
-   * falls back to collecting rows and rebuilding through `WideInput.ofCells`.
+   * falls back to filling one preallocated primitive array per column in a single pass over the
+   * collected rows, so no per-column `Vector` of boxed `Cell`s is built during the rebuild.
    */
   private[sql] def materialize(rows: Dataset[Row]): Dataset[Row] =
     ExecutionService.get
       .executeWideInputs(DatasetPlans.plan(rows))
       .map(inputs => DatasetPlans.ofColumns(inputs, 1))
       .getOrElse {
-        val collected = rows.collect().toVector
+        val collected = rows.collect()
         val fields = SqlConvert.fieldsOf(rows)
-        val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-          WideInput.ofCells(
-            field,
-            collected.map(row => row.cells.lift(ordinal).getOrElse(Cell.Null)),
-          )
-        }
-        DatasetPlans.ofColumns(inputs, 1)
+        val columns = fields.map(field => ColumnAcc.of(field, collected.size)).toArray
+        @tailrec
+        def fillRows(iterator: Iterator[Row], row: Int): Unit =
+          if iterator.hasNext then
+            val current = iterator.next()
+            @tailrec
+            def fill(ordinal: Int): Unit =
+              if ordinal < columns.length then
+                columns(ordinal).add(current.cells.lift(ordinal).getOrElse(Cell.Null), row)
+                fill(ordinal + 1)
+            fill(0)
+            fillRows(iterator, row + 1)
+        fillRows(collected.iterator, 0)
+        DatasetPlans.ofColumns(
+          columns.zip(fields).map { (column, field) => column.build(field) }.toVector,
+          1,
+        )
       }
+
+  /** One fallback column under construction: primitive values plus a presence flag per row. */
+  private sealed trait ColumnAcc:
+    def add(cell: Cell, row: Int): Unit
+    def build(field: ColumnField): WideInput
+
+  private final class PrimitiveAcc[A](
+      field: ColumnField,
+      length: Int,
+      empty: A,
+      read: Cell => Option[A],
+      buildWith: (Array[A], Array[Boolean]) => WideInput,
+  )(using ClassTag[A])
+      extends ColumnAcc:
+    private val values: Array[A] = new Array[A](length)
+    private val present: Array[Boolean] = new Array[Boolean](length)
+    def add(cell: Cell, row: Int): Unit =
+      read(cell) match
+        case Some(value) =>
+          present(row) = true
+          values(row) = value
+        case None =>
+          cell match
+            case Cell.Null =>
+              present(row) = false
+              values(row) = empty
+            case other =>
+              throw new IllegalArgumentException(
+                s"${field.name} is $other, expected ${field.kind}",
+              )
+    def build(field: ColumnField): WideInput = buildWith(values, present)
+
+  private final class UuidAcc(field: ColumnField, length: Int) extends ColumnAcc:
+    private val msbs: Array[Long] = new Array[Long](length)
+    private val lssbs: Array[Long] = new Array[Long](length)
+    private val present: Array[Boolean] = new Array[Boolean](length)
+    def add(cell: Cell, row: Int): Unit =
+      cell match
+        case Cell.Uuid(msb, lsb) =>
+          present(row) = true
+          msbs(row) = msb
+          lssbs(row) = lsb
+        case Cell.Null =>
+          present(row) = false
+          msbs(row) = 0L
+          lssbs(row) = 0L
+        case other =>
+          throw new IllegalArgumentException(s"${field.name} is $other, expected ${field.kind}")
+    def build(field: ColumnField): WideInput =
+      WideInput.nullableUuids(field.name, msbs, lssbs, present)
+
+  private object ColumnAcc:
+    def of(field: ColumnField, length: Int): ColumnAcc =
+      if field.kind == ColumnKind.Uuid then new UuidAcc(field, length)
+      else primitive(field, length)
+
+    private def primitive(field: ColumnField, length: Int): ColumnAcc =
+      field.kind match
+        case ColumnKind.Int32 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0,
+            cell =>
+              cell match
+                case Cell.Int32(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableInts(field.name, values, present),
+          )
+        case ColumnKind.Int64 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Int64(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableLongs(field.name, values, present),
+          )
+        case ColumnKind.Float64 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0.0,
+            cell =>
+              cell match
+                case Cell.Float64(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableDoubles(field.name, values, present),
+          )
+        case ColumnKind.Float32 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0.0f,
+            cell =>
+              cell match
+                case Cell.Float32(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableFloats(field.name, values, present),
+          )
+        case ColumnKind.Bool =>
+          new PrimitiveAcc(
+            field,
+            length,
+            false,
+            cell =>
+              cell match
+                case Cell.Bool(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableBools(field.name, values, present),
+          )
+        case ColumnKind.Utf8 =>
+          new PrimitiveAcc(
+            field,
+            length,
+            "",
+            cell =>
+              cell match
+                case Cell.Utf8(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableStrings(field.name, values, present),
+          )
+        case ColumnKind.Decimal(precision, scale) =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Decimal(_, _, value) => Some(value);
+                case _ => None,
+            (values, present) =>
+              WideInput.nullableDecimals(field.name, precision, scale, values, present),
+          )
+        case ColumnKind.Date =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0,
+            cell =>
+              cell match
+                case Cell.Date(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableDates(field.name, values, present),
+          )
+        case ColumnKind.Timestamp =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Timestamp(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableTimestamps(field.name, values, present),
+          )
+        case ColumnKind.Time =>
+          new PrimitiveAcc(
+            field,
+            length,
+            0L,
+            cell =>
+              cell match
+                case Cell.Time(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableTimes(field.name, values, present),
+          )
+        case ColumnKind.Binary =>
+          new PrimitiveAcc(
+            field,
+            length,
+            BinaryBytes.empty,
+            cell =>
+              cell match
+                case Cell.Binary(value) => Some(value);
+                case _ => None,
+            (values, present) => WideInput.nullableBinaries(field.name, values, present),
+          )
+        case other =>
+          throw new IllegalArgumentException(s"${field.name} kind $other is not supported")

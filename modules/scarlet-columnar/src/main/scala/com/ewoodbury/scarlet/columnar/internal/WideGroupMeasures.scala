@@ -33,41 +33,97 @@ private[columnar] final class Measures(
   private val (decimal, decimalPrecision, decimalScale) = kind match
     case ColumnKind.Decimal(precision, scale) => (true, precision, scale)
     case _ => (false, 0, 0)
-  private var sumWanted = true
+  private var wantMin = true
+  private var wantMax = !minOnly
+  private var sumWanted = !minOnly
   private val keepInt = familyKind == Family.Ints
   private val keepLong = familyKind == Family.Longs
   private val keepDouble = familyKind == Family.Doubles
   private val keepFloat = familyKind == Family.Floats
   private val keepText = familyKind == Family.Strings
-  private val slim = minOnly && !decimal && !keepText
   private val longSum = keepInt || keepLong
   private val doubleSum = keepDouble || keepFloat
   private var cap = 16
   private var counts = new Array[Long](cap)
   private var seen = new Array[Boolean](cap)
   private var presents = empty[Long](keepPresent, cap)
-  private var longSums = empty[Long](longSum && !slim, cap)
-  private var doubleSums = empty[Double](doubleSum && !slim, cap)
+  private var longSums = empty[Long](longSum && sumWanted, cap)
+  private var doubleSums = empty[Double](doubleSum && sumWanted, cap)
   private var intMin = empty[Int](keepInt, cap)
-  private var intMax = empty[Int](keepInt && !slim, cap)
+  private var intMax = empty[Int](keepInt && wantMax, cap)
   private var longMin = empty[Long](keepLong, cap)
-  private var longMax = empty[Long](keepLong && !slim, cap)
+  private var longMax = empty[Long](keepLong && wantMax, cap)
   private var doubleMin = empty[Double](keepDouble, cap)
-  private var doubleMax = empty[Double](keepDouble && !slim, cap)
+  private var doubleMax = empty[Double](keepDouble && wantMax, cap)
   private var floatMin = empty[Float](keepFloat, cap)
-  private var floatMax = empty[Float](keepFloat && !slim, cap)
+  private var floatMax = empty[Float](keepFloat && wantMax, cap)
   private var textMin = empty[String](keepText, cap)
-  private var textMax = empty[String](keepText && !slim, cap)
+  private var textMax = empty[String](keepText && wantMax, cap)
 
   private inline def empty[A](keep: Boolean, width: Int)(using ClassTag[A]): Array[A] =
     if (keep) then new Array[A](width) else Array.empty[A]
 
   /** A min, max, or present of a decimal must not add, or a 19th digit would refuse the min. */
-  def skipSum(): Unit = sumWanted = false
+  def skipSum(): Unit =
+    sumWanted = false
+    longSums = Array.emptyLongArray
+    doubleSums = Array.emptyDoubleArray
+
+  /**
+   * Maintains only the aggregates asked for: no sum, no min, or no max drops that accumulator's
+   * work and storage, so a lone min or a lone sum never pays for the rest.
+   */
+  def restrict(sum: Boolean, min: Boolean, max: Boolean): Unit =
+    if (!sum) then skipSum()
+    if (!min) then
+      wantMin = false
+      emptyMin()
+    if (!max) then
+      wantMax = false
+      emptyMax()
+
+  private def emptyMin(): Unit =
+    intMin = Array.emptyIntArray
+    longMin = Array.emptyLongArray
+    doubleMin = Array.emptyDoubleArray
+    floatMin = Array.emptyFloatArray
+    textMin = Array.empty[String]
+
+  private def emptyMax(): Unit =
+    intMax = Array.emptyIntArray
+    longMax = Array.emptyLongArray
+    doubleMax = Array.emptyDoubleArray
+    floatMax = Array.emptyFloatArray
+    textMax = Array.empty[String]
+
+  private var countOnly = false
+
+  /** No accumulator of this column is read, so only the row count is kept. */
+  def onlyCount(): Unit =
+    countOnly = true
+    longSums = Array.emptyLongArray
+    doubleSums = Array.emptyDoubleArray
+    intMin = Array.emptyIntArray
+    intMax = Array.emptyIntArray
+    longMin = Array.emptyLongArray
+    longMax = Array.emptyLongArray
+    doubleMin = Array.emptyDoubleArray
+    doubleMax = Array.emptyDoubleArray
+    floatMin = Array.emptyFloatArray
+    floatMax = Array.emptyFloatArray
+    textMin = Array.empty[String]
+    textMax = Array.empty[String]
 
   /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
   inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
-    if (decimal) then
+    if (countOnly) then
+      var row = 0
+      while (row < batch.length) {
+        val slot = slotAt(row)
+        if (slot >= 0) then counts(slot) += 1L
+        row += 1
+      }
+    else if (decimal) then
       DecimalGroup.rows(
         batch,
         ordinal,
@@ -79,6 +135,8 @@ private[columnar] final class Measures(
         presents,
         keepPresent,
         sumWanted,
+        wantMin,
+        wantMax,
       )(slotAt)
     else rows(batch, ordinal)(slotAt)
 
@@ -208,9 +266,16 @@ private[columnar] final class Measures(
       row += 1
 
   /**
-   * Ranks the measure dictionary once; the first pass inserts every key so a later grow cannot
-   * move a slot whose winning code was already stored. Each touched group is noted once.
+   * The first pass inserts every key so a later grow cannot move a slot whose winning string was
+   * already stored. Each group compares only the extremes it asked for, against the string itself;
+   * the dictionary is never ranked.
    */
+  /**
+   * `TextRule.compare` stays behind a non-inline call: an inline expansion would materialize the
+   * `core.internal` package object, which has no class file.
+   */
+  private def textCompare(left: String, right: String): Int = TextRule.compare(left, right)
+
   private inline def noteTexts(batch: ColumnBatch, ordinal: Int)(
       inline slotAt: Int => Int,
   ): Unit =
@@ -218,41 +283,48 @@ private[columnar] final class Measures(
     val words = column.validity.words
     val codes = column.codes
     val dictionary = column.dictionary
-    val rank = DictCode.rank(dictionary)
     val rows = batch.length
     var row = 0
     while (row < rows) {
       val _ = slotAt(row)
       row += 1
     }
-    val minCode = new Array[Int](cap)
-    val maxCode = new Array[Int](cap)
+    val minHeld = new Array[String](cap)
+    val maxHeld = new Array[String](cap)
+    val held = new Array[Boolean](cap)
+    val hadBefore = seen.clone()
     row = 0
     while (row < rows) {
       val slot = slotAt(row)
       if (slot >= 0) then
         counts(slot) += 1L
         if (Validity.isSet(words, row)) then
-          val code = codes(row)
-          val held = minCode(slot)
-          if (held == 0) then
-            minCode(slot) = code + 1
-            maxCode(slot) = code + 1
+          val text = dictionary(codes(row))
+          if (!held(slot)) then
+            held(slot) = true
+            seen(slot) = true
+            if (wantMin) then minHeld(slot) = text
+            if (wantMax) then maxHeld(slot) = text
           else
-            val currentMin = held - 1
-            if (rank(code) < rank(currentMin)) then minCode(slot) = code + 1
-            val currentMax = maxCode(slot) - 1
-            if (rank(code) > rank(currentMax)) then maxCode(slot) = code + 1
+            if (wantMin && textCompare(text, minHeld(slot)) < 0) then minHeld(slot) = text
+            if (wantMax && textCompare(text, maxHeld(slot)) > 0) then maxHeld(slot) = text
           if (keepPresent) then presents(slot) += 1L
       row += 1
     }
     var slot = 0
     while (slot < cap) {
-      val held = minCode(slot)
-      if (held != 0) then
-        noteText(slot, dictionary(held - 1))
-        val maxHeld = maxCode(slot)
-        if (maxHeld != held) then noteText(slot, dictionary(maxHeld - 1))
+      if (held(slot)) then
+        // A later batch only refines the extreme kept from earlier batches.
+        if (wantMin) then
+          textMin(slot) =
+            if (!hadBefore(slot) || textCompare(minHeld(slot), textMin(slot)) < 0) then
+              minHeld(slot)
+            else textMin(slot)
+        if (wantMax) then
+          textMax(slot) =
+            if (!hadBefore(slot) || textCompare(maxHeld(slot), textMax(slot)) > 0) then
+              maxHeld(slot)
+            else textMax(slot)
       slot += 1
     }
 
@@ -262,65 +334,57 @@ private[columnar] final class Measures(
   def noteBits(slot: Int, value: Long): Unit =
     if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
 
-  /** Notes a min/max extreme without touching the sum, for [[merge]]. */
-  private def noteExtreme(slot: Int, value: Long): Unit =
-    if (!seen(slot)) then
-      seen(slot) = true
-      if (keepInt) then
-        intMin(slot) = value.toInt
-        intMax(slot) = value.toInt
-      else
-        longMin(slot) = value
-        longMax(slot) = value
-    else if (keepInt) then
-      if (value.toInt < intMin(slot)) then intMin(slot) = value.toInt
-      if (value.toInt > intMax(slot)) then intMax(slot) = value.toInt
-    else
-      if (value < longMin(slot)) then longMin(slot) = value
-      if (value > longMax(slot)) then longMax(slot) = value
-
   /**
-   * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted and
-   * the other slot's sum is added with an overflow check.
+   * Adds `other`'s slot `from` into `into`. Int and long families only: the wanted extremes are
+   * noted and the other slot's sum is added with an overflow check.
    */
   def merge(other: Measures, from: Int, into: Int): Unit =
-    require(!decimal && !minOnly && longSum, "only int and long measures merge")
+    require(!decimal && !countOnly && longSum, "only int and long measures merge")
     counts(into) += other.counts(from)
     if (keepPresent) then presents(into) += other.presents(from)
     if (other.seen(from)) then
-      val (low, high) =
-        if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
-        else (other.longMin(from), other.longMax(from))
-      noteExtreme(into, low)
-      noteExtreme(into, high)
-      longSums(into) = checkedAdd(longSums(into), other.longSums(from))
+      val low =
+        if (wantMin) then if (keepInt) then other.intMin(from).toLong else other.longMin(from)
+        else 0L
+      val high =
+        if (wantMax) then if (keepInt) then other.intMax(from).toLong else other.longMax(from)
+        else 0L
+      if (!seen(into)) then
+        seen(into) = true
+        if (wantMin) then if (keepInt) then intMin(into) = low.toInt else longMin(into) = low
+        if (wantMax) then if (keepInt) then intMax(into) = high.toInt else longMax(into) = high
+      else
+        if (wantMin) then
+          if (keepInt) then
+            if (low.toInt < intMin(into)) then intMin(into) = low.toInt
+          else if (low < longMin(into)) then longMin(into) = low
+        if (wantMax) then
+          if (keepInt) then
+            if (high.toInt > intMax(into)) then intMax(into) = high.toInt
+          else if (high > longMax(into)) then longMax(into) = high
+      if (sumWanted) then longSums(into) = checkedAdd(longSums(into), other.longSums(from))
 
   def noteInt(slot: Int, value: Int): Unit =
     if (!seen(slot)) then
       seen(slot) = true
-      intMin(slot) = value
-      if (!minOnly) then
-        intMax(slot) = value
-        longSums(slot) = value.toLong
-    else if (minOnly) then
-      if (value < intMin(slot)) then intMin(slot) = value
+      if (wantMin) then intMin(slot) = value
+      if (wantMax) then intMax(slot) = value
+      if (sumWanted) then longSums(slot) = value.toLong
     else
-      if (value < intMin(slot)) then intMin(slot) = value
-      if (value > intMax(slot)) then intMax(slot) = value
-      longSums(slot) = checkedAdd(longSums(slot), value.toLong)
+      if (wantMin && value < intMin(slot)) then intMin(slot) = value
+      if (wantMax && value > intMax(slot)) then intMax(slot) = value
+      if (sumWanted) then longSums(slot) = checkedAdd(longSums(slot), value.toLong)
 
   def noteLong(slot: Int, value: Long): Unit =
     if (!seen(slot)) then
       seen(slot) = true
-      longMin(slot) = value
-      if (!minOnly) then
-        longMax(slot) = value
-        longSums(slot) = value
-    else if (minOnly) then longMin(slot) = math.min(longMin(slot), value)
+      if (wantMin) then longMin(slot) = value
+      if (wantMax) then longMax(slot) = value
+      if (sumWanted) then longSums(slot) = value
     else
-      longMin(slot) = math.min(longMin(slot), value)
-      longMax(slot) = math.max(longMax(slot), value)
-      longSums(slot) = checkedAdd(longSums(slot), value)
+      if (wantMin && value < longMin(slot)) then longMin(slot) = value
+      if (wantMax && value > longMax(slot)) then longMax(slot) = value
+      if (sumWanted) then longSums(slot) = checkedAdd(longSums(slot), value)
 
   /** One present key's long measure: count always, note only when the value is present. */
   inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
@@ -338,36 +402,27 @@ private[columnar] final class Measures(
         longMin(slot) = value
       else if value < longMin(slot) then longMin(slot) = value
 
-  def noteText(slot: Int, value: String): Unit =
-    if (!seen(slot)) then
-      seen(slot) = true
-      textMin(slot) = value
-      textMax(slot) = value
-    else
-      if (TextRule.compare(value, textMin(slot)) < 0) then textMin(slot) = value
-      if (TextRule.compare(value, textMax(slot)) > 0) then textMax(slot) = value
-
   def noteDouble(slot: Int, value: Double): Unit =
     if (!seen(slot)) then
       seen(slot) = true
-      doubleMin(slot) = value
-      if (!minOnly) then { doubleMax(slot) = value; doubleSums(slot) = value }
+      if (wantMin) then doubleMin(slot) = value
+      if (wantMax) then doubleMax(slot) = value
+      if (sumWanted) then doubleSums(slot) = value
     else
-      if (value < doubleMin(slot)) then doubleMin(slot) = value
-      if (!minOnly) then
-        if (value > doubleMax(slot)) then doubleMax(slot) = value
-        doubleSums(slot) += value
+      if (wantMin && value < doubleMin(slot)) then doubleMin(slot) = value
+      if (wantMax && value > doubleMax(slot)) then doubleMax(slot) = value
+      if (sumWanted) then doubleSums(slot) += value
 
   def noteFloat(slot: Int, value: Float): Unit =
     if (!seen(slot)) then
       seen(slot) = true
-      floatMin(slot) = value
-      if (!minOnly) then { floatMax(slot) = value; doubleSums(slot) = value.toDouble }
+      if (wantMin) then floatMin(slot) = value
+      if (wantMax) then floatMax(slot) = value
+      if (sumWanted) then doubleSums(slot) = value.toDouble
     else
-      if (value < floatMin(slot)) then floatMin(slot) = value
-      if (!minOnly) then
-        if (value > floatMax(slot)) then floatMax(slot) = value
-        doubleSums(slot) += value.toDouble
+      if (wantMin && value < floatMin(slot)) then floatMin(slot) = value
+      if (wantMax && value > floatMax(slot)) then floatMax(slot) = value
+      if (sumWanted) then doubleSums(slot) += value.toDouble
 
   /**
    * Grows every accumulator array to `next` slots, keeping the existing prefix in place. Used by
@@ -436,22 +491,22 @@ private[columnar] final class Measures(
         row += 1
       out
 
+  /** A sum slot is only built when it was kept; a text sum reads the min, so it needs a min. */
+  private def sumKept: Boolean = sumWanted && (!keepText || wantMin)
+
   def columns(slots: Array[Int]): IndexedSeq[Column] =
     val rows = slots.length
     val outCounts = WideGroup.picked(slots, counts)
     val present = WideGroup.picked(slots, seen)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
-    val minColumn = dense(slots, validity, minimum = true)
-    if slim then
-      // Only accumulator 2 is picked; keep the picks' positional indexes.
-      Vector(countColumn, countColumn, minColumn, countColumn)
+    if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
     else
       Vector(
         countColumn,
-        sumColumn(slots, validity),
-        minColumn,
-        dense(slots, validity, false),
+        if (sumKept) then sumColumn(slots, validity) else countColumn,
+        if (wantMin) then dense(slots, validity, minimum = true) else countColumn,
+        if (wantMax) then dense(slots, validity, false) else countColumn,
       ) ++
         (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
 
@@ -461,14 +516,13 @@ private[columnar] final class Measures(
     val present = java.util.Arrays.copyOf(seen, rows)
     val validity = Validity.packed(present)
     val countColumn = Int64Column.of(outCounts, Validity.allValid(rows), rows)
-    val minColumn = densePrefix(rows, validity, minimum = true)
-    if slim then Vector(countColumn, countColumn, minColumn, countColumn)
+    if countOnly then Vector(countColumn, countColumn, countColumn, countColumn)
     else
       Vector(
         countColumn,
-        sumColumnPrefix(rows, validity),
-        minColumn,
-        densePrefix(rows, validity, false),
+        if (sumKept) then sumColumnPrefix(rows, validity) else countColumn,
+        if (wantMin) then densePrefix(rows, validity, minimum = true) else countColumn,
+        if (wantMax) then densePrefix(rows, validity, false) else countColumn,
       ) ++
         (if (keepPresent) then Vector(presentColumnPrefix(rows)) else Vector.empty)
 
@@ -516,9 +570,13 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(row))),
-        )
+        val out = new Array[String](rows)
+        var row = 0
+        while (row < rows) {
+          if (validity.isValid(row)) then out(row) = source(row)
+          row += 1
+        }
+        DictUtf8Column.fromIterable(out)
 
   private def presentColumn(slots: Array[Int]): Column =
     // Bound to a local first: a loop expanded in argument position leaves a non-empty operand
@@ -562,6 +620,10 @@ private[columnar] final class Measures(
         Float32Column.of(values, validity, rows)
       case Family.Strings =>
         val source = if (minimum) then textMin else textMax
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
-        )
+        val out = new Array[String](rows)
+        var row = 0
+        while (row < rows) {
+          if (validity.isValid(row)) then out(row) = source(slots(row))
+          row += 1
+        }
+        DictUtf8Column.fromIterable(out)

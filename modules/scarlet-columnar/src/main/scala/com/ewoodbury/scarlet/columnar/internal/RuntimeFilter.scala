@@ -68,10 +68,50 @@ private[scarlet] object RuntimeFilter:
         val builder = new Builder(kind, blocks, distinctSlots)
         if absorbBatches(batches, key, kind, builder) && builder.usable then
           val _ = builtCount.incrementAndGet()
-          Some(new JoinFilter(kind, builder.bounds, new ScanBloom(kind, builder.blocks)))
+          Some(new JoinFilter(kind, builder.bounds, bitmapped(batches, key, kind, builder)))
         else
           val _ = skippedCount.incrementAndGet()
           None
+
+  @SuppressWarnings(Array("org.wartremover.warts.All"))
+  private def bitmapped(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      kind: ColumnKind,
+      builder: Builder,
+  ): ScanBloom =
+    builder.bounds match
+      case Some(Bounds.Longs(min, max)) if max - min >= 0L && max - min < (1L << 25) =>
+        val bits = new Array[Long](((max - min) >>> 6).toInt + 1)
+        var typed = true
+        batches.foreach { batch =>
+          var row = 0
+          batch.columns.lift(key) match
+            case Some(c: Int32Column) =>
+              while row < batch.length do
+                if Validity.isSet(c.validity.words, row) then
+                  val at = c.values(row).toLong - min
+                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
+                row += 1
+            case Some(c: DateColumn) =>
+              while row < batch.length do
+                if Validity.isSet(c.validity.words, row) then
+                  val at = c.values(row).toLong - min
+                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
+                row += 1
+            case Some(c: Int64Column) =>
+              while row < batch.length do
+                if Validity.isSet(c.validity.words, row) then
+                  val at = c.values(row) - min
+                  bits((at >>> 6).toInt) |= 1L << (at & 63L)
+                row += 1
+            case _ => typed = false
+        }
+        val denseKind =
+          kind == ColumnKind.Int32 || kind == ColumnKind.Int64 || kind == ColumnKind.Date
+        if typed && denseKind then new ScanBloom(kind, builder.blocks, bits, min)
+        else new ScanBloom(kind, builder.blocks)
+      case _ => new ScanBloom(kind, builder.blocks)
 
   private def absorbBatches(
       batches: Seq[ColumnBatch],
@@ -335,7 +375,7 @@ private[scarlet] object RuntimeFilter:
           loop(row + 1, written + 1, dropped)
         else
           val value = values(row).toLong
-          if scanBloom.mightContain(mix64(value)) &&
+          if scanBloom.has(value) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -345,7 +385,7 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row).toLong
-          if scanBloom.mightContain(mix64(value)) &&
+          if scanBloom.has(value) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -372,7 +412,7 @@ private[scarlet] object RuntimeFilter:
           loop(row + 1, written + 1, dropped)
         else
           val value = values(row)
-          if scanBloom.mightContain(mix64(value)) &&
+          if scanBloom.has(value) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row
@@ -382,7 +422,7 @@ private[scarlet] object RuntimeFilter:
         if row >= length then finish(dropped, written)
         else
           val value = values(row)
-          if scanBloom.mightContain(mix64(value)) &&
+          if scanBloom.has(value) &&
             (!bounded || (value >= low && value <= high))
           then
             rows(written) = row

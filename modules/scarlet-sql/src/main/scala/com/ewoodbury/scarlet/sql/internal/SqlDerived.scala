@@ -9,7 +9,6 @@ import com.ewoodbury.scarlet.api.Dataset
 import com.ewoodbury.scarlet.api.internal.DatasetPlans.*
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.ScarletFailure
-import com.ewoodbury.scarlet.sql.QueryResult
 
 /**
  * A parenthesized select in FROM.
@@ -31,19 +30,14 @@ private[sql] object SqlDerived:
     if name == null || name.isEmpty then SqlConvert.unsupported(select)
     select.getSelect match
       case plain: PlainSelect =>
-        val rows =
-          SqlShared.rows(plain, SqlConvert.explaining.value) {
-            SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
-          } match
-            case QueryResult.Rows(built) => built
-            case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
+        val rows = SqlShared.rowsOnly(plain, tables, select) {
+          SqlConvert.convert(plain, tables, explainOnly = SqlConvert.explaining.value)
+        }
         (name, rename(rows, alias))
       case set: SetOperationList =>
-        val rows = SqlShared.rows(set, SqlConvert.explaining.value) {
+        val rows = SqlShared.rowsOnly(set, tables, select) {
           SqlUnion(set, tables, explainOnly = SqlConvert.explaining.value)
-        } match
-          case QueryResult.Rows(built) => built
-          case QueryResult.Value(_, _) => SqlConvert.unsupported(select)
+        }
         (name, rename(rows, alias))
       case _ => SqlConvert.unsupported(select)
 

@@ -135,12 +135,16 @@ private[execution] object IntLongJoinColumns:
       ordinals: Set[Int],
       kernel: Shuffled,
   ): Vector[ColumnBatch] =
-    kernel(
-      pairs(leftOp, preserveAbsence, ordinals),
-      pairs(rightOp, preserveAbsence, ordinals),
-      PhysicalPlanner.shuffleWidth,
-      PhysicalPlanner.parallelism,
-    )
+    // The kernel builds its hash table from one side, which varies by place; reserve the
+    // larger side's retained estimate against the active query's memory account for the call.
+    val left = pairs(leftOp, preserveAbsence, ordinals)
+    val right = pairs(rightOp, preserveAbsence, ordinals)
+    val rows = math.max(left.iterator.map(_.length).sum, right.iterator.map(_.length).sum)
+    PhysicalPlanner.activeQueryContext.memory.withReservation(
+      HashJoin.retainedBuildBytes(rows),
+    ) {
+      kernel(left, right, PhysicalPlanner.shuffleWidth, PhysicalPlanner.parallelism)
+    }
 
   private def broadcast(
       leftOp: PhysicalOp,

@@ -12,7 +12,7 @@ import net.sf.jsqlparser.expression.{
 }
 
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule}
+import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule, DecimalRules}
 
 /**
  * A searched or simple case: one or more WHEN arms, each with a THEN, and an ELSE.
@@ -20,7 +20,8 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, DateRule}
  * A simple case compares the switch to each WHEN value. A null switch matches no arm, so ELSE
  * runs. The arms are one kind. A null condition is not true, so that arm is skipped and a later
  * arm or the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a
- * decimal arm takes that scale. An int arm is not widened to long. A missing ELSE is rejected.
+ * decimal arm takes that scale, at a precision that holds every int32. An int arm is not widened
+ * to long. A missing ELSE is rejected.
  */
 private[sql] object SqlCase:
 
@@ -106,6 +107,15 @@ private[sql] object SqlCase:
     val (next, ordinal) = frame.bind(ColumnExpr.Lit(literal))
     (next, Some(ordinal))
 
+  /** A string literal as text, or as a date or time when the token is one. */
+  private[sql] def bindText(
+      value: StringValue,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    stringArm(value, frame) match
+      case (next, Some(ordinal)) => (next, ordinal)
+      case _ => SqlConvert.unsupported(value)
+
   /**
    * A null condition is false, so the next arm runs. The outermost arm stays the first WHEN.
    */
@@ -125,7 +135,9 @@ private[sql] object SqlCase:
       case Some(ordinal) => (done, ordinal)
       case None => SqlConvert.unsupported(searched)
 
-  /** Every present arm shares one kind. An int beside one decimal takes that scale. */
+  /**
+   * Every present arm shares one kind. An int beside one decimal takes a precision that holds it.
+   */
   private def alignAll(
       searched: CaseExpression,
       frame: SqlConvert.Frame,
@@ -138,13 +150,7 @@ private[sql] object SqlCase:
     }
     val (aligned, castOf) = decimal match
       case None => (frame, Map.empty[Int, Int])
-      case Some(kind) =>
-        present.foldLeft((frame, Map.empty[Int, Int])) { case ((current, casts), ordinal) =>
-          if SqlConvert.kindAt(current, ordinal) == ColumnKind.Int32 then
-            val (next, cast) = current.bind(ColumnExpr.Cast(ordinal, kind))
-            (next, casts.updated(ordinal, cast))
-          else (current, casts)
-        }
+      case Some(kind) => castIntToDecimal(frame, present, kind)
     val remapped = arms.map { (condition, arm) =>
       (condition, arm.map(ordinal => castOf.getOrElse(ordinal, ordinal)))
     }
@@ -156,23 +162,71 @@ private[sql] object SqlCase:
     if !kindsAgree then SqlConvert.unsupported(searched)
     (aligned, remapped, elseAt)
 
-  /** An int beside a decimal becomes that decimal. Int beside int stays int. */
+  /**
+   * An int beside a decimal becomes a decimal wide enough for every int32. Int beside int stays.
+   */
   private[sql] def align(
       frame: SqlConvert.Frame,
       thenArm: Option[Int],
       elseArm: Option[Int],
   ): (SqlConvert.Frame, Option[Int], Option[Int]) =
-    (thenArm, elseArm) match
-      case (Some(left), Some(right)) =>
-        (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
-          case (ColumnKind.Int32, decimal: ColumnKind.Decimal) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(left, decimal))
-            (next, Some(cast), Some(right))
-          case (decimal: ColumnKind.Decimal, ColumnKind.Int32) =>
-            val (next, cast) = frame.bind(ColumnExpr.Cast(right, decimal))
-            (next, Some(left), Some(cast))
-          case _ => (frame, thenArm, elseArm)
-      case _ => (frame, thenArm, elseArm)
+    val present = Vector(thenArm, elseArm).flatten
+    val decimal = present.map(ordinal => SqlConvert.kindAt(frame, ordinal)).collectFirst {
+      case kind: ColumnKind.Decimal => kind
+    }
+    decimal match
+      case None => (frame, thenArm, elseArm)
+      case Some(kind) =>
+        val (aligned, castOf) = castIntToDecimal(frame, present, kind)
+        (
+          aligned,
+          thenArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+          elseArm.map(ordinal => castOf.getOrElse(ordinal, ordinal)),
+        )
+
+  /**
+   * Cast every Int32 ordinal onto a decimal that can hold it at `decimal`'s scale. A decimal arm
+   * of that same kind is widened to the same precision when an int is present. No int leaves every
+   * arm as it was.
+   */
+  private def castIntToDecimal(
+      frame: SqlConvert.Frame,
+      ordinals: Seq[Int],
+      decimal: ColumnKind.Decimal,
+  ): (SqlConvert.Frame, Map[Int, Int]) =
+    val hasInt = ordinals.exists(ordinal => SqlConvert.kindAt(frame, ordinal) == ColumnKind.Int32)
+    val target = if hasInt then holdInt(decimal) else decimal
+    val gap = if hasInt then target.precision - decimal.precision else 0
+    ordinals.foldLeft((frame, Map.empty[Int, Int])) { case ((current, casts), ordinal) =>
+      SqlConvert.kindAt(current, ordinal) match
+        case ColumnKind.Int32 =>
+          val (next, cast) = current.bind(ColumnExpr.Cast(ordinal, target))
+          (next, casts.updated(ordinal, cast))
+        case ColumnKind.Decimal(precision, scale)
+            if gap > 0 && precision == decimal.precision && scale == decimal.scale =>
+          val (next, widened) = widen(current, ordinal, gap)
+          (next, casts.updated(ordinal, widened))
+        case _ => (current, casts)
+    }
+
+  /** Precision that holds every int32 at this scale, and at least the decimal arm's precision. */
+  private def holdInt(decimal: ColumnKind.Decimal): ColumnKind.Decimal =
+    val digits =
+      math.min(DecimalRules.MaxPrecision, DecimalRules.Int32Precision + decimal.scale)
+    if digits <= decimal.precision then decimal
+    else ColumnKind.Decimal(digits, decimal.scale)
+
+  /**
+   * `Cast` turns an int into a decimal and does not rescale a decimal column. One multiply by 1
+   * raises that column's precision by `gap` and keeps the unscaled value and the scale.
+   */
+  private def widen(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      gap: Int,
+  ): (SqlConvert.Frame, Int) =
+    val (withOne, one) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Decimal(gap, 0, 1L)))
+    withOne.bind(ColumnExpr.Mul(ordinal, one))
 
   private[sql] def sameKind(
       thenFrame: SqlConvert.Frame,

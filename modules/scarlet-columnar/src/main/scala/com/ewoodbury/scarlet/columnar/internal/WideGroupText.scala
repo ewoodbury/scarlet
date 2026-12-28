@@ -13,10 +13,10 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, ColumnField, ColumnKind}
  * A string is interned once. Its hash is the contents, so two batches group together when their
  * dictionary codes differ, and one code that changes string across batches does not. The row loop
  * reads that id. A single string key records `dictCode -> groupId` for the batch and does not open
- * a group for a dictionary string no row uses. Binary and uuid compare by value. A null key is
- * dropped unless the key list includes a binary or uuid column, which keeps one null group. An
- * empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output order is
- * not a contract.
+ * a group for a dictionary string no row uses. Binary and uuid compare by value. A null key
+ * component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and `(NULL, NULL)` are distinct
+ * groups. An empty string and an empty binary are keys. Measure nulls follow [[WideGroup]]. Output
+ * order is not a contract.
  *
  * Groups have dense ids in first-seen order. Key arrays, hashes and measure accumulators are
  * indexed by group id and are append-only; only the probing `table` (group id + 1, 0 empty) moves
@@ -57,8 +57,7 @@ private[scarlet] object WideGroupText:
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
     private val binary = kinds.map(_ == ColumnKind.Binary).toArray
     private val uuid = kinds.map(_ == ColumnKind.Uuid).toArray
-    private val keepNull =
-      kinds.exists(kind => kind == ColumnKind.Binary || kind == ColumnKind.Uuid)
+    private var nullTextSlot = -1
     private var cap = 16
     private var groupCap = 16
     private var table = new Array[Int](cap)
@@ -74,16 +73,15 @@ private[scarlet] object WideGroupText:
     private var bins = Array.tabulate(width)(k =>
       if binary(k) then new Array[BinaryBytes](groupCap) else Array.empty[BinaryBytes],
     )
-    private var presents =
-      if keepNull then Array.fill(width)(new Array[Boolean](groupCap))
-      else Array.fill(width)(Array.emptyBooleanArray)
+    // Every key list keeps its null group, so a null component is a distinct key value.
+    private var presents = Array.fill(width)(new Array[Boolean](groupCap))
     private var hashes = new Array[Int](groupCap)
     private var size = 0
 
     /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       keys match
-        case Vector(key) if text(0) && !keepNull =>
+        case Vector(key) if text(0) =>
           batches.foreach(batch => absorbDict(batch, key, ordinals))
         case _ =>
           batches.foreach(batch => absorbMixed(batch, keys, ordinals))
@@ -121,8 +119,26 @@ private[scarlet] object WideGroupText:
             codeSlot(code) = slotOfId(dictionary(code), codeId(code), codeHash(code))
         row += 1
       rowSlots.feed(batch, ordinals) { row =>
-        if Validity.isSet(words, row) then codeSlot(codes(row)) else -1
+        if Validity.isSet(words, row) then codeSlot(codes(row)) else nullTextSlotOf()
       }
+
+    /** The one group id for null text keys, allocated on first use. */
+    private def nullTextSlotOf(): Int =
+      if (nullTextSlot >= 0) then nullTextSlot
+      else
+        if (size + 1) * 10 > cap * 7 then growTable()
+        var index = 0
+        while table(index) != 0 do index = (index + 1) & (cap - 1)
+        val gid = size
+        ensureGroupCapacity()
+        table(index) = gid + 1
+        hashes(gid) = 0
+        presents(0)(gid) = false
+        texts(0)(gid) = ""
+        nums(0)(gid) = 0L
+        size += 1
+        nullTextSlot = gid
+        gid
 
     private def absorbMixed(batch: ColumnBatch, keys: Vector[Int], ordinals: Vector[Int]): Unit =
       val rows = batch.length
@@ -179,8 +195,7 @@ private[scarlet] object WideGroupText:
             row += 1
         k += 1
       rowSlots.feed(batch, ordinals) { row =>
-        if absent(row) && !keepNull then -1
-        else slotOfMixed(read, row, rowHash(row))
+        slotOfMixed(read, row, rowHash(row))
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
@@ -220,6 +235,7 @@ private[scarlet] object WideGroupText:
         ensureGroupCapacity()
         table(index) = gid + 1
         hashes(gid) = hash
+        presents(0)(gid) = true
         texts(0)(gid) = text
         nums(0)(gid) = id.toLong
         size += 1
@@ -244,7 +260,7 @@ private[scarlet] object WideGroupText:
           if text(k) then
             val column = read.textCols(k)
             val presentRow = column.isValid(row)
-            if keepNull then presents(k)(gid) = presentRow
+            presents(k)(gid) = presentRow
             if !presentRow then texts(k)(gid) = ""
             else
               val code = column.codes(row)
@@ -252,7 +268,7 @@ private[scarlet] object WideGroupText:
               nums(k)(gid) = read.textIds(k)(code).toLong
           else
             val presentRow = read.present(k)(row)
-            if keepNull then presents(k)(gid) = presentRow
+            presents(k)(gid) = presentRow
             if !presentRow then
               if binary(k) then bins(k)(gid) = BinaryBytes.empty
               else if uuid(k) then
@@ -276,14 +292,14 @@ private[scarlet] object WideGroupText:
           val column = read.textCols(k)
           val presentRow = column.isValid(row)
           equal =
-            if keepNull && presents(k)(gid) != presentRow then false
-            else if keepNull && !presents(k)(gid) then true
+            if presents(k)(gid) != presentRow then false
+            else if !presents(k)(gid) then true
             else nums(k)(gid) == read.textIds(k)(column.codes(row)).toLong
         else
           val presentRow = read.present(k)(row)
           equal =
-            if keepNull && presents(k)(gid) != presentRow then false
-            else if keepNull && !presents(k)(gid) then true
+            if presents(k)(gid) != presentRow then false
+            else if !presents(k)(gid) then true
             else if binary(k) then bins(k)(gid).equals(read.binaries(k)(row))
             else if uuid(k) then
               nums(k)(gid) == read.values(k)(row) && seconds(k)(gid) == read.seconds(k)(row)

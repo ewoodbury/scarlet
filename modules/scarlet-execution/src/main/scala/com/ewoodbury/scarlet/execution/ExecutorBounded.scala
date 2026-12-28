@@ -34,12 +34,10 @@ private[execution] object ExecutorBounded:
   ): Option[Seq[Row]] =
     Executor.compiled(op).flatMap { tree =>
       val limited = tree match
-        case Executor.Tree.Scan(scan)
-            if boundedColumns(scan.partitions, Vector(Executor.Piece.Limit(n, 0))) =>
-          Some((scan.partitions, Vector(Executor.Piece.Limit(n, 0))))
-        case Executor.Tree.Chain(Executor.Tree.Scan(scan), pieces)
-            if boundedColumns(scan.partitions, pieces :+ Executor.Piece.Limit(n, 0)) =>
-          Some((scan.partitions, pieces :+ Executor.Piece.Limit(n, 0)))
+        case Executor.Tree.Scan(scan) =>
+          limitedScan(scan.partitions, Vector.empty, n)
+        case Executor.Tree.Chain(Executor.Tree.Scan(scan), pieces) =>
+          limitedScan(scan.partitions, pieces, n)
         case _ => None
       limited.map { (parts, pieces) =>
         Executor.scoped(query) {
@@ -51,6 +49,15 @@ private[execution] object ExecutorBounded:
         }
       }
     }
+
+  /** A scan with `Limit(n)` appended, when its pieces stay bounded. */
+  private def limitedScan(
+      parts: Seq[Partition[?]],
+      pieces: Vector[Executor.Piece],
+      n: Int,
+  ): Option[(Seq[Partition[?]], Vector[Executor.Piece])] =
+    val limited = pieces :+ Executor.Piece.Limit(n, 0)
+    if boundedColumns(parts, limited) then Some((parts, limited)) else None
 
   /** An in-memory column scan whose pieces cannot drop, add, or reorder rows except by limit. */
   private[execution] def boundedColumns(
@@ -194,14 +201,29 @@ private[execution] object ExecutorBounded:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val limitAt = pieces.indexWhere(_.isInstanceOf[Executor.Piece.Limit])
     if limitAt < 0 then
-      val drained = stream.iterator.toVector
-      if drained.isEmpty then
+      // Build the holders straight from the iterator. A `drained` vector kept beside them would
+      // still reference every input partition until this method returns, so clearing a holder
+      // would not release its input.
+      @SuppressWarnings(Array("org.wartremover.warts.Var"))
+      final class Slot(var part: Option[Partition[?]])
+
+      val slots = stream.iterator.map(part => new Slot(Some(part))).toVector
+      if slots.isEmpty then
         Seq(Partition(Seq(applyNarrowPieces(emptySlice(stream.schema), pieces))))
       else
+        // The scheduler reads each holder once at dispatch, so clearing the holder after its
+        // output exists lets the input batch be collected while later morsels still run.
         query.mapMorsels(
-          drained,
+          slots,
           math.max(query.conf.threadPoolSize, 1),
-        )((_, part) => Partition(Seq(applyNarrowPieces(sliceOf(part), pieces))))
+        ) { (_, slot) =>
+          slot.part match
+            case Some(part) =>
+              val output = Partition(Seq(applyNarrowPieces(sliceOf(part), pieces)))
+              slot.part = None
+              output
+            case None => throw new IllegalStateException("streaming chain slot already consumed")
+        }
     else
       val limitPiece =
         pieces.lift(limitAt).getOrElse(throw new IllegalStateException("expected a limit piece"))

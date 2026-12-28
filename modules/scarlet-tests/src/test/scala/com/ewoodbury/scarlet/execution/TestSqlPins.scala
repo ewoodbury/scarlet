@@ -24,7 +24,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by count(*) desc""".stripMargin,
       Map("hits" -> ClickBenchSlice.scan()),
     )
-    shape shouldBe "WideProject(WideSort(WideGroup(WideFilter0(Scan))))"
+    shape shouldBe "WideSort(WideGroupList(WideFilter0(Scan)))"
     val counts = advCounts(ClickBenchSlice.scan().collect(), dropZero = true)
     sameGroups(rows, counts, intAt)
     sameGroups(rowPath, counts, intAt)
@@ -55,7 +55,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.phrases()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideGroup(WideFilter3(Scan)))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideGroupList(WideFilter3(Scan)))))"
     val counts = textCounts(ClickBenchSlice.phrases().collect(), 3)
     sameGroups(rows, counts, textAt)
     sameGroups(rowPath, counts, textAt)
@@ -69,7 +69,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by count(*) desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.scan()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
+    shape shouldBe "WideLimit(WideSort(WideGroupList(Scan)))"
     // Every count is 1. WideGroup order is not a contract, so the ten keys differ by kernel.
     limitedCounts(rows, 1)
     limitedCounts(rowPath, 1)
@@ -81,7 +81,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |group by UserID, SearchPhrase limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.phrases()),
     )
-    shape shouldBe "WideProject(WideLimit(WideGroup(Scan)))"
+    shape shouldBe "WideLimit(WideGroupList(Scan))"
     // No order by. Each kernel keeps ten groups from its own group order.
     limitedCounts(rows, 2)
     limitedCounts(rowPath, 2)
@@ -151,10 +151,10 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |order by c desc limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.urls()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
-    val counts = textCounts(ClickBenchSlice.urls().collect(), 3)
-    sameGroups(rows, counts, textAt)
-    sameGroups(rowPath, counts, textAt)
+    shape shouldBe "WideProject(WideLimit(WideSort(WideGroupList(Scan))))"
+    val counts = textCountsWithNull(ClickBenchSlice.urls().collect(), 3)
+    sameGroups(rows, counts, textKeyAt)
+    sameGroups(rowPath, counts, textKeyAt)
     descending(rows.map(row => longAt(row, 1))) shouldBe true
     descending(rowPath.map(row => longAt(row, 1))) shouldBe true
   }
@@ -165,7 +165,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |having count(*) > 400""".stripMargin,
       Map("hits" -> ClickBenchSlice.scan()),
     )
-    shape shouldBe "WideProject(WideFilter1(WideGroup(Scan)))"
+    shape shouldBe "WideFilter1(WideGroupList(Scan))"
     val counts = advCounts(ClickBenchSlice.scan().collect(), dropZero = false)
     sameGroups(rows, counts, intAt)
     sameGroups(rowPath, counts, intAt)
@@ -178,7 +178,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
         |having count(*) > 400 and max(AdvEngineID) < 4""".stripMargin,
       Map("hits" -> ClickBenchSlice.scan()),
     )
-    shape shouldBe "WideProject(WideFilter4(WideFilter1(WideGroup(Scan))))"
+    shape shouldBe "WideProject(WideFilter2(WideFilter1(WideGroupList(Scan))))"
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3)
     rowPath.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3)
   }
@@ -227,7 +227,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(1969), Cell.Int64(1L)),
       Vector(Cell.Int32(2013), Cell.Int64(1L)),
     )
-    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    shape shouldBe "WideGroupList(WideCompute(Scan))"
     rows.map(_.cells).toSet shouldBe expected
     rowPath.map(_.cells).toSet shouldBe expected
   }
@@ -299,7 +299,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     hits.count(row => intAt(row, 9) != 0) should be > 0
     val (rows, rowPath, shape) = both(pageSql("URL"), Map("hits" -> ClickBenchSlice.datedHits()))
     shape shouldBe
-      "WideProject(WideLimit(WideSort(WideGroup(WideFilter3(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
+      "WideProject(WideLimit(WideSort(WideGroupList(WideFilter3(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
     val expected = textCountsInJuly(hits, 3)
     expected.values.foldLeft(0L)(_ + _) shouldBe 233L
     pinnedTop(rows, expected)
@@ -310,7 +310,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   "query 37" should "limit titles inside July 2013" in {
     val (rows, rowPath, shape) = both(pageSql("Title"), Map("hits" -> ClickBenchSlice.datedHits()))
     shape shouldBe
-      "WideProject(WideLimit(WideSort(WideGroup(WideFilter4(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
+      "WideProject(WideLimit(WideSort(WideGroupList(WideFilter4(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
     val expected = textCountsInJuly(ClickBenchSlice.datedHits().collect(), 4)
     expected.values.foldLeft(0L)(_ + _) shouldBe 235L
     pinnedTop(rows, expected)
@@ -325,7 +325,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     val tables = Map("hits" -> ClickBenchSlice.datedHits())
     val (page, rowPage, shape) = both(minuteSql(skip = true), tables)
     val (full, rowFull, _) = both(minuteSql(skip = false), tables)
-    shape shouldBe "WideProject(WideLimit(5,WideSort(WideGroup(WideCompute(WideFilter8(WideFilter9(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
+    shape shouldBe "WideProject(WideLimit(5,WideSort(WideGroupList(WideCompute(WideFilter8(WideFilter9(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
     sameOrder(page, rowPage)
     sameOrder(full, rowFull)
     page.map(_.cells) shouldBe full.slice(5, 15).map(_.cells)
@@ -544,6 +544,21 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
           acc.updated(key, acc.getOrElse(key, 0L) + 1L)
         case _ => acc
     }
+
+  private def textCountsWithNull(rows: Iterable[Row], ordinal: Int): Map[Option[String], Long] =
+    rows.foldLeft(Map.empty[Option[String], Long]) { (acc, row) =>
+      row.cells.lift(ordinal) match
+        case Some(Cell.Utf8(text)) =>
+          acc.updated(Some(text), acc.getOrElse(Some(text), 0L) + 1L)
+        case Some(Cell.Null) =>
+          acc.updated(None, acc.getOrElse(None, 0L) + 1L)
+        case _ => acc
+    }
+
+  private def textKeyAt(row: Row, ordinal: Int): Option[String] = row.cells.lift(ordinal) match
+    case Some(Cell.Utf8(value)) => Some(value)
+    case Some(Cell.Null) => None
+    case _ => fail(s"missing text at $ordinal")
 
   private def textCounts(rows: Iterable[Row], ordinal: Int): Map[String, Long] =
     rows.foldLeft(Map.empty[String, Long]) { (acc, row) =>

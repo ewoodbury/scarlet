@@ -10,8 +10,22 @@ import com.ewoodbury.scarlet.core.{BinaryBytes, Cell, ColumnKind}
  * dropped by the scan; the join keeps its own null handling. This type is shared by the runtime
  * filter builder (columnar) and the scan-side evaluation (parquet), so both hash identically.
  */
-private[scarlet] final class ScanBloom(val kind: ColumnKind, val blocks: Array[Long]):
+private[scarlet] final class ScanBloom(
+    val kind: ColumnKind,
+    val blocks: Array[Long],
+    bits: Array[Long] = Array.emptyLongArray,
+    base: Long = 0L,
+):
   private val mask = blocks.length - 1
+  private val exact = bits.length > 0
+  private val span = bits.length.toLong * 64L
+
+  /** Membership of an integer-like key: exact on a dense build range, else the bloom. */
+  def has(value: Long): Boolean =
+    if exact then
+      val at = value - base
+      at >= 0L && at < span && (bits((at >>> 6).toInt) & (1L << (at & 63L))) != 0L
+    else mightContain(ScanBloom.mix64(value))
 
   def mightContain(hash: Long): Boolean =
     val bits = ScanBloom.bitMask(hash)

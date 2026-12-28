@@ -13,6 +13,23 @@ import com.ewoodbury.scarlet.core.internal.*
  */
 private[parquet] object ParquetGroupDecode:
 
+  private[parquet] def resolveBloomLeaf(
+      schema: Vector[ColumnField],
+      bloom: Option[ScanBloom],
+      bloomColumn: Option[String],
+  ): Option[Int] =
+    (bloom, bloomColumn) match
+      case (Some(found), Some(name)) =>
+        schema.indexWhere(_.name == name) match
+          case index if index >= 0 =>
+            schema
+              .lift(index)
+              .filter(_.kind == found.kind)
+              .filter(_ => bloomSupported(found.kind))
+              .map(_ => index)
+          case _ => None
+      case _ => None
+
   def batchFor(
       reader: ParquetFileReader,
       group: Int,
@@ -25,27 +42,33 @@ private[parquet] object ParquetGroupDecode:
   ): Option[Vector[WideInput]] =
     if !kept(reader, group, schema, predicate) then None
     else
-      val bloomLeaf = (bloom, bloomColumn) match
-        case (Some(found), Some(name)) =>
-          schema.indexWhere(_.name == name) match
-            case index if index >= 0 =>
-              schema
-                .lift(index)
-                .filter(_.kind == found.kind)
-                .filter(_ => bloomSupported(found.kind))
-                .map(_ => index)
-            case _ => None
-        case _ => None
-      predicate match
-        case Some(pushed) if QueryOptions.current.maxInputRows.isEmpty =>
-          filteredBatch(reader, group, schema, indices, pushed, bloom, bloomLeaf, compares)
-        case _ if compares.nonEmpty && QueryOptions.current.maxInputRows.isEmpty =>
-          compareBatch(reader, group, schema, indices, compares)
-        case _ =>
-          bloomLeaf match
-            case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
-              bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
-            case _ => plainBatch(reader, group, schema, indices, predicate)
+      val bloomLeaf = resolveBloomLeaf(schema, bloom, bloomColumn)
+      val useChunked =
+        QueryOptions.current.maxInputRows.isEmpty &&
+          pageSkips(reader, group, predicate).isEmpty &&
+          (predicate.isDefined || bloomLeaf.isDefined || compares.nonEmpty)
+      if useChunked then
+        ParquetChunkDecode.batchFor(
+          reader,
+          group,
+          schema,
+          indices,
+          predicate,
+          bloom,
+          bloomLeaf,
+          compares,
+        )
+      else
+        predicate match
+          case Some(pushed) if QueryOptions.current.maxInputRows.isEmpty =>
+            filteredBatch(reader, group, schema, indices, pushed, bloom, bloomLeaf, compares)
+          case _ if compares.nonEmpty && QueryOptions.current.maxInputRows.isEmpty =>
+            compareBatch(reader, group, schema, indices, compares)
+          case _ =>
+            bloomLeaf match
+              case Some(leaf) if QueryOptions.current.maxInputRows.isEmpty && bloom.isDefined =>
+                bloomBatch(reader, group, schema, indices, predicate, bloom.get, leaf)
+              case _ => plainBatch(reader, group, schema, indices, predicate)
 
   /** Decode only the compared columns, keep the rows no compare rejects, then gather the rest. */
   private def compareBatch(
@@ -59,24 +82,12 @@ private[parquet] object ParquetGroupDecode:
       case None => plainBatch(reader, group, schema, indices, None)
       case Some(leaves) =>
         val schemaArray = schema.toArray
-        val buffers = leaves.map(index =>
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          ),
-        )
+        val buffers = leaves.map(index => bufferFor(reader, group, schemaArray, index))
         decode(reader, group, leaves, buffers, None)
         val rows = buffers.headOption.map(_.rows).getOrElse(0)
         if rows == 0 then None
         else
-          val all = new Array[Int](rows)
-          @tailrec
-          def fill(row: Int): Unit =
-            if row < rows then
-              all(row) = row
-              fill(row + 1)
-          fill(0)
+          val all = identityRows(rows)
           val decoded = leaves.zip(buffers).toMap
           val columns = leaves
             .zip(buffers)
@@ -117,13 +128,7 @@ private[parquet] object ParquetGroupDecode:
       case Some(leaves) =>
         val schemaArray = schema.toArray
         val missing = leaves.filterNot(decoded.contains)
-        val missingBuffers = missing.map(index =>
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          ),
-        )
+        val missingBuffers = missing.map(index => bufferFor(reader, group, schemaArray, index))
         if missing.nonEmpty then decode(reader, group, missing, missingBuffers, predicate)
         val all = decoded ++ missing.zip(missingBuffers).toMap
         val columns = leaves.map(leaf => schemaArray(leaf).name -> all(leaf).input.toColumn).toMap
@@ -143,15 +148,15 @@ private[parquet] object ParquetGroupDecode:
   private def bloomKeeps(bloom: ScanBloom, column: WideColumn, row: Int): Boolean =
     column match
       case found: WideInt32 =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+        !found.present(row) || bloom.has(found.values(row).toLong)
       case found: WideInt64 =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideDate =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row).toLong))
+        !found.present(row) || bloom.has(found.values(row).toLong)
       case found: WideTimestamp =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideTime =>
-        !found.present(row) || bloom.mightContain(ScanBloom.mix64(found.values(row)))
+        !found.present(row) || bloom.has(found.values(row))
       case found: WideUtf8 =>
         !found.present(row) || bloom.mightContain(ScanBloom.hashString(found.values(row)))
       case found: WideBinary =>
@@ -178,30 +183,16 @@ private[parquet] object ParquetGroupDecode:
       leaf: Int,
   ): Option[Vector[WideInput]] =
     val schemaArray = schema.toArray
-    val keyBuffer =
-      ColumnBuffer.of(
-        schemaArray(leaf),
-        reader.leafOf(leaf),
-        expectedRows = expectedRows(reader, group),
-      )
+    val keyBuffer = bufferFor(reader, group, schemaArray, leaf)
     decode(reader, group, Vector(leaf), Vector(keyBuffer), predicate)
     val keyColumn = keyBuffer.input.toColumn
-    val rows = keyBuffer.rows
-    val survivors = new Array[Int](rows)
-    @tailrec
-    def collect(row: Int, found: Int): Int =
-      if row >= rows then found
-      else if bloomKeeps(bloom, keyColumn, row) then
-        survivors(found) = row
-        collect(row + 1, found + 1)
-      else collect(row + 1, found)
-    val count = collect(0, 0)
+    val (survivors, count) = keptRows(keyBuffer.rows)(row => bloomKeeps(bloom, keyColumn, row))
     if count == 0 then None
     else
       val early = Map(leaf -> keyBuffer)
       Some(selected(reader, group, schema, indices, early, predicate, survivors, count))
 
-  private def kept(
+  private[parquet] def kept(
       reader: ParquetFileReader,
       group: Int,
       schema: Vector[ColumnField],
@@ -242,6 +233,41 @@ private[parquet] object ParquetGroupDecode:
   private def expectedRows(reader: ParquetFileReader, group: Int): Int =
     math.min(reader.numRows(group), Int.MaxValue.toLong).toInt
 
+  /** A fresh buffer for `index`, sized for the whole group. */
+  private def bufferFor(
+      reader: ParquetFileReader,
+      group: Int,
+      schemaArray: Array[ColumnField],
+      index: Int,
+  ): ColumnBuffer =
+    ColumnBuffer.of(
+      schemaArray(index),
+      reader.leafOf(index),
+      expectedRows = expectedRows(reader, group),
+    )
+
+  /** Every row in order, as a candidate set. */
+  private def identityRows(rows: Int): Array[Int] =
+    @tailrec
+    def fill(row: Int, all: Array[Int]): Array[Int] =
+      if row >= rows then all
+      else
+        all(row) = row
+        fill(row + 1, all)
+    fill(0, new Array[Int](rows))
+
+  /** The rows in `[0, rows)` kept by `keeps`, packed into a fresh array with their count. */
+  private def keptRows(rows: Int)(keeps: Int => Boolean): (Array[Int], Int) =
+    val survivors = new Array[Int](rows)
+    @tailrec
+    def collect(row: Int, found: Int): Int =
+      if row >= rows then found
+      else if keeps(row) then
+        survivors(found) = row
+        collect(row + 1, found + 1)
+      else collect(row + 1, found)
+    (survivors, collect(0, 0))
+
   private def plainBatch(
       reader: ParquetFileReader,
       group: Int,
@@ -250,14 +276,7 @@ private[parquet] object ParquetGroupDecode:
       predicate: Option[TablePredicate],
   ): Option[Vector[WideInput]] =
     val schemaArray = schema.toArray
-    val buffers =
-      indices.map(index =>
-        ColumnBuffer.of(
-          schemaArray(index),
-          reader.leafOf(index),
-          expectedRows = expectedRows(reader, group),
-        ),
-      )
+    val buffers = indices.map(index => bufferFor(reader, group, schemaArray, index))
     decode(reader, group, indices, buffers, predicate)
     Some(buffers.map(_.input))
 
@@ -287,37 +306,24 @@ private[parquet] object ParquetGroupDecode:
           case _ => plainBatch(reader, group, schema, indices, Some(pushed))
       case Some(baseLeaves) =>
         val schemaArray = schema.toArray
-        def bufferFor(index: Int): ColumnBuffer =
-          ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          )
         val bloomFirst = (bloom, bloomLeaf) match
           case (Some(found), Some(leaf)) => Some((found, leaf))
           case _ => None
         val earlyBloom: Option[(Int, ColumnBuffer, Array[Int], Int)] = bloomFirst.map {
           (found, leaf) =>
-            val keyBuffer = bufferFor(leaf)
+            val keyBuffer = bufferFor(reader, group, schemaArray, leaf)
             decode(reader, group, Vector(leaf), Vector(keyBuffer), Some(pushed))
             val keyColumn = keyBuffer.input.toColumn
-            val rows = keyBuffer.rows
-            val survivors = new Array[Int](rows)
-            @tailrec
-            def collect(row: Int, kept: Int): Int =
-              if row >= rows then kept
-              else if bloomKeeps(found, keyColumn, row) then
-                survivors(kept) = row
-                collect(row + 1, kept + 1)
-              else collect(row + 1, kept)
-            (leaf, keyBuffer, survivors, collect(0, 0))
+            val (survivors, count) =
+              keptRows(keyBuffer.rows)(row => bloomKeeps(found, keyColumn, row))
+            (leaf, keyBuffer, survivors, count)
         }
         if earlyBloom.exists(_._4 == 0) then None
         else
           val pending = earlyBloom match
             case Some((leaf, _, _, _)) => baseLeaves.filterNot(_ == leaf)
             case None => baseLeaves
-          val pendingBuffers = pending.map(bufferFor)
+          val pendingBuffers = pending.map(index => bufferFor(reader, group, schemaArray, index))
           if pending.nonEmpty then decode(reader, group, pending, pendingBuffers, Some(pushed))
           val decodedPredicates: Map[Int, ColumnBuffer] =
             pending.zip(pendingBuffers).toMap ++
@@ -331,15 +337,7 @@ private[parquet] object ParquetGroupDecode:
             .getOrElse(0)
           val (candidates, candidateCount) = earlyBloom match
             case Some((_, _, survivors, count)) => (survivors, count)
-            case None =>
-              val all = new Array[Int](rows)
-              @tailrec
-              def fill(row: Int): Unit =
-                if row < rows then
-                  all(row) = row
-                  fill(row + 1)
-              fill(0)
-              (all, rows)
+            case None => (identityRows(rows), rows)
           val coded = codedColumns(schema, baseLeaves, predicateBuffers)
           // Built once: a buffer hands its arrays out through `input`.
           lazy val columns: Map[String, WideColumn] =
@@ -349,17 +347,45 @@ private[parquet] object ParquetGroupDecode:
                 schemaArray(leaf).name -> buffer.input.toColumn
               }
               .toMap
-          def evaluator(part: TablePredicate): Int => Byte =
-            coded.flatMap(found => ParquetPredicateEval.coded(part, found)) match
-              case Some(fast) => fast.eval
-              case None => ParquetPredicateEval.compiled(part, columns).eval
+          val utf8 = schemaNames(baseLeaves, predicateBuffers, schemaArray)
+          def stages(parts: Vector[TablePredicate]): List[ParquetPredicateEval.Stage] =
+            val names = parts.map {
+              case TablePredicate.Compare(name, _, _) => name
+              case _ => ""
+            }
+            val grouped = parts.zip(names).zipWithIndex.groupBy { case ((_, name), at) =>
+              if name.isEmpty then s"#$at" else name
+            }
+            val ordered = grouped.values.toVector.sortBy(_.headOption.fold(0)(_._2))
+            ordered.flatMap { group =>
+              val members = group.map(_._1._1)
+              val range = members.headOption match
+                case Some(TablePredicate.Compare(name, _, _)) =>
+                  columns.get(name).flatMap { column =>
+                    ParquetPredicateEval.rangeStage(
+                      column,
+                      members.collect { case TablePredicate.Compare(_, op, cell) => (op, cell) },
+                    )
+                  }
+                case _ => None
+              range match
+                case Some(stage) => Vector(stage)
+                case None =>
+                  members.map { part =>
+                    ParquetPredicateEval.coded(part, utf8) match
+                      case Some(fast) =>
+                        ParquetPredicateEval.rowStage((row: Int) => fast.eval(row))
+                      case None =>
+                        ParquetPredicateEval.rowStage(ParquetPredicateEval.compiled(part, columns))
+                  }
+            }.toList
           val parts = conjuncts(pushed)
           val (survivors, finalCount) =
             if earlyBloom.isEmpty && parts.sizeIs == 1 && coded.isEmpty then
               // One conjunct over every row keeps the direct range loops of `select`.
               val out = new Array[Int](rows)
               (out, ParquetPredicateEval.select(pushed, columns, out, rows))
-            else stagedSelect(pushed, evaluator, candidates, candidateCount)
+            else stagedSelect(stages(parts), candidates, candidateCount)
           if finalCount == 0 then None
           else
             val base = decodedPredicates ++ earlyBloom.map((leaf, b, _, _) => leaf -> b)
@@ -400,32 +426,32 @@ private[parquet] object ParquetGroupDecode:
    * Keeps the candidate rows that `pushed` does not reject. A conjunction runs one conjunct at a
    * time, so each later conjunct only evaluates rows every earlier conjunct kept.
    */
+  @tailrec
   private def stagedSelect(
-      pushed: TablePredicate,
-      evaluator: TablePredicate => Int => Byte,
+      stages: List[ParquetPredicateEval.Stage],
       candidates: Array[Int],
       count: Int,
   ): (Array[Int], Int) =
-    @tailrec
-    def stage(
-        parts: List[TablePredicate],
-        current: Array[Int],
-        currentCount: Int,
-    ): (Array[Int], Int) =
-      parts match
-        case Nil => (current, currentCount)
-        case part :: rest =>
-          val eval = evaluator(part)
-          val out = new Array[Int](currentCount)
-          @tailrec
-          def keep(position: Int, kept: Int): Int =
-            if position >= currentCount then kept
-            else if eval(current(position)) != ParquetPredicateEval.False then
-              out(kept) = current(position)
-              keep(position + 1, kept + 1)
-            else keep(position + 1, kept)
-          stage(rest, out, keep(0, 0))
-    stage(conjuncts(pushed).toList, candidates, count)
+    stages match
+      case Nil => (candidates, count)
+      case stage :: rest =>
+        val out = new Array[Int](count)
+        stagedSelect(rest, out, stage.keep(candidates, count, out))
+
+  /** Each dictionary-coded UTF-8 predicate column by name. */
+  private def schemaNames(
+      leaves: Vector[Int],
+      buffers: Vector[ColumnBuffer],
+      schema: Array[ColumnField],
+  ): Map[String, CodedUtf8] =
+    leaves
+      .zip(buffers)
+      .flatMap { (leaf, buffer) =>
+        buffer match
+          case utf8: Utf8Buffer => utf8.codedColumn.map(coded => schema(leaf).name -> coded)
+          case _ => None
+      }
+      .toMap
 
   /**
    * The survivor rows of each requested column. A column not already decoded is decoded and
@@ -444,19 +470,25 @@ private[parquet] object ParquetGroupDecode:
   ): Vector[WideInput] =
     val schemaArray = schema.toArray
     val mask = pageSkips(reader, group, predicate)
+    val rows = expectedRows(reader, group)
+    val sparse =
+      mask.isEmpty && count.toLong * 10 < rows.toLong * 9 &&
+        decoded.valuesIterator.forall(_.rows == rows)
     indices.map { index =>
-      val buffer = decoded.getOrElse(
-        index, {
-          val late = ColumnBuffer.of(
-            schemaArray(index),
-            reader.leafOf(index),
-            expectedRows = expectedRows(reader, group),
-          )
-          decodeMasked(reader, group, Vector(index), Vector(late), mask)
-          late
-        },
-      )
-      buffer.select(survivors, count)
+      if sparse && !decoded.contains(index) && reader.selectable(index) then
+        val picked =
+          ColumnBuffer.of(schemaArray(index), reader.leafOf(index), expectedRows = count)
+        reader.readSelected(group, index, picked, survivors, count)
+        picked.input
+      else
+        val buffer = decoded.getOrElse(
+          index, {
+            val late = bufferFor(reader, group, schemaArray, index)
+            decodeMasked(reader, group, Vector(index), Vector(late), mask)
+            late
+          },
+        )
+        buffer.select(survivors, count)
     }
 
   /** The dictionary view of every predicate column, or `None` when any column is not coded. */

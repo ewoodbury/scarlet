@@ -551,54 +551,111 @@ private[scarlet] object WideWindow:
     source match
       case ints: Int32Column =>
         val fallback = intDefault(default)
-        val values = Array.tabulate[Option[Int]](length) { row =>
+        val values = new Array[Int](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
-          if from >= 0 then if ints.isValid(from) then Some(ints.values(from)) else None
-          else fallback
-        }
-        Int32Column.fromNullable(values.toSeq)
+          if from >= 0 then
+            if ints.isValid(from) then
+              values(row) = ints.values(from)
+              present(row) = true
+          else
+            fallback match
+              case Some(value) =>
+                values(row) = value
+                present(row) = true
+              case None => ()
+          row += 1
+        Int32Column.of(values, Validity.packed(present), length)
       case longs: Int64Column =>
         val fallback = longDefault(default)
-        val values = Array.tabulate[Option[Long]](length) { row =>
+        val values = new Array[Long](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
-          if from >= 0 then if longs.isValid(from) then Some(longs.values(from)) else None
-          else fallback
-        }
-        Int64Column.fromNullable(values.toSeq)
+          if from >= 0 then
+            if longs.isValid(from) then
+              values(row) = longs.values(from)
+              present(row) = true
+          else
+            fallback match
+              case Some(value) =>
+                values(row) = value
+                present(row) = true
+              case None => ()
+          row += 1
+        Int64Column.of(values, Validity.packed(present), length)
       case reals: Float64Column =>
         val fallback = doubleDefault(default)
-        val values = Array.tabulate[Option[Double]](length) { row =>
+        val values = new Array[Double](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
-          if from >= 0 then if reals.isValid(from) then Some(reals.values(from)) else None
-          else fallback
-        }
-        Float64Column.fromNullable(values.toSeq)
+          if from >= 0 then
+            if reals.isValid(from) then
+              values(row) = reals.values(from)
+              present(row) = true
+          else
+            fallback match
+              case Some(value) =>
+                values(row) = value
+                present(row) = true
+              case None => ()
+          row += 1
+        Float64Column.of(values, Validity.packed(present), length)
       case floats: Float32Column =>
         val fallback = floatDefault(default)
-        val values = Array.tabulate[Option[Float]](length) { row =>
+        val values = new Array[Float](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
-          if from >= 0 then if floats.isValid(from) then Some(floats.values(from)) else None
-          else fallback
-        }
-        Float32Column.fromNullable(values.toSeq)
+          if from >= 0 then
+            if floats.isValid(from) then
+              values(row) = floats.values(from)
+              present(row) = true
+          else
+            fallback match
+              case Some(value) =>
+                values(row) = value
+                present(row) = true
+              case None => ()
+          row += 1
+        Float32Column.of(values, Validity.packed(present), length)
       case bools: BoolColumn =>
         val fallback = boolDefault(default)
-        val values = Array.tabulate[Option[Boolean]](length) { row =>
+        val values = new Array[Byte](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
           if from >= 0 then
-            if bools.isValid(from) then Some(bools.values(from) == 1.toByte) else None
-          else fallback
-        }
-        BoolColumn.fromNullable(values.toSeq)
+            if bools.isValid(from) then
+              values(row) = bools.values(from)
+              present(row) = true
+          else
+            fallback match
+              case Some(value) =>
+                values(row) = if value then 1.toByte else 0.toByte
+                present(row) = true
+              case None => ()
+          row += 1
+        BoolColumn.of(values, Validity.packed(present), length)
       case texts: DictUtf8Column =>
         val fallback = utf8Default(default)
-        val values = Array.tabulate[Option[String]](length) { row =>
+        val values = new Array[String](length)
+        var row = 0
+        while row < length do
           val from = picked(row)
           if from >= 0 then
-            if texts.isValid(from) then Some(texts.dictionary(texts.codes(from))) else None
-          else fallback
-        }
-        DictUtf8Column.fromNullable(values.toSeq)
+            if texts.isValid(from) then values(row) = texts.dictionary(texts.codes(from))
+          else fallback.foreach { value => values(row) = value }
+          row += 1
+        // Null slots are absent, as in BatchCodec.
+        DictUtf8Column.fromIterable(values)
       case decimals: DecimalColumn =>
         val fallback = decimalDefault(default, decimals.precision, decimals.scale)
         val values = new Array[Long](length)

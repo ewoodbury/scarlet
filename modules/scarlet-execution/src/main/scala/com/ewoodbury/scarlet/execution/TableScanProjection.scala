@@ -200,17 +200,22 @@ private[execution] object TableScanProjection:
       2
     case ColumnKind.Utf8 | ColumnKind.Binary | ColumnKind.Uuid => 3
 
+  /** The single input of a one-child node, when `rel` has one. */
+  private def singleInput(rel: Rel): Option[Rel] = rel match
+    case Rel.Filter(input, _, _) => Some(input)
+    case Rel.FilterOpaque(input, _, _) => Some(input)
+    case Rel.Project(input, _, _) => Some(input)
+    case Rel.Aggregate(input, _, _, _) => Some(input)
+    case Rel.Sort(input, _, _) => Some(input)
+    case Rel.Limit(input, _, _) => Some(input)
+    case Rel.Distinct(input) => Some(input)
+    case Rel.Window(input, _, _, _, _) => Some(input)
+    case _ => None
+
   private[execution] def scanCount(rel: Rel): Int = rel match
     case _: Rel.Scan | _: Rel.ElemScan => 1
     case Rel.Join(left, right, _, _, _, _, _, _) => scanCount(left) + scanCount(right)
     case Rel.Union(left, right) => scanCount(left) + scanCount(right)
     case Rel.Intersect(left, right, _) => scanCount(left) + scanCount(right)
     case Rel.Except(left, right, _) => scanCount(left) + scanCount(right)
-    case Rel.Filter(input, _, _) => scanCount(input)
-    case Rel.FilterOpaque(input, _, _) => scanCount(input)
-    case Rel.Project(input, _, _) => scanCount(input)
-    case Rel.Aggregate(input, _, _, _) => scanCount(input)
-    case Rel.Sort(input, _, _) => scanCount(input)
-    case Rel.Limit(input, _, _) => scanCount(input)
-    case Rel.Distinct(input) => scanCount(input)
-    case Rel.Window(input, _, _, _, _) => scanCount(input)
+    case _ => singleInput(rel).map(scanCount).getOrElse(0)

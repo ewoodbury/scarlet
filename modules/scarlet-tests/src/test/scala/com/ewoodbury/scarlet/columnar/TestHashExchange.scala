@@ -339,6 +339,35 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "keep order across batches with an empty batch and one partition" in {
+    val first = BatchCodec.intPairs(Seq((2, 20), (1, 10)))
+    val empty = BatchCodec.intPairs(Seq.empty[(Int, Int)])
+    val last = BatchCodec.intPairs(Seq((1, 11), (2, 21)))
+
+    val one = HashExchange.partitionAll(
+      Vector(first, empty, last),
+      keyOrdinal = 0,
+      numPartitions = 1,
+      parallelism = 2,
+    )
+    one.length shouldBe 1
+    pairs(one.headOption.getOrElse(fail("missing partition"))) shouldBe Seq(
+      (2, 20),
+      (1, 10),
+      (1, 11),
+      (2, 21),
+    )
+
+    val split = HashExchange.partitionAll(
+      Vector(first, empty, last),
+      keyOrdinal = 0,
+      numPartitions = 2,
+      parallelism = 2,
+    )
+    pairs(bucket(split, 1)) shouldBe Seq((1, 10), (1, 11))
+    pairs(bucket(split, 2)) shouldBe Seq((2, 20), (2, 21))
+  }
+
   "partitionInt64" should "use Long.hashCode and keep a null value with its row" in {
     val wide = (1L << 32) + 1L
     val keys = Int64Column.of(

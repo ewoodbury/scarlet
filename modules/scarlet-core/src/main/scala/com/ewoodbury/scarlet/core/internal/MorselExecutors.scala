@@ -54,13 +54,16 @@ private[scarlet] object MorselExecutors:
   /** Used only before the columnar factory is registered. Does not own a pool. */
   private object Inline extends MorselExecutor:
     def map[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
-      require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+      requireParallelism(parallelism)
       morsels.iterator.zipWithIndex.map { (morsel, index) =>
         worker(index, morsel)
       }.toVector
 
     def mapByThread[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
-      require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+      requireParallelism(parallelism)
       morsels.iterator.map(morsel => worker(0, morsel)).toVector
 
     def shutdown(): Unit = ()
+
+    private def requireParallelism(parallelism: Int): Unit =
+      require(parallelism > 0, s"parallelism must be positive, got $parallelism")

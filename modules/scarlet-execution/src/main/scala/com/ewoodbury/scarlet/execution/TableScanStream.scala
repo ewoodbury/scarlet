@@ -15,7 +15,7 @@ private[execution] object TableScanStream:
   private[execution] final class ScanPartitions(
       val schema: Vector[ColumnField],
       source: TableSource,
-      projection: Option[Vector[String]],
+      val projection: Option[Vector[String]],
       limit: Option[Long],
       basePredicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
@@ -28,8 +28,61 @@ private[execution] object TableScanStream:
     private val pending = new AtomicReference[Option[Partition[Row]]](None)
     private val cursor = new AtomicReference[Option[ColumnarCursor]](None)
     private val runtime = new AtomicReference[Option[TableScanRun.ScanRuntimeFilter]](None)
+    private val replay = new AtomicReference[Option[(Vector[WideColumns], Int)]](None)
+    private val populating = new AtomicReference[Boolean](false)
+    private val fallback = new AtomicReference[Boolean](false)
+    private val skip = new AtomicLong(0L)
     private val nulls = new NullPool()
     def footerRows: Option[Long] = TableScanFooter.footerRows(source)
+
+    def canFoldChunks: Boolean =
+      limit.isEmpty &&
+        !closed.get() &&
+        !finished.get() &&
+        cursor.get().isEmpty &&
+        QueryOptions.current.maxInputRows.isEmpty &&
+        source.isInstanceOf[ChunkedTableSource]
+
+    def foldChunks[S](
+        workers: Int,
+        newState: () => S,
+        consume: (S, Vector[WideInput], Int) => Unit,
+    ): Option[Vector[S]] =
+      source match
+        case chunked: ChunkedTableSource
+            if limit.isEmpty && !closed.get() && !finished.get() &&
+              cursor.get().isEmpty && QueryOptions.current.maxInputRows.isEmpty =>
+          if !claimed.compareAndSet(false, true) then
+            throw new IllegalStateException("a table scan can be read only once")
+          val totalRows = new AtomicLong(0L)
+          val activeRuntime = runtime.get()
+          try
+            val states = chunked.foldChunks(
+              projection,
+              combinedPredicate(),
+              activeRuntime.map(_.filter.scanBloom),
+              activeRuntime.map(_.columnName),
+              compares,
+              workers,
+              newState,
+              (state, cols, count) => {
+                val _ = totalRows.addAndGet(count.toLong)
+                consume(state, cols, count)
+              },
+            )
+            val seen = totalRows.get()
+            rows.addAndGet(seen)
+            input.add(seen)
+            finished.set(true)
+            close()
+            Some(states)
+          catch
+            case error =>
+              finished.set(true)
+              try close()
+              catch case closing => error.addSuppressed(closing)
+              throw error
+        case _ => None
     def install(filter: JoinFilter, columnName: String): Boolean =
       if closed.get() || finished.get() || cursor.get().isDefined then false
       else
@@ -49,36 +102,26 @@ private[execution] object TableScanStream:
               case Some(entry) =>
                 source match
                   case bloomSource: BloomTableSource =>
-                    bloomSource.scan(
+                    bloomSource.scanFiltered(
                       projection,
                       limit,
                       combinedPredicate(),
                       Some(entry.filter.scanBloom),
                       Some(entry.columnName),
-                    )
-                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
-                    compareSource.scanWithCompares(
-                      projection,
-                      limit,
-                      combinedPredicate(),
                       compares,
                     )
-                  case _ => source.scan(projection, limit, combinedPredicate())
-              case None =>
-                source match
-                  case compareSource: ColumnCompareSource if compares.nonEmpty =>
-                    compareSource.scanWithCompares(
-                      projection,
-                      limit,
-                      combinedPredicate(),
-                      compares,
-                    )
-                  case _ => source.scan(projection, limit, combinedPredicate())
+                  case _ => openWithCompares()
+              case None => openWithCompares()
             cursor.set(Some(opened))
             if closed.get() then
               cursor.getAndSet(None).foreach(_.close())
               None
             else Some(opened)
+
+    private def openWithCompares(): ColumnarCursor = source match
+      case compareSource: ColumnCompareSource if compares.nonEmpty =>
+        compareSource.scanWithCompares(projection, limit, combinedPredicate(), compares)
+      case _ => source.scan(projection, limit, combinedPredicate())
 
     private def combinedPredicate(): Option[TablePredicate] =
       val runtimePredicate = runtime.get().flatMap { entry =>
@@ -117,26 +160,77 @@ private[execution] object TableScanStream:
               case Some(part) => part
               case None => throw new NoSuchElementException("table scan has no more batches")
 
+    private def cacheable: Boolean = limit.isEmpty && runtime.get().isEmpty
+
+    private def decodeKey: TableScanRun.DecodeKey =
+      TableScanRun.DecodeKey(schema, projection, basePredicate, compares)
+
     private def pull(): Option[Partition[Row]] =
       if finished.get() || closed.get() then None
       else if limit.exists(rows.get() >= _) then
         close()
         None
+      else if !fallback.get() && !populating.get() && (replay
+          .get()
+          .isDefined || (cacheable && input.decodeReplay(source, decodeKey).isDefined))
+      then
+        replay.get() match
+          case Some((batches, at)) =>
+            if at >= batches.length then
+              input.decodeReplay(source, decodeKey) match
+                case Some((refreshed, _)) if refreshed.length > at =>
+                  replay.set(Some((refreshed, at)))
+                  pull()
+                case Some((_, true)) =>
+                  val _ = finished.set(true)
+                  close()
+                  None
+                case _ =>
+                  // The populating scan is still running: replay what it stored, then decode
+                  // only the remainder from this scan's own cursor.
+                  fallback.set(true)
+                  replay.set(None)
+                  skip.set(at.toLong)
+                  pull()
+            else
+              val batch = batches
+                .lift(at)
+                .getOrElse(throw new NoSuchElementException("cached batch missing"))
+              val kept = batch.slice(0, batch.length)
+              input.add(kept.length.toLong)
+              val _ = rows.addAndGet(kept.length.toLong)
+              replay.set(Some((batches, at + 1)))
+              Some(Partition(kept))
+          case None =>
+            input.decodeReplay(source, decodeKey) match
+              case Some((batches, _)) =>
+                replay.set(Some((batches, 0)))
+                pull()
+              case None => None
       else
         try
           CancellationToken.checkCurrent()
+          if cacheable && !populating.get() then
+            populating.set(input.beginDecode(source, decodeKey))
           ensureCursor() match
             case None =>
+              if populating.get() then input.completeDecode(source, decodeKey)
               val _ = finished.set(true)
               close()
               None
             case Some(active) =>
               if !active.hasNext then
+                if populating.get() then input.completeDecode(source, decodeKey)
                 val _ = finished.set(true)
                 close()
                 None
+              else if skip.get() > 0L then
+                val _ = skip.addAndGet(-1L)
+                pull()
               else
                 val aligned = align(schema, projection, active.next(), nulls)
+                if populating.get() && !input.storeDecoded(source, decodeKey, aligned) then
+                  populating.set(false)
                 input.add(aligned.length.toLong)
                 val room = limit match
                   case Some(cap) =>
@@ -159,6 +253,7 @@ private[execution] object TableScanStream:
                   Some(Partition(kept))
         catch
           case error =>
+            if populating.get() then input.abortDecode(source, decodeKey)
             try close()
             catch case closing => error.addSuppressed(closing)
             throw error

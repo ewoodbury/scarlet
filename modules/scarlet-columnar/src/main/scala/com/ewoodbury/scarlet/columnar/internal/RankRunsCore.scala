@@ -56,7 +56,12 @@ import com.ewoodbury.scarlet.core.internal.EngineConfig
  *   reject an empty `batches` vector instead of returning empty partitions.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[scarlet] abstract class RankRunsCore(
+private[scarlet] abstract class RankRunsCore[
+    C <: RankRunsCore.Cursor: ClassTag,
+    H,
+    K,
+    S,
+](
     val WriteFailed: String,
     val MergeFailed: String,
     requireInput: Boolean,
@@ -90,20 +95,51 @@ private[scarlet] abstract class RankRunsCore(
 
   protected def runSchema: Vector[LogicalType]
 
-  /**
-   * K-way merge of at most `fanIn` sorted runs into one published run. Cursor ids are positions in
-   * this group, so an earlier run stays ahead of a later run when the effective keys are equal.
-   * The kind calls [[failIfPass]] inside its streaming write and [[recorded]] on the result.
-   */
-  protected def mergeGroup(
+  protected def makeCursor(id: Int, file: SpillFile): C
+  protected def makeHeap(length: Int): (H, Array[K])
+  protected def effectiveKey(cursor: C): K
+  protected def push(heap: H, id: Int): Unit
+  protected def writeSorted(
+      heap: H,
+      keys: Array[K],
+      cursors: Array[C],
+      sink: SpillBatchWriter,
+      batchSize: Int,
+  ): Unit
+  protected def scatterRun(rows: Int, partitions: Int, ready: () => Boolean)(
+      write: S => Unit,
+  ): Vector[ColumnBatch]
+  protected def writeScatter(cursor: C, sink: S): Unit
+
+  /** K-way merge of one group; the kind's [[writeSorted]] loop stays monomorphic. */
+  private def mergeGroup(
       store: SpillStore,
       files: Vector[SpillFile],
       batchSize: Int,
       pass: Long,
-  ): SpillFile
+  ): SpillFile =
+    val cursors = RankRunsCore.openCursors(files)(makeCursor)
+    try
+      val (heap, keys) = makeHeap(cursors.length)
+      var id = 0
+      while (id < cursors.length) {
+        if (cursors(id).ready) then
+          keys(id) = effectiveKey(cursors(id))
+          push(heap, id)
+        id += 1
+      }
+      val merged = store.writeStreaming(runSchema) { sink =>
+        failIfPass(pass)
+        writeSorted(heap, keys, cursors, sink, batchSize)
+      }
+      recorded(merged)
+    finally RankRunsCore.closeCursors(cursors)
 
   /** Scatters one sorted run into `partitions` outputs by rank. */
-  protected def scatter(file: SpillFile, rows: Int, partitions: Int): Vector[ColumnBatch]
+  private def scatter(file: SpillFile, rows: Int, partitions: Int): Vector[ColumnBatch] =
+    val cursor = makeCursor(0, file)
+    try scatterRun(rows, partitions, () => cursor.ready)(sink => writeScatter(cursor, sink))
+    finally cursor.close()
 
   /** Estimated retained bytes of the sorted input. Zero when every batch is empty. */
   private[scarlet] def retainedBytes(batches: Vector[ColumnBatch]): Long =

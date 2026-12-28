@@ -1,13 +1,7 @@
 package com.ewoodbury.scarlet.sql.internal
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.arithmetic.{
-  Addition,
-  Concat as Pipe,
-  Division,
-  Multiplication,
-  Subtraction,
-}
+import net.sf.jsqlparser.expression.operators.arithmetic.{Concat as Pipe, *}
 import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
@@ -19,7 +13,7 @@ import com.ewoodbury.scarlet.sql.SqlParam
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
+ * A column stays put. A literal, arithmetic, modulo, minute, year, month, day, hour, second, dow,
  * quarter, week, isodow, isoyear, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`,
  * `CONCAT`, `||`, `LEFT`, `RIGHT`, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`,
  * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A date literal and a month or day interval fold
@@ -36,20 +30,17 @@ private[sql] object SqlExpr:
   private[sql] def factorSide(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case value: DoubleValue =>
-        frame.bind(
-          ColumnExpr.Lit(DecimalLiteral.trimTrailingZeros(fractional(value, negative = false))),
-        )
+        frame.bind(ColumnExpr.Lit(trimmedFractional(value, negative = false)))
       case value: SignedExpression =>
         val sign = value.getSign
         value.getExpression match
           case inner: DoubleValue if sign == '-' || sign == '+' =>
-            frame.bind(
-              ColumnExpr.Lit(
-                DecimalLiteral.trimTrailingZeros(fractional(inner, sign == '-')),
-              ),
-            )
+            frame.bind(ColumnExpr.Lit(trimmedFractional(inner, sign == '-')))
           case _ => side(expr, frame)
       case _ => side(expr, frame)
+
+  private def trimmedFractional(value: DoubleValue, negative: Boolean): ColumnLiteral =
+    DecimalLiteral.trimTrailingZeros(fractional(value, negative))
 
   private[sql] def side(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
@@ -67,6 +58,7 @@ private[sql] object SqlExpr:
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case mod: Modulo => remainder(mod, frame)
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
@@ -226,31 +218,46 @@ private[sql] object SqlExpr:
     val (placed, ordinal) = side(arg, frame)
     placed.bind(ColumnExpr.Len(ordinal))
 
+  /**
+   * Integer `%` is `a - (a / b) * b`, which truncates toward zero. A zero divisor fails in the
+   * division. A null input stays null. Any other kind stays refused.
+   */
+  private def remainder(expr: Modulo, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    if !whole(SqlConvert.kindAt(rightFrame, left)) || !whole(SqlConvert.kindAt(rightFrame, right))
+    then SqlConvert.unsupported(expr)
+    val (quoted, quot) = rightFrame.bind(ColumnExpr.Div(left, right))
+    val (product, prod) = quoted.bind(ColumnExpr.Mul(quot, right))
+    product.bind(ColumnExpr.Sub(left, prod))
+
+  private def whole(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case _ => false
+
   private def binary(
       expr: BinaryExpression,
       frame: SqlConvert.Frame,
       op: (Int, Int) => ColumnExpr,
   ): (SqlConvert.Frame, Int) =
-    val (leftFrame, left) = side(expr.getLeftExpression, frame)
-    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    bindBinary(expr, frame, op, side)
+
+  /** Lower a binary node through `leaf` for each side, then bind the compute. */
+  private[sql] def bindBinary(
+      expr: BinaryExpression,
+      frame: SqlConvert.Frame,
+      op: (Int, Int) => ColumnExpr,
+      leaf: (Expression, SqlConvert.Frame) => (SqlConvert.Frame, Int),
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = leaf(expr.getLeftExpression, frame)
+    val (rightFrame, right) = leaf(expr.getRightExpression, leftFrame)
     rightFrame.bind(op(left, right))
 
   private[sql] def typedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
     SqlConvert.unwrap(expr) match
       case value: LongValue => Some(literalFor(value.getValue, kind))
-      case value: SignedExpression if value.getSign == '-' =>
-        value.getExpression match
-          case inner: LongValue => Some(literalFor(-inner.getValue, kind))
-          case inner: DoubleValue => signedFraction(inner, kind, negative = true)
-          case inner: JdbcParameter => signedLiteral(inner, negative = true, kind)
-          case _ => None
-      case value: SignedExpression if value.getSign == '+' =>
-        value.getExpression match
-          case inner: DoubleValue => signedFraction(inner, kind, negative = false)
-          case inner: LongValue if kind == ColumnKind.Float32 =>
-            Some(literalFor(inner.getValue, kind))
-          case inner: JdbcParameter => signedLiteral(inner, negative = false, kind)
-          case _ => None
+      case value: SignedExpression if value.getSign == '-' || value.getSign == '+' =>
+        signedTypedLiteral(value, kind, negative = value.getSign == '-')
       case value: DoubleValue =>
         kind match
           case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
@@ -295,6 +302,19 @@ private[sql] object SqlExpr:
   private[sql] def intLiteral(value: Long): ColumnLiteral =
     if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
     else ColumnLiteral.Int64(value)
+
+  private def signedTypedLiteral(
+      value: SignedExpression,
+      kind: ColumnKind,
+      negative: Boolean,
+  ): Option[ColumnLiteral] = value.getExpression match
+    case inner: LongValue =>
+      if negative then Some(literalFor(-inner.getValue, kind))
+      else if kind == ColumnKind.Float32 then Some(literalFor(inner.getValue, kind))
+      else None
+    case inner: DoubleValue => signedFraction(inner, kind, negative)
+    case inner: JdbcParameter => signedLiteral(inner, negative, kind)
+    case _ => None
 
   private def signedLiteral(
       parameter: JdbcParameter,

@@ -23,12 +23,7 @@ private[execution] object WidePack:
     rows.foreach { row =>
       var ordinal = 0
       while ordinal < fields.size do
-        val cell = row.cells.lift(ordinal).getOrElse {
-          throw ScarletFailure.user(
-            s"column $ordinal outside width ${row.cells.size}",
-          )
-        }
-        val _ = buffers(ordinal) += cell
+        val _ = buffers(ordinal) += cellAt(row, ordinal)
         ordinal += 1
     }
     val inputs =
@@ -134,13 +129,7 @@ private[execution] object WidePack:
       rename: Boolean,
   ): WideColumns =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-      val cells = rows.map { row =>
-        row.cells.lift(ordinal).getOrElse {
-          throw ScarletFailure.user(
-            s"column $ordinal outside width ${row.cells.size}",
-          )
-        }
-      }
+      val cells = rows.map(row => cellAt(row, ordinal))
       val named = if rename then field.copy(name = s"c$ordinal") else field
       WideInput.ofCells(named, cells)
     }

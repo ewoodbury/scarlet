@@ -8,7 +8,9 @@ import com.ewoodbury.scarlet.api.internal.DatasetPlans
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.WideInput
 
-/** A group key that is integer arithmetic on another group key groups by the base key only (615). */
+/**
+ * A group key that is integer arithmetic on another group key groups by the base key only (615).
+ */
 final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with SqlBatch:
 
   private val input: Map[String, Dataset[Row]] = Map(
@@ -47,7 +49,7 @@ final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with Sq
     )
   }
 
-  "a null base key" should "drop the row like the row oracle" in {
+  "a null base key" should "keep the null group like the row oracle" in {
     val withNulls = Map(
       "t" -> DatasetPlans.ofColumns(
         Vector(
@@ -65,6 +67,33 @@ final class TestSqlDerivedGroupKeys615 extends AnyFlatSpec with Matchers with Sq
     columnar.map(_.cells) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int32(0), Cell.Int64(1L), Cell.Int64(10L)),
       Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int64(1L), Cell.Int64(30L)),
+      Vector(Cell.Null, Cell.Null, Cell.Int64(1L), Cell.Int64(20L)),
+    )
+  }
+
+  "GROUP BY k + 1, k (derived key first)" should "match the row oracle" in {
+    val (columnar, plain, _) = both(
+      "select k + 1 as next, k, count(*) as n from t group by k + 1, k order by k",
+      input,
+    )
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int64(1L)),
+      Vector(Cell.Int32(3), Cell.Int32(2), Cell.Int64(2L)),
+      Vector(Cell.Int32(4), Cell.Int32(3), Cell.Int64(1L)),
+    )
+  }
+
+  "GROUP BY k, k / 2, 10 - k (division and literal-first)" should "match the row oracle" in {
+    val (columnar, plain, _) = both(
+      "select k, k / 2 as half, 10 - k as rest, count(*) as n from t group by k, k / 2, 10 - k order by k",
+      input,
+    )
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(0), Cell.Int32(9), Cell.Int64(1L)),
+      Vector(Cell.Int32(2), Cell.Int32(1), Cell.Int32(8), Cell.Int64(2L)),
+      Vector(Cell.Int32(3), Cell.Int32(1), Cell.Int32(7), Cell.Int64(1L)),
     )
   }
 

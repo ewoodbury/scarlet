@@ -11,3 +11,31 @@ private[parquet] object ParquetPages:
     val _ = decoded.incrementAndGet()
 
   def count: Int = decoded.get()
+
+/** The decoded dictionary page values, by physical kind. */
+private[parquet] enum Dictionary:
+  case Ints(values: Array[Long], decimalValid: Boolean = false)
+  case Doubles(values: Array[Double])
+  case Floats(values: Array[Float])
+  case Bools(values: Array[Boolean])
+  case Texts(values: Array[Array[Byte]])
+  case Strings(values: Array[String])
+  case Uuids(msbs: Array[Long], lssbs: Array[Long])
+
+  def size: Int = this match
+    case Ints(values, _) => values.length
+    case Doubles(values) => values.length
+    case Floats(values) => values.length
+    case Bools(values) => values.length
+    case Texts(values) => values.length
+    case Strings(values) => values.length
+    case Uuids(msbs, _) => msbs.length
+end Dictionary
+
+/**
+ * One chunk's page walk: no dictionary, or a decoded dictionary and whether pages are all coded.
+ */
+private[parquet] enum ChunkInfo:
+  case Uninspected
+  case NoDictionary
+  case HasDictionary(found: Dictionary, dictionaryOnly: Boolean)

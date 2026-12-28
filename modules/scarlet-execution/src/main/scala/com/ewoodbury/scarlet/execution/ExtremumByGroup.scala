@@ -14,18 +14,16 @@ import Executor.Columns
  * and the planner lowers it to [[PhysicalOp.WideGroupList]], the operator the SQL grouped min and
  * max use. The bridge folds the int pair stack with the kernel the SQL list group runs —
  * [[WideGroup.listed]], the columnar fold, or [[WideGroupList.aggregate]], the cell fold — and
- * publishes the typed contract: a null key is dropped by the kernel, a null value is skipped by
- * it, and a key whose values are all null has a null measure and emits no row, so the rows whose
- * measure is null are dropped here. The kernel's output is `[key, count, measure]`; the route
- * keeps the key and the measure, and the emitted groups — not the input — hash-split by the key
- * column with [[ColumnGroup.splitByKey]], the same bucket rule the SQL group uses. The published
- * [[Executor.Columns.Pairs]] are the `(Int32 key, Int32 measure)` shapes the typed kernels publish
- * and every decode path keeps working.
+ * publishes the typed contract: a null key folds into a null group in the kernel and is dropped
+ * here, a null value is skipped by the kernel, and a key whose values are all null has a null
+ * measure and emits no row, so the rows whose measure is null are dropped here. The kernel's
+ * output is `[key, count, measure]`; the route keeps the key and the measure, and the emitted
+ * groups — not the input — hash-split by the key column with [[ColumnGroup.splitByKey]], the same
+ * bucket rule the SQL group uses. The published [[Executor.Columns.Pairs]] are the
+ * `(Int32 key, Int32 measure)` shapes the typed kernels publish and every decode path keeps
+ * working.
  */
 private[execution] object ExtremumByGroup:
-
-  private val intPairFields: Vector[ColumnField] =
-    Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
 
   private val pairFieldsOut: Vector[ColumnField] =
     Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
@@ -65,8 +63,8 @@ private[execution] object ExtremumByGroup:
         RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
           case Columns.Pairs(parts) =>
             val folded = WideGroup
-              .listed(parts, intPairFields, Vector(0), measures)
-              .getOrElse(WideGroupList.aggregate(parts, intPairFields, Vector(0), measures))
+              .listed(parts, pairFieldsOut, Vector(0), measures)
+              .getOrElse(WideGroupList.aggregate(parts, pairFieldsOut, Vector(0), measures))
               ._2
             Columns.Pairs(publish(folded))
           case other =>
@@ -88,12 +86,15 @@ private[execution] object ExtremumByGroup:
   private def publish(folded: ColumnBatch): Vector[ColumnBatch] =
     val width = PhysicalPlanner.shuffleWidth
     val par = PhysicalPlanner.parallelism
-    if folded.length == 0 then Vector.fill(width)(ColumnBatches.emptyIntPairs)
-    else
-      val keys = ColumnHash.int32At(folded, 0)
-      val measure = ColumnHash.int32At(folded, 2)
-      val dropped = (0 until folded.length).count(row => !measure.validity.isValid(row))
-      val pairs =
+    val pairs =
+      if folded.length == 0 then ColumnBatches.emptyIntPairs
+      else
+        val keys = ColumnHash.int32At(folded, 0)
+        val measure = ColumnHash.int32At(folded, 2)
+        val dropped =
+          (0 until folded.length).count(row =>
+            !keys.validity.isValid(row) || !measure.validity.isValid(row),
+          )
         if dropped == 0 then
           new ColumnBatch(
             Vector(LogicalType.Int32, LogicalType.Int32),
@@ -101,12 +102,9 @@ private[execution] object ExtremumByGroup:
             folded.length,
           )
         else compact(keys, measure, folded.length - dropped)
-      val split = ColumnGroup.splitByKey(Vector(pairs), pairFieldsOut, 0, width, par)
-      (0 until width)
-        .map(index => split.lift(index).getOrElse(ColumnBatches.emptyIntPairs))
-        .toVector
+    GroupPublish.publish(pairs, pairFieldsOut, width, par, ColumnBatches.emptyIntPairs)
 
-  /** The rows with a present measure, as a pair batch of fresh columns. */
+  /** The rows with a present measure and a present key, as a pair batch of fresh columns. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def compact(keys: Int32Column, measure: Int32Column, kept: Int): ColumnBatch =
     val keyValues = Array.ofDim[Int](kept)
@@ -114,7 +112,7 @@ private[execution] object ExtremumByGroup:
     var row = 0
     var at = 0
     while row < keys.length do
-      if measure.validity.isValid(row) then
+      if keys.validity.isValid(row) && measure.validity.isValid(row) then
         keyValues(at) = keys.values(row)
         measureValues(at) = measure.values(row)
         at += 1

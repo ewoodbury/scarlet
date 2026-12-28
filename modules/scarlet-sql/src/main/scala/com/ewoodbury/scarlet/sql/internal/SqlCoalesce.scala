@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import net.sf.jsqlparser.expression.{Expression, Function}
+import net.sf.jsqlparser.expression.{Expression, Function, StringValue}
 
+import com.ewoodbury.scarlet.core.ColumnKind
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp}
 
 /**
@@ -54,16 +55,23 @@ private[sql] object SqlCoalesce:
       case List(left, right) if nullArg(left) && nullArg(right) =>
         SqlConvert.unsupported(function)
       case List(left, right) if nullArg(left) =>
-        val (rightFrame, rightOrd) = SqlExpr.side(right, frame)
-        val (truth, flag) = rightFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-        truth.bind(ColumnExpr.Case(flag, None, Some(rightOrd)))
+        val (rightFrame, rightOrd) = bindArg(right, frame)
+        constantCase(rightFrame, thenAt = None, elseAt = Some(rightOrd))
       case List(left, right) if nullArg(right) =>
-        val (leftFrame, leftOrd) = SqlExpr.side(left, frame)
-        val (truth, flag) = leftFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
-        truth.bind(ColumnExpr.Case(flag, Some(leftOrd), Some(leftOrd)))
+        val (leftFrame, leftOrd) = bindArg(left, frame)
+        constantCase(leftFrame, thenAt = Some(leftOrd), elseAt = Some(leftOrd))
       case List(left, right) =>
         equalNullIf(left, right, frame, function)
       case _ => SqlConvert.unsupported(function)
+
+  /** A case guarded by a constant true flag. */
+  private def constantCase(
+      frame: SqlConvert.Frame,
+      thenAt: Option[Int],
+      elseAt: Option[Int],
+  ): (SqlConvert.Frame, Int) =
+    val (truth, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
+    truth.bind(ColumnExpr.Case(flag, thenAt, elseAt))
 
   private def equalNullIf(
       left: Expression,
@@ -71,12 +79,12 @@ private[sql] object SqlCoalesce:
       frame: SqlConvert.Frame,
       node: Function,
   ): (SqlConvert.Frame, Int) =
-    val (leftFrame, leftOrd) = SqlExpr.side(left, frame)
-    val (rightFrame, rightOrd) = SqlExpr.side(right, leftFrame)
+    val (leftFrame, leftOrd) = bindArg(left, frame)
+    val (rightFrame, rightOrd) = bindArg(right, leftFrame)
     val (aligned, leftAt, rightAt) = SqlCase.align(rightFrame, Some(leftOrd), Some(rightOrd))
     val leftCol = leftAt.getOrElse(SqlConvert.unsupported(node))
     val rightCol = rightAt.getOrElse(SqlConvert.unsupported(node))
-    if !SqlCase.sameKind(aligned, leftAt, aligned, rightAt) then SqlConvert.unsupported(node)
+    if !comparable(aligned, leftAt, rightAt) then SqlConvert.unsupported(node)
     val (eqFrame, eqAt) = aligned.bind(ColumnExpr.Compare(CompareOp.Eq, leftCol, rightCol))
     val (leftNullFrame, leftNull) = eqFrame.bind(ColumnExpr.IsNull(leftCol))
     val (leftPresentFrame, leftPresent) = leftNullFrame.bind(ColumnExpr.Not(leftNull))
@@ -85,5 +93,31 @@ private[sql] object SqlCoalesce:
     val (bothFrame, both) = rightPresentFrame.bind(ColumnExpr.And(leftPresent, rightPresent))
     val (condFrame, cond) = bothFrame.bind(ColumnExpr.And(both, eqAt))
     condFrame.bind(ColumnExpr.Case(cond, None, Some(leftCol)))
+
+  /** A string literal binds as text. Every other argument uses [[SqlExpr.side]]. */
+  private def bindArg(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue => SqlCase.bindText(value, frame)
+      case other => SqlExpr.side(other, frame)
+
+  /** Same kind, or two decimals whose precision or scale may differ. */
+  private def comparable(
+      frame: SqlConvert.Frame,
+      left: Option[Int],
+      right: Option[Int],
+  ): Boolean =
+    SqlCase.sameKind(frame, left, frame, right) || decimalPair(frame, left, right)
+
+  private def decimalPair(
+      frame: SqlConvert.Frame,
+      left: Option[Int],
+      right: Option[Int],
+  ): Boolean =
+    (left, right) match
+      case (Some(leftAt), Some(rightAt)) =>
+        (SqlConvert.kindAt(frame, leftAt), SqlConvert.kindAt(frame, rightAt)) match
+          case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => true
+          case _ => false
+      case _ => false
 
   private def nullArg(expr: Expression): Boolean = SqlParams.isNull(expr)

@@ -1,8 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.internal.{ColumnBatch, WideBatch, WideJoin}
-import com.ewoodbury.scarlet.core.ColumnField
+import com.ewoodbury.scarlet.columnar.internal.{
+  ColumnBatch,
+  HashJoin,
+  LongHashJoin,
+  WideBatch,
+  WideJoin,
+}
 import com.ewoodbury.scarlet.core.internal.Partition
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Joins staged column batches with the existing [[WideJoin]] kernels. A hash join splits both
@@ -128,51 +134,68 @@ private[execution] object ColumnJoin:
       outer: Boolean,
       query: QueryContext,
   ): (Vector[ColumnField], Seq[ColumnBatch]) =
-    if broadcast then
-      if outer then
-        WideJoin.broadcastLeftBatches(
+    // The build side is the right input. Reserve its retained estimate for the call, so a
+    /* `memoryLimitBytes` limit fails with MemoryLimitExceededException instead of unbounded
+     * growth. */
+    query.memory.withReservation(buildEstimate(rightBatches, rightFields.lift(rightKey))) {
+      if broadcast then
+        if outer then
+          WideJoin.broadcastLeftBatches(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            buckets(query),
+          )
+        else
+          WideJoin.broadcastBatches(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            buckets(query),
+          )
+      else if outer then
+        WideJoin.hashLeft(
           leftBatches,
           rightBatches,
           leftFields,
           rightFields,
           leftKey,
           rightKey,
+          math.max(query.conf.defaultPartitions, 1),
+          query.conf,
           buckets(query),
         )
       else
-        WideJoin.broadcastBatches(
+        WideJoin.hash(
           leftBatches,
           rightBatches,
           leftFields,
           rightFields,
           leftKey,
           rightKey,
+          math.max(query.conf.defaultPartitions, 1),
+          query.conf,
           buckets(query),
         )
-    else if outer then
-      WideJoin.hashLeft(
-        leftBatches,
-        rightBatches,
-        leftFields,
-        rightFields,
-        leftKey,
-        rightKey,
-        math.max(query.conf.defaultPartitions, 1),
-        query.conf,
-        buckets(query),
-      )
-    else
-      WideJoin.hash(
-        leftBatches,
-        rightBatches,
-        leftFields,
-        rightFields,
-        leftKey,
-        rightKey,
-        math.max(query.conf.defaultPartitions, 1),
-        query.conf,
-        buckets(query),
-      )
+    }
+
+  /** Retained build-table estimate for the right input, priced by its key kind. */
+  private def buildEstimate(batches: Seq[ColumnBatch], keyField: Option[ColumnField]): Long =
+    val rows = batches.iterator.map(_.length).sum
+    keyField.fold(rows.toLong * 32L + 1024L) { field =>
+      field.kind match
+        case ColumnKind.Int32 => HashJoin.retainedBuildBytes(rows)
+        case ColumnKind.Int64 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
+            ColumnKind.Decimal(_, _) =>
+          LongHashJoin.retainedBuildBytes(rows)
+        case _ => rows.toLong * 32L + 1024L
+    }
 
   /**
    * Emits only the kept output ordinals, in ascending order, so downstream pieces read the compact
@@ -204,18 +227,15 @@ private[execution] object ColumnJoin:
     val kept =
       keep.getOrElse(Set.empty).toVector.filter(ordinal => producedAt(ordinal) >= 0).sorted
     require(kept.size == keep.getOrElse(Set.empty).size, "a kept ordinal was not produced")
+    val producedFields =
+      plan.keptLeft.flatMap(leftFields.lift) ++
+        plan.keptRight.filterNot(_ == rightKey).flatMap(rightFields.lift)
     out.map { batch =>
-      val (types, columns) = kept.map { ordinal =>
-        batch.columns
-          .lift(producedAt(ordinal))
-          .map(column => (column.logicalType, column))
-          .getOrElse(
-            throw new IllegalStateException(s"produced column ${producedAt(ordinal)} missing"),
-          )
-      }.unzip
-      ColumnSlices.slice(
-        kept.flatMap(fullFields.lift),
-        new ColumnBatch(types, columns, batch.length),
+      pickColumns(
+        batch,
+        producedFields,
+        kept.map(ordinal => producedAt(ordinal)),
+        ordinal => s"produced column $ordinal missing",
       )
     }
 
@@ -238,21 +258,28 @@ private[execution] object ColumnJoin:
         )
         if kept.size == fields.size then out.map(batch => ColumnSlices.slice(fields, batch))
         else
-          out.map { batch =>
-            val (types, columns) = kept.map { ordinal =>
-              batch.columns
-                .lift(ordinal)
-                .map(column => (column.logicalType, column))
-                .getOrElse(
-                  throw new IllegalStateException(s"join output column $ordinal missing"),
-                )
-            }.unzip
-            ColumnSlices.slice(
-              kept.flatMap(fields.lift),
-              new ColumnBatch(types, columns, batch.length),
-            )
-          }
+          out.map(batch =>
+            pickColumns(batch, fields, kept, ordinal => s"join output column $ordinal missing"),
+          )
       case _ => out.map(batch => ColumnSlices.slice(fields, batch))
+
+  /** Slice `batch` to the given column ordinals, keeping `fields` in step. */
+  private def pickColumns(
+      batch: ColumnBatch,
+      fields: Vector[ColumnField],
+      ordinals: Vector[Int],
+      missing: Int => String,
+  ): Partition[WideColumnExchange.ColumnSlice] =
+    val (types, columns) = ordinals.map { ordinal =>
+      batch.columns
+        .lift(ordinal)
+        .map(column => (column.logicalType, column))
+        .getOrElse(throw new IllegalStateException(missing(ordinal)))
+    }.unzip
+    ColumnSlices.slice(
+      ordinals.flatMap(fields.lift),
+      new ColumnBatch(types, columns, batch.length),
+    )
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
     (ids, worker) =>

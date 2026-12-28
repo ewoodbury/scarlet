@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.core.internal
 
-import scala.collection.AbstractIterator
-
 /**
  * Primitive `Double` values for one partition.
  *
@@ -15,23 +13,7 @@ private[scarlet] final class DoubleArrays private (private[scarlet] val values: 
 
   override def knownSize: Int = values.length
 
-  /** Primitive index. Only the yielded `Double` is boxed, at the `Iterator` boundary. */
-  override def iterator: Iterator[Double] = new DoubleArrayIterator
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class DoubleArrayIterator extends AbstractIterator[Double]:
-
-    private var index: Int = 0
-
-    override def knownSize: Int = values.length - index
-
-    override def hasNext: Boolean = index < values.length
-
-    override def next(): Double =
-      if (index >= values.length) then throw new NoSuchElementException("next on empty iterator")
-      val current = values(index)
-      index += 1
-      current
+  override def iterator: Iterator[Double] = values.iterator
 
 private[scarlet] object DoubleArrays:
 

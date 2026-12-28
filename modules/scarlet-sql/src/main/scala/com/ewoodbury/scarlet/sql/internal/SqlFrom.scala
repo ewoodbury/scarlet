@@ -162,13 +162,9 @@ private[sql] object SqlFrom:
       push: Boolean,
   ): (Chain, List[Expression]) =
     val rightItem = join.getRightItem
-    val (rightName, right, rightAliased) = opened(rightItem, tables)
-    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
-      throw ScarletFailure.user(s"table $rightName is already joined")
-    val rightFields = SqlConvert.fieldsOf(right)
+    val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
     val (pushed, pending) =
-      if push then rest.partition(part => pushSide(part, chain, rightName, rightFields).isDefined)
-      else (Nil, rest)
+      if push then partitionPushed(chain, rest, rightName, rightFields) else (Nil, rest)
     val (equation, filters) = splitOn(join)
     val linked = linkOn(
       chain,
@@ -214,13 +210,8 @@ private[sql] object SqlFrom:
       rightItem: FromItem,
       rest: List[Expression],
   ): (Chain, List[Expression]) =
-    val (rightName, right, rightAliased) = opened(rightItem, tables)
-    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
-      throw ScarletFailure.user(s"table $rightName is already joined")
-    val rightFields = SqlConvert.fieldsOf(right)
-    val (pushed, pending) = rest.partition { part =>
-      pushSide(part, chain, rightName, rightFields).isDefined
-    }
+    val (rightName, right, rightAliased, rightFields) = openedChecked(chain, rightItem, tables)
+    val (pushed, pending) = partitionPushed(chain, rest, rightName, rightFields)
     val links = pending.zipWithIndex.filter { (part, _) =>
       linksTables(part, chain, rightName, rightFields)
     }
@@ -269,12 +260,14 @@ private[sql] object SqlFrom:
       if (outer) then leftFrame.rows.leftJoinColumns(rightRows, leftKey, rightKey)
       else leftFrame.rows.joinColumns(rightRows, leftKey, rightKey)
     val width = leftFields.size
-    val rightOrdinals = rightFields.indices
-      .foldLeft((width, Vector.empty[Int])) { (state, index) =>
-        val (cursor, found) = state
-        if index == rightKey then state else (cursor + 1, found :+ cursor)
-      }
-      ._2
+    val rightOrdinals =
+      rightFields.indices
+        .filter(index => index != rightKey)
+        .zipWithIndex
+        .map { case (_, pos) =>
+          width + pos
+        }
+        .toVector
     val survived =
       if outer then leftFrame.keptKeys
       else leftFrame.keptKeys :+ (rightName, rightField.name, leftKey)
@@ -295,6 +288,26 @@ private[sql] object SqlFrom:
         },
       ),
     )
+
+  /** `opened` plus the already-joined name check, with the right fields. */
+  private def openedChecked(
+      chain: Chain,
+      rightItem: FromItem,
+      tables: Map[String, Dataset[Row]],
+  ): (String, Dataset[Row], Boolean, Vector[ColumnField]) =
+    val (rightName, right, rightAliased) = opened(rightItem, tables)
+    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
+      throw ScarletFailure.user(s"table $rightName is already joined")
+    (rightName, right, rightAliased, SqlConvert.fieldsOf(right))
+
+  /** The pushed one-sided conjuncts, then the rest. */
+  private def partitionPushed(
+      chain: Chain,
+      rest: List[Expression],
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): (List[Expression], List[Expression]) =
+    rest.partition(part => pushSide(part, chain, rightName, rightFields).isDefined)
 
   /** A table name, a table alias, or a parenthesized select under its alias. */
   private def opened(
@@ -458,12 +471,7 @@ private[sql] object SqlFrom:
     if columns.isEmpty || !plainFilter(expr) then None
     else
       val places = columns.map(column => placed(column, chain, rightName, rightFields))
-      if places.exists(_.isEmpty) then None
-      else
-        val onLeft = places.flatten.map(_._1)
-        if onLeft.forall(identity) then Some(true)
-        else if onLeft.forall(flag => !flag) then Some(false)
-        else None
+      if places.exists(_.isEmpty) then None else uniform(places.flatten.map(_._1))
 
   /** Some(true) is the left input. Some(false) is the right input. */
   private def sideOf(
@@ -480,9 +488,13 @@ private[sql] object SqlFrom:
           case Some((left, _)) => left
           case None => false
       }
-      if onLeft.forall(identity) then Some(true)
-      else if onLeft.forall(flag => !flag) then Some(false)
-      else None
+      uniform(onLeft)
+
+  /** Some(true) when every flag is true, Some(false) when every flag is false, else None. */
+  private def uniform(flags: Iterable[Boolean]): Option[Boolean] =
+    if flags.forall(identity) then Some(true)
+    else if flags.forall(flag => !flag) then Some(false)
+    else None
 
   private def equiKeys(
       eq: EqualsTo,

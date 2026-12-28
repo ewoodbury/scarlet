@@ -9,8 +9,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * positive partition count. Each bucket is then deduped with an open-addressed set, which keeps
  * memory at `O(distinct values in the bucket)` and allocates nothing per row. A null is one
  * distinct value and survives exactly once; it is tracked by a flag rather than a sentinel, so a
- * real `0`, `0L`, or `""` cannot be confused with it. String buckets are concatenated before that
- * set is built, so a code compare is a string compare. A double uses `doubleToLongBits`, with
+ * real `0`, `0L`, or `""` cannot be confused with it. Each bucket is deduped across its scattered
+ * slices without concatenating them first; string slices are unified by interning their dictionary
+ * strings into one dictionary as survivors are gathered. A double uses `doubleToLongBits`, with
  * `-0.0` stored as `0.0`'s bits, because Scala `==` treats those two as the same value. `NaN` is
  * not inserted: Scala `==` says `NaN` is not `NaN`, so every `NaN` stays.
  */
@@ -35,7 +36,7 @@ private[scarlet] object DistinctKernel:
   /** Scatter `batches` by value and dedupe each output partition. */
   def ints(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     val _ = intsCalls.incrementAndGet()
-    bucketed(batches, partitions, BatchCodec.ints(Seq.empty), dedupe)(
+    bucketedAcross(batches, partitions, BatchCodec.ints(Seq.empty), dedupeInts)(
       HashExchange.partitionInt32(_, 0, partitions, carryNullKeys = true),
     )
 
@@ -47,21 +48,15 @@ private[scarlet] object DistinctKernel:
     require(partitions > 0, s"partitions must be positive, got $partitions")
     if (batches.isEmpty) then Vector.fill(partitions)(BatchCodec.strings(Seq.empty))
     else
-      HashExchange
-        .partitionAllUtf8(
-          batches,
-          keyOrdinal = 0,
-          numPartitions = partitions,
-          parallelism = 1,
-          carryNullKeys = true,
-        )
-        .map(dedupeStrings)
+      bucketedAcross(batches, partitions, BatchCodec.strings(Seq.empty), dedupeStringsAcross)(
+        HashExchange.partitionUtf8(_, 0, partitions, carryNullKeys = true),
+      )
 
   /**
    * Scatter `batches` by `Long.hashCode` and dedupe each output partition. A null is one value.
    */
   def longs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    bucketed(batches, partitions, BatchCodec.longs(Seq.empty), dedupeLongs)(
+    bucketedAcross(batches, partitions, BatchCodec.longs(Seq.empty), dedupeLongsAcross)(
       HashExchange.partitionInt64(_, 0, partitions, carryNullKeys = true),
     )
 
@@ -70,16 +65,18 @@ private[scarlet] object DistinctKernel:
    * `-0.0` shares `0.0`'s bucket and set slot. Every `NaN` is kept.
    */
   def doubles(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    bucketed(batches, partitions, BatchCodec.float64s(Seq.empty), dedupeDoubles)(
+    bucketedAcross(batches, partitions, BatchCodec.float64s(Seq.empty), dedupeDoublesAcross)(
       scatterDoubles(_, partitions),
     )
 
-  /** Scatters each batch, then dedupes each bucket's batches as one, or `empty` for none. */
-  private[columnar] def bucketed(
+  /**
+   * Scatters each batch, then dedupes each bucket's slices without concatenating them, or `empty`.
+   */
+  private def bucketedAcross(
       batches: Vector[ColumnBatch],
       partitions: Int,
       empty: => ColumnBatch,
-      dedupeOne: ColumnBatch => ColumnBatch,
+      dedupeBucket: Array[ColumnBatch] => ColumnBatch,
   )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
@@ -90,8 +87,22 @@ private[scarlet] object DistinctKernel:
     }
     buckets.toVector.map { bucket =>
       val parts = bucket.filter(_.length > 0)
-      if (parts.isEmpty) then empty else dedupeOne(ColumnBatches.concat(parts))
+      if (parts.isEmpty) then empty else dedupeBucket(parts.toArray)
     }
+
+  /** Scatters each batch, then dedupes each bucket's batches as one, or `empty` for none. */
+  private[columnar] def bucketed(
+      batches: Vector[ColumnBatch],
+      partitions: Int,
+      empty: => ColumnBatch,
+      dedupeOne: ColumnBatch => ColumnBatch,
+  )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
+    bucketedAcross(
+      batches,
+      partitions,
+      empty,
+      slices => dedupeOne(ColumnBatches.concat(slices.toVector)),
+    )(scatter)
 
   /** Largest table `ColumnHash.nextPowerOfTwo` can return without a negative size. */
   private[columnar] val maxSetCapacity: Int = 1 << 30
@@ -108,57 +119,130 @@ private[scarlet] object DistinctKernel:
     if total >= maxSetCapacity.toLong then maxSetCapacity
     else math.min(total * 3L / 2L, maxSetCapacity.toLong).toInt
 
-  private def dedupe(batch: ColumnBatch): ColumnBatch =
-    val keys = ColumnHash.int32At(batch, 0)
-    val table = new IntSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.values(row)))
+  private def dedupeInts(slices: Array[ColumnBatch]): ColumnBatch =
+    val columns = slices.map(batch => ColumnHash.int32At(batch, 0)).toArray
+    val table = new IntSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
+    val kept = walkSlices(columns, (column, row) => table.add(column.values(row)))
+    val column = gatherMany(columns, kept)(_.values)(Int32Column.of)
+    new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
-  /**
-   * One bucket, one dictionary: [[HashExchange.partitionAllUtf8]] concatenates the bucket before
-   * this runs, so a code compare is a string compare.
-   */
-  private def dedupeStrings(batch: ColumnBatch): ColumnBatch =
-    val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new IntSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.codes(row)))
+  private def dedupeLongsAcross(slices: Array[ColumnBatch]): ColumnBatch =
+    val columns =
+      slices.map(batch => ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)).toArray
+    val table = new LongSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
+    val kept = walkSlices(columns, (column, row) => table.add(column.values(row)))
+    val column = gatherMany(columns, kept)(_.values)(Int64Column.of)
+    new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
-  private def dedupeLongs(batch: ColumnBatch): ColumnBatch =
-    val keys = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(capacityHint(batch.length))
-    firsts(batch, keys, row => table.add(keys.values(row)))
-
-  private def dedupeDoubles(batch: ColumnBatch): ColumnBatch =
-    val keys = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
-    val table = new LongSet(capacityHint(batch.length))
-    firsts(
-      batch,
-      keys,
-      row => java.lang.Double.isNaN(keys.values(row)) || table.add(canonicalBits(keys.values(row))),
+  private def dedupeDoublesAcross(slices: Array[ColumnBatch]): ColumnBatch =
+    val columns =
+      slices.map(batch => ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)).toArray
+    val table = new LongSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
+    val kept = walkSlices(
+      columns,
+      (column, row) =>
+        java.lang.Double.isNaN(column.values(row)) || table.add(canonicalBits(column.values(row))),
     )
+    val column = gatherMany(columns, kept)(_.values)(Float64Column.of)
+    new ColumnBatch(slices(0).schema, Vector(column), kept.written)
 
   /**
-   * The first row of each value that `fresh` admits, and the first null row, gathered in row
-   * order. A null is a flag, not a key, and its slot stores the zero of the kind.
+   * Dedupe string slices by interning each dictionary string into one dictionary as survivors are
+   * gathered, so slices never need a common dictionary first. First-seen order within the bucket
+   * is preserved; a null is one value, stored as code 0 with a clear validity bit.
    */
-  private inline def firsts(
-      batch: ColumnBatch,
-      keys: Column,
-      inline fresh: Int => Boolean,
-  ): ColumnBatch =
-    val (rows, words) = (batch.length, keys.validity.words)
-    val kept = new Array[Int](rows)
+  private def dedupeStringsAcross(slices: Array[ColumnBatch]): ColumnBatch =
+    val builder = DictUtf8Column.Words.withExpected(16)
+    val table = new IntSet(capacityHintForTotal(slices.map(_.length).sum.toLong))
+    val total = slices.map(_.length).sum
+    val codes = new Array[Int](total)
+    val present = new Array[Boolean](total)
     var hasNull = false
     var written = 0
-    var row = 0
-    while (row < rows) do
-      val present = Validity.isSet(words, row)
-      if (if present then fresh(row) else !hasNull) then
-        hasNull = hasNull || !present
-        kept(written) = row
-        written += 1
-      row += 1
-    val column = ColumnBatches.gather(keys, kept, written, written)
-    new ColumnBatch(batch.schema, Vector(column), written)
+    slices.foreach { batch =>
+      val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
+      val dictionary = keys.dictionary
+      val words = keys.validity.words
+      var row = 0
+      while (row < batch.length) do
+        if (Validity.isSet(words, row)) then
+          val code = builder.intern(dictionary(keys.codes(row)))
+          if (table.add(code)) then
+            codes(written) = code
+            present(written) = true
+            written += 1
+        else if (!hasNull) then
+          hasNull = true
+          codes(written) = 0
+          written += 1
+        row += 1
+    }
+    val column = DictUtf8Column.of(
+      builder.toArray,
+      codes.slice(0, written),
+      Validity.packed(present.slice(0, written)),
+      written,
+    )
+    new ColumnBatch(slices(0).schema, Vector(column), written)
+
+  /** Kept rows across slices, in first-seen order: `slices(slice).length` row `row`. */
+  private final class Kept(total: Int):
+    val slices = new Array[Int](total)
+    val rows = new Array[Int](total)
+    var written = 0
+
+  /**
+   * Walk every slice in order, keeping the first row of each value that `fresh` admits and the
+   * first null row. A null is a flag, not a key.
+   */
+  private inline def walkSlices[C <: Column](
+      columns: Array[C],
+      inline fresh: (C, Int) => Boolean,
+  ): Kept =
+    val kept = new Kept(columns.map(_.length).sum)
+    var hasNull = false
+    var slice = 0
+    while (slice < columns.length) do
+      val column = columns(slice)
+      val words = column.validity.words
+      var row = 0
+      while (row < column.length) do
+        if (if Validity.isSet(words, row) then fresh(column, row) else !hasNull) then
+          hasNull = hasNull || !Validity.isSet(words, row)
+          kept.slices(kept.written) = slice
+          kept.rows(kept.written) = row
+          kept.written += 1
+        row += 1
+      slice += 1
+    kept
+
+  /** Gathers `kept` rows from several source columns into one, in kept order. */
+  private inline def gatherMany[V: scala.reflect.ClassTag, C <: Column](
+      columns: Array[C],
+      kept: Kept,
+  )(inline valuesOf: C => Array[V])(inline build: (Array[V], Validity, Int) => C): C =
+    val values = new Array[V](kept.written)
+    val allPresent = columns.forall(column => Validity.livePresent(column.validity, column.length))
+    val validity =
+      if (allPresent) then Validity.allValid(kept.written)
+      else
+        val words = Validity.allocate(kept.written)
+        var slot = 0
+        while (slot < kept.written) do
+          val column = columns(kept.slices(slot))
+          val row = kept.rows(slot)
+          if (Validity.isSet(column.validity.words, row)) then
+            values(slot) = valuesOf(column)(row)
+            Validity.setBit(words, slot)
+          slot += 1
+        Validity.fromWords(words, kept.written)
+    if (allPresent) then
+      var slot = 0
+      while (slot < kept.written) do
+        values(slot) = valuesOf(columns(kept.slices(slot)))(kept.rows(slot))
+        slot += 1
+    // Absent slots keep the array default, as `ColumnBatches.gather` does.
+    build(values, validity, kept.written)
 
   /**
    * `-0.0` bits are `Long.MinValue`. Scala `==` treats that value as `0.0`, whose bits are `0`.

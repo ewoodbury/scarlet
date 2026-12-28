@@ -7,17 +7,18 @@ import com.ewoodbury.scarlet.core.{Cell, ColumnField, ColumnKind}
 /**
  * Group a key list and a measure list in first-seen order.
  *
- * A null key drops the row for other key kinds; a key list with a binary or uuid key keeps one
- * null group. Empty keys are one group, and an empty input still emits it: the count is zero and a
- * sum or extremum that saw nothing is null. A null measure increments count and is skipped by sum,
- * min, and max. A sum that never sees a value is null. Present counts non-null values and is zero
- * when none were present. Distinct skips nulls, counts an empty string, and is zero when every
- * value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the source scale,
- * skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal min or max
- * keeps the source precision and scale, skips nulls, and is null when nothing was present. Present
- * counts a non-null decimal. A decimal group key or distinct value is the canonical scaled long,
- * so equal values at different scales are one group. A binary or uuid distinct value compares by
- * bytes or both halves. This is the fold for shapes the one-key and two-key kernels do not run.
+ * A null key component folds into its own group, so `(NULL, 1)`, `(NULL, 2)`, and `(NULL, NULL)`
+ * are distinct groups. Empty keys are one group, and an empty input still emits it: the count is
+ * zero and a sum or extremum that saw nothing is null. A null measure increments count and is
+ * skipped by sum, min, and max. A sum that never sees a value is null. Present counts non-null
+ * values and is zero when none were present. Distinct skips nulls, counts an empty string, and is
+ * zero when every value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the
+ * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal
+ * min or max keeps the source precision and scale, skips nulls, and is null when nothing was
+ * present. Present counts a non-null decimal. A decimal group key or distinct value is the
+ * canonical scaled long, so equal values at different scales are one group. A binary or uuid
+ * distinct value compares by bytes or both halves. This is the fold for shapes the one-key and
+ * two-key kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -30,68 +31,75 @@ private[scarlet] object GroupList:
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Key, Acc]
     if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
+    val indexed = measures.zipWithIndex
     rows.foreach { row =>
-      keyOf(row, keys, fields) match
-        case None => ()
-        case Some(key) =>
-          val acc = groups.getOrElseUpdate(key, new Acc(measures.size))
-          acc.count += 1L
-          measures.zipWithIndex.foreach { (measure, index) =>
-            note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
-          }
+      val acc = groups.getOrElseUpdate(keyOf(row, keys, fields), new Acc(measures.size))
+      acc.count += 1L
+      indexed.foreach { (measure, index) =>
+        note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+      }
     }
     groups.iterator.map { (key, acc) =>
-      key.display ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map {
-        (measure, index) =>
-          value(acc, index, measure, fields)
+      key.display.toVector ++ Vector(Cell.Int64(acc.count)) ++ indexed.map { (measure, index) =>
+        value(acc, index, measure, fields)
       }
     }.toVector
 
-  private def keyOf(
-      row: Vector[Cell],
-      keys: Vector[Int],
-      fields: Vector[ColumnField],
-  ): Option[Key] =
-    val keepNull = keys.exists { ordinal =>
-      fields.lift(ordinal).exists { field =>
-        field.kind == ColumnKind.Binary || field.kind == ColumnKind.Uuid
-      }
-    }
-    val parts = keys.map { ordinal =>
+  /**
+   * One pass over the key columns: the first-seen display cells and the canonical identity cells,
+   * in key order. The first ungroupable or out-of-width key throws, as before.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def keyOf(row: Vector[Cell], keys: Vector[Int], fields: Vector[ColumnField]): Key =
+    val display = new Array[Cell](keys.size)
+    val identity = new Array[Cell](keys.size)
+    var at = 0
+    keys.iterator.foreach { ordinal =>
       if !groupKey(fields, ordinal) then
         throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
       cellAt(row, ordinal) match
-        case Cell.Null => if keepNull then Some((Cell.Null, Cell.Null)) else None
+        case Cell.Null =>
+          display(at) = Cell.Null
+          identity(at) = Cell.Null
+        case cell @ Cell.Decimal(_, scale, value) =>
+          display(at) = cell
+          identity(at) = DecimalRules.keyCell(value, scale)
         case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) | Cell.Date(_) |
             Cell.Timestamp(_) | Cell.Time(_) | Cell.Binary(_) | Cell.Uuid(_, _)) =>
-          Some((cell, cell))
-        case cell @ Cell.Decimal(_, scale, value) =>
-          Some((cell, DecimalRules.keyCell(value, scale)))
+          display(at) = cell
+          identity(at) = cell
         case other =>
           throw new IllegalArgumentException(
             s"group key $other is not int, long, string, decimal, date, timestamp, time, " +
               "binary, or uuid",
           )
+      at += 1
     }
-    if parts.exists(_.isEmpty) then None
-    else
-      val pairs = parts.flatten
-      Some(Key(pairs.map(_._1), pairs.map(_._2)))
+    Key(display, identity)
 
   /**
    * First-seen display cells are the output key. Equality and hash use the canonical identity so
    * equal decimals at different scales are one group.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Any"))
-  private final class Key(val display: Vector[Cell], val identity: Vector[Cell]):
+  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Var"))
+  private final class Key(val display: Array[Cell], val identity: Array[Cell]):
     override def equals(other: Any): Boolean = other match
-      case that: Key => identity == that.identity
+      case that: Key =>
+        identity.length == that.identity.length &&
+        identity.zip(that.identity).forall((left, right) => left == right)
       case _ => false
 
-    override def hashCode: Int = identity.hashCode
+    override def hashCode: Int =
+      var hash = 1
+      var at = 0
+      while (at < identity.length) {
+        hash = 31 * hash + identity(at).hashCode
+        at += 1
+      }
+      hash
 
   private object Key:
-    val empty: Key = Key(Vector.empty, Vector.empty)
+    val empty: Key = Key(Array.empty[Cell], Array.empty[Cell])
 
   private def groupKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
@@ -244,8 +252,11 @@ private[scarlet] object GroupList:
       longSum(index) += value
 
     def addDouble(index: Int, value: Double): Unit =
-      if !seen(index) then seen(index) = true
-      doubleSum(index) += value
+      // First value is stored as-is so a leading -0.0 keeps its sign, like the kernels.
+      if !seen(index) then
+        seen(index) = true
+        doubleSum(index) = value
+      else doubleSum(index) += value
 
     def addDecimal(index: Int, value: Long): Unit =
       val total =

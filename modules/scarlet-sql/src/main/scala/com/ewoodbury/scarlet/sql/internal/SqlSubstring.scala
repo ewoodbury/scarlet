@@ -1,12 +1,9 @@
 package com.ewoodbury.scarlet.sql.internal
 
-import scala.jdk.CollectionConverters.*
-
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
 import net.sf.jsqlparser.statement.Statement
 
-import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ScarletFailure}
 
 /**
@@ -26,7 +23,7 @@ private[sql] object SqlSubstring:
 
   def expressions(function: Function): List[Expression] =
     val named = function.getNamedParameters
-    if named == null then SqlConvert.arguments(function) else expressionsOf(named)
+    if named == null then SqlConvert.arguments(function) else SqlString.namedExpressions(named)
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.scalarFunction(function)
@@ -48,23 +45,25 @@ private[sql] object SqlSubstring:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val names = named.getNames
-    val args = expressionsOf(named)
+    val args = SqlString.namedExpressions(named)
     if names == null || args.isEmpty || names.size != args.size then
       SqlConvert.unsupported(function)
     val fromName = names.get(1)
     if fromName == null || !fromName.equalsIgnoreCase("from") then SqlConvert.unsupported(function)
-    args match
-      case List(source, startExpr) =>
-        place(function, source, bound(startExpr, lower = 1L), Int.MaxValue, frame)
-      case List(source, startExpr, lengthExpr) =>
-        val forName = names.get(2)
-        if forName == null || !forName.equalsIgnoreCase("for") then
-          SqlConvert.unsupported(function)
-        place(function, source, bound(startExpr, lower = 1L), bound(lengthExpr, lower = 0L), frame)
-      case _ => SqlConvert.unsupported(function)
+    if args.length == 3 then
+      val forName = names.get(2)
+      if forName == null || !forName.equalsIgnoreCase("for") then SqlConvert.unsupported(function)
+    placeArity(function, args, frame)
 
   private def bindArgs(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    SqlConvert.arguments(function) match
+    placeArity(function, SqlConvert.arguments(function), frame)
+
+  private def placeArity(
+      function: Function,
+      args: List[Expression],
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    args match
       case List(source, startExpr) =>
         place(function, source, bound(startExpr, lower = 1L), Int.MaxValue, frame)
       case List(source, startExpr, lengthExpr) =>
@@ -80,12 +79,8 @@ private[sql] object SqlSubstring:
   ): (SqlConvert.Frame, Int) =
     val (placed, ordinal) = SqlString.sideText(source, frame)
     val name = Option(function.getName).getOrElse("substring")
-    SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Utf8 => placed.bind(ColumnExpr.Substr(ordinal, start, units))
-      case other => throw ScarletFailure.unsupported(s"$name of $other is not supported")
-
-  private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
-    named.asScala.toList.collect { case expression: Expression => expression }
+    SqlString.requireUtf8(placed, ordinal, name)
+    placed.bind(ColumnExpr.Substr(ordinal, start, units))
 
   private def bound(expr: Expression, lower: Long): Int =
     val node = SqlConvert.unwrap(expr)

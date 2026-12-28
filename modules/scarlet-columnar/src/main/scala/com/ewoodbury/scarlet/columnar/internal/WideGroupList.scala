@@ -40,6 +40,7 @@ private[scarlet] object WideGroupList:
       .orElse(averaged(batches, fields, keys, measures, out))
       .orElse(counted(batches, fields, keys, measures, out))
       .orElse(decimalKeyed(batches, fields, keys, measures, out))
+      .orElse(multiKey(batches, fields, keys, measures, out))
       .getOrElse {
         val folded = GroupList.fold(
           fields,
@@ -52,8 +53,8 @@ private[scarlet] object WideGroupList:
 
   /**
    * First-seen count for int, long, and string keys. None leaves the cell fold: a measure, a
-   * decimal, or any other kind stays there so its tie order does not move. A null key part drops
-   * the row. No keys is one group whose count is the input row count, including zero.
+   * decimal, or any other kind stays there so its tie order does not move. A null key part folds
+   * into its own group. No keys is one group whose count is the input row count, including zero.
    */
   private def counted(
       batches: Seq[ColumnBatch],
@@ -201,6 +202,13 @@ private[scarlet] object WideGroupList:
       }
     }
     val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
+    sides.lazyZip(sources).foreach { (side, source) =>
+      side.restrict(
+        measures.exists { case Measure.Sum(at) => at == source; case _ => false },
+        measures.exists { case Measure.Min(at) => at == source; case _ => false },
+        measures.exists { case Measure.Max(at) => at == source; case _ => false },
+      )
+    }
     val ordinals = sources.toArray
     val rows = batches.map(_.length).sum
     // Measures starts at 16 slots. A key hash is an index into that array, so grow it to the
@@ -259,7 +267,9 @@ private[scarlet] object WideGroupList:
         @tailrec
         def note(row: Int): Unit =
           if row < rows then
-            slots(row) = if Validity.isSet(words, row) then table.slot(values(row).toLong) else -1
+            slots(row) =
+              if Validity.isSet(words, row) then table.slot(values(row).toLong)
+              else table.nullSlot()
             note(row + 1)
         note(0)
       else
@@ -267,7 +277,8 @@ private[scarlet] object WideGroupList:
         @tailrec
         def note(row: Int): Unit =
           if row < rows then
-            slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+            slots(row) =
+              if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
             note(row + 1)
         note(0)
       feed(sides, sources, batch, slots)
@@ -301,7 +312,7 @@ private[scarlet] object WideGroupList:
                 val slot = table.slot(dictionary(code))
                 mapped(code) = slot
                 slot
-          else slots(row) = -1
+          else slots(row) = table.nullSlot()
           note(row + 1)
       note(0)
       feed(sides, sources, batch, slots)
@@ -363,14 +374,29 @@ private[scarlet] object WideGroupList:
         narrow(row) = values(row).toInt
         copy(row + 1)
     copy(0)
-    Int32Column.of(narrow, Validity.allValid(values.length), values.length)
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(values.length)
+      else Validity.pack(values.length, row => row != table.nullPosition)
+    Int32Column.of(narrow, validity, values.length)
 
   private def longKey(table: LongKeys): Column =
     val values = table.ordered
-    Int64Column.of(values, Validity.allValid(values.length), values.length)
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(values.length)
+      else Validity.pack(values.length, row => row != table.nullPosition)
+    Int64Column.of(values, validity, values.length)
 
   private def textKey(table: TextKeys): Column =
-    DictUtf8Column.fromNullable(table.ordered.iterator.map(Some(_)).toSeq)
+    val ordered = table.ordered
+    val out = new Array[String](ordered.length)
+    // `out` starts all-null; the null group stays null and is absent.
+    @tailrec
+    def copy(row: Int): Unit =
+      if row < ordered.length then
+        if row != table.nullPosition then out(row) = ordered(row)
+        copy(row + 1)
+    copy(0)
+    DictUtf8Column.fromIterable(out)
 
   /** One decimal key, hashed on its unscaled long, with sum, min, max, or present measures. */
   private def decimalKeyed(
@@ -431,22 +457,192 @@ private[scarlet] object WideGroupList:
       @tailrec
       def note(row: Int): Unit =
         if row < rows then
-          slots(row) = if Validity.isSet(words, row) then table.slot(values(row)) else -1
+          slots(row) =
+            if Validity.isSet(words, row) then table.slot(values(row)) else table.nullSlot()
           note(row + 1)
       note(0)
       feed(sides, sources, batch, slots)
     }
 
   private def decimalKey(table: LongKeys, precision: Int, scale: Int): Column =
-    DecimalColumn.of(
-      precision,
-      scale,
-      table.ordered,
-      Validity.allValid(table.ordered.length),
-      table.ordered.length,
-    )
+    val validity =
+      if (table.nullPosition < 0) then Validity.allValid(table.ordered.length)
+      else Validity.pack(table.ordered.length, row => row != table.nullPosition)
+    DecimalColumn.of(precision, scale, table.ordered, validity, table.ordered.length)
 
-  /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
+  /**
+   * Several keys with sum, min, max, present, or distinct measures, hashed on primitive arrays and
+   * dictionary codes instead of folding cells one row at a time. None leaves the cell fold for a
+   * key or measure kind the dense key table does not read.
+   */
+  private def multiKey(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val keyKinds = keys.map(at => fields.lift(at).map(_.kind))
+    val tags = keyKinds.map {
+      case Some(ColumnKind.Int32 | ColumnKind.Date) => Some(1)
+      case Some(ColumnKind.Int64 | ColumnKind.Timestamp | ColumnKind.Time) => Some(2)
+      case Some(ColumnKind.Utf8) => Some(3)
+      case Some(ColumnKind.Decimal(_, _)) => Some(4)
+      case _ => None
+    }
+    val rows = batches.map(_.length).sum
+    if keys.size < 2 || measures.isEmpty || rows == 0 || !keyKinds.forall(_.isDefined) ||
+      !tags.forall(_.isDefined)
+    then None
+    else
+      val sources = measures.map(_.source).distinct
+      val kinds = sources.map(at => fields.lift(at).map(_.kind))
+      val flat = kinds.flatten
+      val supported = kinds.forall(_.isDefined) && flat.forall {
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Utf8 | ColumnKind.Decimal(_, _) | ColumnKind.Date | ColumnKind.Timestamp |
+            ColumnKind.Time =>
+          true
+        case ColumnKind.Bool | ColumnKind.Binary | ColumnKind.Uuid => false
+      }
+      val distinctOk = measures.forall {
+        // A float distinct stays on the cell fold: `java.util.HashSet[Double]` treats NaN as
+        // equal to itself and -0.0 as different from 0.0, while the fold's cells do the opposite.
+        case Measure.Distinct(at) =>
+          fields.lift(at).map(_.kind).exists {
+            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) |
+                ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time =>
+              true
+            case _ => false
+          }
+        case _ => true
+      }
+      val noTextSum = !measures.exists {
+        case Measure.Sum(at) => fields.lift(at).exists(_.kind == ColumnKind.Utf8)
+        case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) | Measure.Distinct(_) => false
+      }
+      val floatReady = sources.zip(flat).forall { (at, kind) =>
+        kind match
+          case ColumnKind.Float64 | ColumnKind.Float32 =>
+            measures.contains(Measure.Sum(at)) && measures.contains(Measure.Present(at))
+          case _ => true
+      }
+      if supported && distinctOk && noTextSum && floatReady then
+        Some(runMulti(batches, fields, keys, measures, sources, flat, tags.flatten.toArray, out))
+      else None
+
+  private def runMulti(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      sources: Vector[Int],
+      kinds: Vector[ColumnKind],
+      tags: Array[Int],
+      out: Vector[ColumnField],
+  ): (Vector[ColumnField], ColumnBatch) =
+    val present = sources.map { at =>
+      measures.exists {
+        case Measure.Present(source) => source == at
+        case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+      }
+    }
+    val sides = kinds.zip(present).map((kind, keep) => new Measures(kind, keep)).toArray
+    sources.zipWithIndex.foreach { (at, index) =>
+      sides(index).restrict(
+        measures.exists { case Measure.Sum(source) => source == at; case _ => false },
+        measures.exists { case Measure.Min(source) => source == at; case _ => false },
+        measures.exists { case Measure.Max(source) => source == at; case _ => false },
+      )
+    }
+    val rows = batches.map(_.length).sum
+    val initialCap = math.min(math.max(16, rows), 1024)
+    if initialCap != 16 then
+      val blank = new Array[Int](16)
+      Arrays.fill(blank, -1)
+      sides.foreach(_.reindex(blank, 16, initialCap))
+    val distinctIndexes = measures.zipWithIndex.collect { case (Measure.Distinct(_), index) =>
+      index
+    }.toArray
+    val distinctSets: Option[DistinctSets] =
+      if distinctIndexes.isEmpty then None
+      else Some(new DistinctSets(measures, sources, kinds, initialCap))
+    val table = new MultiKeys(
+      rows,
+      keys.toArray,
+      tags,
+      keyKindsOf(fields, keys),
+      initialCap,
+      (oldCap, newCap) => {
+        val identityMap = Array.tabulate(oldCap)(identity)
+        sides.foreach(_.reindex(identityMap, oldCap, newCap))
+        distinctSets.foreach(_.grow(newCap))
+      },
+    )
+    val ordinals = sources.toArray
+    batches.foreach { batch =>
+      val slots = table.absorb(batch)
+      feed(sides, ordinals, batch, slots)
+      distinctSets.foreach(_.note(batch, slots))
+    }
+    val n = table.usedCount
+    val dense = Array.tabulate(n)(identity)
+    val built = sides.map(_.columns(dense).toArray)
+    (out, multiEmit(table, out, built, measures, sources, distinctIndexes, distinctSets))
+
+  private def keyKindsOf(fields: Vector[ColumnField], keys: Vector[Int]): Array[ColumnKind] = {
+    val ordinals = keys.toArray
+    Array.tabulate(ordinals.length)(at =>
+      fields.lift(ordinals(at)).map(_.kind).getOrElse {
+        throw new IllegalArgumentException(s"unknown key ordinal ${ordinals(at)}")
+      },
+    )
+  }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def multiEmit(
+      table: MultiKeys,
+      out: Vector[ColumnField],
+      built: Array[Array[Column]],
+      measures: Vector[Measure],
+      sources: Vector[Int],
+      distinctIndexes: Array[Int],
+      distinctSets: Option[DistinctSets],
+  ): ColumnBatch =
+    val n = table.usedCount
+    val columns = new Array[Column](out.length)
+    table.writeKeys(columns, n, 0)
+    columns(keysCount(table)) = built(0)(0)
+    val measureOrdinals = measures.toArray
+    var picked = 0
+    var index = 0
+    while index < measureOrdinals.length do
+      val measure = measureOrdinals(index)
+      val column =
+        if distinctIndexes.contains(index) then
+          Int64Column.of(
+            distinctSets.fold(
+              throw new IllegalArgumentException("distinct measure without distinct sets"),
+            )(_.counts(distinctIndexes.indexOf(index), n)),
+            Validity.allValid(n),
+            n,
+          )
+        else
+          val side = sources.indexOf(measure.source)
+          val at = measure match
+            case Measure.Sum(_) => 1
+            case Measure.Min(_) => 2
+            case Measure.Max(_) => 3
+            case Measure.Present(_) => 4
+            case Measure.Distinct(_) => -1
+          built(side)(at)
+      columns(keysCount(table) + 1 + picked) = column
+      picked += 1
+      index += 1
+    val listed = columns.toVector
+    new ColumnBatch(listed.map(_.logicalType), listed, n)
+
+  private def keysCount(table: MultiKeys): Int = table.width
   private def read(
       batch: ColumnBatch,
       fields: Vector[ColumnField],
@@ -475,30 +671,54 @@ private[scarlet] object WideGroupList:
     private val cap = ColumnHash.tableSize(math.max(rows, 1))
     private val mask = cap - 1
     private val keys = new Array[Long](cap)
+    private val present = new Array[Boolean](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[Long](cap)
     private val count = new Array[Int](1)
+    private val nullIndex = Array.fill(1)(-1)
+    private val nullOrder = Array.fill(1)(-1)
 
     def slot(key: Long): Int =
       @tailrec
       def probe(index: Int): Int =
-        if used(index) && keys(index) != key then probe((index + 1) & mask) else index
+        if used(index) && (!present(index) || keys(index) != key) then probe((index + 1) & mask)
+        else index
       val index = probe(ColumnHash.mixLong(key) & mask)
       if !used(index) then
         used(index) = true
+        present(index) = true
         keys(index) = key
         order(count(0)) = key
         count(0) += 1
       index
 
+    /** The one slot for null keys, appended to `order` on first use. */
+    def nullSlot(): Int =
+      if (nullIndex(0) >= 0) then nullIndex(0)
+      else
+        @tailrec
+        def firstFree(index: Int): Int =
+          if used(index) then firstFree(index + 1) else index
+        val index = firstFree(0)
+        used(index) = true
+        keys(index) = 0L
+        nullOrder(0) = count(0)
+        order(count(0)) = 0L
+        count(0) += 1
+        nullIndex(0) = index
+        index
+
     def ordered: Array[Long] = Arrays.copyOf(order, count(0))
+
+    /** The `order` position of the null group, or -1 when no null key was seen. */
+    def nullPosition: Int = nullOrder(0)
 
     def slots: Array[Int] =
       val found = new Array[Int](count(0))
       @tailrec
       def copy(row: Int): Unit =
         if row < count(0) then
-          found(row) = find(order(row))
+          found(row) = if (row == nullOrder(0)) then nullIndex(0) else find(order(row))
           copy(row + 1)
       copy(0)
       found
@@ -506,7 +726,7 @@ private[scarlet] object WideGroupList:
     private def find(key: Long): Int =
       @tailrec
       def walk(index: Int): Int =
-        if keys(index) != key then walk((index + 1) & mask) else index
+        if !present(index) || keys(index) != key then walk((index + 1) & mask) else index
       walk(ColumnHash.mixLong(key) & mask)
 
   /** Open-addressed string keys. Equal strings from later batches join the first group. */
@@ -515,34 +735,57 @@ private[scarlet] object WideGroupList:
     private val mask = cap - 1
     private val texts = new Array[String](cap)
     private val hashes = new Array[Int](cap)
+    private val present = new Array[Boolean](cap)
     private val used = new Array[Boolean](cap)
     private val order = new Array[String](cap)
     private val count = new Array[Int](1)
+    private val nullIndex = Array.fill(1)(-1)
+    private val nullOrder = Array.fill(1)(-1)
 
     def slot(text: String): Int =
       val hash = text.hashCode
       @tailrec
       def probe(index: Int): Int =
-        if used(index) && !(hashes(index) == hash && texts(index) == text) then
-          probe((index + 1) & mask)
+        if used(index) && (!present(index) || !(hashes(index) == hash && texts(index) == text))
+        then probe((index + 1) & mask)
         else index
       val index = probe(ColumnHash.mixHash(hash) & mask)
       if !used(index) then
         used(index) = true
+        present(index) = true
         hashes(index) = hash
         texts(index) = text
         order(count(0)) = text
         count(0) += 1
       index
 
+    /** The one slot for null keys, appended to `order` on first use. */
+    def nullSlot(): Int =
+      if (nullIndex(0) >= 0) then nullIndex(0)
+      else
+        @tailrec
+        def firstFree(index: Int): Int =
+          if used(index) then firstFree(index + 1) else index
+        val index = firstFree(0)
+        used(index) = true
+        texts(index) = ""
+        nullOrder(0) = count(0)
+        order(count(0)) = ""
+        count(0) += 1
+        nullIndex(0) = index
+        index
+
     def ordered: Array[String] = Arrays.copyOf(order, count(0))
+
+    /** The `order` position of the null group, or -1 when no null key was seen. */
+    def nullPosition: Int = nullOrder(0)
 
     def slots: Array[Int] =
       val found = new Array[Int](count(0))
       @tailrec
       def copy(row: Int): Unit =
         if row < count(0) then
-          found(row) = find(order(row))
+          found(row) = if (row == nullOrder(0)) then nullIndex(0) else find(order(row))
           copy(row + 1)
       copy(0)
       found
@@ -551,7 +794,8 @@ private[scarlet] object WideGroupList:
       val hash = text.hashCode
       @tailrec
       def walk(index: Int): Int =
-        if !(hashes(index) == hash && texts(index) == text) then walk((index + 1) & mask)
+        if !present(index) || !(hashes(index) == hash && texts(index) == text) then
+          walk((index + 1) & mask)
         else index
       walk(ColumnHash.mixHash(hash) & mask)
 
@@ -589,8 +833,10 @@ private[scarlet] object WideGroupList:
     private val texts = Array.tabulate(width) { key =>
       if tags(key) == textTag then new Array[String](rows) else new Array[String](0)
     }
+    private val presents = Array.fill(width)(new Array[Boolean](rows))
     private val scratchNum = new Array[Long](width)
     private val scratchText = new Array[String](width)
+    private val scratchPresent = new Array[Boolean](width)
     private val emptyInts = new Array[Int](0)
     private val emptyLongs = new Array[Long](0)
     private val emptyText = new Array[String](0)
@@ -638,9 +884,12 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def load(prepared: Prepared, row: Int, key: Int): Boolean =
       if key == width then true
-      else if !Validity.isSet(prepared.words(key), row) then false
       else
-        remember(prepared, row, key)
+        val present = Validity.isSet(prepared.words(key), row)
+        scratchPresent(key) = present
+        if present then remember(prepared, row, key)
+        else if tags(key) == textTag then scratchText(key) = ""
+        else scratchNum(key) = 0L
         load(prepared, row, key + 1)
 
     private def remember(prepared: Prepared, row: Int, key: Int): Unit =
@@ -653,13 +902,16 @@ private[scarlet] object WideGroupList:
       if key == width then acc
       else
         val piece =
-          if tags(key) == textTag then scratchText(key).hashCode
+          if !scratchPresent(key) then ColumnHash.mixLong(Long.MinValue)
+          else if tags(key) == textTag then scratchText(key).hashCode
           else ColumnHash.mixLong(scratchNum(key))
         mixParts(key + 1, ColumnHash.mixHash(acc ^ piece))
 
     @tailrec
     private def sameGroup(group: Int, key: Int): Boolean =
       if key == width then true
+      else if presents(key)(group) != scratchPresent(key) then false
+      else if !scratchPresent(key) then sameGroup(group, key + 1)
       else if tags(key) == textTag && texts(key)(group) != scratchText(key) then false
       else if tags(key) != textTag && numbers(key)(group) != scratchNum(key) then false
       else sameGroup(group, key + 1)
@@ -667,6 +919,7 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def copyParts(group: Int, key: Int): Unit =
       if key < width then
+        presents(key)(group) = scratchPresent(key)
         if tags(key) == textTag then texts(key)(group) = scratchText(key)
         else numbers(key)(group) = scratchNum(key)
         copyParts(group, key + 1)
@@ -741,22 +994,32 @@ private[scarlet] object WideGroupList:
     @tailrec
     private def writeKeys(columns: Array[Column], n: Int, key: Int): Unit =
       if key < width then
+        val validity = Validity.pack(n, row => presents(key)(row))
         columns(key) = if tags(key) == intTag then
           val values = new Array[Int](n)
           copyInts(key, values, n, 0)
-          Int32Column.of(values, Validity.allValid(n), n)
+          Int32Column.of(values, validity, n)
         else if tags(key) == longTag then
-          Int64Column.of(Arrays.copyOf(numbers(key), n), Validity.allValid(n), n)
+          Int64Column.of(Arrays.copyOf(numbers(key), n), validity, n)
         else if tags(key) == decimalTag then
           DecimalColumn.of(
             precisions(key),
             scales(key),
             Arrays.copyOf(numbers(key), n),
-            Validity.allValid(n),
+            validity,
             n,
           )
-        else DictUtf8Column.allValid(Arrays.copyOf(texts(key), n))
+        else
+          val out = new Array[String](n)
+          copyTexts(key, out, n, 0)
+          DictUtf8Column.fromIterable(out)
         writeKeys(columns, n, key + 1)
+
+    @tailrec
+    private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+      if row < n then
+        if presents(key)(row) then into(row) = texts(key)(row)
+        copyTexts(key, into, n, row + 1)
 
     @tailrec
     private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =

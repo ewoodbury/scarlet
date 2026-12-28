@@ -60,3 +60,12 @@ jobs:
             "project scarlet-tests" \
             "set Test / unmanagedSources / includeFilter := new SimpleFileFilter(f => { val n = f.getName; n == \"BenchSlice.scala\" || n == \"ClickBenchSlice.scala\" || n == \"TpchSlice.scala\" || n == \"SubquerySlice.scala\" || n == \"Check.scala\" })" \
             "Test/runMain com.ewoodbury.scarlet.execution.BenchSlice"
+
+      # Correctness gate (assignment 677): run all 22 TPC-H and 43 ClickBench queries against
+      # DuckDB and fail when a query errors or its result stops matching. Timings stay a report.
+      # Accepted: match, tie, tie-limit. Known mismatch allowed: ClickBench Q32 (assignment 633).
+      - name: DuckDB match gate
+        run: |
+          PROFILE_MATCH_GATE=1 PROFILE_PART=all PROFILE_SF=0.1 PROFILE_HITS=100000 \
+          PROFILE_WARMUP=0 PROFILE_ROUNDS=1 PROFILE_DIR="$RUNNER_TEMP/profile-gate" \
+          sbt -J-Xmx3g -batch "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.DuckDbProfile"

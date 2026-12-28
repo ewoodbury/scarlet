@@ -18,23 +18,34 @@ import com.ewoodbury.scarlet.core.internal.Partition
  */
 private[execution] object SourceEncode:
 
+  /** Copies an owned array holder when present, otherwise runs the checked boxed encoder. */
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
+  private def encodeOwned(
+      partitions: Seq[Partition[?]],
+      owned: Any => Option[ColumnBatch],
+      checked: Iterable[Any] => ColumnBatch,
+  ): Vector[ColumnBatch] =
+    partitions.map { partition =>
+      owned(partition.data).getOrElse(checked(partition.data.asInstanceOf[Iterable[Any]]))
+    }.toVector
+
   private[execution] def encodeFloats(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.DoubleArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: DoubleArrays => BatchCodec.copiedFloat64s(owned.values)
-        case other => checkedDoubles(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      {
+        case holder: DoubleArrays => Some(BatchCodec.copiedFloat64s(holder.values)); case _ => None
+      },
+      checkedDoubles,
+    )
 
   private[execution] def encodeLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.LongArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: LongArrays => BatchCodec.copiedLongs(owned.values)
-        case other => checkedLongs(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      { case holder: LongArrays => Some(BatchCodec.copiedLongs(holder.values)); case _ => None },
+      checkedLongs,
+    )
 
   /**
    * Long scan under `distinct`. An owned array has no null. A boxed cell keeps a null as a clear
@@ -42,12 +53,11 @@ private[execution] object SourceEncode:
    */
   private[execution] def encodeNullableLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.LongArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: LongArrays => BatchCodec.copiedLongs(owned.values)
-        case other => nullableLongs(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      { case holder: LongArrays => Some(BatchCodec.copiedLongs(holder.values)); case _ => None },
+      nullableLongs,
+    )
 
   /**
    * Double scan under `distinct`. An owned array has no null. A boxed cell keeps a null as a clear
@@ -58,57 +68,95 @@ private[execution] object SourceEncode:
       partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.DoubleArrays
+    encodeOwned(
+      partitions,
+      {
+        case holder: DoubleArrays => Some(BatchCodec.copiedFloat64s(holder.values)); case _ => None
+      },
+      nullableDoubles,
+    )
 
-    partitions.map { partition =>
-      partition.data match
-        case owned: DoubleArrays => BatchCodec.copiedFloat64s(owned.values)
-        case other => nullableDoubles(other)
-    }.toVector
-
+  /**
+   * Builds one nullable column in a single pass: the primitive buffer and a presence array, no
+   * `Option` per cell. A fully present buffer takes the dense builder; a null row takes the
+   * validity-packed column. A later cell of the wrong kind rejects with [[ColumnarFallback]].
+   */
   @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
   )
   private def nullableLongs(values: Iterable[Any]): ColumnBatch =
-    val built = values.iterator.map {
-      case null => None
-      case value: Long => Some(value)
-      case other =>
-        val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new ColumnarFallback(s"columnar long expected a Long, found $found")
-    }.toVector
-    if (built.forall(_.isDefined)) then BatchCodec.longs(built.flatten)
-    else BatchCodec.nullableLongs(built)
+    val cells = values.toArray
+    val buffer = new Array[Long](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Long =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("long", "a Long", other)
+      row += 1
+    }
+    if (allPresent) then BatchCodec.fromFilledLongs(buffer)
+    else
+      val column = Int64Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Int64), Vector(column), buffer.length)
 
   @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
   )
   private def nullableDoubles(values: Iterable[Any]): ColumnBatch =
-    val built = values.iterator.map {
-      case null => None
-      case value: Double => Some(value)
-      case other =>
-        val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new ColumnarFallback(s"columnar double expected a Double, found $found")
-    }.toVector
-    if (built.forall(_.isDefined)) then BatchCodec.float64s(built.flatten)
-    else BatchCodec.nullableFloat64s(built)
+    val cells = values.toArray
+    val buffer = new Array[Double](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Double =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("double", "a Double", other)
+      row += 1
+    }
+    if (allPresent) then BatchCodec.fromFilledFloat64s(buffer)
+    else
+      val column = Float64Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Float64), Vector(column), buffer.length)
+
+  @SuppressWarnings(
+    Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Var"),
+  )
+  private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
+    val cells = values.toArray
+    val buffer = new Array[Float](cells.length)
+    val present = new Array[Boolean](cells.length)
+    var allPresent = true
+    var row = 0
+    while (row < cells.length) {
+      cells(row) match
+        case null => allPresent = false
+        case value: Float =>
+          buffer(row) = value
+          present(row) = true
+        case other => rejectCell("float", "a Float", other)
+      row += 1
+    }
+    if (allPresent) then Float32Codec.fromFilled(buffer)
+    else
+      val column = Float32Column.of(buffer, Validity.packed(present), buffer.length)
+      new ColumnBatch(Vector(LogicalType.Float32), Vector(column), buffer.length)
 
   private[execution] def encodeFloat32s(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.FloatArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: FloatArrays => Float32Codec.copied(owned.values)
-        case other => checkedFloats(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      { case holder: FloatArrays => Some(Float32Codec.copied(holder.values)); case _ => None },
+      checkedFloats,
+    )
 
   /**
    * Float scan under `distinct`. An owned array has no null. A boxed cell keeps a null as a clear
@@ -119,48 +167,27 @@ private[execution] object SourceEncode:
       partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.FloatArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: FloatArrays => Float32Codec.copied(owned.values)
-        case other => nullableFloat32s(other)
-    }.toVector
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
-    val built = values.iterator.map {
-      case null => None
-      case value: Float => Some(value)
-      case other =>
-        val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new ColumnarFallback(s"columnar float expected a Float, found $found")
-    }.toVector
-    if (built.forall(_.isDefined)) then Float32Codec.fromIterable(built.flatten)
-    else Float32Codec.fromNullable(built)
+    encodeOwned(
+      partitions,
+      { case holder: FloatArrays => Some(Float32Codec.copied(holder.values)); case _ => None },
+      nullableFloat32s,
+    )
 
   private[execution] def encodeBools(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.BoolArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: BoolArrays => BatchCodec.copiedBools(owned.values)
-        case other => checkedBools(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      { case holder: BoolArrays => Some(BatchCodec.copiedBools(holder.values)); case _ => None },
+      checkedBools,
+    )
 
   private[execution] def encodeInts(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.IntArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: IntArrays => BatchCodec.copiedInts(owned.values)
-        case other => checkedInts(other)
-    }.toVector
+    encodeOwned(
+      partitions,
+      { case holder: IntArrays => Some(BatchCodec.copiedInts(holder.values)); case _ => None },
+      checkedInts,
+    )
 
   /**
    * Encode the ordinals [[ColumnUse]] demanded. `{0}` wraps keys and `{1}` wraps values, each as
@@ -313,12 +340,14 @@ private[execution] object SourceEncode:
    */
   private[execution] def encodeStrings(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.internal.StringArrays
-
-    partitions.map { partition =>
-      partition.data match
-        case owned: StringArrays => BatchCodec.allValidStrings(owned.values)
-        case other => BatchCodec.strings(checkedStrings(other))
-    }.toVector
+    encodeOwned(
+      partitions,
+      {
+        case holder: StringArrays => Some(BatchCodec.allValidStrings(holder.values));
+        case _ => None
+      },
+      data => BatchCodec.strings(checkedStrings(data)),
+    )
 
   @SuppressWarnings(
     Array(
@@ -335,6 +364,7 @@ private[execution] object SourceEncode:
   private def rejectCell(kind: String, expected: String, found: Any): Nothing =
     throw new ColumnarFallback(s"columnar $kind expected $expected, found ${foundName(found)}")
 
+  /** Takes the `ArraySeq` fast path when offered, otherwise fills one checked array by index. */
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.Any",
@@ -343,21 +373,36 @@ private[execution] object SourceEncode:
       "org.wartremover.warts.Var",
     ),
   )
-  private def checkedInts(values: Iterable[Any]): ColumnBatch =
-    values match
-      case array: ArraySeq.ofInt => BatchCodec.ints(array)
-      case _ =>
+  private def checked[V: scala.reflect.ClassTag](
+      values: Iterable[Any],
+      kind: String,
+      expected: String,
+      fast: PartialFunction[Iterable[Any], ColumnBatch],
+      build: Array[V] => ColumnBatch,
+  ): ColumnBatch =
+    fast.lift(values) match
+      case Some(batch) => batch
+      case None =>
         val count = values.size
-        val filled = new Array[Int](count)
+        val filled = new Array[V](count)
         val rows = values.iterator
         var row = 0
         while (row < count) {
-          rows.next() match
-            case value: Int => filled(row) = value
-            case other => rejectCell("int", "an Int", other)
+          filled(row) = rows.next() match
+            case value: V => value
+            case other => rejectCell(kind, expected, other)
           row += 1
         }
-        BatchCodec.fromFilledInts(filled)
+        build(filled)
+
+  private def checkedInts(values: Iterable[Any]): ColumnBatch =
+    checked(
+      values,
+      "int",
+      "an Int",
+      { case array: ArraySeq.ofInt => BatchCodec.ints(array) },
+      BatchCodec.fromFilledInts,
+    )
 
   @SuppressWarnings(
     Array(
@@ -368,20 +413,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def checkedLongs(values: Iterable[Any]): ColumnBatch =
-    values match
-      case array: ArraySeq.ofLong => BatchCodec.longs(array)
-      case _ =>
-        val count = values.size
-        val filled = new Array[Long](count)
-        val rows = values.iterator
-        var row = 0
-        while (row < count) {
-          rows.next() match
-            case value: Long => filled(row) = value
-            case other => rejectCell("long", "a Long", other)
-          row += 1
-        }
-        BatchCodec.fromFilledLongs(filled)
+    checked(
+      values,
+      "long",
+      "a Long",
+      { case array: ArraySeq.ofLong => BatchCodec.longs(array) },
+      BatchCodec.fromFilledLongs,
+    )
 
   @SuppressWarnings(
     Array(
@@ -392,20 +430,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def checkedDoubles(values: Iterable[Any]): ColumnBatch =
-    values match
-      case array: ArraySeq.ofDouble => BatchCodec.float64s(array)
-      case _ =>
-        val count = values.size
-        val filled = new Array[Double](count)
-        val rows = values.iterator
-        var row = 0
-        while (row < count) {
-          rows.next() match
-            case value: Double => filled(row) = value
-            case other => rejectCell("double", "a Double", other)
-          row += 1
-        }
-        BatchCodec.fromFilledFloat64s(filled)
+    checked(
+      values,
+      "double",
+      "a Double",
+      { case array: ArraySeq.ofDouble => BatchCodec.float64s(array) },
+      BatchCodec.fromFilledFloat64s,
+    )
 
   @SuppressWarnings(
     Array(
@@ -416,20 +447,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def checkedFloats(values: Iterable[Any]): ColumnBatch =
-    values match
-      case array: ArraySeq.ofFloat => Float32Codec.fromIterable(array)
-      case _ =>
-        val count = values.size
-        val filled = new Array[Float](count)
-        val rows = values.iterator
-        var row = 0
-        while (row < count) {
-          rows.next() match
-            case value: Float => filled(row) = value
-            case other => rejectCell("float", "a Float", other)
-          row += 1
-        }
-        Float32Codec.fromFilled(filled)
+    checked(
+      values,
+      "float",
+      "a Float",
+      { case array: ArraySeq.ofFloat => Float32Codec.fromIterable(array) },
+      Float32Codec.fromFilled,
+    )
 
   @SuppressWarnings(
     Array(
@@ -440,20 +464,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def checkedBools(values: Iterable[Any]): ColumnBatch =
-    values match
-      case array: ArraySeq.ofBoolean => BatchCodec.bools(array)
-      case _ =>
-        val count = values.size
-        val filled = new Array[Boolean](count)
-        val rows = values.iterator
-        var row = 0
-        while (row < count) {
-          rows.next() match
-            case value: Boolean => filled(row) = value
-            case other => rejectCell("bool", "a Boolean", other)
-          row += 1
-        }
-        BatchCodec.fromFilledBools(filled)
+    checked(
+      values,
+      "bool",
+      "a Boolean",
+      { case array: ArraySeq.ofBoolean => BatchCodec.bools(array) },
+      BatchCodec.fromFilledBools,
+    )
 
   @SuppressWarnings(
     Array(

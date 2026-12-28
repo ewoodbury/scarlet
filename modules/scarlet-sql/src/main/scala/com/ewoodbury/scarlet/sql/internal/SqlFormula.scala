@@ -39,18 +39,10 @@ private[sql] object SqlFormula:
   def same(left: Expression, right: Expression): Boolean =
     (SqlConvert.unwrap(left), SqlConvert.unwrap(right)) match
       case (leftColumn: Column, rightColumn: Column) => sameColumn(leftColumn, rightColumn)
-      case (leftMul: Multiplication, rightMul: Multiplication) =>
-        same(leftMul.getLeftExpression, rightMul.getLeftExpression) &&
-        same(leftMul.getRightExpression, rightMul.getRightExpression)
-      case (leftAdd: Addition, rightAdd: Addition) =>
-        same(leftAdd.getLeftExpression, rightAdd.getLeftExpression) &&
-        same(leftAdd.getRightExpression, rightAdd.getRightExpression)
-      case (leftSub: Subtraction, rightSub: Subtraction) =>
-        same(leftSub.getLeftExpression, rightSub.getLeftExpression) &&
-        same(leftSub.getRightExpression, rightSub.getRightExpression)
-      case (leftDiv: Division, rightDiv: Division) =>
-        same(leftDiv.getLeftExpression, rightDiv.getLeftExpression) &&
-        same(leftDiv.getRightExpression, rightDiv.getRightExpression)
+      case (leftBinary: BinaryExpression, rightBinary: BinaryExpression)
+          if arithmetic(leftBinary) && leftBinary.getClass == rightBinary.getClass =>
+        same(leftBinary.getLeftExpression, rightBinary.getLeftExpression) &&
+        same(leftBinary.getRightExpression, rightBinary.getRightExpression)
       case (leftValue: LongValue, rightValue: LongValue) =>
         leftValue.getValue == rightValue.getValue
       case (leftValue: DoubleValue, rightValue: DoubleValue) =>
@@ -97,13 +89,16 @@ private[sql] object SqlFormula:
     name != null && name.equalsIgnoreCase("sum") && !function.isDistinct &&
     !function.isUnique
 
+  /** Only `+`, `-`, `*`, and `/` compare structurally; other binary operators do not. */
+  private def arithmetic(expr: BinaryExpression): Boolean = expr match
+    case _: Addition | _: Subtraction | _: Multiplication | _: Division => true
+    case _ => false
+
   private def fraction(expr: Expression): Boolean = SqlConvert.unwrap(expr) match
     case _: DoubleValue => true
     case signed: SignedExpression =>
-      val sign = signed.getSign
-      (sign == '-' || sign == '+') && (signed.getExpression match
-        case _: DoubleValue => true
-        case _ => false)
+      (signed.getSign == '-' || signed.getSign == '+') &&
+      signed.getExpression.isInstanceOf[DoubleValue]
     case _ => false
 
   private def sameColumn(left: Column, right: Column): Boolean =
