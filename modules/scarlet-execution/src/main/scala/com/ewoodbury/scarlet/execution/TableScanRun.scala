@@ -15,11 +15,11 @@ import com.ewoodbury.scarlet.core.internal.*
  * a single scan has no filter, sort, aggregate, join, or other row-dropping or reordering operator
  * between it and the limit. A filter that reads scan columns through projections, sorts, and
  * filters is offered to the source as a predicate hint; the engine still evaluates the full
- * residual filter. The cursor is read lazily, one batch at a time, and closed on success, on
- * failure, when the limit is reached, when the read stops early, and when the action ends.
- * `maxInputRows` counts rows the cursor yields, across every scan in the plan, and fails the read
- * as soon as that count passes the limit. Cancellation and timeout are the query's usual
- * checkpoints between batches.
+ * residual filter, except for the tests [[TableScanExact]] hands to a source that applies them
+ * exactly. The cursor is read lazily, one batch at a time, and closed on success, on failure, when
+ * the limit is reached, when the read stops early, and when the action ends. `maxInputRows` counts
+ * rows the cursor yields, across every scan in the plan, and fails the read as soon as that count
+ * passes the limit. Cancellation and timeout are the query's usual checkpoints between batches.
  */
 private[execution] object TableScanRun:
 
@@ -65,10 +65,10 @@ private[execution] object TableScanRun:
         }
       case _ => None
 
+  /** Kinds [[WideDistinctCount]] does not group in the scan. */
   private def projectedDistinct(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 | ColumnKind.Date | ColumnKind.Timestamp | ColumnKind.Time |
-        ColumnKind.Binary | ColumnKind.Uuid =>
+    case ColumnKind.Float64 | ColumnKind.Float32 | ColumnKind.Time | ColumnKind.Binary |
+        ColumnKind.Uuid =>
       true
     case _ => false
 
@@ -142,9 +142,10 @@ private[execution] object TableScanRun:
       val projection = TableScanProjection.projectionFor(scan.source.schema, neededOutput)
       readSource(scan, projection, takeRows.map(_.toLong), None, Vector.empty, input)
     case op: Plan.RelOp[?] =>
-      val sources = rewriteSources(op.rel, op.sources, takeRows, input, neededOutput)
+      val split = TableScanExact.split(op.rel, op.sources)
+      val sources = rewriteSources(op.rel, split, op.sources, takeRows, input, neededOutput)
       if samePlans(sources, op.sources) then op
-      else replaceSources(op, sources)
+      else rebound(op, split.rel, sources)
     case op: Plan.MapOp[?, ?] =>
       unary(op, op.source, input)(child => op.copy(source = child))
     case op: Plan.FilterOp[?] =>
@@ -181,24 +182,26 @@ private[execution] object TableScanRun:
    * only way back to the original plan type is the cast in [[withBound]].
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def replaceSources(op: Plan.RelOp[?], sources: Vector[Plan[?]]): Plan[?] =
-    op.copy(sources = sources)
+  private def rebound(op: Plan.RelOp[?], rel: Rel, sources: Vector[Plan[?]]): Plan[?] =
+    op.copy(rel = rel, sources = sources)
 
   private def rewriteSources(
       rel: Rel,
+      split: TableScanExact.Split,
       sources: Vector[Plan[?]],
       takeRows: Option[Int],
       input: InputRows,
       neededOutput: Option[Set[Int]],
   ): Vector[Plan[?]] =
     val single = TableScanProjection.scanCount(rel) == 1
-    val needed = TableScanProjection.sourceNeeds(rel, sources, neededOutput)
+    // The limit and the hints come from the plan as written; a moved filter drops only a column.
+    val needed = TableScanProjection.sourceNeeds(split.rel, sources, neededOutput)
     val limit = if single then TableScanProjection.pushedLimit(rel, takeRows) else None
     // Leaf ordinals match `sources` only when every source is a table scan; otherwise the
     // recursive rewrite below binds each scan under its own Rel.
     val allScans = sources.forall(_.isInstanceOf[Plan.TableScan])
     val predicates = perSource[Option[TablePredicate]](sources, allScans, None) { (scan, leaf) =>
-      TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema)
+      TableScanPredicate.pushedPredicate(split.rel, leaf, scan.source.schema)
     }
     val compares = perSource[Vector[ScanColumnCompare]](sources, allScans, Vector.empty) {
       (scan, leaf) => TableScanPredicate.columnCompares(rel, leaf, scan.source.schema)
@@ -209,7 +212,9 @@ private[execution] object TableScanRun:
           case scan: Plan.TableScan =>
             val projection =
               TableScanProjection.projectionFor(scan.source.schema, needed.lift(index).flatten)
-            readSource(scan, projection, limit, predicate, own, input)
+            val applied = split.of(index)
+            val pushed = TableScanExact.predicate(applied, predicate)
+            readSource(scan, projection, limit, pushed, own, input, applied.map(_.test))
           case other => rewrite(other, None, input, None)
     }
 
@@ -237,6 +242,7 @@ private[execution] object TableScanRun:
       predicate: Option[TablePredicate],
       compares: Vector[ScanColumnCompare],
       input: InputRows,
+      tests: Vector[ScanTest] = Vector.empty,
   ): Plan.Source[Row] =
     val schema = scan.source.schema
     val asked = TableScanProjection.checkedProjection(schema, projection)
@@ -250,6 +256,7 @@ private[execution] object TableScanRun:
         predicate,
         compares,
         input,
+        tests,
       )
     input.track(stream)
     Plan.Source(stream, Plan.SourceDescriptor.Columns)
@@ -271,6 +278,21 @@ private[execution] object TableScanRun:
     parts match {
       case stream: TableScanStream.ScanPartitions => stream.footerRows; case _ => None
     }
+
+  /** The tests a bound scan applies itself, which the plan above it no longer holds. */
+  private[execution] def streamedTests(parts: Seq[Partition[?]]): Vector[ScanTest] =
+    parts match
+      case stream: TableScanStream.ScanPartitions => stream.tests
+      case _ => Vector.empty[ScanTest]
+
+  /** The footer's inclusive span of one integer-like column, as stored: days, micros, unscaled. */
+  private[execution] def streamedRange(
+      parts: Seq[Partition[?]],
+      column: Int,
+  ): Option[(Double, Double)] = parts match
+    case stream: TableScanStream.ScanPartitions => stream.footerRange(column)
+    case _ => None
+
   private[execution] final case class ScanRuntimeFilter(filter: JoinFilter, columnName: String)
 
   /** The pushed hints for every table scan in `plan`, without scanning anything. */
@@ -278,7 +300,8 @@ private[execution] object TableScanRun:
     case _: Plan.TableScan => Vector(ScanPushdown(0, None, None, None))
     case Plan.RelOp(rel, sources) =>
       val single = TableScanProjection.scanCount(rel) == 1
-      val needed = TableScanProjection.sourceNeeds(rel, sources, None)
+      val split = TableScanExact.split(rel, sources)
+      val needed = TableScanProjection.sourceNeeds(split.rel, sources, None)
       val limit = if single then TableScanProjection.pushedLimit(rel, None) else None
       val allScans = sources.forall(_.isInstanceOf[Plan.TableScan])
       sources.zipWithIndex
@@ -290,10 +313,12 @@ private[execution] object TableScanRun:
                   scan.source.schema,
                   needed.lift(sourceIndex).flatten,
                 )
-                val predicate =
+                val hint =
                   if allScans then
-                    TableScanPredicate.pushedPredicate(rel, leaf, scan.source.schema)
+                    TableScanPredicate.pushedPredicate(split.rel, leaf, scan.source.schema)
                   else None
+                val applied = split.of(sourceIndex)
+                val predicate = TableScanExact.predicate(applied, hint)
                 (leaf + 1, accumulated :+ ScanPushdown(leaf, projection, predicate, limit))
               case _ => (leaf, accumulated)
         }

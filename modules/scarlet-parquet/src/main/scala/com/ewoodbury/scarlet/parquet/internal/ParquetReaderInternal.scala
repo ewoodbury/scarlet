@@ -187,7 +187,8 @@ object ParquetReaderInternal:
   final class ParquetTable(val path: Path, fields: Vector[ColumnField])
       extends BloomTableSource
       with ColumnCompareSource
-      with ChunkedTableSource:
+      with ChunkedTableSource
+      with ExactPredicateSource:
 
     def schema: Vector[ColumnField] = fields
 
@@ -245,7 +246,7 @@ object ParquetReaderInternal:
         compares: Vector[ScanColumnCompare],
         workers: Int,
         newState: () => S,
-        onChunk: (S, Vector[WideInput], Int) => Unit,
+        onChunk: (S, Vector[WideInput], Int, Int, Int) => Unit,
     ): Vector[S] =
       ParquetChunkFold.foldChunks(
         path,

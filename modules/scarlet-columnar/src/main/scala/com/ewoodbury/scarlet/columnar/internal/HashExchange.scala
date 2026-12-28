@@ -327,15 +327,10 @@ private[scarlet] object HashExchange:
     val keys = utf8At(batch, keyOrdinal)
     val dictionary = keys.dictionary
     val codes = keys.codes
-    if (dictionary.length > batch.length) then
-      destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-        Math.floorMod(StringHash.hash(dictionary(codes(row))), parts)
-      }
-    else
-      val hashes = StringHash.hashDictionary(dictionary)
-      destParts(batch, keys.validity.words, parts, carryNullKeys)(row =>
-        Math.floorMod(hashes(codes(row)), parts),
-      )
+    val hashes = keys.hashesFor(batch.length)
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      Math.floorMod(DictUtf8Column.hashAt(hashes, dictionary, codes(row)), parts)
+    }
 
   private def destKeys(
       batch: ColumnBatch,
@@ -387,17 +382,11 @@ private[scarlet] object HashExchange:
     val keys = utf8At(batch, keyOrdinal)
     val dictionary = keys.dictionary
     val codes = keys.codes
-    if (dictionary.length > batch.length) then
-      destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-        val hash = StringHash.hash(dictionary(codes(row)))
-        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-      }
-    else
-      val hashes = StringHash.hashDictionary(dictionary)
-      destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-        val hash = hashes(codes(row))
-        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-      }
+    val hashes = keys.hashesFor(batch.length)
+    destParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+      val hash = DictUtf8Column.hashAt(hashes, dictionary, codes(row))
+      Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+    }
 
   /**
    * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
@@ -671,15 +660,10 @@ private[scarlet] object HashExchange:
     else
       val dictionary = keys.dictionary
       val codes = keys.codes
-      if (dictionary.length > batch.length) then
-        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-          Math.floorMod(StringHash.hash(dictionary(codes(row))), numPartitions)
-        }
-      else
-        val hashes = StringHash.hashDictionary(dictionary)
-        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-          Math.floorMod(hashes(codes(row)), numPartitions)
-        }
+      val hashes = keys.hashesFor(batch.length)
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(DictUtf8Column.hashAt(hashes, dictionary, codes(row)), numPartitions)
+      }
 
   /**
    * [[partitionAll]] for a dictionary string key. Bucket assignment is [[partitionUtf8]].
@@ -718,17 +702,11 @@ private[scarlet] object HashExchange:
     else
       val dictionary = keys.dictionary
       val codes = keys.codes
-      if (dictionary.length > batch.length) then
-        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-          val hash = StringHash.hash(dictionary(codes(row)))
-          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-        }
-      else
-        val hashes = StringHash.hashDictionary(dictionary)
-        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-          val hash = hashes(codes(row))
-          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-        }
+      val hashes = keys.hashesFor(batch.length)
+      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        val hash = DictUtf8Column.hashAt(hashes, dictionary, codes(row))
+        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+      }
 
   /**
    * [[partitionAllUtf8]] for a second split inside a parent bucket. Piece assignment is
@@ -932,7 +910,7 @@ private[scarlet] object HashExchange:
       counts: Array[Int],
   ): Vector[Column] =
     scatterValues(c.codes, c.validity, dest, counts, dest.length, s => s)(
-      DictUtf8Column.of(c.dictionary, _, _, _),
+      c.withCodes(_, _, _),
     )
 
   private def scatterDecimal(

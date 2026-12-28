@@ -30,6 +30,10 @@ private[scarlet] object MorselExecutors:
     def map[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
       current.map(morsels, parallelism)(worker)
 
+    override def mapSteps[M, A](steps: Vector[M], parallelism: Int)(
+        worker: (Int, M) => A,
+    ): Vector[A] = current.mapSteps(steps, parallelism)(worker)
+
     def mapByThread[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
       current.mapByThread(morsels, parallelism)(worker)
 

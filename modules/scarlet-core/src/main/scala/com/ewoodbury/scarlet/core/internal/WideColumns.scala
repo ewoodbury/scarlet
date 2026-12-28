@@ -154,7 +154,17 @@ private[scarlet] final class WideBool private[scarlet] (
 private[scarlet] final class Utf8Codes(
     private[scarlet] val codes: Array[Int],
     private[scarlet] val dictionary: Array[String],
-)
+    private[scarlet] val hashes: DictHashes,
+):
+  def this(codes: Array[Int], dictionary: Array[String]) =
+    this(codes, dictionary, new DictHashes(dictionary))
+
+private[scarlet] object Utf8Codes:
+  /**
+   * Whether `rows` rows go through a dictionary of `entries` rather than through their strings. It
+   * costs one array of `entries` ints, against reading each row's string.
+   */
+  def indexes(entries: Int, rows: Int): Boolean = entries <= math.max(1024L, rows.toLong * 16)
 
 private[scarlet] final class WideUtf8 private[scarlet] (
     val field: ColumnField,
@@ -163,7 +173,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
     private[scarlet] val fullyPresent: Boolean,
     private[scarlet] val coded: Option[Utf8Codes] = None,
 ) extends WideColumn:
-  def length: Int = values.length
+  def length: Int = coded.fold(values.length)(_.codes.length)
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Utf8(values(row)) else Cell.Null
   def renamed(name: String): WideColumn =
@@ -177,7 +187,7 @@ private[scarlet] final class WideUtf8 private[scarlet] (
       case Some(view) =>
         val codes = new Array[Int](count)
         ColumnCopy.gatherCodes(view.codes, rows, count, codes)
-        Some(new Utf8Codes(codes, view.dictionary))
+        Some(new Utf8Codes(codes, view.dictionary, view.hashes))
       case None => None
     new WideUtf8(field, out, bits, all, kept)
 

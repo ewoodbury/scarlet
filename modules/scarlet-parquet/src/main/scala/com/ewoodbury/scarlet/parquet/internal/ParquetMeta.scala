@@ -103,7 +103,7 @@ private[parquet] object ParquetMeta:
     file.seek(0)
     requireMagic(readFully(file, 4), "the file does not start with the Parquet magic")
     file.seek(length - 8 - footerLength)
-    parse(readFully(file, footerLength))
+    FooterCache.parsed(readFully(file, footerLength))(parse)
 
   private def readFully(file: RandomAccessFile, count: Int): Array[Byte] =
     val bytes = new Array[Byte](count)

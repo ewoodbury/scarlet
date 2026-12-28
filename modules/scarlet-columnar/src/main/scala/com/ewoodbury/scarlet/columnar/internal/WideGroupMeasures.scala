@@ -114,8 +114,87 @@ private[columnar] final class Measures(
     textMin = Array.empty[String]
     textMax = Array.empty[String]
 
+  // No long sum is further from zero than this. Negative when another path has added since.
+  private var sumBound = 0L
+
+  /** Group slots this side has room for. */
+  def capacity: Int = cap
+
+  /**
+   * [[take]] for slots already found, so no key table grows while the rows are read. `tally`
+   * counts the same slots.
+   */
+  def takeFound(batch: ColumnBatch, ordinal: Int, found: Array[Int], tally: SlotTally): Unit =
+    val rows = batch.length
+    if countOnly && tally.usable then countFound(tally, notes = false)
+    else if countOnly then DecimalGroup.countAll(found, rows, counts)
+    else if !longSum || !sumWanted || wantMin || wantMax then takeEach(batch, ordinal, found)
+    else
+      val added = WideGroup.columnAt(batch, ordinal) match
+        case column if !Validity.livePresent(column.validity, rows) => false
+        case column: DecimalColumn if decimal =>
+          addLongs(column.values, found, rows, tally, DecimalGroup.MaxSum)
+        case column: Int64Column if keepLong && !decimal =>
+          addLongs(column.values, found, rows, tally, Long.MaxValue)
+        case column: Int32Column if keepInt =>
+          val next = DecimalGroup.reach(held, 1L << 31, rows, Long.MaxValue)
+          if next >= 0L then
+            if tally.usable then
+              tally.addInts(column.values, longSums)
+              countFound(tally, notes = true)
+            else
+              DecimalGroup.addInts(column.values, found, rows, counts, seen, longSums)
+              if keepPresent then DecimalGroup.countAll(found, rows, presents)
+            sumBound = next
+          next >= 0L
+        case _ => false
+      if !added then takeEach(batch, ordinal, found)
+
+  private def takeEach(batch: ColumnBatch, ordinal: Int, found: Array[Int]): Unit =
+    take(batch, ordinal)(found(_))
+
+  private def held: Long =
+    if sumBound >= 0L then sumBound else DecimalGroup.magnitude(longSums, cap)
+
+  /** Adds present values, or nothing when some sum might then pass `limit`. */
+  private def addLongs(
+      values: Array[Long],
+      found: Array[Int],
+      rows: Int,
+      tally: SlotTally,
+      limit: Long,
+  ): Boolean =
+    val magnitude = DecimalGroup.magnitude(values, rows)
+    val next = DecimalGroup.reach(held, magnitude, rows, limit)
+    if next >= 0L then
+      // The high half of a small long is zero in every row, so there is nothing to add.
+      val zeros = magnitude == 1L
+      if tally.usable then
+        if !zeros then tally.add(values, longSums)
+        countFound(tally, notes = true)
+      else
+        if zeros then DecimalGroup.noteAll(found, rows, counts, seen)
+        else DecimalGroup.addAll(values, found, rows, counts, seen, longSums)
+        if keepPresent then DecimalGroup.countAll(found, rows, presents)
+      sumBound = next
+    next >= 0L
+
+  /** Counts a batch's rows by slot; `notes` when each of them also had a value. */
+  private def countFound(tally: SlotTally, notes: Boolean): Unit =
+    val rowsOf = tally.counts
+    var slot = 0
+    while slot < rowsOf.length do
+      val more = rowsOf(slot)
+      if more > 0 then
+        counts(slot) += more
+        if notes then
+          seen(slot) = true
+          if keepPresent then presents(slot) += more
+      slot += 1
+
   /** Decimal sums read the scaled long; int and long loops stay in [[rows]]. */
   inline def take(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
+    sumBound = -1L
     if (countOnly) then
       var row = 0
       while (row < batch.length) {
@@ -170,87 +249,50 @@ private[columnar] final class Measures(
         noteTexts(batch, ordinal)(slotAt)
 
   /**
-   * Adds column `ordinal` into slot 0. The caller is a global sum, so this does not track min or
-   * max and does not call a slot function. Nulls still count. A column that never presents stays
-   * an unseen sum. Decimal sums stay on [[take]] so a 19th digit still refuses.
+   * [[take]] with every row in slot 0. A side that wants no min or max adds its column in one
+   * short loop; the rest note row by row. A null counts as a row only, and a column that is never
+   * present stays an unseen sum.
    */
-  def sumIntoZero(batch: ColumnBatch, ordinal: Int): Unit =
-    if decimal || !sumWanted then take(batch, ordinal)(_ => 0)
-    else
-      val length = batch.length
-      familyKind match
-        case Family.Ints =>
-          val column = WideGroup.intColumn(batch, ordinal)
-          longSums(0) =
-            foldLong(column.validity.words, length, longSums(0))(row => column.values(row).toLong)
-        case Family.Longs =>
-          val column = WideGroup.longColumn(batch, ordinal)
-          longSums(0) =
-            foldLong(column.validity.words, length, longSums(0))(row => column.values(row))
-        case Family.Floats =>
-          val column = WideGroup.floatColumn(batch, ordinal)
-          doubleSums(0) = foldDouble(column.validity.words, length, doubleSums(0))(row =>
-            column.values(row).toDouble,
-          )
-        case Family.Doubles =>
-          val column = WideGroup.doubleColumn(batch, ordinal)
-          doubleSums(0) =
-            foldDouble(column.validity.words, length, doubleSums(0))(row => column.values(row))
-        case Family.Strings =>
-          take(batch, ordinal)(_ => 0)
+  def takeZero(batch: ColumnBatch, ordinal: Int): Unit =
+    val length = batch.length
+    val column = WideGroup.columnAt(batch, ordinal)
+    val words = column.validity.words
+    val whole = length > 0 && Validity.livePresent(words, length)
+    val next = if wantMin || wantMax || countOnly then None else added(column, length, whole)
+    next match
+      case Some(bound) =>
+        sumBound = bound
+        val present = if whole then length else Validity.countSet(words, length)
+        counts(0) += length.toLong
+        seen(0) = seen(0) || present > 0
+        if keepPresent then presents(0) += present.toLong
+      case None => take(batch, ordinal)(_ => 0)
 
-  /** A `Long` add that refuses signed overflow instead of wrapping. */
-  private inline def checkedAdd(current: Long, value: Long): Long =
-    val total = current + value
-    if (((total ^ current) & (total ^ value)) < 0L) then
-      throw new IllegalArgumentException("sum overflows 64-bit integer")
-    total
-
-  /** Present rows add into a long sum. An all-present prefix skips the bitmap test. */
-  private inline def foldLong(words: Array[Long], length: Int, current: Long)(
-      inline at: Int => Long,
-  ): Long =
-    var sum = current
-    if length > 0 && Validity.livePresent(words, length) then
-      var row = 0
-      while row < length do
-        sum = checkedAdd(sum, at(row))
-        row += 1
-      seen(0) = true
-    else
-      var row = 0
-      var any = seen(0)
-      while row < length do
-        if Validity.isSet(words, row) then
-          sum = checkedAdd(sum, at(row))
-          any = true
-        row += 1
-      seen(0) = any
-    counts(0) += length.toLong
-    sum
-
-  /** Present rows add into a double sum. An all-present prefix skips the bitmap test. */
-  private inline def foldDouble(words: Array[Long], length: Int, current: Double)(
-      inline at: Int => Double,
-  ): Double =
-    var sum = current
-    if length > 0 && Validity.livePresent(words, length) then
-      var row = 0
-      while row < length do
-        sum += at(row)
-        row += 1
-      seen(0) = true
-    else
-      var row = 0
-      var any = seen(0)
-      while row < length do
-        if Validity.isSet(words, row) then
-          sum += at(row)
-          any = true
-        row += 1
-      seen(0) = any
-    counts(0) += length.toLong
-    sum
+  /** Adds `column` to slot 0 and returns the new [[sumBound]], or None with nothing added. */
+  private def added(column: Column, length: Int, whole: Boolean): Option[Long] =
+    val words = column.validity.words
+    column match
+      case _ if !sumWanted => Option.when(!keepText)(-1L)
+      case ints: Int32Column if longSum =>
+        longSums(0) = ZeroSums.ints(ints.values, words, length, whole, longSums(0))
+        Some(-1L)
+      case longs: Int64Column if longSum && !decimal =>
+        longSums(0) = ZeroSums.longs(longs.values, words, length, whole, longSums(0))
+        Some(-1L)
+      case floats: Float32Column if doubleSum =>
+        doubleSums(0) = ZeroSums.floats(floats.values, words, length, whole, doubleSums(0))
+        Some(-1L)
+      case doubles: Float64Column if doubleSum =>
+        doubleSums(0) = ZeroSums.doubles(doubles.values, words, length, whole, doubleSums(0))
+        Some(-1L)
+      case decimals: DecimalColumn if decimal && whole =>
+        val magnitude = DecimalGroup.magnitude(decimals.values, length)
+        val next = DecimalGroup.reach(held, magnitude, length, DecimalGroup.MaxSum)
+        Option.when(next >= 0L) {
+          longSums(0) += ZeroSums.plain(decimals.values, length)
+          next
+        }
+      case _ => None
 
   private inline def eachRow[A](values: Array[A], words: Array[Long], length: Int)(
       inline slotAt: Int => Int,
@@ -332,6 +374,7 @@ private[columnar] final class Measures(
 
   /** An int or long value as a long. */
   def noteBits(slot: Int, value: Long): Unit =
+    sumBound = -1L
     if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
 
   /**
@@ -362,7 +405,9 @@ private[columnar] final class Measures(
           if (keepInt) then
             if (high.toInt > intMax(into)) then intMax(into) = high.toInt
           else if (high > longMax(into)) then longMax(into) = high
-      if (sumWanted) then longSums(into) = checkedAdd(longSums(into), other.longSums(from))
+      sumBound = -1L
+      if (sumWanted) then
+        longSums(into) = ZeroSums.checkedAdd(longSums(into), other.longSums(from))
 
   def noteInt(slot: Int, value: Int): Unit =
     if (!seen(slot)) then
@@ -373,7 +418,7 @@ private[columnar] final class Measures(
     else
       if (wantMin && value < intMin(slot)) then intMin(slot) = value
       if (wantMax && value > intMax(slot)) then intMax(slot) = value
-      if (sumWanted) then longSums(slot) = checkedAdd(longSums(slot), value.toLong)
+      if (sumWanted) then longSums(slot) = ZeroSums.checkedAdd(longSums(slot), value.toLong)
 
   def noteLong(slot: Int, value: Long): Unit =
     if (!seen(slot)) then
@@ -384,12 +429,13 @@ private[columnar] final class Measures(
     else
       if (wantMin && value < longMin(slot)) then longMin(slot) = value
       if (wantMax && value > longMax(slot)) then longMax(slot) = value
-      if (sumWanted) then longSums(slot) = checkedAdd(longSums(slot), value)
+      if (sumWanted) then longSums(slot) = ZeroSums.checkedAdd(longSums(slot), value)
 
   /** One present key's long measure: count always, note only when the value is present. */
   inline def countLong(slot: Int, value: Long, present: Boolean): Unit =
     counts(slot) += 1L
     if present then
+      sumBound = -1L
       noteLong(slot, value)
       if keepPresent then presents(slot) += 1L
 

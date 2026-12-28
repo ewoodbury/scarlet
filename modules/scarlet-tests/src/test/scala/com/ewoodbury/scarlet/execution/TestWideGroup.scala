@@ -332,7 +332,9 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .groupSum(0, 1, 2, 3)
-    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+      "WideProject(WideGroupList(WideGroupList(Scan)))",
+    )
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(
