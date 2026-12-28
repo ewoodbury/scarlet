@@ -56,17 +56,29 @@ private[execution] object WideColumnExchange:
         }.toMap
         shuffle.writePartitioned(data)
 
+  /** Column slices as-is; runs of plain rows packed into one slice, in encounter order. */
   def slicesOf(part: Partition[?]): Seq[ColumnSlice] =
     part.data match
       case columns: WideColumns =>
         Seq(ColumnSlice(columns.fields, WideBatch.encode(columns)))
-      case rows =>
-        val slices = rows.iterator.collect { case slice: ColumnSlice => slice }.toVector
-        if slices.nonEmpty then slices
-        else
-          val packed = WidePack.rowsOf(rows).toVector
-          val fields = packed.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-          Seq(ColumnSlice(fields, WideBatch.encode(WidePack.columns(packed, fields))))
+      case other =>
+        val out = Vector.newBuilder[ColumnSlice]
+        var rows = Vector.empty[Row]
+        def flush(): Unit =
+          if rows.nonEmpty then
+            val fields = rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+            out += ColumnSlice(fields, WideBatch.encode(WidePack.columns(rows, fields)))
+            rows = Vector.empty
+        other.iterator.foreach {
+          case slice: ColumnSlice => flush(); out += slice
+          case row: Row => rows = rows :+ row
+          case _ => ()
+        }
+        flush()
+        val result = out.result()
+        if result.isEmpty then
+          Seq(ColumnSlice(Vector.empty, new ColumnBatch(Vector.empty, Vector.empty, 0)))
+        else result
 
   /** Writes already-bucketed slices, one shuffle partition per bucket, including empties. */
   def writeBuckets(
@@ -129,12 +141,31 @@ private[execution] object WideColumnExchange:
   ): (ColumnBatch, Long) =
     val packed = part.data match
       case columns: WideColumns if usable(columns, fields) => columns
+      case columns: WideColumns =>
+        projectColumns(columns, fields)
+          .getOrElse(WidePack.columns(WidePack.rowsOf(columns).toVector, fields))
       case other => WidePack.columns(WidePack.rowsOf(other).toVector, fields)
     val batch = appendIndex(WideBatch.encode(packed), start, packed.length)
     (batch, start + packed.length.toLong)
 
   private def usable(columns: WideColumns, fields: Vector[ColumnField]): Boolean =
     WidePack.unique(fields) && Schema.same(columns.fields, fields)
+
+  /** Rename or trim a columnar input to the planned schema without building rows. */
+  private def projectColumns(
+      columns: WideColumns,
+      fields: Vector[ColumnField],
+  ): Option[WideColumns] =
+    if fields.isEmpty || fields.size > columns.fields.size then None
+    else if fields.indices.forall(index =>
+        Schema.sameKind(columns.fields(index).kind, fields(index).kind),
+      )
+    then
+      val names =
+        if WidePack.unique(fields) then fields.map(_.name)
+        else fields.indices.map(index => s"c$index").toVector
+      Some(columns.project(fields.indices.map(index => (index, names(index))).toVector))
+    else None
 
   private def appendIndex(batch: ColumnBatch, start: Long, length: Int): ColumnBatch =
     val values = Array.tabulate(length)(row => start + row.toLong)

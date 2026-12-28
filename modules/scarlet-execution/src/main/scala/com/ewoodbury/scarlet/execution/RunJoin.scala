@@ -104,6 +104,21 @@ private[execution] object RunJoin:
           throw new IllegalStateException("int-long join expected its lowered children")
         case _ => refuse()
 
+  /**
+   * Reserves the retained build-table estimate against the active query's memory account for the
+   * duration of a kernel call that builds the table, so a `memoryLimitBytes` limit fails with
+   * [[com.ewoodbury.scarlet.core.MemoryLimitExceededException]] instead of growing without bound.
+   * Outside a query scope the compatibility context has no limit and the reservation is inert.
+   */
+  private def accountBuild[A](bytes: Long)(body: => A): A =
+    PhysicalPlanner.activeQueryContext.memory.withReservation(bytes)(body)
+
+  private def accountBuild[A](rows: Int, priced: Int => Long)(body: => A): A =
+    accountBuild(priced(rows))(body)
+
+  private def rowCount(batches: Seq[ColumnBatch]): Int =
+    batches.iterator.map(_.length).sum
+
   private def intInner(
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
@@ -139,12 +154,14 @@ private[execution] object RunJoin:
         if plainSource(leftOp) && plainSource(rightOp) then
           filterTyped(probe, build, ColumnKind.Int32)
         else probe
-      val joined = ColumnPipeline.broadcastJoin(
-        filteredProbe,
-        build,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-      )
+      val joined = accountBuild(rowCount(build), HashJoin.retainedBuildBytes) {
+        ColumnPipeline.broadcastJoin(
+          filteredProbe,
+          build,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+        )
+      }
       // The kernel writes (key, probe value, build value). Building the left child makes that
       // (key, right, left), so the value columns are swapped back to (key, left, right).
       val ordered = side match
@@ -174,13 +191,15 @@ private[execution] object RunJoin:
             filterTyped(rightBatches, leftBatches, ColumnKind.Int64)
           else rightBatches
         Columns.LongTriples(
-          ColumnPipeline.longInnerJoin(
-            leftBatches,
-            filteredRight,
-            PhysicalPlanner.shuffleWidth,
-            PhysicalPlanner.parallelism,
-            PhysicalPlanner.batchSize,
-          ),
+          accountBuild(rowCount(leftBatches), LongHashJoin.retainedBuildBytes) {
+            ColumnPipeline.longInnerJoin(
+              leftBatches,
+              filteredRight,
+              PhysicalPlanner.shuffleWidth,
+              PhysicalPlanner.parallelism,
+              PhysicalPlanner.batchSize,
+            )
+          },
         )
       case JoinNode.How.SortMerge =>
         // A clear validity bit is a null value, not an absence bit. The matched row is kept.
@@ -221,8 +240,15 @@ private[execution] object RunJoin:
                 )
             val buildBatch = ColumnBatches.concat(build)
             val table = HashJoin.JoinSide(buildBatch, key = 0, value = 1)
-            filteredProbe.map { batch =>
-              LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
+            val probeEstimate =
+              if rows > 0L then
+                val count = rows.toInt
+                LongHashJoin.retainedBuildBytes(count)
+              else 0L
+            accountBuild(probeEstimate) {
+              filteredProbe.map { batch =>
+                LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
+              }
             }
         // innerInt64 writes (key, build, probe). Building the right child publishes
         // (key, right, left), so those value columns swap back to (key, left, right).
@@ -269,8 +295,12 @@ private[execution] object RunJoin:
               if plainSource(leftOp) && plainSource(rightOp) then
                 filterTyped(dense(rightOp), build, ColumnKind.Utf8)
               else dense(rightOp)
-            StringHashJoin.inner(build, probe, width, workers)
+            accountBuild(math.max(rowCount(build), rowCount(probe)).toLong * 32L + 1024L) {
+              StringHashJoin.inner(build, probe, width, workers)
+            }
           case _ =>
+            // Selected-side inputs are already narrowed by the selection; re-reading them only
+            // for a byte estimate would double-evaluate the child, so this arm stays unaccounted.
             StringHashJoin.inner(
               side(leftOp, leftSelected),
               side(rightOp, rightSelected),
@@ -318,19 +348,24 @@ private[execution] object RunJoin:
         else
           val buildBatch = ColumnBatches.concat(build)
           val rows = buildBatch.length
-          if rows > 0 then
-            val estimate = StringHashJoinSpill.retainedBytes(
-              rows,
-              StringHashCount.dictionaryEntries(buildBatch),
-              StringHashCount.dictionaryBytes(buildBatch),
-            )
-            val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
-            if estimate > budget then
-              throw new IllegalStateException(
-                s"broadcast build table retains about $estimate bytes for $rows rows, " +
-                  s"above the budget of $budget bytes",
+          val estimate =
+            if rows > 0 then
+              val priced = StringHashJoinSpill.retainedBytes(
+                rows,
+                StringHashCount.dictionaryEntries(buildBatch),
+                StringHashCount.dictionaryBytes(buildBatch),
               )
-          filteredProbe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
+              val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
+              if priced > budget then
+                throw new IllegalStateException(
+                  s"broadcast build table retains about $priced bytes for $rows rows, " +
+                    s"above the budget of $budget bytes",
+                )
+              priced
+            else 0L
+          accountBuild(estimate) {
+            filteredProbe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
+          }
       // joinBucket writes (key, build value, probe value). Building the right child publishes
       // (key, right, left), so the value columns are swapped back to (key, left, right).
       val ordered = side match
@@ -378,9 +413,11 @@ private[execution] object RunJoin:
       if plainSource(leftOp) && plainSource(rightOp) then
         filterArmedProbe(probe, build.batches, ColumnKind.Int32)
       else probe
-    if (build.slice && filtered.slice) then
-      ColumnPipeline.innerJoin(build.batches, filtered.batches, width, workers, batchSize)
-    else ColumnPipeline.innerJoin(build.input, filtered.input, width, workers)
+    accountBuild(rowCount(build.batches), HashJoin.retainedBuildBytes) {
+      if (build.slice && filtered.slice) then
+        ColumnPipeline.innerJoin(build.batches, filtered.batches, width, workers, batchSize)
+      else ColumnPipeline.innerJoin(build.input, filtered.input, width, workers)
+    }
 
   /**
    * Rows [[inner]] would publish. The match columns are not written.
@@ -836,26 +873,30 @@ private[execution] object RunJoin:
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
-    ColumnPipeline.broadcastOuterKeepNull(
-      probe,
-      build,
-      PhysicalPlanner.parallelism,
-      PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-    )
+    accountBuild(rowCount(build), HashJoin.retainedBuildBytes) {
+      ColumnPipeline.broadcastOuterKeepNull(
+        probe,
+        build,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+      )
+    }
 
   private def hashLeftJoin(
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
     // The left exchange carries a null key; the right exchange drops one.
-    ColumnPipeline.hashLeftOuterJoin(
-      probe,
-      build,
-      PhysicalPlanner.shuffleWidth,
-      PhysicalPlanner.parallelism,
-      PhysicalPlanner.batchSize,
-      PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-    )
+    accountBuild(rowCount(build), HashJoin.retainedBuildBytes) {
+      ColumnPipeline.hashLeftOuterJoin(
+        probe,
+        build,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+      )
+    }
 
   private def broadcastRight(
       leftBatches: Vector[ColumnBatch],
@@ -868,12 +909,14 @@ private[execution] object RunJoin:
     // so the columns arrive as (right, left). The swap restores (key, left, right). Absence is
     // the left value's absence bit, set only for a missing partner. Its validity bit stays clear.
     rightOuter(rightBatches, leftBatches) { (probeBatches, buildBatches) =>
-      ColumnPipeline.broadcastOuterKeepNull(
-        probeBatches,
-        buildBatches,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-      )
+      accountBuild(rowCount(buildBatches), HashJoin.retainedBuildBytes) {
+        ColumnPipeline.broadcastOuterKeepNull(
+          probeBatches,
+          buildBatches,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+        )
+      }
     }
 
   private def hashRight(
@@ -887,14 +930,16 @@ private[execution] object RunJoin:
     // so the columns arrive as (right, left). The swap restores (key, left, right). Absence is
     // the left value's absence bit, set only for a missing partner. Its validity bit stays clear.
     rightOuter(rightBatches, leftBatches) { (probeBatches, buildBatches) =>
-      ColumnPipeline.hashLeftOuterJoin(
-        probeBatches,
-        buildBatches,
-        PhysicalPlanner.shuffleWidth,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.batchSize,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-      )
+      accountBuild(rowCount(buildBatches), HashJoin.retainedBuildBytes) {
+        ColumnPipeline.hashLeftOuterJoin(
+          probeBatches,
+          buildBatches,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
+          PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+        )
+      }
     }
 
   private def broadcastFull(
@@ -903,12 +948,14 @@ private[execution] object RunJoin:
   ): Columns =
     // preserveAbsence keeps null keys. The left input is the probe. The right input is the build.
     fullOuter(leftBatches, rightBatches) { (probeBatches, buildBatches) =>
-      ColumnPipeline.broadcastFullOuterJoin(
-        probeBatches,
-        buildBatches,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-      )
+      accountBuild(rowCount(buildBatches), HashJoin.retainedBuildBytes) {
+        ColumnPipeline.broadcastFullOuterJoin(
+          probeBatches,
+          buildBatches,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+        )
+      }
     }
 
   private def hashFull(
@@ -918,14 +965,16 @@ private[execution] object RunJoin:
     // preserveAbsence keeps null keys. Both exchanges carry a null key. The right input is the
     // build side. A null build key is carried outside the table.
     fullOuter(leftBatches, rightBatches) { (probeBatches, buildBatches) =>
-      ColumnPipeline.hashFullOuterJoin(
-        probeBatches,
-        buildBatches,
-        PhysicalPlanner.shuffleWidth,
-        PhysicalPlanner.parallelism,
-        PhysicalPlanner.batchSize,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-      )
+      accountBuild(rowCount(buildBatches), HashJoin.retainedBuildBytes) {
+        ColumnPipeline.hashFullOuterJoin(
+          probeBatches,
+          buildBatches,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
+          PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
+        )
+      }
     }
 
   private def sortMergeLeftJoin(
