@@ -55,9 +55,8 @@ private[sql] object SqlCte:
     def in(select: Select): Int = select match
       case plain: PlainSelect =>
         val joins = Option(plain.getJoins).map(_.asScala.toVector).getOrElse(Vector.empty[Join])
-        val on = joins.flatMap(join =>
-          Option(join.getOnExpressions).toVector.flatMap(_.asScala.toVector),
-        )
+        val on =
+          joins.flatMap(join => Option(join.getOnExpressions).toVector.flatMap(_.asScala.toVector))
         val shallow = SqlConvert.itemsOf(plain).map(SqlConvert.expressionOf) ++
           Option(plain.getWhere)
         val rest = if deep then on ++ Option(plain.getHaving) else Vector.empty[Expression]
