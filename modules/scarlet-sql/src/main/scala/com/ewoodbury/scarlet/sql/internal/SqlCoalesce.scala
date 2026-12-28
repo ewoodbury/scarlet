@@ -12,9 +12,10 @@ import com.ewoodbury.scarlet.core.internal.{ColumnExpr, ColumnLiteral, CompareOp
  * `COALESCE` is `CASE WHEN a IS NOT NULL THEN a ELSE COALESCE(rest)`. A SQL `NULL` argument is
  * skipped. The arms are one kind; an int beside a decimal takes that scale, as in a searched case.
  * An int beside a long becomes a long, a long beside a decimal becomes a decimal at the maximum
- * precision, and a decimal beside a double becomes a double, as DuckDB widens them. `NULLIF(a, b)`
- * is `CASE WHEN a IS NOT NULL AND b IS NOT NULL AND a = b THEN NULL ELSE a`, so a null compare
- * does not make the case condition unknown. `NULLIF(a, NULL)` is `a`.
+ * precision, and a decimal beside a double becomes a double, as DuckDB widens them. An int or a
+ * long beside a double becomes a double. `NULLIF(a, b)` is
+ * `CASE WHEN a IS NOT NULL AND b IS NOT NULL AND a = b THEN NULL ELSE a`, so a null compare does
+ * not make the case condition unknown. `NULLIF(a, NULL)` is `a`.
  */
 private[sql] object SqlCoalesce:
 
@@ -130,8 +131,8 @@ private[sql] object SqlCoalesce:
   /**
    * Widen one numeric pair before the same-kind check, using existing `Cast` nodes: an Int32
    * beside an Int64 becomes Int64, an Int64 beside a decimal becomes a decimal at the maximum
-   * precision, and a decimal beside Float64 becomes Float64. Every other pair stays as
-   * [[SqlCase.align]] left it.
+   * precision, a decimal beside Float64 becomes Float64, and an Int32 or Int64 beside Float64
+   * becomes Float64. Every other pair stays as [[SqlCase.align]] left it.
    */
   private def widenPair(
       frame: SqlConvert.Frame,
@@ -169,6 +170,18 @@ private[sql] object SqlCoalesce:
             val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
             (next, Some(cast), Some(right))
           case (ColumnKind.Float64, ColumnKind.Decimal(_, _)) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+            (next, Some(left), Some(cast))
+          case (ColumnKind.Int32, ColumnKind.Float64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Float64, ColumnKind.Int32) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
+            (next, Some(left), Some(cast))
+          case (ColumnKind.Int64, ColumnKind.Float64) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, ColumnKind.Float64))
+            (next, Some(cast), Some(right))
+          case (ColumnKind.Float64, ColumnKind.Int64) =>
             val (next, cast) = frame.bind(ColumnExpr.Cast(right, ColumnKind.Float64))
             (next, Some(left), Some(cast))
           case _ => (frame, thenArm, elseArm)

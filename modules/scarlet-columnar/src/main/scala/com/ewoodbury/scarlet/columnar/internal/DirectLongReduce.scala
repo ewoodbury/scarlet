@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar.internal
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.core.MemoryLimitCheck
+
 /**
  * Dense partial reduce for long keys that sit in a small span.
  *
@@ -266,12 +268,21 @@ private[scarlet] object DirectLongReduce:
   private def borrow(span: Int, op: LongHashReduce.LongBinOp): Buffer =
     locals.get() match
       case current: Buffer if current.accepts(span, op) =>
+        checkWorkingSet(current.slotCount)
         current.clear()
         current
       case _ =>
+        checkWorkingSet(span)
         val created = new Buffer(span, op)
         locals.set(created)
         created
+
+  /**
+   * Bounds the buffer's three slot arrays (two `Long` arrays and a `Byte` state array: 17 bytes
+   * per slot) against `QueryOptions.current.memoryLimitBytes`, when a limit is bound.
+   */
+  private def checkWorkingSet(slots: Int): Unit =
+    MemoryLimitCheck.check(slots.toLong * 17L)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Equals"))
   private final class Buffer(initial: Int, val op: LongHashReduce.LongBinOp):
@@ -301,6 +312,7 @@ private[scarlet] object DirectLongReduce:
 
     def prepare(origin: Long, span: Int): Unit =
       if (values.length < span) then
+        checkWorkingSet(span)
         values = new Array[Long](span)
         state = new Array[Byte](span)
         order = new Array[Long](span)

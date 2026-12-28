@@ -164,7 +164,10 @@ private[execution] object TableScanProjection:
       case WindowFn.Lead(source, _, _, _) => Some(source)
       case WindowFn.FirstValue(source, _) => Some(source)
       case WindowFn.LastValue(source, _) => Some(source)
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.CountStar => None
+      case WindowFn.NthValue(source, _, _) => Some(source)
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.PercentRank |
+          WindowFn.CumeDist | WindowFn.Ntile(_) | WindowFn.CountStar =>
+        None
     column.toSet
 
   private[execution] def projectionFor(

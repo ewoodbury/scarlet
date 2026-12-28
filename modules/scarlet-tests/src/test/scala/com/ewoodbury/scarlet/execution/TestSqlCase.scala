@@ -181,8 +181,13 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     // No ELSE: no matching arm yields NULL, as in DuckDB.
     duckPaths("select case when id = 1 then 1 end from tiny order by id", table)
     duckPaths("select case id when 1 then 1 end from tiny order by id", table)
+    // Int beside long widens to long (assignment 840), so the mixed-arms case now agrees.
+    duckPaths(
+      "select case when id = 1 then id else n end from t order by id",
+      Map("t" -> mixedArms()),
+    )
     named(
-      "select case when id = 1 then id else n end from t",
+      "select case when id = 1 then id else 'x' end from t",
       Map("t" -> mixedArms()),
       "CASE",
     )

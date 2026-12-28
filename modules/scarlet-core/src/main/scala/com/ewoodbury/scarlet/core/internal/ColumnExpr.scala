@@ -63,6 +63,9 @@ private[scarlet] enum ColumnExpr:
   case Power(left: Int, right: Int)
   case Ln(input: Int)
   case Log10(input: Int)
+  case Log2(input: Int)
+  case Cbrt(input: Int)
+  case LogBase(base: Int, value: Int)
   case Exp(input: Int)
   case Lit(value: ColumnLiteral)
   case Compare(op: CompareOp, left: Int, right: Int)
@@ -92,6 +95,7 @@ private[scarlet] enum ColumnExpr:
   case SplitPart(input: Int, delim: Int, index: Int)
   case Repeat(input: Int, count: Int)
   case Reverse(input: Int)
+  case Md5(input: Int)
   case Lpad(input: Int, width: Int, pad: Int)
   case Rpad(input: Int, width: Int, pad: Int)
   case Minute(input: Int)
@@ -153,6 +157,9 @@ private[scarlet] object ColumnExpr:
     case Power(l, r) => Power(at(l), at(r))
     case Ln(i) => Ln(at(i))
     case Log10(i) => Log10(at(i))
+    case Log2(i) => Log2(at(i))
+    case Cbrt(i) => Cbrt(at(i))
+    case LogBase(b, v) => LogBase(at(b), at(v))
     case Exp(i) => Exp(at(i))
     case lit: Lit => lit
     case Compare(op, l, r) => Compare(op, at(l), at(r))
@@ -182,6 +189,7 @@ private[scarlet] object ColumnExpr:
     case SplitPart(i, d, n) => SplitPart(at(i), at(d), at(n))
     case Repeat(i, count) => Repeat(at(i), at(count))
     case Reverse(i) => Reverse(at(i))
+    case Md5(i) => Md5(at(i))
     case Lpad(i, w, p) => Lpad(at(i), at(w), at(p))
     case Rpad(i, w, p) => Rpad(at(i), at(w), at(p))
     case Minute(i) => Minute(at(i))
@@ -226,6 +234,9 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.Power(left, right) => mathBinaryKind(fields, left, right)
     case ColumnExpr.Ln(input) => mathKind(fields, input)
     case ColumnExpr.Log10(input) => mathKind(fields, input)
+    case ColumnExpr.Log2(input) => mathKind(fields, input)
+    case ColumnExpr.Cbrt(input) => mathKind(fields, input)
+    case ColumnExpr.LogBase(base, value) => mathBinaryKind(fields, base, value)
     case ColumnExpr.Exp(input) => mathKind(fields, input)
     case ColumnExpr.Lit(value) =>
       if listed(value) then None else Some(value.kind)
@@ -268,6 +279,7 @@ private[scarlet] object ColumnExpr:
     case ColumnExpr.SplitPart(input, delim, index) => splitPartKind(fields, input, delim, index)
     case ColumnExpr.Repeat(input, count) => endKind(fields, input, count)
     case ColumnExpr.Reverse(input) => textKind(fields, input)
+    case ColumnExpr.Md5(input) => textKind(fields, input)
     case ColumnExpr.Lpad(input, width, pad) => padKind(fields, input, width, pad)
     case ColumnExpr.Rpad(input, width, pad) => padKind(fields, input, width, pad)
     case ColumnExpr.Minute(input) =>
@@ -717,11 +729,11 @@ private[scarlet] object ColumnExpr:
         ColumnKind.Decimal(_, _) | ColumnKind.Binary | ColumnKind.Uuid =>
       false
 
-  /** `sqrt`, `ln`, `log10`, and `exp` of an int or float, always a double. */
+  /** `sqrt`, `ln`, `log10`, `log2`, `cbrt`, and `exp` of an int or float, always a double. */
   private def mathKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
     field(fields, input).filter(column => mathInput(column.kind)).map(_ => ColumnKind.Float64)
 
-  /** `power` of two ints or floats, always a double. */
+  /** `power` and base-`log` of two ints or floats, always a double. */
   private def mathBinaryKind(
       fields: Vector[ColumnField],
       left: Int,
