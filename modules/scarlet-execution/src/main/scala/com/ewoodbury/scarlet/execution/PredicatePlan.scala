@@ -129,13 +129,17 @@ private[execution] object PredicatePlan:
    * both columns, and [[encoded]] does not move it to ordinal 0.
    */
   def selectionSteps(compiled: Compiled): Option[Vector[Selection.Step]] =
-    if (compiled.atoms.isEmpty) then None
-    else if (compiled.atoms.forall(isPairAtom)) then Some(compiled.atoms.map(pairSelection))
-    else if (compiled.atoms.forall(isLongPairAtom)) then Some(compiled.atoms.map(longSelection))
-    else if (compiled.atoms.forall(isTripleAtom)) then Some(compiled.atoms.map(tripleSelection))
-    else if (compiled.atoms.forall(isStringPairAtom)) then
-      Some(compiled.atoms.map(stringPairSelection))
-    else None
+    val atoms = compiled.atoms
+    if (atoms.isEmpty) then None
+    else
+      // Pair, then long pair, then triple, then string pair. A pair value also has the string
+      // bit, so a stack of only pair values stays on the pair arm.
+      val mask = atoms.foldLeft(AllFamilies)((bits, atom) => bits & atomFamilies(atom))
+      if ((mask & PairFamily) != 0) then Some(atoms.map(pairSelection))
+      else if ((mask & LongFamily) != 0) then Some(atoms.map(longSelection))
+      else if ((mask & TripleFamily) != 0) then Some(atoms.map(tripleSelection))
+      else if ((mask & StringFamily) != 0) then Some(atoms.map(stringPairSelection))
+      else None
 
   /**
    * A one-column encode stores the demanded side at index 0. [[compile]] records logical ordinal 1
@@ -166,18 +170,14 @@ private[execution] object PredicatePlan:
    * the filtered plan and also passing the vector to `sumByKey` applies it twice.
    */
   def pairSteps(compiled: Compiled): Option[Vector[PairStep]] =
-    val seed: Option[Vector[PairStep]] = Some(Vector.empty[PairStep])
-    val gathered = compiled.atoms.foldLeft(seed) { (acc, atom) =>
-      (acc, atom) match
-        case (Some(steps), Atom.PairKey(keep)) =>
-          Some(steps :+ PairStep.KeepKey(value => keep(value)))
-        case (Some(steps), Atom.PairValue(_, keep)) =>
-          Some(steps :+ PairStep.KeepValue(value => keep(value)))
-        case (Some(steps), Atom.PairRow(keep)) =>
+    foldAtoms(compiled.atoms) { (steps, atom) =>
+      atom match
+        case Atom.PairKey(keep) => Some(steps :+ PairStep.KeepKey(value => keep(value)))
+        case Atom.PairValue(_, keep) => Some(steps :+ PairStep.KeepValue(value => keep(value)))
+        case Atom.PairRow(keep) =>
           Some(steps :+ PairStep.KeepRow((key, value) => keep(key, value)))
         case _ => None
     }
-    gathered.filter(_.nonEmpty)
 
   /**
    * Keep steps for a contiguous pair-filter prefix, and the plan under that prefix.
@@ -194,33 +194,33 @@ private[execution] object PredicatePlan:
    * interpreted by the fold's own `interpret(source, child)` call, so it is not applied here.
    */
   private[execution] def int32Filter(op: PhysicalOp): ColumnKernel.Int32Predicate =
-    outerAtom(op) match
-      case Atom.Int32(_, keep) => keep
-      case _ => missingFilter
+    outerKeep(op) { case Atom.Int32(_, keep) => keep }
 
   /** The outermost atom. A mistyped predicate throws [[ColumnarFallback]] from [[compile]]. */
   private[execution] def int64Filter(op: PhysicalOp): ColumnKernel.Int64Predicate =
-    outerAtom(op) match
-      case Atom.Int64(_, keep) => keep
-      case _ => missingFilter
+    outerKeep(op) { case Atom.Int64(_, keep) => keep }
 
   /** The outermost atom. A mistyped predicate throws [[ColumnarFallback]] from [[compile]]. */
-  private[execution] def float64Filter(
-      op: PhysicalOp,
-  ): ColumnKernel.Float64Predicate =
-    outerAtom(op) match
-      case Atom.Float64(_, keep) => keep
-      case _ => missingFilter
+  private[execution] def float64Filter(op: PhysicalOp): ColumnKernel.Float64Predicate =
+    outerKeep(op) { case Atom.Float64(_, keep) => keep }
 
   /** Dictionary groups in source order. `None` unless every atom is a literal group. */
   def literalGroups(compiled: Compiled): Option[Vector[Vector[String]]] =
-    val seed: Option[Vector[Vector[String]]] = Some(Vector.empty[Vector[String]])
-    val gathered = compiled.atoms.foldLeft(seed) { (acc, atom) =>
-      (acc, atom) match
-        case (Some(groups), Atom.Utf8Literals(_, next)) => Some(groups ++ next)
+    foldAtoms(compiled.atoms) { (groups, atom) =>
+      atom match
+        case Atom.Utf8Literals(_, next) => Some(groups ++ next)
         case _ => None
     }
-    gathered.filter(_.nonEmpty)
+
+  /**
+   * `None` on the first atom `read` declines, and `None` when nothing was kept. A keep closure
+   * inside a successful arm is built once, at plan time.
+   */
+  private def foldAtoms[A](
+      atoms: Vector[Atom],
+  )(read: (Vector[A], Atom) => Option[Vector[A]]): Option[Vector[A]] =
+    val seed: Option[Vector[A]] = Some(Vector.empty[A])
+    atoms.foldLeft(seed)((acc, atom) => acc.flatMap(items => read(items, atom))).filter(_.nonEmpty)
 
   def accepts(op: PhysicalOp): Boolean = one(op).isDefined
 
@@ -247,6 +247,10 @@ private[execution] object PredicatePlan:
   private def outerAtom(op: PhysicalOp): Atom = compile(op) match
     case Some(Compiled(atoms)) => atoms.lastOption.getOrElse(missingFilter)
     case _ => missingFilter
+
+  /** The outermost atom. A mismatch is the same fallback as a missing element filter. */
+  private def outerKeep[A](op: PhysicalOp)(read: PartialFunction[Atom, A]): A =
+    read.applyOrElse(outerAtom(op), (_: Atom) => missingFilter)
 
   private def pairStack(plan: Plan[?]): PhysicalOp = plan match
     case Plan.FilterOp(source, keep) =>
@@ -358,9 +362,7 @@ private[execution] object PredicatePlan:
   private def int64Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then
       requireSpecialized(predicate, "apply$mcZJ$sp", classOf[Long], classOf[Boolean])
-    val keep = predicate.asInstanceOf[Long => Boolean]
-    val adapted: ColumnKernel.Int64Predicate = value => keep(value)
-    Atom.Int64(ordinal, adapted)
+    Atom.Int64(ordinal, longKeep(predicate))
 
   private def float64Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then
@@ -396,13 +398,14 @@ private[execution] object PredicatePlan:
 
   private def pairKey(predicate: Any): Atom =
     // The cast succeeds for any `Function1`. A long function throws when the kernel calls it.
-    // The function is stored directly so a dense count calls it, not a trait adapter around it.
-    val keep = predicate.asInstanceOf[Int => Boolean]
-    Atom.PairKey(new Selection.Int32Function(keep))
+    Atom.PairKey(storedInt32(predicate))
 
   private def pairValue(predicate: Any): Atom =
-    val keep = predicate.asInstanceOf[Int => Boolean]
-    Atom.PairValue(1, new Selection.Int32Function(keep))
+    Atom.PairValue(1, storedInt32(predicate))
+
+  /** Stored directly. A dense count calls `call`, not a trait adapter around this function. */
+  private def storedInt32(predicate: Any): Selection.Int32Function =
+    new Selection.Int32Function(predicate.asInstanceOf[Int => Boolean])
 
   private def pairRow(predicate: Any): Atom =
     // `(Int, Int) => Boolean` boxes the pair. The adapter is built once, not per row.
@@ -433,14 +436,15 @@ private[execution] object PredicatePlan:
 
   private def longPairKey(predicate: Any): Atom =
     // The cast succeeds for any `Function1`. A wrong function throws when the kernel calls it.
-    val keep = predicate.asInstanceOf[Long => Boolean]
-    val adapted: ColumnKernel.Int64Predicate = value => keep(value)
-    Atom.LongPairKey(adapted)
+    Atom.LongPairKey(longKeep(predicate))
 
   private def longPairValue(predicate: Any): Atom =
+    Atom.LongPairValue(1, longKeep(predicate))
+
+  /** One `Long => Boolean` adapter, built once per atom. [[int64Atom]] uses the same lambda. */
+  private def longKeep(predicate: Any): ColumnKernel.Int64Predicate =
     val keep = predicate.asInstanceOf[Long => Boolean]
-    val adapted: ColumnKernel.Int64Predicate = value => keep(value)
-    Atom.LongPairValue(1, adapted)
+    value => keep(value)
 
   private def triple(ordinal: Int, predicate: Any): Atom =
     val recognized = predicate match
@@ -448,63 +452,40 @@ private[execution] object PredicatePlan:
       case _ => throw new IllegalStateException("triple filter lost its slot predicate")
     Atom.Int32(ordinal, new JoinColumn(recognized, ordinal))
 
-  /** Key, value, or row. An element atom is not one. */
-  private def isLongPairAtom(atom: Atom): Boolean = atom match
-    case Atom.LongPairKey(_) | Atom.LongPairValue(_, _) | Atom.LongPairRow(_) => true
-    case Atom.PairRow(_) | Atom.PairKey(_) | Atom.PairValue(_, _) | Atom.TripleRow(_) |
-        Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.StringRow(_) =>
-      false
+  // Checked in this order by [[selectionSteps]]. A pair value is both a pair and a string pair.
+  private val PairFamily = 1
+  private val LongFamily = 2
+  private val TripleFamily = 4
+  private val StringFamily = 8
+  private val AllFamilies = -1
 
-  private def isPairAtom(atom: Atom): Boolean = atom match
-    case Atom.PairRow(_) | Atom.PairKey(_) | Atom.PairValue(_, _) => true
-    case Atom.TripleRow(_) | Atom.LongPairRow(_) | Atom.LongPairKey(_) | Atom.LongPairValue(_, _) |
-        Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.StringRow(_) =>
-      false
-
-  private def isTripleAtom(atom: Atom): Boolean = atom match
-    case Atom.Int32(_, _: JoinColumn) => true
-    case Atom.TripleRow(_) | Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) |
-        Atom.Float32(_, _) | Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) |
-        Atom.PairRow(_) | Atom.LongPairRow(_) | Atom.LongPairKey(_) | Atom.LongPairValue(_, _) |
-        Atom.PairKey(_) | Atom.PairValue(_, _) | Atom.StringRow(_) =>
-      false
-
-  /** Key, value, or row. An element atom is not one. */
-  private def isStringPairAtom(atom: Atom): Boolean = atom match
-    case Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.PairValue(_, _) | Atom.StringRow(_) =>
-      true
+  /** A plain int atom is not a triple. Only a join-column int is. */
+  private def atomFamilies(atom: Atom): Int = atom match
+    case Atom.PairKey(_) | Atom.PairRow(_) => PairFamily
+    case Atom.PairValue(_, _) => PairFamily | StringFamily
+    case Atom.LongPairKey(_) | Atom.LongPairValue(_, _) | Atom.LongPairRow(_) => LongFamily
+    case Atom.Int32(_, _: JoinColumn) => TripleFamily
+    case Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.StringRow(_) => StringFamily
     case Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.PairRow(_) | Atom.TripleRow(_) | Atom.LongPairRow(_) |
-        Atom.LongPairKey(_) | Atom.LongPairValue(_, _) | Atom.PairKey(_) =>
-      false
+        Atom.Bool(_, _) | Atom.TripleRow(_) =>
+      0
 
   private def longSelection(atom: Atom): Selection.Step = atom match
     case Atom.LongPairKey(keep) => Selection.Step.Int64(0, keep)
     case Atom.LongPairValue(ordinal, keep) => Selection.Step.Int64(ordinal, keep)
     case Atom.LongPairRow(keep) => Selection.Step.LongPair(keep)
-    case Atom.PairRow(_) | Atom.PairKey(_) | Atom.PairValue(_, _) | Atom.TripleRow(_) |
-        Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.StringRow(_) =>
+    case _ =>
       throw new IllegalStateException("long pair selection expected a key, a value, or a row")
 
   private def pairSelection(atom: Atom): Selection.Step = atom match
     case Atom.PairKey(keep) => Selection.Step.Int32(0, keep)
     case Atom.PairValue(ordinal, keep) => Selection.Step.Int32(ordinal, keep)
     case Atom.PairRow(keep) => Selection.Step.IntPair(keep)
-    case Atom.TripleRow(_) | Atom.LongPairRow(_) | Atom.LongPairKey(_) | Atom.LongPairValue(_, _) |
-        Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.StringRow(_) =>
-      throw new IllegalStateException(pairMessage)
+    case _ => throw new IllegalStateException(pairMessage)
 
   private def tripleSelection(atom: Atom): Selection.Step = atom match
     case Atom.Int32(ordinal, keep) => Selection.Step.IntTriple(ordinal, keep)
-    case Atom.TripleRow(_) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.Utf8(_, _) | Atom.Utf8Literals(_, _) | Atom.PairRow(_) |
-        Atom.LongPairRow(_) | Atom.LongPairKey(_) | Atom.LongPairValue(_, _) | Atom.PairKey(_) |
-        Atom.PairValue(_, _) | Atom.StringRow(_) =>
-      throw new IllegalStateException(tripleMessage)
+    case _ => throw new IllegalStateException(tripleMessage)
 
   private def stringPairSelection(atom: Atom): Selection.Step = atom match
     case Atom.Utf8(ordinal, keep) => Selection.Step.Utf8(ordinal, keep)
@@ -513,9 +494,7 @@ private[execution] object PredicatePlan:
       Selection.Step.Utf8(ordinal, keep)
     case Atom.PairValue(ordinal, keep) => Selection.Step.Int32(ordinal, keep)
     case Atom.StringRow(keep) => Selection.Step.StringPair(keep)
-    case Atom.Int32(_, _) | Atom.Int64(_, _) | Atom.Float64(_, _) | Atom.Float32(_, _) |
-        Atom.Bool(_, _) | Atom.PairRow(_) | Atom.TripleRow(_) | Atom.LongPairRow(_) |
-        Atom.LongPairKey(_) | Atom.LongPairValue(_, _) | Atom.PairKey(_) =>
+    case _ =>
       throw new IllegalStateException("string pair selection expected a key, a value, or a row")
 
   /** A one-column encode stores the demanded ordinal at index 0. */

@@ -420,7 +420,22 @@ private[scarlet] object Utf8Pipeline:
     val length = morsel.length
     Ranges.check(start, length, column.length)
     val codes = column.codes
+    val dictionary = column.dictionary
     val validityWords = column.validity.words
+    // A dictionary smaller than the range is decided once per entry, not once per row.
+    // `keep` is a pure predicate, so reusing one decision per code cannot change a row's fate.
+    val byCode: Option[Array[Boolean]] =
+      if dictionary.length < length then
+        val table = new Array[Boolean](dictionary.length)
+        var code = 0
+        while (code < dictionary.length) {
+          table(code) = keep(dictionary(code))
+          code += 1
+        }
+        Some(table)
+      else None
+    val table: Array[Boolean] = byCode.getOrElse(Array.empty)
+    val useTable = byCode.isDefined
     val out = new Array[Int](length)
     val dstWords = Validity.allocate(length)
     val end = start + length
@@ -428,15 +443,22 @@ private[scarlet] object Utf8Pipeline:
     var row = start
     if (Validity.rangePresent(column.validity, start, length)) then
       while (row < end) {
-        if (keep(column.dictionary(codes(row)))) then
+        val kept = if useTable then table(codes(row)) else keep(dictionary(codes(row)))
+        if (kept) then
           out(written) = codes(row)
           Validity.setBit(dstWords, written)
           written += 1
         row += 1
       }
     else
+      // A hole is an empty cell: one decision for every hole, not one per hole row.
+      val holeKept = keep(BatchCodec.stringElement(None))
       while (row < end) {
-        if (keep(ColumnKernel.utf8String(column, row))) then
+        val kept =
+          if Validity.isSet(validityWords, row) then
+            if useTable then table(codes(row)) else keep(dictionary(codes(row)))
+          else holeKept
+        if (kept) then
           if (Validity.isSet(validityWords, row)) then
             out(written) = codes(row)
             Validity.setBit(dstWords, written)
