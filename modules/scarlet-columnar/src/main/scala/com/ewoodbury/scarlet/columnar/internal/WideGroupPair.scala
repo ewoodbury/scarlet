@@ -257,9 +257,13 @@ private[scarlet] object WideGroupPair:
     kind match
       case ColumnKind.Utf8 =>
         if nullable then
-          DictUtf8Column.fromNullable(
-            Vector.tabulate(rows)(row => Option.when(present(row))(texts(row))),
-          )
+          val out = new Array[String](rows)
+          var row = 0
+          while (row < rows) {
+            if (present(row)) then out(row) = texts(row)
+            row += 1
+          }
+          DictUtf8Column.fromIterable(out)
         else DictUtf8Column.allValid(texts)
       case ColumnKind.Int32 => Int32Column.of(intsOf(values, rows), validity, rows)
       case ColumnKind.Int64 =>

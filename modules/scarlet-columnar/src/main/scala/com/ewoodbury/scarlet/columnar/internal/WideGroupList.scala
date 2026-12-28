@@ -388,14 +388,15 @@ private[scarlet] object WideGroupList:
 
   private def textKey(table: TextKeys): Column =
     val ordered = table.ordered
-    if (table.nullPosition < 0) then
-      DictUtf8Column.fromNullable(ordered.iterator.map(Some(_)).toSeq)
-    else
-      DictUtf8Column.fromNullable(
-        Vector.tabulate(ordered.length)(row =>
-          if (row == table.nullPosition) then None else Some(ordered(row)),
-        ),
-      )
+    val out = new Array[String](ordered.length)
+    // `out` starts all-null; the null group stays null and is absent.
+    @tailrec
+    def copy(row: Int): Unit =
+      if row < ordered.length then
+        if row != table.nullPosition then out(row) = ordered(row)
+        copy(row + 1)
+    copy(0)
+    DictUtf8Column.fromIterable(out)
 
   /** One decimal key, hashed on its unscaled long, with sum, min, max, or present measures. */
   private def decimalKeyed(
@@ -995,10 +996,16 @@ private[scarlet] object WideGroupList:
             n,
           )
         else
-          DictUtf8Column.fromNullable(
-            Vector.tabulate(n)(row => Option.when(presents(key)(row))(texts(key)(row))),
-          )
+          val out = new Array[String](n)
+          copyTexts(key, out, n, 0)
+          DictUtf8Column.fromIterable(out)
         writeKeys(columns, n, key + 1)
+
+    @tailrec
+    private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+      if row < n then
+        if presents(key)(row) then into(row) = texts(key)(row)
+        copyTexts(key, into, n, row + 1)
 
     @tailrec
     private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =

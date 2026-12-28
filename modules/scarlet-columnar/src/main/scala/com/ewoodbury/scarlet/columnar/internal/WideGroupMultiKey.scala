@@ -333,10 +333,16 @@ private final class MultiKeys(
           n,
         )
       else
-        DictUtf8Column.fromNullable(
-          Vector.tabulate(n)(row => Option.when(presents(key)(row))(texts(key)(row))),
-        )
+        val out = new Array[String](n)
+        copyTexts(key, out, n, 0)
+        DictUtf8Column.fromIterable(out)
       writeKeys(columns, n, key + 1)
+
+  @tailrec
+  private def copyTexts(key: Int, into: Array[String], n: Int, row: Int): Unit =
+    if row < n then
+      if presents(key)(row) then into(row) = texts(key)(row)
+      copyTexts(key, into, n, row + 1)
 
   @tailrec
   private def copyInts(key: Int, into: Array[Int], n: Int, row: Int): Unit =
